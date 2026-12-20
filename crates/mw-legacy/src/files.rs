@@ -19,6 +19,9 @@ use crate::report::{FileStats, WarningCode, Warnings};
 /// Папки внутри `attachments`, которые занимает импорт.
 pub(crate) const IMPORT_DIRS: [&str; 3] = ["orders", "stock", "legacy"];
 
+/// При полной замене эти папки прежней базы больше не нужны.
+const REPLACED_DIRS: [&str; 2] = ["clients", "logo"];
+
 /// Начало имени промежуточной папки: `attachments/.import-<время>`.
 const STAGING_PREFIX: &str = ".import-";
 
@@ -53,7 +56,7 @@ struct StagingMark {
     /// Новая версия сохраняет вложения до записи базы. Старые отметки без этого
     /// поля по-прежнему требуют перенести исходные папки в копию.
     full_backup: bool,
-    /// Прежние папки из `IMPORT_DIRS`, которые были на месте перед записью базы (только при замене).
+    /// Прежние папки из `IMPORT_DIRS` и `REPLACED_DIRS`, которые были на месте перед записью базы (только при замене).
     previous: Vec<String>,
     /// Из них уже унесены в копию; дописывается после каждого переноса.
     moved: Vec<String>,
@@ -160,7 +163,7 @@ fn copy_hashing(from: &Path, to: &Path) -> Result<Copied, LegacyError> {
         )))?;
         size += n as u64;
     }
-    output.flush().map_err(io_error(format!(
+    output.sync_all().map_err(io_error(format!(
         "Не удалось записать файл {}",
         to.display()
     )))?;
@@ -240,6 +243,8 @@ fn copy_all(
     let mut rows = Vec::new();
     let mut stats = FileStats::default();
     let mut used = BTreeSet::new();
+    #[cfg(unix)]
+    let mut directories = BTreeSet::new();
     for file in files {
         #[cfg(feature = "testing")]
         crate::testing::pause(&folder.root, ImportStage::Copying);
@@ -263,6 +268,8 @@ fn copy_all(
         let dest = unique_dest(&file.dest, &mut used);
         match copy_hashing(&from, &staging.dir.join(&dest))? {
             Copied::Done { size, sha256 } => {
+                #[cfg(unix)]
+                directories.extend(dest.ancestors().skip(1).map(|p| staging.dir.join(p)));
                 stats.copied += 1;
                 stats.bytes += size;
                 let stored_as =
@@ -287,15 +294,33 @@ fn copy_all(
             }
         }
     }
+    // Сначала вложенные папки, затем их родители.
+    #[cfg(unix)]
+    for dir in directories.into_iter().rev() {
+        sync_dir(&dir);
+    }
     Ok((rows, stats))
 }
 
-/// Переносит папку; между дисками — копированием. `Some(текст)` — перенос удался, но исходную папку убрать не вышло.
+/// Переносит папку. Только на границе устройств и в точке монтирования
+/// переименование заменяем копированием. При занятом файле исходник должен остаться целиком.
 fn move_dir(from: &Path, to: &Path) -> Result<Option<String>, LegacyError> {
-    if std::fs::rename(from, to).is_ok() {
-        return Ok(None);
+    use std::io::ErrorKind;
+    match std::fs::rename(from, to) {
+        Ok(()) => return Ok(None),
+        Err(e)
+            if matches!(
+                e.kind(),
+                ErrorKind::CrossesDevices | ErrorKind::ResourceBusy
+            ) => {}
+        Err(e) => {
+            return Err(io_error(format!(
+                "Не удалось перенести папку {}",
+                from.display()
+            ))(e));
+        }
     }
-    copy_dir(from, to)?;
+    copy_for_move(from, to)?;
     Ok(std::fs::remove_dir_all(from).err().map(|e| {
         format!(
             "Папка {} перенесена, но не удалена на старом месте: {e}.",
@@ -304,32 +329,80 @@ fn move_dir(from: &Path, to: &Path) -> Result<Option<String>, LegacyError> {
     }))
 }
 
-fn copy_dir(from: &Path, to: &Path) -> Result<(), LegacyError> {
-    std::fs::create_dir_all(to).map_err(io_error(format!(
-        "Не удалось создать папку {}",
-        to.display()
-    )))?;
-    let entries = std::fs::read_dir(from).map_err(io_error(format!(
-        "Не удалось прочитать папку {}",
-        from.display()
-    )))?;
-    for entry in entries {
-        let entry = entry.map_err(io_error(format!(
-            "Не удалось прочитать папку {}",
-            from.display()
-        )))?;
-        let target = to.join(entry.file_name());
-        if entry.path().is_dir() {
-            copy_dir(&entry.path(), &target)?;
-        } else {
-            std::fs::copy(entry.path(), &target).map_err(io_error(format!(
-                "Не удалось скопировать файл {}",
-                entry.path().display()
-            )))?;
-        }
+/// Пустую точку монтирования нельзя переименовать. Во всех остальных случаях
+/// сначала собираем соседнюю папку, чтобы обрыв не оставил половину файлов на месте.
+fn copy_for_move(from: &Path, to: &Path) -> Result<(), LegacyError> {
+    if !missing_or_empty(to) {
+        return Err(LegacyError::AttachmentsNotEmpty(to.to_owned()));
     }
+    let failure = || {
+        io_error(format!(
+            "Не удалось скопировать папку {} в {}",
+            from.display(),
+            to.display()
+        ))
+    };
+    if present(to) {
+        return copy_dir(from, to).map_err(failure());
+    }
+    let partial = to.with_extension("partial");
+    if present(&partial) {
+        std::fs::remove_dir_all(&partial).map_err(failure())?;
+    }
+    std::fs::create_dir(&partial).map_err(failure())?;
+    copy_dir(from, &partial).map_err(failure())?;
+    std::fs::rename(&partial, to).map_err(failure())?;
     Ok(())
 }
+
+/// Записываем только новые файлы. При ошибке убираем только то, что создали сами.
+fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
+    let mut created = Vec::new();
+    let result = (|| {
+        for entry in std::fs::read_dir(from)? {
+            let entry = entry?;
+            let target = to.join(entry.file_name());
+            let kind = entry.file_type()?;
+            if kind.is_dir() {
+                std::fs::create_dir(&target)?;
+                created.push(target.clone());
+                copy_dir(&entry.path(), &target)?;
+            } else if kind.is_file() {
+                let mut input = std::fs::File::open(entry.path())?;
+                let mut output = std::fs::File::create_new(&target)?;
+                created.push(target);
+                std::io::copy(&mut input, &mut output)?;
+                output.sync_all()?;
+            } else {
+                return Err(std::io::Error::other(
+                    "В папке обнаружена ссылка или специальный файл",
+                ));
+            }
+        }
+        sync_dir(to);
+        Ok(())
+    })();
+    if result.is_err() {
+        for path in created {
+            if path.is_dir() {
+                std::fs::remove_dir_all(path).ok();
+            } else {
+                std::fs::remove_file(path).ok();
+            }
+        }
+    }
+    result
+}
+
+#[cfg(unix)]
+fn sync_dir(dir: &Path) {
+    if let Err(e) = std::fs::File::open(dir).and_then(|f| f.sync_all()) {
+        tracing::warn!(error = %e, path = %dir.display(), "импорт: не удалось сбросить папку на диск");
+    }
+}
+
+#[cfg(not(unix))]
+fn sync_dir(_dir: &Path) {}
 
 impl Drop for Staging {
     fn drop(&mut self) {
@@ -365,6 +438,12 @@ impl Staging {
             .unwrap_or_default()
     }
 
+    /// При неизвестном исходе записи оставить папку для следующего запуска.
+    pub(crate) fn keep(mut self) -> PathBuf {
+        self.armed = false;
+        self.dir.clone()
+    }
+
     /// Удаляет промежуточную папку со всем содержимым.
     pub(crate) fn abort(mut self) {
         self.armed = false;
@@ -381,6 +460,7 @@ impl Staging {
         let previous = match backup {
             Some(_) => IMPORT_DIRS
                 .iter()
+                .chain(REPLACED_DIRS.iter())
                 .filter(|name| attachments_dir.join(name).exists())
                 .map(|name| (*name).to_owned())
                 .collect(),
@@ -394,6 +474,7 @@ impl Staging {
             import_id: None,
         };
         write_mark(&self.dir, &mark)?;
+        sync_dir(attachments_dir);
         self.mark = Some(mark);
         Ok(())
     }
@@ -431,14 +512,14 @@ fn present(path: &Path) -> bool {
 /// Пишет отметку через временный файл: оборванная запись не оставляет испорченную отметку.
 fn write_mark(dir: &Path, mark: &StagingMark) -> Result<(), LegacyError> {
     let path = dir.join(MARK);
-    let temporary = dir.join(format!("{MARK}.tmp"));
     let context = || format!("Не удалось записать отметку {}", path.display());
     let text = serde_json::to_vec(mark).map_err(|e| LegacyError::Io {
         context: context(),
         source: std::io::Error::other(e),
     })?;
-    std::fs::write(&temporary, text).map_err(io_error(context()))?;
-    std::fs::rename(&temporary, &path).map_err(io_error(context()))
+    mw_core::backups::write_synced(&path, &text).map_err(io_error(context()))?;
+    sync_dir(dir);
+    Ok(())
 }
 
 /// Отметка папки: `Ok(None)` — отметки нет, `Err` — есть, но не читается.
@@ -484,7 +565,7 @@ fn place(
             backup.join("attachments")
         };
         for name in mark.previous.clone() {
-            if mark.moved.contains(&name) {
+            if REPLACED_DIRS.contains(&name.as_str()) || mark.moved.contains(&name) {
                 continue;
             }
             let old = attachments_dir.join(&name);
@@ -508,6 +589,9 @@ fn place(
                 if let Some(note) = move_dir(&old, &to)? {
                     cleanup_warning(warnings, &old, &note);
                 }
+            }
+            if !missing_or_empty(&old) {
+                return Err(LegacyError::AttachmentsNotEmpty(old));
             }
             mark.moved.push(name);
             // Не записалось — не повод бросать установку: прежней папки на месте уже нет, а запуск
@@ -538,6 +622,51 @@ fn place(
             cleanup_warning(warnings, &from, &note);
         }
     }
+    if let Some(backup) = &mark.backup
+        && mark.full_backup
+    {
+        for name in REPLACED_DIRS {
+            let old = attachments_dir.join(name);
+            if !mark.previous.iter().any(|n| n == name)
+                || mark.moved.iter().any(|n| n == name)
+                || !present(&old)
+            {
+                continue;
+            }
+            let saved = dir.join(".previous");
+            let to = saved.join(name);
+            // Клиенты и логотип не мешают новым файлам. При сомнении сохраняем
+            // обе версии, а установку заказов считаем завершённой.
+            if present(&to)
+                || !mw_core::attachments::matches_backup(
+                    &old,
+                    &backup.join("attachments").join(name),
+                )
+            {
+                cleanup_warning(
+                    warnings,
+                    &old,
+                    &format!(
+                        "Содержимое папки {} изменилось после создания копии. Папка сохранена.",
+                        old.display()
+                    ),
+                );
+                continue;
+            }
+            match std::fs::create_dir_all(&saved)
+                .map_err(io_error(format!(
+                    "Не удалось создать папку {}",
+                    saved.display()
+                )))
+                .and_then(|_| move_dir(&old, &to))
+            {
+                Ok(None) => {}
+                Ok(Some(note)) => cleanup_warning(warnings, &old, &note),
+                Err(e) => cleanup_warning(warnings, &old, &e.to_string()),
+            }
+        }
+    }
+    sync_dir(attachments_dir);
     match std::fs::remove_file(dir.join(MARK)) {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -874,6 +1003,94 @@ mod tests {
     }
 
     #[test]
+    fn copied_folder_replaces_only_a_stale_partial_and_keeps_other_files() {
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("source");
+        let target = temp.path().join("target");
+        let partial = target.with_extension("partial");
+        write(source.join("1/new.bin"), "new");
+        write(partial.join("old.bin"), "old");
+        copy_for_move(&source, &target).unwrap();
+        assert!(!partial.exists());
+        assert!(!target.join("old.bin").exists());
+        assert_eq!(std::fs::read(target.join("1/new.bin")).unwrap(), b"new");
+        write(target.join("user.bin"), "user");
+        assert!(copy_for_move(&source, &target).is_err());
+        assert!(target.join("user.bin").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_copy_does_not_publish_a_partial_or_remove_the_mount() {
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("source");
+        let target = temp.path().join("target");
+        write(source.join("1/new.bin"), "new");
+        std::os::unix::fs::symlink(temp.path().join("missing"), source.join("2")).unwrap();
+        assert!(copy_for_move(&source, &target).is_err());
+        assert!(!target.exists());
+        std::fs::create_dir(&target).unwrap();
+        assert!(copy_for_move(&source, &target).is_err());
+        assert!(target.is_dir());
+        assert!(!dir_has_entries(&target));
+        assert!(source.join("1/new.bin").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_locked_old_folder_is_retried_at_the_next_start() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let att = temp.path();
+        let old = att.join("orders");
+        write(old.join("1/old.jpg"), "old");
+        write(att.join("backup/attachments/orders/1/old.jpg"), "old");
+        let mut m = replace_mark(att, &["orders"], &[]);
+        m.full_backup = true;
+        let staging = staged_dir(att, "x", Some(&m));
+        let permissions = std::fs::metadata(&old).unwrap().permissions();
+        std::fs::set_permissions(&old, std::fs::Permissions::from_mode(0o555)).unwrap();
+        if std::fs::write(old.join("probe"), b"").is_ok() {
+            std::fs::set_permissions(&old, permissions).unwrap();
+            return;
+        }
+        let result = place(&staging, att, &mut m, &mut Warnings::default());
+        std::fs::set_permissions(&old, permissions).unwrap();
+        assert!(result.is_err());
+        assert!(old.join("1/old.jpg").exists());
+        assert!(!staging.join(".previous/orders").exists());
+        assert!(m.moved.is_empty());
+        assert!(read_mark(&staging).unwrap().unwrap().moved.is_empty());
+        let latest = LatestImport {
+            id: 1,
+            staging: Some(".import-x".into()),
+        };
+        let cleanup = finish_staging(att, Some(&latest));
+        assert_eq!(cleanup.placed, [staging]);
+        assert!(old.join("1/new.jpg").exists());
+        assert!(!old.join("1/old.jpg").exists());
+    }
+
+    #[test]
+    fn changed_client_files_survive_and_do_not_block_new_orders() {
+        let temp = tempfile::tempdir().unwrap();
+        let att = temp.path();
+        write(att.join("clients/1/old.jpg"), "old");
+        write(att.join("backup/attachments/clients/1/old.jpg"), "old");
+        let mut m = replace_mark(att, &["clients"], &[]);
+        m.full_backup = true;
+        let staging = staged_dir(att, "x", Some(&m));
+        write(att.join("clients/1/upload.jpg"), "user");
+        let mut warnings = Warnings::default();
+        place(&staging, att, &mut m, &mut warnings).unwrap();
+        assert!(att.join("orders/1/new.jpg").exists());
+        assert!(att.join("clients/1/old.jpg").exists());
+        assert!(att.join("clients/1/upload.jpg").exists());
+        assert_eq!(warnings.list().len(), 1);
+        assert!(warnings.list()[0].message.contains("clients"));
+    }
+
+    #[test]
     fn resume_never_moves_folders_written_after_the_import() {
         let att = tempfile::tempdir().unwrap();
         let att = att.path();
@@ -937,7 +1154,7 @@ mod tests {
         let mut m = replace_mark(att, &["orders"], &[]);
         write_mark(&staging, &m).unwrap();
         // На месте временного файла отметки — папка: запись отметки не удаётся.
-        std::fs::create_dir(staging.join(format!("{MARK}.tmp"))).unwrap();
+        std::fs::create_dir(staging.join(MARK).with_extension("tmp")).unwrap();
         place(&staging, att, &mut m, &mut Warnings::default()).unwrap();
         assert!(att.join("backup/attachments/orders/1/old.jpg").exists());
         assert!(att.join("orders/1/new.jpg").exists());

@@ -274,7 +274,9 @@ async fn run_import(
         Err(error) => {
             let message = mw_legacy::import_error_message(&error, StartedFrom::Interface);
             let detail = match &error {
-                LegacyError::Core(error) => mw_core::support::error_detail(error),
+                LegacyError::Core(error) | LegacyError::OutcomeUnknown { source: error, .. } => {
+                    mw_core::support::error_detail(error)
+                }
                 error => error.to_string(),
             };
             tracing::warn!("импорт из интерфейса не удался: {detail}");

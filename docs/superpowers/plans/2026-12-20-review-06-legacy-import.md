@@ -36,15 +36,15 @@
 
 **Не менять:** формат `StagingMark`, папки `attachments/workfiles` и `attachments/drafts`, правило «файлы, появившиеся после импорта, не трогать» (`resume_never_moves_folders_written_after_the_import`), запись резервных копий.
 
-- [ ] Тест `#[cfg(unix)] a_locked_old_folder_is_retried_at_the_next_start` в `files.rs`: `orders/1/old.jpg` совпадает с полной копией, у `orders` права 0555. `place` возвращает ошибку, `old.jpg` на месте, `.previous/orders` нет, `moved` пуст. После возврата прав `finish_staging` относит папку к `placed`, на месте `orders/1/new.jpg`. При запуске от root пропустить по образцу пробы записи в `crates/mw-legacy/tests/from_interface.rs`.
-- [ ] Тест в `files.rs`: `clients` отличается от копии — новые `orders` установлены, `clients` на месте, есть предупреждение.
-- [ ] Тест `unknown_commit_outcome_keeps_the_staging_folder` в `lib.rs`, `all_backends()`: имя папки есть в последнем импорте — папка остаётся и `finish_interrupted_imports` ставит файлы; имени нет — папка удалена; `CoreError::Validation` — папка удалена.
-- [ ] Расширить `replace_publishes_a_complete_verified_backup_before_wiping_the_database` (`crates/mw-legacy/tests/import.rs`): добавить `clients/1`, `copy.files` равно 6, после замены `clients/1/old.bin` и `logo/old.bin` отсутствуют, после восстановления дерево равно исходному.
-- [ ] Исправить `move_dir` и `place` (пункты 1–4).
-- [ ] Добавить сброс на диск (пункт 5). Временный файл отметки теперь `.import-mark.tmp`: поправить два теста, которые кладут на его место папку (`failed_final_mark_still_places_the_files`, `a_failed_mark_update_after_moving_an_old_folder_still_places_the_files`).
-- [ ] Добавить проверку исхода COMMIT (пункты 6 и 7).
-- [ ] Проверки: `cargo test -p mw-legacy`, `cargo test -p mw-core --test import`, `cargo test -p mw-api --test legacy_import`. Замерить перенос папки с 2 000 файлов по 1 МБ до и после сброса на диск и записать время в журнал. Ускорение сброса в задачу не входит.
-- [ ] Коммит: `Доводить установку файлов импорта после сбоя диска, питания и связи`
+- [x] Тест `#[cfg(unix)] a_locked_old_folder_is_retried_at_the_next_start` в `files.rs`: `orders/1/old.jpg` совпадает с полной копией, у `orders` права 0555. `place` возвращает ошибку, `old.jpg` на месте, `.previous/orders` нет, `moved` пуст. После возврата прав `finish_staging` относит папку к `placed`, на месте `orders/1/new.jpg`. При запуске от root пропустить по образцу пробы записи в `crates/mw-legacy/tests/from_interface.rs`.
+- [x] Тест в `files.rs`: `clients` отличается от копии — новые `orders` установлены, `clients` на месте, есть предупреждение.
+- [x] Тест `unknown_commit_outcome_keeps_the_staging_folder` в `lib.rs`, `all_backends()`: имя папки есть в последнем импорте — папка остаётся и `finish_interrupted_imports` ставит файлы; имени нет — папка удалена; `CoreError::Validation` — папка удалена.
+- [x] Расширить `replace_publishes_a_complete_verified_backup_before_wiping_the_database` (`crates/mw-legacy/tests/import.rs`): добавить `clients/1`, `copy.files` равно 6, после замены `clients/1/old.bin` и `logo/old.bin` отсутствуют, после восстановления дерево равно исходному.
+- [x] Исправить `move_dir` и `place` (пункты 1–4).
+- [x] Добавить сброс на диск (пункт 5). Временный файл отметки теперь `.import-mark.tmp`: поправить два теста, которые кладут на его место папку (`failed_final_mark_still_places_the_files`, `a_failed_mark_update_after_moving_an_old_folder_still_places_the_files`).
+- [x] Добавить проверку исхода COMMIT (пункты 6 и 7).
+- [x] Проверки: `cargo test -p mw-legacy`, `cargo test -p mw-core --test import`, `cargo test -p mw-api --test legacy_import`. Замерить перенос папки с 2 000 файлов по 1 МБ до и после сброса на диск и записать время в журнал. Ускорение сброса в задачу не входит.
+- [x] Коммит: `Доводить установку файлов импорта после сбоя диска, питания и связи`
 
 **Готово, когда** после занятого файла, обрыва COMMIT или перезапуска файлы импорта встают на место сами, а прежние файлы клиентов и логотип остаются только в копии.
 

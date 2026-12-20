@@ -56,6 +56,24 @@ impl From<legacy_import::Model> for LegacyImportRecord {
 }
 
 impl Core {
+    /// При потере ответа на COMMIT сначала дожидаемся прежнего писателя, затем
+    /// проверяем, записался ли импорт с этой промежуточной папкой.
+    pub async fn legacy_import_recorded(
+        &self,
+        actor: &Actor,
+        staging: &str,
+    ) -> Result<bool, CoreError> {
+        self.check_import_rights(actor)?;
+        let tx = self.begin_write().await?;
+        let latest = legacy_import::Entity::find()
+            .order_by_desc(legacy_import::Column::Id)
+            .one(&tx)
+            .await?
+            .map(LegacyImportRecord::from);
+        tx.rollback().await?;
+        Ok(latest.is_some_and(|record| record.report["staging"].as_str() == Some(staging)))
+    }
+
     /// Прошлые импорты, новые первыми (права `settings_manage` и `users_manage`).
     pub async fn list_legacy_imports(
         &self,

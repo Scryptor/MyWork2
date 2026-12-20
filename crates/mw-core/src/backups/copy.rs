@@ -105,7 +105,7 @@ pub(crate) fn write_manifest(dir: &Path, manifest: &Manifest) -> std::io::Result
 
 /// Пишет файл через временный рядом: данные сбрасываются на диск (`sync_all`) до переименования, чтобы
 /// после отключения питания на месте файла не оказался пустой.
-pub(crate) fn write_synced(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub fn write_synced(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     let tmp = path.with_extension("tmp");
     let result = (|| {

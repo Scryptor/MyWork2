@@ -40,6 +40,10 @@ pub enum LegacyError {
     PendingImport,
     #[error("Папка {0} лежит внутри старой папки MyWork 2: в неё ничего не записывается")]
     InsideSource(PathBuf),
+    #[error(
+        "Связь с базой прервалась во время записи, итог переноса неизвестен. Перезапустите сервер: он закончит установку файлов или уберёт их. Затем проверьте список прошлых импортов"
+    )]
+    OutcomeUnknown { staging: PathBuf, source: CoreError },
     #[error("Импорт прерван: программа закрывается")]
     Cancelled,
     #[error(

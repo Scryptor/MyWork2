@@ -25,7 +25,7 @@ mod test_support;
 
 use std::path::{Path, PathBuf};
 
-use mw_core::{Actor, Core, DatabaseKind, ImportMode};
+use mw_core::{Actor, Core, CoreError, DatabaseKind, ImportMode};
 use tokio_util::sync::CancellationToken;
 
 pub use check::{FolderCheck, check_folder, check_target};
@@ -102,6 +102,29 @@ impl ImportOptions {
         }
         Ok(())
     }
+}
+
+/// При потере ответа на COMMIT база могла записаться. Не удаляем файлы, пока это не исключено.
+async fn settle_failed_write(
+    core: &Core,
+    actor: &Actor,
+    staging: files::Staging,
+    error: CoreError,
+) -> LegacyError {
+    if matches!(error, CoreError::Db(_))
+        && !matches!(
+            core.legacy_import_recorded(actor, &staging.name()).await,
+            Ok(false)
+        )
+    {
+        return LegacyError::OutcomeUnknown {
+            staging: staging.keep(),
+            source: error,
+        };
+    }
+    staging.abort();
+    tracing::info!("импорт: запись в базу не удалась, промежуточная папка удалена");
+    error.into()
 }
 
 /// Ошибка `spawn_blocking`: задача файлового этапа не дошла до конца.
@@ -333,11 +356,7 @@ pub(crate) async fn import_folder_with(
     let (summary, _backup_guard) = match core.import_bundle_for_placement(actor, bundle, mode).await
     {
         Ok(summary) => summary,
-        Err(e) => {
-            staging.abort();
-            tracing::info!("импорт: запись в базу не удалась, промежуточная папка удалена");
-            return Err(e.into());
-        }
+        Err(e) => return Err(settle_failed_write(core, actor, staging, e).await),
     };
     tracing::info!(
         orders = summary.orders,
@@ -425,6 +444,71 @@ pub async fn finish_interrupted_imports(
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn unknown_commit_outcome_keeps_the_staging_folder() {
+        use mw_domain::permission::PermissionSet;
+        for (label, db) in mw_db::testing::all_backends().await {
+            let core = Core::open(db, std::sync::Arc::new(mw_core::SystemClock), "UTC")
+                .await
+                .unwrap();
+            let actor = Actor::unrestricted("Импорт");
+            let restricted = Actor::for_tests(None, "Без прав", PermissionSet::empty());
+            let src = test_support::fixture(fixture::FixtureVersion::V32).await;
+            let folder = folder::scan_folder(src.path()).unwrap();
+            let temp = tempfile::tempdir().unwrap();
+            let att = temp.path();
+            let stage = |stamp| {
+                let (mut staging, _, _) = files::stage(
+                    &folder,
+                    &[],
+                    att,
+                    stamp,
+                    &mut report::Warnings::default(),
+                    &files::Control::default(),
+                )
+                .unwrap();
+                std::fs::create_dir_all(staging.path().join("orders/1")).unwrap();
+                std::fs::write(staging.path().join("orders/1/new.jpg"), b"new").unwrap();
+                staging.mark_pending(att, None).unwrap();
+                staging
+            };
+            let staging = stage("recorded");
+            let mut bundle = test_support::conversion_of(fixture::FixtureVersion::V32)
+                .await
+                .bundle;
+            bundle.report = serde_json::json!({"staging": staging.name()});
+            core.import_bundle(&actor, bundle, ImportMode::IntoEmpty)
+                .await
+                .unwrap();
+            let db_error = || CoreError::Db(sea_orm::DbErr::Custom("обрыв".into()));
+            let outcome = settle_failed_write(&core, &actor, staging, db_error()).await;
+            assert!(
+                matches!(&outcome, LegacyError::OutcomeUnknown { staging, .. } if staging == &att.join(".import-recorded")),
+                "{label}: {outcome}"
+            );
+            assert!(att.join(".import-recorded").join(files::MARK).is_file());
+
+            let outcome = settle_failed_write(&core, &actor, stage("absent"), db_error()).await;
+            assert!(matches!(outcome, LegacyError::Core(CoreError::Db(_))));
+            assert!(!att.join(".import-absent").exists());
+            settle_failed_write(
+                &core,
+                &actor,
+                stage("invalid"),
+                CoreError::Validation(vec![]),
+            )
+            .await;
+            assert!(!att.join(".import-invalid").exists());
+            // Если и проверить не удалось, решить судьбу папки сможет только запуск.
+            settle_failed_write(&core, &restricted, stage("unchecked"), db_error()).await;
+            assert!(att.join(".import-unchecked").is_dir());
+            let cleanup = finish_interrupted_imports(&core, att).await.unwrap();
+            assert_eq!(cleanup.placed, [att.join(".import-recorded")]);
+            assert_eq!(cleanup.removed, [att.join(".import-unchecked")]);
+            assert_eq!(std::fs::read(att.join("orders/1/new.jpg")).unwrap(), b"new");
+        }
+    }
+
     /// Окончательная отметка не записалась (на месте её временного файла — папка): файлы всё равно
     /// ставятся, по предварительной отметке и имени папки в базе их доустановил бы и запуск.
     #[tokio::test]
@@ -453,7 +537,7 @@ mod tests {
                                 .to_string_lossy()
                                 .starts_with(".import-")
                             {
-                                std::fs::create_dir(dir.join(format!("{}.tmp", files::MARK)))
+                                std::fs::create_dir(dir.join(files::MARK).with_extension("tmp"))
                                     .unwrap();
                             }
                         }

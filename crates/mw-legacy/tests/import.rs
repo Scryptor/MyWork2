@@ -872,7 +872,14 @@ async fn replace_publishes_a_complete_verified_backup_before_wiping_the_database
         .await?;
         core.create_order(&who, sample_new_order()).await?;
         let root = &opts.attachments_dir;
-        for folder in ["orders/1", "stock/1", "legacy", "logo", "other"] {
+        for folder in [
+            "orders/1",
+            "stock/1",
+            "legacy",
+            "logo",
+            "other",
+            "clients/1",
+        ] {
             std::fs::create_dir_all(root.join(folder))?;
             std::fs::write(root.join(folder).join("old.bin"), b"before")?;
         }
@@ -888,10 +895,13 @@ async fn replace_publishes_a_complete_verified_backup_before_wiping_the_database
         assert_eq!(o.copies.len(), 1);
         let copy = &o.copies[0];
         assert_eq!(copy.kind, BackupKind::BeforeImport);
-        assert_eq!(copy.files, 5);
+        assert_eq!(copy.files, 6);
         assert_eq!(hash_tree(&backup.join("attachments")), expected);
         assert_eq!(opts.backups_dir.join(&copy.name), backup);
         assert!(!root.join("orders/1/old.bin").exists());
+        assert!(!root.join("clients/1/old.bin").exists());
+        assert!(!root.join("logo/old.bin").exists());
+        assert!(root.join("other/old.bin").exists());
 
         // Проводник Finder оставляет служебный файл уже после создания копии.
         std::fs::write(backup.join("attachments/logo/.DS_Store"), b"cache")?;

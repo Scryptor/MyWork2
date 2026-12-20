@@ -17,6 +17,7 @@ use mw_domain::validation::FieldError;
 use sea_orm::{DatabaseBackend, DatabaseConnection, DatabaseTransaction};
 use serde::{Deserialize, Serialize};
 
+pub use copy::write_synced;
 use copy::{ListedCopy, list_copies, sort_copies, unique_name};
 pub use restore::{
     RESTORE_MARKER, RESTORE_RESULT, RESTORE_STAGING, RestoreSource, apply_pending_restore,
