@@ -14,7 +14,7 @@ use typst::diag::{Severity, SourceDiagnostic};
 use typst::syntax::{DiagSpan, DiagSpanKind, FileId, SyntaxKind, parse_code};
 
 use crate::barcode::Shape;
-use crate::model::{BlockBody, CodeDiagnostic, CodePlace, Template};
+use crate::model::{BlockBody, CodeDiagnostic, CodePlace, CopyFilter, Layout, Template};
 use crate::world::file_id;
 
 use super::RenderOptions;
@@ -48,8 +48,29 @@ pub fn block_code(template: &Template, path: &[usize]) -> Option<String> {
     if !convertible(&block.body) {
         return None;
     }
-    let [single, service, client] = [CopyRole::Single, CopyRole::Service, CopyRole::Client]
+    let [single, service] = [CopyRole::Single, CopyRole::Service]
         .map(|copy| generator.expr(&block.body, path, copy, width));
+    // После преобразования в код редактор уже не распознает ключ при переходе к двум
+    // экземплярам. Для одиночной раскладки заранее исключаем его из копии клиента.
+    let for_client = |body: &BlockBody| generator.expr(body, path, CopyRole::Client, width);
+    let client = match (template.layout, &block.body) {
+        (Layout::OnePerPage, BlockBody::Pattern { .. }) => String::new(),
+        (Layout::OnePerPage, BlockBody::Columns { columns, gap_mm }) => {
+            let mut columns = columns.clone();
+            for child in columns.iter_mut().flatten() {
+                if child.copies == CopyFilter::Both
+                    && matches!(child.body, BlockBody::Pattern { .. })
+                {
+                    child.copies = CopyFilter::Service;
+                }
+            }
+            for_client(&BlockBody::Columns {
+                columns,
+                gap_mm: *gap_mm,
+            })
+        }
+        _ => for_client(&block.body),
+    };
     Some(if single == service && service == client {
         format!("#{{\n{single}\n}}\n")
     } else {

@@ -204,11 +204,11 @@
 - [x] Тест: `apps/ui/src/lib/templates/TemplatePreview.test.ts`. После ошибки сети «Повторить» отправляет тот же шаблон и убирает ошибку. Для `validation` кнопки нет. При `pages: ['%%%']` виден `ru.print.pagesFailed`, `aria-busy` равен `false`.
 - [x] Тест: `apps/ui/src/lib/templates/keys.test.ts` — после `inserted` и `removed` на верхнем уровне и в колонке остальные ключи прежние. `apps/ui/src/lib/templates/BlockList.test.ts` — после «Дублировать» с клавиатуры фокус на кнопке действий исходного блока, после «Удалить» не на `body`.
 - [x] Исправления 1, 2, 4–8 в интерфейсе.
-- [ ] Тест: `crates/mw-docs/tests/pattern.rs`, `unlock_pattern_code_made_in_one_copy_layout_stays_off_the_client_copy`. Код из `block_code` в `OnePerPage` печатает «1234». После смены раскладки на `SheetPerCopy` «1234» встречается один раз, вторая страница совпадает со страницей при пустом ключе. Второй случай: в колонках текст виден на обеих страницах, рисунок — только на первой.
-- [ ] Исправление 3 в `block_code`.
+- [x] Тест: `crates/mw-docs/tests/pattern.rs`, `unlock_pattern_code_made_in_one_copy_layout_stays_off_the_client_copy`. Код из `block_code` в `OnePerPage` печатает «1234». После смены раскладки на `SheetPerCopy` «1234» встречается один раз, вторая страница совпадает со страницей при пустом ключе. Второй случай: в колонках текст виден на обеих страницах, рисунок — только на первой.
+- [x] Исправление 3 в `block_code`.
 - [ ] Проверки: `npx vitest run src/lib/templates`; `cargo test -p mw-docs --test pattern --test block_code`; `cargo clippy -p mw-docs --all-targets -- -D warnings`; `npm run build && npx playwright test e2e/template-editor.spec.ts`.
 - [x] Коммит интерфейса: `Возвращать выбранный блок и значения полей при отмене в редакторе шаблонов`
-- [ ] Коммит `mw-docs`: `Не печатать графический ключ из Typst-кода на экземпляре клиента`
+- [x] Коммит `mw-docs`: `Не печатать графический ключ из Typst-кода на экземпляре клиента`
 
 **Готово, когда** после любой отмены панель свойств показывает тот же блок, что и до отменённого шага, а ключ устройства не попадает на экземпляр клиента при смене раскладки.
 

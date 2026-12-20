@@ -2,8 +2,66 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use mw_docs::model::{Align, Block, BlockBody, CopyFilter, Layout};
-use mw_docs::{RenderOptions, render, sample_data, standard_template, to_typst};
+use mw_docs::{RenderOptions, block_code, render, sample_data, standard_template, to_typst};
 use mw_domain::documents::DocumentKind;
+
+#[test]
+fn unlock_pattern_code_made_in_one_copy_layout_stays_off_the_client_copy() {
+    let kind = DocumentKind::IntakeAct;
+    let both = |body| Block {
+        copies: CopyFilter::Both,
+        body,
+    };
+    let pattern = both(BlockBody::Pattern {
+        size_mm: 25.0,
+        align: Align::Center,
+    });
+    let note = both(BlockBody::Text {
+        text: "Сервис".into(),
+        size_pt: None,
+        bold: false,
+        align: Align::Left,
+        one_line: false,
+        frame: false,
+        numbered: false,
+    });
+    let columns = both(BlockBody::Columns {
+        columns: vec![vec![pattern.clone()], vec![note]],
+        gap_mm: 3.0,
+    });
+    for (block, texts) in [(pattern, 0), (columns, 2)] {
+        let mut template = standard_template(kind);
+        template.layout = Layout::OnePerPage;
+        template.blocks = vec![block];
+        let code = block_code(&template, &[0]).expect("блок можно преобразовать");
+        template.blocks[0].body = BlockBody::TypstCode { code };
+        let mut data = sample_data(kind);
+        data.values
+            .insert("order.pattern".into(), "1 · 2 · 3 · 6".into());
+        let options = RenderOptions::default();
+        let single = render(&template, &data, &options).unwrap();
+        assert!(
+            single
+                .text()
+                .replace(char::is_whitespace, "")
+                .contains("1234")
+        );
+        template.layout = Layout::SheetPerCopy;
+        let pair = render(&template, &data, &options).unwrap();
+        let text = pair.text().replace(char::is_whitespace, "");
+        assert_eq!(text.matches("1234").count(), 1);
+        assert_eq!(text.matches("Сервис").count(), texts);
+        let first = pair.png_pages(72).unwrap();
+        data.values.insert("order.pattern".into(), String::new());
+        let empty = render(&template, &data, &options)
+            .unwrap()
+            .png_pages(72)
+            .unwrap();
+        assert_eq!(first.len(), 2);
+        assert!(first[0] != empty[0]);
+        assert!(first[1] == empty[1]);
+    }
+}
 
 #[test]
 fn pattern_is_numbered_only_in_the_selected_copy_and_only_when_valid() {
