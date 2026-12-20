@@ -11,7 +11,9 @@ printf '%s\n' "$(basename "$0") $*" >> "$TRACE"
 case "$*" in
   *"ps --status running"*) [ "$FAIL" = idle ] || echo server ;;
   "is-active "*) [ "$FAIL" != idle ] ;;
-  *"pg-backup "*) [ "$FAIL" != backup ] ;;
+  *"pg-backup "*)
+    if [ "$FAIL" = hup ]; then kill -HUP "$PPID"; fi
+    [ "$FAIL" != backup ] ;;
   *"start "*) [ "$FAIL" != start ] ;;
 esac
 STUB
@@ -21,9 +23,17 @@ for mode in systemd compose; do
     : > "$TRACE"
     MW_COMPOSE_FILE=/etc/mywork/compose.yaml FAIL=none sh ./backup.sh "$mode" --include-workfiles
     sed -n 3p "$TRACE" | grep -q ' pg-backup .* --include-workfiles$'
-    for fail in none backup idle start; do
+    for fail in none backup idle start hup; do
+        runner=sh
+        if [ "$fail" = hup ]; then
+            if ! command -v dash >/dev/null 2>&1; then
+                echo "Нет dash, пропущена проверка HUP для $mode" >&2
+                continue
+            fi
+            runner=dash
+        fi
         : > "$TRACE"
-        if MW_COMPOSE_FILE=/etc/mywork/compose.yaml FAIL=$fail sh ./backup.sh "$mode" >"$temp/log" 2>&1; then
+        if MW_COMPOSE_FILE=/etc/mywork/compose.yaml FAIL=$fail "$runner" ./backup.sh "$mode" >"$temp/log" 2>&1; then
             test "$fail" = none
         else
             test "$fail" != none

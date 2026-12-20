@@ -32,11 +32,11 @@ shift
 
 restart() {
     status=$?
-    trap - EXIT INT TERM
+    trap - EXIT HUP INT TERM
     start_server || { echo "Не удалось запустить сервер после копирования" >&2; exit 1; }
     exit "$status"
 }
 trap restart EXIT
-trap 'exit 1' INT TERM
+trap 'exit 1' HUP INT TERM
 stop_server
 backup "$@"
