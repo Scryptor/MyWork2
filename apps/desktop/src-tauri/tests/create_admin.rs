@@ -108,14 +108,18 @@ async fn desktop_admin_requires_a_closed_local_import_and_preserves_existing_use
         drop(core);
         db.close().await.unwrap();
 
+        let settings = data.join("network.json");
+        let host = serde_json::json!({"host": 8443}).to_string();
+        std::fs::write(&settings, &host).unwrap();
         let lock = mw_server::lock::acquire(&data).unwrap();
         refused(run(&exe, "owner", secret));
         drop(lock);
-        let settings = data.join("network.json");
+        let recovered = run(&exe, "host_owner", secret);
+        assert!(recovered.status.success(), "{recovered:?}");
+        assert_eq!(std::fs::read_to_string(&settings).unwrap(), host);
         let pin = "f".repeat(64);
         for content in [
             "{".to_owned(),
-            serde_json::json!({"host": 8443}).to_string(),
             serde_json::json!({
                 "peer":{"address":"127.0.0.1:8443","pin":pin},
                 "pins":{"127.0.0.1:8443":pin}
@@ -140,10 +144,12 @@ async fn desktop_admin_requires_a_closed_local_import_and_preserves_existing_use
         let db = mw_db::connect(&config.database_url()).await.unwrap();
         let core = Core::open(db, Arc::new(SystemClock), "UTC").await.unwrap();
         let after = core.list_users(&actor).await.unwrap();
-        assert_eq!(after.len(), before.len() + 1);
+        assert_eq!(after.len(), before.len() + 2);
         assert!(before.iter().all(|u| after.contains(u)));
-        let login = core.login("owner", secret.trim(), "Тест").await.unwrap();
-        assert!(login.permissions.contains(Permission::UsersManage));
+        for name in ["owner", "host_owner"] {
+            let login = core.login(name, secret.trim(), "Тест").await.unwrap();
+            assert!(login.permissions.contains(Permission::UsersManage));
+        }
         assert!(core.login("Ирина", "1234", "Тест").await.is_ok());
     }
 }
