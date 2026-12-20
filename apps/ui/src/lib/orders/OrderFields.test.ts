@@ -227,6 +227,19 @@ it('первый выбор сразу сохраняется без пусто�
 	pending.resolve();
 });
 
+it('выполненную многострочную работу нельзя добавить в акт повторно', async () => {
+	const work = 'Замена дисплея\nПроклейка';
+	const { save } = show(null, '', false, { work_done: work }, { works: [work, 'Проклейка'] });
+	await userEvent.click(screen.getByRole('button', { name: 'Типовые работы' }));
+	const popup = within(await screen.findByRole('dialog', { hidden: true }));
+	const added = popup.getByText('Замена дисплея Проклейка');
+	expect(added).toBeDisabled();
+	expect(added).toHaveAttribute('aria-pressed', 'true');
+	expect(popup.getByText('Проклейка')).toBeEnabled();
+	await userEvent.click(added);
+	expect(save).not.toHaveBeenCalled();
+});
+
 it('в режиме чтения типовые работы недоступны', () => {
 	const { save } = show(null, '', false, {}, { readonly: true, works: ['Диагностика'] });
 	expect(screen.getByRole('textbox', { name: 'Выполненные работы' })).toBeDisabled();

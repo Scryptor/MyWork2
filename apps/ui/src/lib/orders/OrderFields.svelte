@@ -39,6 +39,7 @@
 		normalizeSearch
 	} from '#lib/format/index.js';
 	import { ru } from '#lib/i18n/ru.js';
+	import { splitWorks } from './works.js';
 	import { joinChips, splitChips } from '#lib/intake/draft.js';
 	import MultiCombobox from '#lib/ui/MultiCombobox.svelte';
 	import Badge from '#lib/ui/Badge.svelte';
@@ -292,7 +293,9 @@
 	const workMatches = $derived(
 		dictionaries.work_done.filter((work) => matchesQuery(work, workQuery))
 	);
-	const addedWorks = $derived(new Set(shown('work_done').split('\n').map(normalizeSearch)));
+	const addedWorks = $derived(
+		new Set(splitWorks(shown('work_done'), dictionaries.work_done).map(normalizeSearch))
+	);
 	function showWorks(open: boolean) {
 		if (open) workQuery = '';
 		worksOpen = open;
