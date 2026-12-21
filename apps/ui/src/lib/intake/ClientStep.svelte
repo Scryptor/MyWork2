@@ -38,6 +38,7 @@
 	let {
 		draft = $bindable(),
 		defaultCountry,
+		onaddphone,
 		phoneError,
 		sources,
 		errors,
@@ -45,6 +46,7 @@
 	}: {
 		draft: IntakeDraft;
 		defaultCountry?: string;
+		onaddphone?: () => void;
 		phoneError?: { index: number; message: string };
 		/** «Откуда узнали» of the dictionary. */
 		sources: string[];
@@ -233,6 +235,7 @@
 	}
 
 	function addPhone() {
+		onaddphone?.();
 		draft.phones.push({ phone: '', note: '' });
 		void focus(`intake-phone-${draft.phones.length - 1}`);
 	}
@@ -319,7 +322,10 @@
 				onphone={(next) => (draft.phones[0] = next)}
 				bind:value={draft.phones[0]!.phone}
 				lookup={(q, signal, country) =>
-					suggestClients({ field: 'phone', q, ...(country ? { country } : {}) }, signal)}
+					suggestClients(
+						{ field: 'phone', q, ...(defaultCountry && country ? { country } : {}) },
+						signal
+					)}
 				onpick={choose}
 				manualLabel={t.newClient}
 				bind:manual={draft.newClient}

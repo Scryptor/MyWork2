@@ -127,3 +127,36 @@ it('не приписывает общий бесплатный диапазон
 			country: 'intl'
 		});
 });
+
+it.each([
+	'12-34-56 12-34-56',
+	'8 (900) 000-00-00 8 (901) 000-00-01',
+	'8 900 000 00 00 8 901 000 00 01',
+	'123456 12-34-56'
+])('без префикса распознаёт два самостоятельно оформленных телефона %s', (text) => {
+	expect(analysePhone({ selected: 'none', text }).error).toBe('multiple');
+});
+
+it('повторно принимает полный номер с длиной выбранного региона при общем коде', () => {
+	const local = analysePhone({ selected: 'CA', text: '5550143' });
+	expect(local).toMatchObject({ phone: '15550143', country: 'CA' });
+	for (const manual of [true, false]) {
+		const full = analysePhone({ selected: 'CA', text: '+1 5550143', manual });
+		expect(full.error).toBeUndefined();
+		expect(full).toMatchObject({ phone: local.phone, country: 'CA' });
+	}
+	expect(analysePhone({ selected: 'US', text: '+1 5550143' }).error).toBe('length');
+});
+
+it('принимает длинные номера в штатном формате справочника', () => {
+	for (const [country, code] of [
+		['JP', '81'],
+		['ID', '62']
+	] as const) {
+		const phone = code + '1'.repeat(17);
+		const text = formatPhone(phone, country);
+		const result = analysePhone({ selected: 'RU', text });
+		expect(result.error).toBeUndefined();
+		expect(result.phone).toBe(phone);
+	}
+});

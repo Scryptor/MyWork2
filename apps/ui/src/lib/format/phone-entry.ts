@@ -26,7 +26,15 @@ export interface PhoneAnalysis {
 export function multipleNumbers(text: string, selected: string) {
 	const input = text.trim();
 	if (!/^\+?[\d ()\t\u00a0\u202f.\u2010-\u2014-]*$/.test(input)) return true;
-	if (!/\d{5,}\s+\d{5,}/.test(input)) return false;
+	const groups = input.split(/\s+/);
+	if (groups.length < 2) return false;
+	// Два городских телефона с дефисами или два полных номера через пробел.
+	if (input.split('(').length > 2) return true;
+	if (
+		phoneDigits(input).length <= 17 &&
+		groups.filter((part) => phoneDigits(part).length >= 5).length < 2
+	)
+		return false;
 	// Например, индийский мобильный сам форматируется двумя группами по пять.
 	// Принимаем такие группы только в штатной записи выбранного плана.
 	if (!input.startsWith('+') && selected === 'none') return true;
@@ -91,10 +99,13 @@ export function analysePhone(entry: PhoneEntry): PhoneAnalysis {
 			? '+' + digits
 			: digits;
 	const parsed = parsePhoneNumberFromString(input, { defaultCountry: region?.id, extract: false });
+	// Общий код без распознанного региона проверяется по первому плану (например, США).
+	// Для выбранного региона применяем также его собственные допустимые длины.
+	const regionalLength = explicit && region?.code === code && region.lengths.includes(raw.length);
 	const possible =
 		parsed &&
 		parsed.countryCallingCode === code &&
-		parsed.isPossible() &&
+		(parsed.isPossible() || regionalLength) &&
 		(!(explicit || domestic) || parsed.number === input);
 	if (!possible) {
 		if (!explicit && digits.length >= 5 && digits.length <= 7) {
@@ -109,7 +120,11 @@ export function analysePhone(entry: PhoneEntry): PhoneAnalysis {
 	}
 	const national = String(parsed.nationalNumber);
 	let country = selected;
-	if ((explicit || code === '7') && !(manual && region?.code === code)) {
+	if (
+		(explicit || code === '7') &&
+		!(manual && region?.code === code) &&
+		!(regionalLength && !parsed.isPossible())
+	) {
 		country = ambiguousRegion(parsed) ? 'intl' : sharedRegion(code, national, parsed.country);
 	}
 	if (country !== 'intl' && !phoneRegion(country)?.lengths.includes(national.length)) {
@@ -144,6 +159,10 @@ export function nationalText(entry: PhoneEntry, result: PhoneAnalysis, formatted
 			? full.slice(result.code.length + 1).trimStart()
 			: full;
 	}
+	// При наборе 8… скрываем междугородный префикс лишь на экране. В исходном
+	// вводе он понадобится, если сотрудник продолжит печатать.
+	if (!result.error && result.code === '7' && /^[78]\d{10}$/.test(entry.text))
+		return result.national;
 	if (!result.code || !entry.text.trimStart().startsWith('+')) return entry.text;
 	const positions = Array.from(entry.text.matchAll(/\d/g), (m) => m.index);
 	return entry.text.slice(positions[result.code.length - 1]! + 1).trimStart();

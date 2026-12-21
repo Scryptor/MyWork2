@@ -314,7 +314,13 @@
 	onmerge={(ids, counts) => void startMerge(ids, counts)}
 />
 
-<MergeDialog bind:open={mergeOpen} ids={mergeIds} counts={mergeCounts} onmerged={merged} />
+<MergeDialog
+	bind:open={mergeOpen}
+	ids={mergeIds}
+	counts={mergeCounts}
+	supportsPhoneCountries={!!app.settings.phone_country}
+	onmerged={merged}
+/>
 
 <style>
 	.clients {

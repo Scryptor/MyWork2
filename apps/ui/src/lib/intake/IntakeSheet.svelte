@@ -46,6 +46,7 @@
 	import { createValueSuggestions } from '#lib/orders/value-suggestions.svelte.js';
 	import { uncertainWrite } from '#lib/orders/write-context.js';
 	import { app } from '#lib/app/context.svelte.js';
+	import { PhoneDefault } from '#lib/settings/phone-default.svelte.js';
 	import { sessionEpoch } from '#lib/app/session-reset.js';
 	import { isTextComposition, registerHotkey, submitShortcut } from '#lib/design/hotkeys.svelte.js';
 	import { layers } from '#lib/design/layers.svelte.js';
@@ -210,6 +211,7 @@
 	const noDictionaries = () =>
 		Object.fromEntries(KINDS.map((k) => [k, [] as string[]])) as Record<Kind, string[]>;
 
+	const phoneDefault = new PhoneDefault(() => app.settings.phone_country);
 	let draft = $state<IntakeDraft>(emptyDraft(app.settings, app.statuses));
 	let partnerOpen = $state(false);
 	let partnerInput = $state<HTMLInputElement | null>(null);
@@ -328,6 +330,7 @@
 	});
 
 	function begin() {
+		void phoneDefault.refresh(true);
 		previous = null;
 		// A draft of another user (the device was passed on) is not offered, and goes.
 		const raw = readStorage(INTAKE_DRAFT_KEY);
@@ -774,7 +777,7 @@
 	/** «intake_required_fields»: the server also wants the brand and the model. */
 	const strict = $derived(app.settings.intake_required_fields);
 	const missing = $derived(missingRequired(draft, strict));
-	const badPhone = $derived(phoneIssue(draft, app.settings.phone_country));
+	const badPhone = $derived(phoneIssue(draft, phoneDefault.country));
 	const wrong = $derived(MONEY_KEYS.filter((k) => wrongMoney[k]));
 	const unadded = $derived(LIST_KEYS.filter((k) => pending[k].trim() !== ''));
 	const required = (key: RequiredKey, text: string) =>
@@ -1064,8 +1067,9 @@
 				><div class="client-step">
 					<ClientStep
 						bind:draft
-						defaultCountry={app.settings.phone_country}
-						phoneError={attempted || !app.settings.phone_country ? badPhone : undefined}
+						defaultCountry={phoneDefault.country}
+						onaddphone={() => void phoneDefault.refresh()}
+						phoneError={attempted || !phoneDefault.country ? badPhone : undefined}
 						sources={dictionaries.client_source}
 						{errors}
 						onchosen={chosen}

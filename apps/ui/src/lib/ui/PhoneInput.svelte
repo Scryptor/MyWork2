@@ -57,6 +57,15 @@
 		}
 	});
 
+	/** Escape и переход по истории могут убрать поле без события blur. */
+	export function hasPhoneEdit() {
+		return field.readyToCommit;
+	}
+
+	export function finishPhone() {
+		if (field.readyToCommit) field.finish();
+	}
+
 	const uid = $props.id();
 	const fid = $derived(id ?? uid);
 	let focused = $state(false);

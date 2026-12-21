@@ -3,6 +3,7 @@ import type { ClientSuggestionField } from '$api/ClientSuggestionField';
 import { displayName, formatPhone, normalizeSearch, phoneDigits } from '#lib/format/index.js';
 import type { ClientPhone } from '$api/ClientPhone';
 import { phoneKey } from '#lib/format/phone.js';
+import { AsYouType } from 'libphonenumber-js/max';
 import { phoneRegion } from '#lib/settings/phone-countries.js';
 import { ru } from '#lib/i18n/ru.js';
 
@@ -44,7 +45,8 @@ function phoneParts(row: ClientPhone, query: string, selected?: string): Part[] 
 	const key = phoneKey(digits, row.country);
 	const raw = phoneDigits(query);
 	const plus = query.startsWith('+');
-	const code = selected && phoneRegion(selected)?.code;
+	const region = selected ? phoneRegion(selected) : undefined;
+	const code = region?.code;
 	const mobile = /^[78]9/.test(raw);
 	let match = raw;
 	let start = 0;
@@ -58,10 +60,18 @@ function phoneParts(row: ClientPhone, query: string, selected?: string): Part[] 
 		if ((!key.startsWith('+') && !(key.startsWith('=') && !row.country)) || !digits.startsWith(raw))
 			return;
 	} else if (
+		region &&
 		code &&
-		digits.startsWith(code + raw) &&
-		(key.startsWith('+') || (code !== '7' && !row.country && key.startsWith('=')))
+		(key.startsWith('+') ||
+			(code !== '7' && !row.country && key.startsWith('=') && digits.startsWith(code)))
 	) {
+		if (!digits.startsWith(code + raw)) {
+			if (code === '7') return;
+			const typed = new AsYouType(region.id);
+			typed.input(raw);
+			match = typed.getNumber()?.nationalNumber ?? '';
+			if (!match || !digits.startsWith(code + match)) return;
+		}
 		start = code.length;
 	} else if ((selected && key.startsWith('+')) || (!selected && mobile) || !digits.startsWith(raw))
 		return;

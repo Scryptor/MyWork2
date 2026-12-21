@@ -17,6 +17,8 @@ async fn international_phone_suggestions_are_scoped_by_selected_country() {
             ("72900000000", "RU"),
             ("2900000000", "none"),
             ("3906123456", "IT"),
+            ("442073334444", "GB"),
+            ("802912", "none"),
         ] {
             let new = json!({"full_name":country,"phones":[{"phone":number,"note":"","country":country}],
                 "address":"","note":"","source":"","blacklisted":false});
@@ -34,6 +36,11 @@ async fn international_phone_suggestions_are_scoped_by_selected_country() {
             ("%2B3906", vec!["IT"]),
             ("%2B7290", vec!["RU"]),
             ("290&country=IT", vec!["none"]),
+            ("8029&country=BY", vec!["BY", "none"]),
+            ("029&country=BY", vec!["BY"]),
+            ("0207&country=GB", vec!["GB"]),
+            ("06&country=IT", vec!["IT"]),
+            ("6&country=IT", vec![]),
         ] {
             let r = t
                 .get(
@@ -241,6 +248,35 @@ async fn client_endpoints() {
             "{}",
             t.label
         );
+    }
+}
+
+#[tokio::test]
+async fn old_client_receives_an_actionable_phone_error() {
+    for t in apis(Listen::Network).await {
+        let token = t.admin_token().await;
+        let new = json!({"full_name":"Тест","phones":[{"phone":"12025550143","country":"US","note":""}],
+            "address":"","note":"","source":"","blacklisted":false});
+        let r = t
+            .send(Method::POST, "/api/v1/clients", Some(&token), Some(new))
+            .await;
+        assert_eq!(r.status, 201);
+        let id = r.body["id"].as_i64().unwrap();
+        let r = t
+            .send(
+                Method::PATCH,
+                &format!("/api/v1/clients/{id}?version=1"),
+                Some(&token),
+                Some(json!({"phones":[{"phone":"12025550144","note":""}]})),
+            )
+            .await;
+        assert_eq!(r.status, 422);
+        assert_eq!(r.body["fields"][0]["code"], "country_required");
+        assert_eq!(
+            r.body["message"],
+            "Для изменения номеров с кодом страны обновите программу."
+        );
+        assert_eq!(r.body["fields"][0]["message"], r.body["message"]);
     }
 }
 

@@ -34,6 +34,7 @@
 		open = $bindable(false),
 		ids,
 		counts = {},
+		supportsPhoneCountries = false,
 		onmerged
 	}: {
 		open: boolean;
@@ -41,6 +42,7 @@
 		ids: number[];
 		/** The numbers of orders the list already knows (by client): only the others are asked for. */
 		counts?: Record<number, number>;
+		supportsPhoneCountries?: boolean;
 		/** The kept client, as the server returned them. */
 		onmerged: (c: Client) => void;
 	} = $props();
@@ -147,7 +149,13 @@
 	const joined = $derived(clients && choice ? mergedPhones(clients, choice.targetId) : []);
 	const kept = $derived(joined.filter((p) => !dropped.has(phoneKey(p.phone, p.country))));
 	const tooMany = $derived(kept.length > MAX_CLIENT_PHONES);
-	const canMerge = $derived(!!request && !tooMany && !loading && loadError === null);
+	// Старый сервер объединит разные номера с одинаковыми последними десятью цифрами.
+	const legacyCollision = $derived(
+		!supportsPhoneCountries && new Set(joined.map((p) => p.phone.slice(-10))).size < joined.length
+	);
+	const canMerge = $derived(
+		!!request && !legacyCollision && !tooMany && !loading && loadError === null
+	);
 	function keepPhone(key: string, keep: boolean) {
 		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- a copy that replaces the raw state
 		const next = new Set(dropped);
@@ -211,6 +219,7 @@
 				<Callout tone="danger">{t.stale}</Callout>
 			{/if}
 			{#if loadError}{@render failure(true)}{/if}
+			{#if legacyCollision}<Callout tone="danger">{t.phoneServer}</Callout>{/if}
 			<div class="scroll">
 				<div class="grid" style:--cols={clients.length}>
 					<span class="label"></span>

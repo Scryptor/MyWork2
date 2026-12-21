@@ -140,7 +140,9 @@ describe('the limit of phones', () => {
 		const all = mergedPhones([a, b], 1);
 		const dropped = new Set([phoneKey(all[0]!.phone), phoneKey(all[6]!.phone)]);
 		const choice = defaultChoice([a, b]);
-		expect(toMergeRequest(choice, [a, b], dropped).drop_phones).toEqual([...dropped]);
+		expect(toMergeRequest(choice, [a, b], dropped).drop_phones).toEqual(
+			[...dropped].map((key) => '+7' + key)
+		);
 		expect(toMergeRequest(choice, [a, b]).drop_phones).toEqual([]);
 	});
 });
@@ -151,5 +153,8 @@ it('при слиянии оставляет одинаковые цифры с 
 	const us = { phone: '12025550143', country: 'US', note: '' };
 	const clients = [mc(1, 1, { phones: [local] }), mc(2, 1, { phones: [ru, us] })];
 	expect(mergedPhones(clients, 1)).toEqual([local, ru, us]);
+	expect(
+		toMergeRequest(defaultChoice(clients), clients, new Set(['2025550143'])).drop_phones
+	).toEqual(['+72025550143']);
 	expect(keptMergedPhones(clients, 1, new Set(['+12025550143']))).toEqual([local, ru]);
 });

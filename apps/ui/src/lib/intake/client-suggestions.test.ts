@@ -62,3 +62,23 @@ it('выделяет начало длинного телефона зоны +7 
 		).toBe(q.replace('+', ''));
 	}
 });
+
+it.each([
+	['BY', '375290000000', '8029', '29'],
+	['BY', '375290000000', '029', '29'],
+	['GB', '442073334444', '0207', '207'],
+	['IT', '3906123456', '06', '06']
+])('выделяет национальное начало %s %s при наборе %s', (country, phone, query, part) => {
+	const international = { phone, country, note: '' };
+	const row = client(11, {
+		phones: [{ phone: '12025550143', country: 'US', note: '' }, international]
+	});
+	const shown = clientSuggestion(row, 'phone', query, country);
+	expect(
+		shown.primary
+			.filter((p) => p.match)
+			.map((p) => p.text)
+			.join('')
+			.replace(/\D/g, '')
+	).toBe(part);
+});

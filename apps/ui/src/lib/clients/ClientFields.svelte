@@ -35,6 +35,7 @@
 		autosave,
 		sources,
 		defaultCountry,
+		onaddphone,
 		readonly = false,
 		errors = {},
 		conflicts = new Map(),
@@ -45,6 +46,7 @@
 	}: {
 		client: Client;
 		defaultCountry?: string;
+		onaddphone?: () => void;
 		autosave: Autosave<ClientValues>;
 		/** The dictionary «Откуда узнали». */
 		sources: string[];
@@ -81,6 +83,16 @@
 	const rows = $derived(draft ? [...phones, draft] : phones);
 	/** Disputed phones are only decided by «Оставить моё» / «Взять новое»: typing would settle them. */
 	const phonesLocked = $derived(readonly || conflicts.has('phones'));
+	const phoneInputs = $state<(ReturnType<typeof PhoneInput> | null)[]>([]);
+
+	export function hasPhoneEdit() {
+		return phoneInputs.some((input) => input?.hasPhoneEdit());
+	}
+
+	export function finishPhones() {
+		for (const input of phoneInputs) input?.finishPhone();
+	}
+
 	const numberId = (i: number) => `client-phone-${i}`;
 
 	async function focus(id: string) {
@@ -116,7 +128,10 @@
 	}
 
 	function addPhone() {
-		if (!draft) draft = { phone: '', note: '' };
+		if (!draft) {
+			onaddphone?.();
+			draft = { phone: '', note: '' };
+		}
 		void focus(numberId(phones.length));
 	}
 
@@ -204,6 +219,7 @@
 			>
 				{#key defaultCountry && [p.country, p.phone].join('/')}
 					<PhoneInput
+						bind:this={phoneInputs[i]}
 						id={numberId(i)}
 						label={i === 0 ? t.phone : t.phoneN(i + 1)}
 						hint={i === 0 && rows.length > 1 ? t.primary : undefined}

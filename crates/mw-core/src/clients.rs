@@ -204,6 +204,14 @@ fn clean_phones(raw: &[ClientPhone]) -> Vec<ClientPhone> {
         .collect()
 }
 
+pub(crate) fn phone_country_required() -> CoreError {
+    CoreError::Validation(vec![FieldError::with_message(
+        "phones",
+        "country_required",
+        "Для изменения номеров с кодом страны обновите программу.",
+    )])
+}
+
 /// Старая форма может поменять порядок или пометку, передав только цифры.
 /// Если соответствие потеряно или неоднозначно, не заменяем сохранённый номер.
 fn inherit_countries(phones: &mut [ClientPhone], current: &[ClientPhone]) -> Result<(), CoreError> {
@@ -211,20 +219,45 @@ fn inherit_countries(phones: &mut [ClientPhone], current: &[ClientPhone]) -> Res
         let mut matches = phones
             .iter_mut()
             .filter(|p| normalize_phone(&p.phone) == old.phone);
-        let invalid = || CoreError::Validation(vec![FieldError::new("phones", "country_required")]);
         let Some(row) = matches.next() else {
-            return Err(invalid());
+            return Err(phone_country_required());
         };
         if row.country.is_none() {
             if matches.next().is_some()
                 || current.iter().filter(|p| p.phone == old.phone).count() > 1
             {
-                return Err(invalid());
+                return Err(phone_country_required());
             }
             row.country.clone_from(&old.country);
         }
     }
     Ok(())
+}
+
+/// Пробелами могут быть разделены как части одного номера (например, в Индии),
+/// так и несколько самостоятельных номеров. Не склеиваем их при очистке.
+fn several_numbers(text: &str, digits: &str, country: &str) -> bool {
+    if !text.contains(char::is_whitespace) {
+        return false;
+    }
+    if text.matches('(').count() > 1 {
+        return true;
+    }
+    if digits.len() <= 17
+        && text
+            .split_whitespace()
+            .filter(|part| part.bytes().filter(u8::is_ascii_digit).count() >= 5)
+            .nth(1)
+            .is_none()
+    {
+        return false;
+    }
+    if country == "none" {
+        return true;
+    }
+    let formatted = mw_domain::phone::display(digits, Some(country));
+    text.split_whitespace()
+        .ne(formatted.trim_start_matches('+').split_whitespace())
 }
 
 /// Проверяет ФИО и список телефонов; возвращает очищенный список (только цифры, без пустых записей).
@@ -239,11 +272,13 @@ pub(crate) fn validate_client(
             // Не превращаем мусор, добавочный или два телефона в один после очистки.
             let raw = p.phone.trim();
             let body = raw.strip_prefix('+').unwrap_or(raw);
+            let digits = normalize_phone(body);
             (country == "none" && raw.starts_with('+'))
                 || !body
                     .chars()
                     .all(|c| c.is_ascii_digit() || " ()\t\u{a0}\u{202f}.-‐‑‒–—".contains(c))
-                || !mw_domain::phone::valid_number(&normalize_phone(body), country)
+                || !mw_domain::phone::valid_number(&digits, country)
+                || several_numbers(body, &digits, country)
         }
         None => normalize_phone(&p.phone).is_empty() && !p.note.trim().is_empty(),
     });
@@ -913,6 +948,10 @@ impl Core {
                         "country", "invalid",
                     )]));
                 }
+                // В справочнике +7 — запрос всей зоны. В подсказках ждём цифр самого номера.
+                if query.trim_start().starts_with('+') && normalize_phone(query) == "7" {
+                    return Ok(Vec::new());
+                }
                 let Some(matched) = phone_suggestion_ids(query, country) else {
                     return Ok(Vec::new());
                 };
@@ -963,8 +1002,9 @@ fn phone_suggestion_ids(query: &str, country: Option<&str>) -> Option<SelectStat
     let plus = query.trim_start().starts_with('+');
     let code = country.and_then(mw_domain::phone::calling_code);
     if digits.is_empty()
-        || ((country.is_none() || code == Some("7") || plus)
-            && (digits == "7" || (digits == "8" && !plus)))
+        || (!plus
+            && (country.is_none() || code == Some("7"))
+            && matches!(digits.as_str(), "7" | "8"))
     {
         return None;
     }
@@ -1000,9 +1040,13 @@ fn phone_suggestion_ids(query: &str, country: Option<&str>) -> Option<SelectStat
         && let Some(cc) = code
         && cc != "7"
     {
-        Condition::any()
+        let mut any = Condition::any()
             .add(international(&format!("{cc}{digits}")))
-            .add(local())
+            .add(local());
+        if let Some(part) = country.and_then(|id| mw_domain::phone::national_start(&digits, id)) {
+            any = any.add(international(&format!("{cc}{part}")));
+        }
+        any
     } else {
         let stripped = digits.strip_prefix(['7', '8']);
         let prefix = stripped.unwrap_or(&digits);
@@ -1229,6 +1273,8 @@ mod tests {
                 ("9", Some("RU")),
                 ("812", Some("RU")),
                 ("29", Some("BY")),
+                ("8029", Some("BY")),
+                ("0207", Some("GB")),
                 ("9", Some("US")),
                 ("9", Some("none")),
             ] {

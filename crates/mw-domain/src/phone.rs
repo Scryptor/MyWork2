@@ -1,7 +1,7 @@
 //! Нормализация телефонных номеров для поиска и сопоставления.
 
 mod metadata;
-pub use metadata::{calling_code, split_code, valid_number};
+pub use metadata::{calling_code, national_start, split_code, valid_number};
 
 /// Оставляет в строке только цифры.
 pub fn normalize_phone(input: &str) -> String {

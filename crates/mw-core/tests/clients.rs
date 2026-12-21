@@ -46,6 +46,10 @@ async fn international_phone_search_respects_country_and_legacy_digits() -> Resu
                 .await?),
             [local.id]
         );
+        assert_eq!(
+            ids(t.core.find_clients(&admin(), "+7", 50, 0).await?.items),
+            [local.id]
+        );
         let mut found = ids(t
             .core
             .find_clients(&admin(), "+1 (202) 555-0143", 50, 0)
@@ -130,6 +134,11 @@ async fn phone_country_roundtrip_and_old_editor() -> Result<(), CoreError> {
             ("+7", "intl"),
             ("+7 900 000 00 доб. 00", "RU"),
             ("+1 202 55 +5 0143", "US"),
+            ("12-34-56 12-34-56", "none"),
+            ("8 (900) 000-00-00 8 (901) 000-00-01", "none"),
+            ("8 900 000 00 00 8 901 000 00 01", "none"),
+            ("123456 12-34-56", "none"),
+            ("12345 67890", "none"),
             ("12345 / 67890", "none"),
             ("", "US"),
         ] {
@@ -181,6 +190,17 @@ async fn phone_country_roundtrip_and_old_editor() -> Result<(), CoreError> {
             t.core.get_client(&admin(), original.id).await?.phones,
             saved.phones
         );
+        for (country, code) in [("JP", "81"), ("ID", "62"), ("IN", "91")] {
+            let national = if country == "IN" {
+                "9876543210".to_owned()
+            } else {
+                "1".repeat(17)
+            };
+            let digits = format!("{code}{national}");
+            let formatted = mw_domain::phone::display(&digits, Some(country));
+            let saved = create(vec![marked(&formatted, country)]).await?;
+            assert_eq!(saved.phones[0].phone, digits);
+        }
         let intl = marked("12025550143", "intl");
         assert_eq!(create(vec![intl.clone()]).await?.phones, [intl]);
     }

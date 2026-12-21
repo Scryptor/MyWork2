@@ -13,7 +13,7 @@ use serde_json::json;
 
 use crate::clients::{
     ClientFields, ClientListItem, ClientPhone, apply_client_fields, display_name, find_live,
-    list_items, load_phones, validate_client, write_phones,
+    list_items, load_phones, phone_country_required, validate_client, write_phones,
 };
 use crate::error::check_version;
 use crate::sql::text_sort;
@@ -179,25 +179,38 @@ impl Core {
         }
 
         // Телефоны цели, затем источников по порядку; номера с одинаковым ключом не повторяются.
-        let dropped: HashSet<String> = m
-            .drop_phones
+        let target_phones = phone_map.remove(&target.id).unwrap_or_default();
+        let rows = target_phones
             .iter()
-            .map(|p| {
-                let mode = match p.trim().as_bytes().first() {
+            .chain(snapshots.iter().flat_map(|c| c.phones.iter()));
+        let mut dropped = HashSet::new();
+        for raw in &m.drop_phones {
+            let input = raw.trim();
+            // До поддержки стран форма передавала последние десять цифр даже у иностранного
+            // номера. Удалять по такому ключу можно только однозначное совпадение.
+            if input.len() == 10 && input.bytes().all(|n| n.is_ascii_digit()) {
+                let mut candidates = rows
+                    .clone()
+                    .filter(|p| p.phone.ends_with(input))
+                    .map(ClientPhone::key);
+                if let Some(key) = candidates.next() {
+                    if candidates.any(|other| other != key) {
+                        return Err(phone_country_required());
+                    }
+                    dropped.insert(key);
+                }
+            } else {
+                let mode = match input.as_bytes().first() {
                     Some(b'+') => Some("intl"),
                     Some(b'=') => Some("none"),
                     _ => None,
                 };
-                mw_domain::phone::key(p, mode)
-            })
-            .collect();
+                dropped.insert(mw_domain::phone::key(input, mode));
+            }
+        }
         let mut seen = HashSet::new();
         let mut merged_phones: Vec<ClientPhone> = Vec::new();
-        let target_phones = phone_map.remove(&target.id).unwrap_or_default();
-        for p in target_phones
-            .iter()
-            .chain(snapshots.iter().flat_map(|c| c.phones.iter()))
-        {
+        for p in rows {
             let key = p.key();
             if !dropped.contains(&key) && seen.insert(key) {
                 merged_phones.push(p.clone());

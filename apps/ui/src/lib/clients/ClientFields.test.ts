@@ -3,7 +3,9 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { client } from '#lib/app/fixtures.test-helper.js';
 import { createAutosave } from '#lib/orders/autosave.js';
+import { Tooltip } from 'bits-ui';
 import ClientFields from './ClientFieldsHarness.test-helper.svelte';
+import Fields from './ClientFields.svelte';
 import type { ClientConflict, ClientField, ClientValues } from './editor.svelte.js';
 
 const PHONES = [
@@ -246,5 +248,31 @@ it('очистка возвращает сохранённый номер, не�
 	expect(saved).toEqual([{ phones: [other] }]);
 	await rerender({ client: client(8, { phones: [other] }) });
 	expect(primary()).toHaveValue('12-34-56');
+	autosave.dispose();
+});
+
+it('при уходе без blur финализирует готовый номер один раз', async () => {
+	const { autosave, saved } = recordingAutosave();
+	const { component } = render(
+		Fields,
+		{
+			client: client(8, { phones: [{ phone: '12025550143', country: 'US', note: 'основной' }] }),
+			defaultCountry: 'RU',
+			autosave,
+			sources: []
+		},
+		{ wrapper: Tooltip.Provider }
+	);
+	const user = userEvent.setup();
+	const input = screen.getByRole('textbox', { name: 'Телефон' });
+	await user.click(input);
+	await user.paste('+375 29 000 00 00');
+	expect(component.hasPhoneEdit()).toBe(true);
+	expect(saved).toEqual([]);
+	component.finishPhones();
+	component.finishPhones();
+	await autosave.flush();
+	expect(saved).toEqual([{ phones: [{ phone: '375290000000', country: 'BY', note: 'основной' }] }]);
+	expect(component.hasPhoneEdit()).toBe(false);
 	autosave.dispose();
 });

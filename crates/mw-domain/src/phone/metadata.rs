@@ -5,8 +5,24 @@ use std::sync::{LazyLock, OnceLock};
 
 #[derive(Deserialize)]
 struct Metadata {
-    regions: BTreeMap<String, (String, Vec<usize>)>,
+    regions: BTreeMap<String, Region>,
     codes: BTreeMap<String, (Vec<usize>, Vec<Format>)>,
+}
+
+#[derive(Deserialize)]
+struct Region(String, Vec<usize>, String, #[serde(skip)] OnceLock<Regex>);
+
+impl Region {
+    fn prefix(&self) -> Option<&Regex> {
+        (!self.2.is_empty()).then(|| self.3.get_or_init(|| pattern(&format!("^(?:{})", self.2))))
+    }
+}
+
+/// Дополнительное начало для поиска во время набора, например, «8029» → «29»
+/// в Беларуси. Для сохранения номера такой неполный разбор не годится.
+pub fn national_start<'a>(digits: &'a str, country: &str) -> Option<&'a str> {
+    let end = DATA.regions.get(country)?.prefix()?.find(digits)?.end();
+    (end > 0 && end < digits.len()).then(|| &digits[end..])
 }
 
 #[derive(Deserialize)]
@@ -39,7 +55,7 @@ static DATA: LazyLock<Metadata> = LazyLock::new(|| {
 });
 
 pub fn calling_code(country: &str) -> Option<&'static str> {
-    DATA.regions.get(country).map(|(code, _)| code.as_str())
+    DATA.regions.get(country).map(|region| region.0.as_str())
 }
 
 pub fn split_code(digits: &str) -> Option<(&str, &str)> {
@@ -58,11 +74,14 @@ pub fn valid_number(digits: &str, country: &str) -> bool {
     match country {
         "none" => digits.len() >= 5,
         "intl" => split_code(digits).is_some_and(|(code, n)| DATA.codes[code].0.contains(&n.len())),
-        _ => DATA.regions.get(country).is_some_and(|(code, lengths)| {
-            digits
-                .strip_prefix(code.as_str())
-                .is_some_and(|n| lengths.contains(&n.len()))
-        }),
+        _ => DATA
+            .regions
+            .get(country)
+            .is_some_and(|Region(code, lengths, ..)| {
+                digits
+                    .strip_prefix(code.as_str())
+                    .is_some_and(|n| lengths.contains(&n.len()))
+            }),
     }
 }
 
@@ -99,8 +118,14 @@ mod tests {
                 format.patterns();
             }
         }
-        for (code, lengths) in DATA.regions.values() {
-            assert!(lengths.iter().all(|len| DATA.codes[code].0.contains(len)));
+        for region in DATA.regions.values() {
+            let _ = region.prefix();
+            assert!(
+                region
+                    .1
+                    .iter()
+                    .all(|len| DATA.codes[&region.0].0.contains(len))
+            );
         }
     }
 }

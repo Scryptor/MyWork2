@@ -1,6 +1,6 @@
 import { expect, test as base, type Page, type Locator } from '@playwright/test';
 import type { Order } from '$api/Order';
-import { fetchClient, uniq, uniqPhone } from './support/api';
+import { createClient, fetchClient, uniq, uniqPhone } from './support/api';
 import { ownOrigin } from './support/fresh';
 
 const test = base.extend({
@@ -54,6 +54,19 @@ async function accept(page: Page): Promise<Order> {
 	await expect(sheet(page)).toBeHidden();
 	return response.json();
 }
+
+test('ввод по цифре не снимает начальную восьмёрку второй раз', async ({ page }) => {
+	await intake(page);
+	const input = primary(page);
+	await input.pressSequentially('889000000000');
+	await input.press('Tab');
+	await expect(input).toHaveValue('889000000000', { timeout: 1500 });
+	await expect(input).toHaveAttribute('aria-invalid', 'true');
+	await input.fill('');
+	await input.pressSequentially('88005550143');
+	await input.press('Tab');
+	await expect(input).toHaveValue('800 555-01-43');
+});
 
 test('номер через 8, вставка +1, возврат к черновику, карточка и поиск второго номера', async ({
 	page,
@@ -222,4 +235,97 @@ test.describe('Читаемость телефонов', () => {
 			}
 		);
 	}
+});
+
+test('новая страна на втором рабочем месте применяется без перезагрузки и не меняет начатый номер', async ({
+	page,
+	request
+}) => {
+	const change = async (country: string) => {
+		const response = await request.patch('/api/v1/settings', { data: { phone_country: country } });
+		expect(response.ok()).toBe(true);
+	};
+	await page.goto('/orders');
+	await expect(page.getByRole('heading', { name: 'Заказы', level: 1 })).toBeVisible();
+	await change('none');
+	await page.keyboard.press('n');
+	const form = sheet(page);
+	await expect(prefix(form, /Без префикса/)).toBeVisible({ timeout: 2000 });
+	await primary(page).fill('0202555014');
+	await change('BY');
+	await form.getByRole('button', { name: '＋ номер' }).click();
+	await expect(prefix(form, /Беларусь.*\+375/)).toBeVisible({ timeout: 2000 });
+	await expect(primary(page)).toHaveValue('0202555014');
+	await expect(prefix(form, /Без префикса/)).toBeVisible();
+	await form.getByRole('textbox', { name: 'Номер 2' }).fill('290000000');
+	await device(page);
+	const order = await accept(page);
+	const client = await fetchClient(request, order.client_id);
+	expect(client.phones).toMatchObject([
+		{ phone: '0202555014', country: 'none' },
+		{ phone: '375290000000', country: 'BY' }
+	]);
+	await page.goto('/clients?client=' + client.id);
+	const contacts = page.getByRole('region', { name: 'Контакты' });
+	await expect(contacts.getByRole('textbox', { name: 'Телефон' })).toBeVisible();
+	await change('IT');
+	await contacts.getByRole('button', { name: '＋ номер' }).click();
+	await expect(prefix(contacts, /Италия.*\+39/)).toBeVisible({ timeout: 2000 });
+	await expect(prefix(contacts, /Беларусь.*\+375/)).toBeVisible();
+});
+
+test('выход по Escape из номера ждёт сохранения и оставляет карточку при отказе', async ({
+	page,
+	request
+}) => {
+	const c = await createClient(request);
+	await page.goto('/clients?client=' + c.id);
+	const contacts = page.getByRole('region', { name: 'Контакты' });
+	const input = contacts.getByRole('textbox', { name: 'Телефон', exact: true });
+	const match = (url: URL) => url.pathname === '/api/v1/clients/' + c.id;
+	await page.route(match, (route) =>
+		route.request().method() === 'PATCH'
+			? route.fulfill({
+					status: 422,
+					json: {
+						code: 'validation',
+						message: 'Ошибка проверки',
+						fields: [{ field: 'phones', code: 'invalid' }]
+					}
+				})
+			: route.fallback()
+	);
+	await input.fill('+1 202 555-0143');
+	await input.press('Escape');
+	await expect(contacts.getByText(/Проверьте номер и код страны/)).toBeVisible({ timeout: 2500 });
+	await expect(input).toHaveValue('202 555-0143');
+	expect((await fetchClient(request, c.id)).phones).toEqual(c.phones);
+	await page.unroute(match);
+	await input.fill('+375 29 000 00 00');
+	await input.press('Escape');
+	await expect(contacts).toBeHidden();
+	expect((await fetchClient(request, c.id)).phones[0]).toMatchObject({
+		phone: '375290000000',
+		country: 'BY'
+	});
+});
+
+test('переход назад прямо из телефона сохраняет номер клиента', async ({ page, request }) => {
+	const c = await createClient(request);
+	await page.goto('/orders');
+	await page
+		.getByRole('navigation', { name: 'Разделы' })
+		.getByRole('link', { name: 'Клиенты' })
+		.click();
+	const grid = page.getByRole('grid', { name: 'Клиенты' });
+	await grid.getByText(c.full_name, { exact: true }).click();
+	const input = page
+		.getByRole('region', { name: 'Контакты' })
+		.getByRole('textbox', { name: 'Телефон', exact: true });
+	await input.fill('+39 06 123456');
+	await page.goBack();
+	await expect(page).toHaveURL(/\/orders$/);
+	await expect
+		.poll(async () => (await fetchClient(request, c.id)).phones[0], { timeout: 2500 })
+		.toMatchObject({ phone: '3906123456', country: 'IT' });
 });

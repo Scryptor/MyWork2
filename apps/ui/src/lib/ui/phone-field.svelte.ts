@@ -1,3 +1,4 @@
+import { tick } from 'svelte';
 import type { ClientPhone } from '$api/ClientPhone';
 import {
 	analysePhone,
@@ -60,12 +61,27 @@ export function phoneField(options: FieldOptions) {
 		options.onchange?.();
 	}
 
-	function type(text: string, format = false, replace = false, atEnd = true) {
-		let raw = replace || !text || text.trimStart().startsWith('+') ? text : prefix + text;
-		// Восьмёрку не отличить от начала кода города до ввода всех 11 цифр.
-		if (!format && atEnd && !raw.startsWith('+') && /^[78]\d{10}$/.test(raw) && domestic)
-			raw = raw.slice(1);
-		change({ ...entry, text: raw }, format);
+	function type(text: string, format = false, replace = false) {
+		const full = text.trimStart().startsWith('+');
+		let raw = replace || !text || full ? text : prefix + text;
+		// В полном номере через 8/7 поле скрывает первую цифру. При дописывании
+		// одиннадцатой видимой цифры возвращаем её для проверки и исправления.
+		const previous = domestic && !explicit && !result.error ? phoneDigits(entry.text) : '';
+		const restore =
+			!replace &&
+			!full &&
+			/^[78]\d{10}$/.test(previous) &&
+			phoneDigits(shown) === previous.slice(1) &&
+			phoneDigits(raw).length > 10;
+		if (restore) raw = previous[0] + raw;
+		// Метка ранее сохранённой строки относится к прежнему номеру. Ручной выбор
+		// в текущем вводе, напротив, сохраняется даже для общего кода.
+		const replaceSaved = !row.entry && !!row.phone && (replace || full);
+		change(
+			replaceSaved ? { selected: entry.selected, text: raw } : { ...entry, text: raw },
+			format
+		);
+		return restore;
 	}
 
 	function allSelected(input: HTMLInputElement) {
@@ -89,6 +105,9 @@ export function phoneField(options: FieldOptions) {
 	}
 
 	return {
+		get readyToCommit() {
+			return !!pending && !!result.phone && !result.error && !rejected && !options.disabled;
+		},
 		get shown() {
 			return shown;
 		},
@@ -112,7 +131,11 @@ export function phoneField(options: FieldOptions) {
 		},
 		input(event: Event & { currentTarget: HTMLInputElement }) {
 			const input = event.currentTarget;
-			type(input.value, false, replacing, input.selectionStart === input.value.length);
+			const caret = input.selectionStart;
+			const restored = type(input.value, false, replacing);
+			if (restored && caret !== null && caret < input.value.length) {
+				void tick().then(() => input.setSelectionRange(caret + 1, caret + 1));
+			}
 			replacing = false;
 		},
 		paste(event: ClipboardEvent & { currentTarget: HTMLInputElement }) {
@@ -146,7 +169,12 @@ export function phoneField(options: FieldOptions) {
 			}
 		},
 		select(selected: string) {
-			const text = result.error ? phoneDigits(nationalText(entry, result, false)) : result.national;
+			const text =
+				result.error === 'multiple'
+					? entry.text
+					: result.error
+						? phoneDigits(nationalText(entry, result, false))
+						: result.national;
 			change({ text, selected, manual: true }, true);
 		},
 		open() {

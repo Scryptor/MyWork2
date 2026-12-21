@@ -66,8 +66,8 @@ export function toMergeRequest(
 		note: pick('note'),
 		source: pick('source'),
 		blacklisted: pick('blacklisted'),
-		// The numbers the user unchecked: the server leaves them out in the same step as the merge.
-		drop_phones: [...dropped]
+		// Голые десять цифр — неоднозначное окончание из старой формы. Передаём код явно.
+		drop_phones: [...dropped].map((key) => (/^\d{10}$/.test(key) ? '+7' + key : key))
 	};
 }
 

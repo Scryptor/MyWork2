@@ -323,3 +323,19 @@ it('код в строке, отдельный выбор для второго 
 	await user.type(screen.getByRole('textbox', { name: 'Номер 2' }), '89111234567');
 	expect(payload().new.phones[1]).toEqual({ phone: '79111234567', country: 'RU', note: '' });
 });
+
+it('при открытии нового черновика на прежнем сервере не передаёт неизвестный параметр страны', async () => {
+	const fetch = server('phone', 'unused');
+	const { rerender } = render(Harness, { defaultCountry: 'BY' });
+	const input = field('Телефон');
+	await userEvent.type(input, '290');
+	await waitFor(() => expect(fetch).toHaveBeenCalled());
+	expect(fetch.mock.calls.at(-1)![0]).toContain('country=BY');
+	fetch.mockClear();
+	await rerender({ defaultCountry: undefined });
+	await userEvent.type(input, '0');
+	await waitFor(() => expect(fetch).toHaveBeenCalled());
+	const query = new URL(fetch.mock.calls.at(-1)![0], 'http://localhost').searchParams;
+	expect(query.has('country')).toBe(false);
+	expect(screen.getByRole('button', { name: /Беларусь.*\+375/ })).toBeVisible();
+});

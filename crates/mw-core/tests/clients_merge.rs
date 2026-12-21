@@ -24,6 +24,32 @@ fn merge(target: &mw_core::Client, sources: &[(i64, i64)]) -> MergeClients {
 }
 
 #[tokio::test]
+async fn legacy_merge_requires_an_unambiguous_phone_suffix() -> Result<(), CoreError> {
+    for t in cores().await {
+        let target = make_client(&t, "Старый", &["12025550143"]).await;
+        let other = make_client(&t, "Другой", &["72025550143"]).await;
+        let mut m = merge(&target, &[(other.id, other.version)]);
+        m.drop_phones.push("2025550143".into());
+        assert_validation(
+            t.core.merge_clients(&admin(), m.clone()).await,
+            &[("phones", "country_required")],
+        );
+        // Отказ не меняет ни одной карточки. Новый редактор исключает только строку +7.
+        m.drop_phones = vec!["+72025550143".into()];
+        let merged = t.core.merge_clients(&admin(), m).await?;
+        assert_eq!(merged.phones, target.phones);
+        let source = make_client(&t, "Третий", &["375290000000"]).await;
+        let mut m = merge(&merged, &[(source.id, source.version)]);
+        m.drop_phones.push("5290000000".into());
+        assert_eq!(
+            t.core.merge_clients(&admin(), m).await?.phones,
+            target.phones
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn international_phone_merge_drops_only_one_key() -> Result<(), CoreError> {
     for t in cores().await {
         let target = make_client(&t, "Один", &["82025550143"]).await;

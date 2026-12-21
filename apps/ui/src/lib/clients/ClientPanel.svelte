@@ -13,6 +13,7 @@
 	import { ApiError, errorMessage } from '#lib/api/client.js';
 	import { getClient, mergedClient, similarClients } from '#lib/api/clients.js';
 	import { app } from '#lib/app/context.svelte.js';
+	import { PhoneDefault } from '#lib/settings/phone-default.svelte.js';
 	import { display } from '#lib/design/prefs.svelte.js';
 	import { countLabel, dialNumber, displayName, formatPhone } from '#lib/format/index.js';
 	import { ru } from '#lib/i18n/ru.js';
@@ -70,6 +71,8 @@
 	} = $props();
 
 	const t = ru.client;
+	const phoneDefault = new PhoneDefault(() => app.settings.phone_country);
+	let fields = $state<ReturnType<typeof ClientFields> | null>(null);
 
 	/** The client shown, one editor per client; another client gets a new one. */
 	let editor = $state.raw<ClientEditor | null>(null);
@@ -126,6 +129,7 @@
 			return;
 		}
 		if (editor?.client.id === id) return;
+		void phoneDefault.refresh(true);
 		loadError = null;
 		gone = false;
 		similar = [];
@@ -182,6 +186,7 @@
 
 	/** Own edits saved; a failure is told and the panel stays (its indicator offers «Повторить»). */
 	async function saved(ed: ClientEditor): Promise<boolean> {
+		if (editor === ed) fields?.finishPhones();
 		if (!ed.unsaved) return true;
 		const ok = await ed.flush();
 		if (!ok && editor === ed) toast.show({ message: clientUnsavedText(ed), tone: 'danger' });
@@ -210,7 +215,7 @@
 	// nothing can be saved. The list's own changes (filter, sort) keep this client open: nothing to wait.
 	leaveGuard<ClientEditor>({
 		editor: () => editor,
-		unsaved: (ed) => ed.unsaved,
+		unsaved: (ed) => ed.unsaved || !!fields?.hasPhoneEdit(),
 		saved,
 		skip: (nav, ed) => {
 			const to = nav.to?.url;
@@ -348,7 +353,9 @@
 					</Card>
 				{/if}
 				<ClientFields
-					defaultCountry={app.settings.phone_country}
+					bind:this={fields}
+					defaultCountry={phoneDefault.country}
+					onaddphone={() => void phoneDefault.refresh()}
 					client={ed.client}
 					autosave={ed.autosave}
 					{sources}

@@ -72,6 +72,65 @@ describe('телефон с выбором страны', () => {
 		expect(oncommit).toHaveBeenCalledWith({ phone: '79000000000', country: 'RU', note: '' });
 	});
 
+	it.each(['889000000000', '879123456789', '789000000000', '779000000000'])(
+		'при наборе %s сохраняет лишнюю цифру для исправления, как при вставке',
+		async (text) => {
+			const { user, input, oncommit } = setup();
+			await user.type(input, text);
+			await user.tab();
+			expect(input).toHaveValue(text);
+			expect(input).toHaveAttribute('aria-invalid', 'true');
+			expect(oncommit).not.toHaveBeenCalled();
+			await user.click(input);
+			await user.keyboard('{Backspace}');
+			await user.tab();
+			expect(oncommit).toHaveBeenCalledWith({
+				phone: '7' + text.slice(1, -1),
+				country: expect.any(String),
+				note: ''
+			});
+		}
+	);
+
+	it('лишняя цифра в середине 8 800 не заменяет скрытую восьмёрку и не уводит курсор в конец', async () => {
+		const { user, input, oncommit } = setup();
+		await user.type(input, '88005550143');
+		expect(input).toHaveValue('8005550143');
+		input.setSelectionRange(3, 3);
+		await user.keyboard('9');
+		expect(input).toHaveValue('880095550143');
+		expect(input.selectionStart).toBe(5);
+		await user.tab();
+		expect(input).toHaveAttribute('aria-invalid', 'true');
+		expect(oncommit).not.toHaveBeenCalled();
+	});
+
+	it('при выборе страны оставляет ошибочный ввод с добавочным до исправления', async () => {
+		const { user, input, oncommit } = setup();
+		await user.type(input, '9000000 доб. 123');
+		await user.click(screen.getByRole('button', { name: /Россия.*\+7/ }));
+		await waitFor(() => expect(screen.getByLabelText('Страна или код')).toHaveFocus());
+		await user.keyboard('Без префикса{Enter}');
+		await waitFor(() => expect(input).toHaveFocus());
+		await user.tab();
+		expect(screen.getByText(/Введите один номер/)).toBeVisible();
+		expect(input).toHaveValue('9000000 доб. 123');
+		expect(oncommit).not.toHaveBeenCalled();
+	});
+
+	it('заново определяет страну при полной замене сохранённого номера с общим кодом', async () => {
+		const oncommit = vi.fn();
+		const row = { phone: '12025550143', country: 'US', note: '' };
+		render(PhoneInput, { row, label: 'Телефон', defaultCountry: 'RU', oncommit });
+		const input = screen.getByRole('textbox', { name: 'Телефон' });
+		const user = userEvent.setup();
+		await user.click(input);
+		await user.paste('+1 416 555-0143');
+		expect(screen.getByRole('button', { name: /Канада.*\+1/ })).toBeVisible();
+		await user.tab();
+		expect(oncommit).toHaveBeenCalledWith({ phone: '14165550143', country: 'CA', note: '' });
+	});
+
 	it('вставка заменяет номер, целиком копируется с кодом, фрагмент отдельно', async () => {
 		const { user, input } = setup();
 		await user.type(input, '812');

@@ -83,3 +83,34 @@ it('после отказа в доступе при перечитывании 
 	expect(screen.queryByText('Второй')).toBeNull();
 	expect(merge()).toBeDisabled();
 });
+
+it.each([false, true])(
+	'сервер с поддержкой стран %s, разные номера с одинаковым окончанием',
+	async (supportsPhoneCountries) => {
+		api.getClient
+			.mockReset()
+			.mockResolvedValueOnce(client(1, { phones: [{ phone: '72025550143', note: '' }] }))
+			.mockResolvedValueOnce(client(2, { phones: [{ phone: '12025550143', note: '' }] }));
+		render(
+			MergeDialog,
+			{
+				open: true,
+				ids: [1, 2],
+				counts: { 1: 1, 2: 2 },
+				onmerged: vi.fn(),
+				supportsPhoneCountries
+			},
+			{ wrapper: Tooltip.Provider }
+		);
+		await screen.findByRole('radio', { name: 'Адрес: взять у клиента № 2' });
+		if (supportsPhoneCountries) {
+			expect(merge()).toBeEnabled();
+		} else {
+			expect(merge()).toBeDisabled();
+			expect(screen.getByText(/Обновите сервер перед объединением/)).toBeVisible();
+			await userEvent.keyboard('{Control>}{Enter}{/Control}');
+			expect(screen.queryByRole('alertdialog')).toBeNull();
+			expect(api.mergeClients).not.toHaveBeenCalled();
+		}
+	}
+);

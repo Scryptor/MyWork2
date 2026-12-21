@@ -102,6 +102,13 @@ impl ApiError {
                 code: f.code,
             })
             .collect();
+        // Прежние клиенты для неизвестного кода показывают только общее сообщение.
+        if let [field] = e.body.fields.as_slice()
+            && field.field == "phones"
+            && field.code == "country_required"
+        {
+            e.body.message.clone_from(&field.message);
+        }
         e
     }
 
