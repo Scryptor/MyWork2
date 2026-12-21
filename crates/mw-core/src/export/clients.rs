@@ -1,7 +1,6 @@
 //! Excel-файл со списком клиентов: те же строки и порядок, что у `Core::list_clients`.
 
 use mw_domain::permission::Permission;
-use mw_domain::phone::format_phone;
 use sea_orm::QuerySelect;
 
 use super::xlsx::{Cell, Column, Sheet, workbook};
@@ -53,7 +52,7 @@ impl Core {
                 let phones = item
                     .phones
                     .iter()
-                    .map(|p| format_phone(&p.phone))
+                    .map(crate::ClientPhone::display)
                     .collect::<Vec<_>>()
                     .join(", ");
                 vec![

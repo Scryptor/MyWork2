@@ -59,11 +59,11 @@ function orderCommand(
 }
 
 function clientCommand(c: ClientListItem): CommandItem {
-	const phone = c.phones[0]?.phone;
+	const phone = c.phones[0];
 	return {
 		id: `client:${c.id}`,
 		label: displayName(c.full_name),
-		hint: phone ? formatPhone(phone) : undefined
+		hint: phone ? formatPhone(phone.phone, phone.country) : undefined
 	};
 }
 
@@ -250,6 +250,7 @@ export function listItemOf(o: Order, c: Client | null): PaletteOrder {
 		partner_order_number: o.partner_order_number,
 		client_name: c?.full_name ?? '',
 		client_phone: c?.phones[0]?.phone ?? '',
+		client_phone_country: c?.phones[0]?.country ?? null,
 		client_blacklisted: c?.blacklisted ?? false,
 		service_point_id: o.service_point_id,
 		status_id: o.status_id,

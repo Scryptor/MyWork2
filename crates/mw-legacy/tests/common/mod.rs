@@ -43,6 +43,7 @@ pub fn sample_new_order() -> NewOrder {
         client: ClientRef::New(NewClient {
             full_name: "Пётр Иванов".into(),
             phones: vec![ClientPhone {
+                country: None,
                 phone: "+7 921 123-45-67".into(),
                 note: String::new(),
             }],

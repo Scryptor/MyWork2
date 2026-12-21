@@ -8,7 +8,6 @@ use std::collections::{HashMap, HashSet};
 use mw_db::entity::{client, client_phone, order, setting, stock_compatibility, stock_item};
 #[cfg(any(test, feature = "testing"))]
 use mw_domain::permission::Permission;
-use mw_domain::phone::phone_key;
 use mw_domain::search::{index_text, normalize_search, partner_number_key};
 use sea_orm::sea_query::Expr;
 use sea_orm::{
@@ -33,11 +32,12 @@ use crate::{Core, CoreError, StockCompatibleDevice};
 /// 8 — оба изменения вместе с ключами подбора запчастей,
 /// 9 — выполненные работы и внутренний комментарий заказа,
 /// 10 — ограничение длины ключа сортировки наименования склада,
-/// 11 — цифры с пробелами и разделителями внутри полей.
-pub const SEARCH_INDEX_VERSION: i64 = 11;
+/// 11 — цифры с пробелами и разделителями внутри полей,
+/// 12 — ключи полных международных и местных телефонов клиента.
+pub const SEARCH_INDEX_VERSION: i64 = 12;
 
 /// Начиная с этой версии есть все ключи отбора, сортировки и подбора записей.
-pub const SEARCH_INDEX_COMPATIBLE: i64 = 9;
+pub const SEARCH_INDEX_COMPATIBLE: i64 = 12;
 const REINDEX_CHUNK: usize = 200;
 
 /// Ключ настройки с версией сохранённого индекса (не входит в `AppSettings`).
@@ -196,7 +196,7 @@ async fn reindex_clients(
         .all(conn)
         .await?;
     for r in rows {
-        let key = phone_key(&r.phone);
+        let key = mw_domain::phone::key(&r.phone, r.country.as_deref());
         if r.phone_key != key {
             client_phone::Entity::update_many()
                 .col_expr(client_phone::Column::PhoneKey, Expr::value(key))
@@ -209,6 +209,7 @@ async fn reindex_clients(
             .entry(r.client_id)
             .or_default()
             .push(crate::ClientPhone {
+                country: r.country,
                 phone: r.phone,
                 note: r.note,
             });
@@ -217,7 +218,7 @@ async fn reindex_clients(
         let list = phones.get(&c.id).map(Vec::as_slice).unwrap_or_default();
         let main = list
             .first()
-            .map(|p| phone_key(&p.phone))
+            .map(crate::ClientPhone::key)
             .unwrap_or_default();
         let text = crate::clients::search_text(&c.full_name, list);
         let directory = client_directory_text(&c.address, &c.note, &c.source, list, c.blacklisted);

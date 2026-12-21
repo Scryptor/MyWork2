@@ -126,7 +126,7 @@ impl Core {
             phone: client
                 .phones
                 .first()
-                .map(|p| format_phone(&p.phone))
+                .map(crate::ClientPhone::display)
                 .unwrap_or_default(),
             device: device_line(&order.device_type, &order.brand, &order.model),
             serial: order.serial,

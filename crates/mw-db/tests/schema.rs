@@ -404,6 +404,7 @@ async fn legacy_import_migration_backfills_phones_and_warranty_text() {
         let unknown = insert_order_row_with_warranty(&db, client, None).await;
         mw_db::migrate(&db).await.unwrap();
         let phones = client_phone::Entity::find().all(&db).await.unwrap();
+        assert!(phones.iter().all(|p| p.country.is_none()), "{label}");
         assert_eq!(
             phones
                 .iter()

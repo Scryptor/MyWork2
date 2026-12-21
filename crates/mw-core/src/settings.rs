@@ -65,6 +65,8 @@ pub struct AppSettings {
     pub client_part_warranty: String,
     /// Часовой пояс предприятия (имя IANA).
     pub timezone: String,
+    /// Код региона для новых телефонов клиента или «none» для ввода без префикса.
+    pub phone_country: String,
     /// Что должно быть заполнено в заказе перед выдачей: весь набор требований, пусто — ничего.
     /// Набор, всегда в порядке перечисления `IssueRequirement`.
     pub issue_required: Vec<IssueRequirement>,
@@ -92,6 +94,7 @@ impl Default for AppSettings {
             issue_terms: String::new(),
             client_part_warranty: CLIENT_PART_WARRANTY.into(),
             timezone: "UTC".to_owned(),
+            phone_country: "RU".to_owned(),
             issue_required: vec![
                 IssueRequirement::FinalPrice,
                 IssueRequirement::WorkDone,
@@ -180,6 +183,10 @@ pub struct SettingsPatch {
     #[serde(default, deserialize_with = "crate::patch::present")]
     #[schema(nullable = false)]
     pub timezone: Option<String>,
+    /// Код региона для новых телефонов клиента или «none» для ввода без префикса.
+    #[serde(default, deserialize_with = "crate::patch::present")]
+    #[schema(nullable = false)]
+    pub phone_country: Option<String>,
     /// Что должно быть заполнено в заказе перед выдачей (без повторов, порядок не важен).
     #[serde(default, deserialize_with = "crate::patch::present")]
     #[schema(nullable = false)]
@@ -215,6 +222,7 @@ fn keep_differences(p: &mut SettingsPatch, c: &AppSettings) {
     keep(&mut p.issue_terms, &c.issue_terms);
     keep(&mut p.client_part_warranty, &c.client_part_warranty);
     keep(&mut p.timezone, &c.timezone);
+    keep(&mut p.phone_country, &c.phone_country);
     keep(&mut p.issue_required, &c.issue_required);
 }
 
@@ -286,6 +294,7 @@ pub(crate) async fn load(conn: &impl ConnectionTrait) -> Result<AppSettings, Cor
         issue_terms: get(&rows, "issue_terms").unwrap_or(d.issue_terms),
         client_part_warranty: get(&rows, "client_part_warranty").unwrap_or(d.client_part_warranty),
         timezone: get(&rows, "timezone").unwrap_or(d.timezone),
+        phone_country: get(&rows, "phone_country").unwrap_or(d.phone_country),
         // Записанное раньше в другом порядке или с повтором читается как набор.
         issue_required: get::<Vec<IssueRequirement>>(&rows, "issue_required")
             .map(|mut list| {
@@ -482,6 +491,12 @@ pub(crate) fn validate(
     }
     if matches!(p.default_master_user_id, Some(Some(_))) && !master_exists {
         errors.push(crate::orders::master_unavailable("default_master_user_id"));
+    }
+    if p.phone_country
+        .as_deref()
+        .is_some_and(|code| code != "none" && mw_domain::phone::calling_code(code).is_none())
+    {
+        errors.push(FieldError::new("phone_country", "invalid"));
     }
     if p.timezone
         .as_deref()
@@ -709,6 +724,14 @@ impl Core {
                 "client_part_warranty",
                 "гарантия на запчасть клиента",
                 true,
+                json!(v),
+            );
+        }
+        if let Some(v) = &patch.phone_country {
+            apply(
+                "phone_country",
+                "телефонный код страны",
+                *v != current.phone_country,
                 json!(v),
             );
         }

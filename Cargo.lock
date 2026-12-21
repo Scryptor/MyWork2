@@ -2903,6 +2903,7 @@ dependencies = [
 name = "mw-domain"
 version = "0.2.7"
 dependencies = [
+ "regex",
  "serde",
  "serde_json",
  "thiserror",

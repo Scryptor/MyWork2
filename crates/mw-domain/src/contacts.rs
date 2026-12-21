@@ -17,19 +17,12 @@ const FOLD_OCTETS: usize = 75;
 /// Номер в виде для телефонной книги: российский (10 цифр, 11 с 7 или 8 в начале) — `+7XXXXXXXXXX`,
 /// остальные — цифры как есть; короче 5 цифр — `None`.
 pub fn contact_phone(stored: &str) -> Option<String> {
-    let digits = normalize_phone(stored);
-    if digits.len() < MIN_DIGITS {
-        return None;
-    }
-    let national = match digits.len() {
-        10 => Some(digits.as_str()),
-        11 if digits.starts_with(['7', '8']) => digits.get(1..),
-        _ => None,
-    };
-    Some(match national {
-        Some(n) => format!("+7{n}"),
-        None => digits,
-    })
+    contact_number(stored, None)
+}
+
+pub fn contact_number(stored: &str, country: Option<&str>) -> Option<String> {
+    (normalize_phone(stored).len() >= MIN_DIGITS)
+        .then(|| crate::phone::dial_number(stored, country))
 }
 
 /// CSV для импорта в Google Контакты: UTF-8, CRLF, кавычки по RFC 4180.
@@ -146,6 +139,18 @@ mod tests {
             name: name.into(),
             phones: phones.iter().map(|p| (*p).into()).collect(),
         }
+    }
+
+    #[test]
+    fn contact_phones_with_country() {
+        assert_eq!(
+            contact_number("12025550143", Some("US")).as_deref(),
+            Some("+12025550143")
+        );
+        assert_eq!(
+            contact_number("0123456789", Some("none")).as_deref(),
+            Some("0123456789")
+        );
     }
 
     #[test]

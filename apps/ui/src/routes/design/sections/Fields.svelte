@@ -72,6 +72,10 @@
 	let qtyErr = $state(0);
 	let qtyOff = $state(12);
 	let phone = $state('70000000001');
+	let international = $state<import('#lib/format/phone-entry.js').PhoneDraft>({
+		phone: '',
+		note: ''
+	});
 	let phoneErr = $state('');
 	let phoneOff = $state('70000000002');
 	let phoneSm = $state('');
@@ -186,6 +190,12 @@
 	<MoneyInput bind:value={moneyOff} label="Сумма отключённая" disabled />
 	<MoneyInput bind:value={moneySm} label="Сумма без пустого" nullable={false} />
 	<PhoneInput bind:value={phone} label="Телефон" />
+	<PhoneInput
+		defaultCountry="RU"
+		row={international}
+		onphone={(next) => (international = next)}
+		label="Телефон с кодом страны"
+	/>
 	<PhoneInput bind:value={phoneErr} label="Телефон с ошибкой" error="Неверный номер" />
 	<PhoneInput bind:value={phoneOff} label="Телефон отключённый" disabled />
 	<PhoneInput bind:value={phoneSm} label="Телефон с подсказкой" hint="Любой формат" />

@@ -144,3 +144,12 @@ describe('the limit of phones', () => {
 		expect(toMergeRequest(choice, [a, b]).drop_phones).toEqual([]);
 	});
 });
+
+it('при слиянии оставляет одинаковые цифры с разными режимами ввода', () => {
+	const local = { phone: '2025550143', country: 'none', note: '' };
+	const ru = { phone: '72025550143', country: 'RU', note: '' };
+	const us = { phone: '12025550143', country: 'US', note: '' };
+	const clients = [mc(1, 1, { phones: [local] }), mc(2, 1, { phones: [ru, us] })];
+	expect(mergedPhones(clients, 1)).toEqual([local, ru, us]);
+	expect(keptMergedPhones(clients, 1, new Set(['+12025550143']))).toEqual([local, ru]);
+});

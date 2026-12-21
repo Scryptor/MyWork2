@@ -67,6 +67,12 @@ export function createClientEditor(initial: Client, opts: ClientEditorOptions = 
 		load: () => api.getClient(initial.id),
 		save: ({ address, source, note, ...rest }, version) => {
 			const patch: ClientPatch = rest;
+			if (
+				patch.phones &&
+				(patch.phones.some((p) => p.country) || ed.record.phones.some((p) => p.country))
+			) {
+				patch.phone_countries = true;
+			}
 			// Права могли измениться, пока правка ждала отправки.
 			if (address != null && ed.record.address !== null) patch.address = address;
 			if (source != null && ed.record.source !== null) patch.source = source;

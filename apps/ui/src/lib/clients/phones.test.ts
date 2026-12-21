@@ -87,3 +87,10 @@ describe('typedNumber', () => {
 		});
 	});
 });
+
+it('сохраняет признак страны рядом с пометкой и учитывает его в ответе', () => {
+	const row = { phone: '0202555014', country: 'none', note: 'рабочий' };
+	expect(savedPhones([row])).toEqual([row]);
+	expect(keptPhones([row], [{ phone: row.phone, note: row.note }])).toBe(false);
+	expect(keptPhones([row], [row])).toBe(true);
+});

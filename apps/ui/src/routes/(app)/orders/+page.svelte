@@ -511,7 +511,10 @@
 {#snippet flagsCell(o: OrderListItem)}
 	<FlagIcons needCall={o.need_call} needParts={o.need_parts} focusable={false} />
 {/snippet}
-{#snippet phoneCell(o: OrderListItem)}{formatPhone(o.client_phone)}{/snippet}
+{#snippet phoneCell(o: OrderListItem)}{formatPhone(
+		o.client_phone,
+		o.client_phone_country
+	)}{/snippet}
 {#snippet typeCell(o: OrderListItem)}{o.device_type || '—'}{/snippet}
 {#snippet serialCell(o: OrderListItem)}{o.serial || '—'}{/snippet}
 {#snippet pointCell(o: OrderListItem)}{pointName(o.service_point_id) || '—'}{/snippet}

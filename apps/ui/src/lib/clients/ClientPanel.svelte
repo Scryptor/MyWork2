@@ -243,12 +243,16 @@
 			{#if compact}
 				<Button
 					class="call"
-					href="tel:{dialNumber(mainPhone)}"
+					href="tel:{dialNumber(mainPhone, client?.phones[0]?.country)}"
 					icon={Phone}
 					aria-label={ru.order.call}
 				/>
 			{:else}
-				<Button size="sm" href="tel:{dialNumber(mainPhone)}" icon={Phone}>{ru.order.call}</Button>
+				<Button
+					size="sm"
+					href="tel:{dialNumber(mainPhone, client?.phones[0]?.country)}"
+					icon={Phone}>{ru.order.call}</Button
+				>
 			{/if}
 		{/if}
 		{#if canMerge}
@@ -293,8 +297,11 @@
 			<p class="meta num">
 				<span>{t.number(client.id)}</span>
 				{#if mainPhone && !display.phone}
-					<a class="phone" href="tel:{dialNumber(mainPhone)}">
-						<Phone size={14} aria-hidden="true" />{formatPhone(mainPhone)}
+					<a class="phone" href="tel:{dialNumber(mainPhone, client?.phones[0]?.country)}">
+						<Phone size={14} aria-hidden="true" />{formatPhone(
+							mainPhone,
+							client?.phones[0]?.country
+						)}
 					</a>
 				{/if}
 				{#if client.blacklisted}<Badge tone="danger">{t.blacklisted}</Badge>{/if}
@@ -341,6 +348,7 @@
 					</Card>
 				{/if}
 				<ClientFields
+					defaultCountry={app.settings.phone_country}
 					client={ed.client}
 					autosave={ed.autosave}
 					{sources}

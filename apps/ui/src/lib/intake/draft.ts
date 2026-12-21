@@ -9,7 +9,8 @@ import { modelDevice, publicationMode, sameComposition } from '#lib/checklists/s
 import type { AppSettings } from '$api/AppSettings';
 import type { Client } from '$api/Client';
 import type { ClientRef } from '$api/ClientRef';
-import type { ClientPhone } from '$api/ClientPhone';
+import { analysePhone, clientPhone, type PhoneDraft } from '#lib/format/phone-entry.js';
+import { ru } from '#lib/i18n/ru.js';
 import type { PaymentMethod } from '$api/PaymentMethod';
 import { paymentPoint } from '#lib/cash/view.js';
 import type { NewOrder } from '$api/NewOrder';
@@ -64,8 +65,8 @@ export interface IntakeDraft {
 	/** Храним исходное написание и выбор отдельно, чтобы отмена работала и в черновике. */
 	fullName: string;
 	nameCase: 'pending' | 'corrected' | 'original';
-	/** At least one: the first is the phone field the form starts with. Digits only. */
-	phones: ClientPhone[];
+	/** Первое поле всегда есть. Помимо цифр помним выбор и ещё не завершённый ввод. */
+	phones: PhoneDraft[];
 	source: string;
 	address: string;
 	device: DeviceSelection | null;
@@ -133,7 +134,7 @@ export function intakeStatuses(statuses: readonly Status[]): Status[] {
 		.sort(byOrder);
 }
 
-const blankPhone = (): ClientPhone => ({ phone: '', note: '' });
+const blankPhone = (): PhoneDraft => ({ phone: '', note: '' });
 
 /** What the server takes as a draft and attempt key. */
 const KEY_PATTERN = /^[A-Za-z0-9-]{1,64}$/;
@@ -276,14 +277,25 @@ function readMark(v: unknown, key: string): AcceptedMark | null {
 	return id !== null && clientId !== null && o.key === key ? { id, key, clientId } : null;
 }
 
-function readPhones(o: Stored): ClientPhone[] {
+function readPhones(o: Stored): PhoneDraft[] {
 	const v = o.phones;
 	const phones = (Array.isArray(v) ? v : []).flatMap((p: unknown) => {
 		if (typeof p !== 'object' || p === null) return [];
-		const { phone, note } = p as Stored;
-		return typeof phone === 'string'
-			? [{ phone: phoneDigits(phone), note: typeof note === 'string' ? note : '' }]
-			: [];
+		const { phone, note, country, entry, rejectedPaste } = p as Stored;
+		if (typeof phone !== 'string') return [];
+		const row: PhoneDraft = {
+			phone: phoneDigits(phone),
+			note: typeof note === 'string' ? note : ''
+		};
+		if (typeof country === 'string' && country) row.country = country;
+		if (rejectedPaste === true) row.rejectedPaste = true;
+		if (entry && typeof entry === 'object') {
+			const { selected, text, manual } = entry as Stored;
+			if (typeof text === 'string' && typeof selected === 'string') {
+				row.entry = { selected, text, ...(manual === true ? { manual: true } : {}) };
+			}
+		}
+		return [row];
 	});
 	return phones.length > 0 ? phones : [blankPhone()];
 }
@@ -560,12 +572,12 @@ export function startsAnotherOrder(
 	const sent = attemptClient(d.attempt);
 	if (sent === null) return true;
 	if ('existing' in sent) return sent.existing !== client.id;
-	const keys = sent.new.phones.map((p) => phoneKey(p.phone)).filter((k) => k !== '');
+	const keys = sent.new.phones.map((p) => phoneKey(p.phone, p.country)).filter((k) => k !== '');
 	if (keys.length === 0 && client.phones.length === 0) {
 		const name = normalizeSearch(sent.new.full_name);
 		return name === '' || name !== normalizeSearch(client.full_name);
 	}
-	return !client.phones.some((p) => keys.includes(phoneKey(p.phone)));
+	return !client.phones.some((p) => keys.includes(phoneKey(p.phone, p.country)));
 }
 
 /** Заполняем только идентификационные данные. Пароль, осмотр, жалоба и деньги относятся к приёму. */
@@ -702,6 +714,23 @@ export const REQUIRED_LABELS: Record<RequiredKey, string> = {
 /** A phone counts from five digits: a small town number «2-12-34» is one too. */
 const MIN_PHONE_DIGITS = 5;
 
+/** Неполный номер нельзя отправить как местный даже при заполненном ФИО. */
+export function phoneIssue(d: IntakeDraft, defaultCountry: string | undefined) {
+	if (d.clientId !== null) return;
+	for (const [index, row] of d.phones.entries()) {
+		if (row.rejectedPaste) return { index, message: ru.phoneCountry.errors.multiple };
+		if (!defaultCountry && (row.country || row.entry?.text)) {
+			return { index, message: ru.phoneCountry.errors.server };
+		}
+		if (!row.entry) continue;
+		const result = analysePhone(row.entry);
+		if (result.error) return { index, message: ru.phoneCountry.errors[result.error] };
+		if (result.phone !== row.phone || (row.phone && result.country !== row.country)) {
+			return { index, message: ru.phoneCountry.errors.code };
+		}
+	}
+}
+
 /**
  * Spec 6.5: a phone or a name (or a found client), the device type and the malfunction.
  * `strict` is the setting «intake_required_fields»: then the server also wants the brand and the model.
@@ -741,9 +770,7 @@ export function toNewOrder(
 	cashSupported = false
 ): NewOrder {
 	const partnerNumber = d.partnerOrderNumber.trim();
-	const phones = d.phones
-		.map((p) => ({ phone: phoneDigits(p.phone), note: p.note.trim() }))
-		.filter((p) => p.phone !== '' || p.note !== '');
+	const phones = d.phones.map(clientPhone).filter((p) => p.phone !== '' || p.note !== '');
 	return {
 		client:
 			d.clientId !== null

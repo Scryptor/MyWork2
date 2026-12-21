@@ -9,6 +9,53 @@ use mw_domain::permission::Permission;
 use serde_json::json;
 
 #[tokio::test]
+async fn international_phone_suggestions_are_scoped_by_selected_country() {
+    for t in apis(Listen::Network).await {
+        let token = t.token_with("intake", &[Permission::OrdersCreate]).await;
+        for (number, country) in [
+            ("375290000000", "BY"),
+            ("72900000000", "RU"),
+            ("2900000000", "none"),
+            ("3906123456", "IT"),
+        ] {
+            let new = json!({"full_name":country,"phones":[{"phone":number,"note":"","country":country}],
+                "address":"","note":"","source":"","blacklisted":false});
+            let r = t
+                .send(Method::POST, "/api/v1/clients", Some(&token), Some(new))
+                .await;
+            assert_eq!(r.status, 201, "{}", r.body);
+            assert_eq!(r.body["phones"][0]["country"], country);
+        }
+        for (query, expected) in [
+            ("290&country=BY", vec!["BY", "none"]),
+            ("290&country=RU", vec!["RU", "none"]),
+            ("290&country=none", vec!["none"]),
+            ("%2B37529", vec!["BY"]),
+            ("%2B3906", vec!["IT"]),
+            ("%2B7290", vec!["RU"]),
+            ("290&country=IT", vec!["none"]),
+        ] {
+            let r = t
+                .get(
+                    &format!("/api/v1/clients/suggestions?field=phone&q={query}"),
+                    Some(&token),
+                )
+                .await;
+            assert_eq!(r.status, 200, "{query} {}", r.body);
+            let mut found: Vec<_> = r
+                .body
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|row| row["full_name"].as_str().unwrap())
+                .collect();
+            found.sort();
+            assert_eq!(found, expected, "{query}");
+        }
+    }
+}
+
+#[tokio::test]
 async fn intake_suggestions_search_names_and_any_phone() {
     for t in apis(Listen::Network).await {
         let token = t.token_with("intake", &[Permission::OrdersCreate]).await;

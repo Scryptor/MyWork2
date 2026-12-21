@@ -5,7 +5,6 @@ use std::collections::HashMap;
 use mw_db::entity::{service_point, status};
 use mw_domain::money::Money;
 use mw_domain::permission::Permission;
-use mw_domain::phone::format_phone;
 use mw_domain::settlement::SettlementKind;
 use sea_orm::EntityTrait;
 
@@ -146,7 +145,10 @@ fn order_row(
                 .map_or("", String::as_str),
         ),
         text(&item.client_name),
-        text(&format_phone(&item.client_phone)),
+        text(&mw_domain::phone::display(
+            &item.client_phone,
+            item.client_phone_country.as_deref(),
+        )),
         text(&item.device_type),
         text(&item.brand),
         text(&item.model),

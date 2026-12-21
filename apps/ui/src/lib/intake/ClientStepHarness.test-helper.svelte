@@ -6,13 +6,20 @@
 
 	let {
 		phone = '',
+		defaultCountry,
 		manual = false,
 		clientId = null
-	}: { phone?: string; manual?: boolean; clientId?: number | null } = $props();
+	}: {
+		defaultCountry?: string;
+		phone?: string;
+		manual?: boolean;
+		clientId?: number | null;
+	} = $props();
 	let draft = $state({
 		...emptyDraft(
 			{
 				currency_symbol: '₽',
+				phone_country: 'RU',
 				master_percent: 40,
 				diagnostics_overdue_days: 3,
 				ready_stale_days: 14,
@@ -41,5 +48,7 @@
 	});
 </script>
 
-<Tooltip.Provider><ClientStep bind:draft sources={[]} errors={{}} /></Tooltip.Provider>
+<Tooltip.Provider
+	><ClientStep {defaultCountry} bind:draft sources={[]} errors={{}} /></Tooltip.Provider
+>
 <output data-testid="client">{JSON.stringify(toNewOrder(draft, null).client)}</output>

@@ -15,6 +15,8 @@
 	import Callout from '#lib/ui/Callout.svelte';
 	import Card from '#lib/ui/Card.svelte';
 	import Combobox from '#lib/ui/Combobox.svelte';
+	import Field from '#lib/ui/Field.svelte';
+	import PhoneCountry from '#lib/ui/PhoneCountry.svelte';
 	import Select from '#lib/ui/Select.svelte';
 	import TextInput from '#lib/ui/TextInput.svelte';
 
@@ -98,6 +100,25 @@
 				onenter={() => editor.commitTyped('timezone')}
 				onblur={() => editor.commitTyped('timezone')}
 			/>
+		{/if}
+		{#if s.phone_country}
+			<Field
+				id="phone-country"
+				label={ru.phoneCountry.title}
+				help={ru.phoneCountry.help}
+				error={editor.fieldError('phone_country')}
+			>
+				{#snippet children(f)}
+					<PhoneCountry
+						id={f.id}
+						describedBy={f.describedBy}
+						invalid={f.invalid}
+						disabled={locked}
+						country={editor.value('phone_country', s.phone_country) ?? s.phone_country}
+						onselect={(value) => editor.commit('phone_country', value)}
+					/>
+				{/snippet}
+			</Field>
 		{/if}
 		<!-- The counter is read only with «settings_manage»: without it there is nothing to show. -->
 		{#if !locked}

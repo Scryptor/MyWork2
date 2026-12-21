@@ -9,6 +9,10 @@ export type ClientPhone = {
  */
 phone: string, 
 /**
+ * Регион, «none» для местного, «intl» для общего кода. У старых записей отсутствует.
+ */
+country?: string, 
+/**
  * Пометка к номеру.
  */
 note: string, };

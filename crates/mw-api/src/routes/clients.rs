@@ -71,7 +71,10 @@ pub(super) async fn client_suggestions(
     Query(q): Query<ClientSuggestionsQuery>,
 ) -> Result<Json<Vec<Client>>, ApiError> {
     Ok(Json(
-        state.core.suggest_clients(&actor, q.field, &q.q).await?,
+        state
+            .core
+            .suggest_clients(&actor, q.field, &q.q, q.country.as_deref())
+            .await?,
     ))
 }
 

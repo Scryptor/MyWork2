@@ -28,6 +28,26 @@ async fn catalog_roundtrip() -> Result<(), CoreError> {
         fs::create_dir(&server).unwrap();
         let source = t.core.with_attachments_dir(data);
         let author = make_master(&source, "Мария").await;
+        source
+            .update_settings(
+                &admin(),
+                serde_json::from_value(serde_json::json!({"phone_country":"BY"})).unwrap(),
+            )
+            .await?;
+        let client = source
+            .create_client(
+                &admin(),
+                mw_core::NewClient {
+                    full_name: "Ольга".into(),
+                    phones: serde_json::from_value(serde_json::json!([
+                        {"phone":"375290000000","country":"BY","note":""},
+                        {"phone":"0000123456","country":"none","note":""}
+                    ]))
+                    .unwrap(),
+                    ..Default::default()
+                },
+            )
+            .await?;
         let item = catalog::item(&source).await?;
         let first = catalog::offer(&source, "Вега", Some(item), false).await?;
         let second = catalog::offer(&source, "Маяк", Some(item), true).await?;
@@ -46,6 +66,14 @@ async fn catalog_roundtrip() -> Result<(), CoreError> {
         copy.transfer_verified_workshop(&admin(), &target, &server, verified)
             .await?;
         let restored = Core::open(target.clone(), t.clock, "UTC").await?;
+        assert_eq!(
+            serde_json::to_value(restored.settings()).unwrap()["phone_country"],
+            "BY"
+        );
+        assert_eq!(
+            restored.get_client(&admin(), client.id).await?.phones,
+            client.phones
+        );
         let offers = stock_offer::Entity::find().order_by_asc(stock_offer::Column::Id);
         assert_eq!(offers.all(&target).await?, [first, second], "{backend}");
         assert_eq!(

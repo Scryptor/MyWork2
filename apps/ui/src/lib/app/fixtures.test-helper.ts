@@ -20,6 +20,7 @@ export function item(id: number, over: Partial<OrderListItem> = {}): OrderListIt
 		partner_order_number: null,
 		client_name: 'ТЕСТОВ ИВАН ПЕТРОВИЧ',
 		client_phone: '+79001234567',
+		client_phone_country: null,
 		client_blacklisted: false,
 		service_point_id: null,
 		status_id: 1,

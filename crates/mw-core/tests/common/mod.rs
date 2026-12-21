@@ -168,17 +168,26 @@ pub async fn set_status_kind_directly(t: &TestCore, status_id: i64, kind: &str) 
     .unwrap();
 }
 
-/// Ровно эти пары (поле, код) в этом порядке.
+pub fn country_phone(phone: &str, country: &str) -> ClientPhone {
+    ClientPhone {
+        phone: phone.into(),
+        country: Some(country.into()),
+        note: "внутренняя пометка".into(),
+    }
+}
+
 /// Телефоны без пометок.
 pub fn phones(list: &[&str]) -> Vec<ClientPhone> {
     list.iter()
         .map(|p| ClientPhone {
+            country: None,
             phone: (*p).into(),
             note: String::new(),
         })
         .collect()
 }
 
+/// Ровно эти пары (поле, код) в этом порядке.
 pub fn assert_validation<T: Debug>(res: Result<T, CoreError>, expected: &[(&str, &str)]) {
     match res {
         Err(CoreError::Validation(fields)) => {
@@ -735,10 +744,12 @@ pub fn sample_bundle() -> mw_core::ImportBundle {
                 "ИВАНОВ ИВАН",
                 vec![
                     ClientPhone {
+                        country: None,
                         phone: "89211234567".into(),
                         note: String::new(),
                     },
                     ClientPhone {
+                        country: None,
                         phone: "89117654321".into(),
                         note: "жена".into(),
                     },

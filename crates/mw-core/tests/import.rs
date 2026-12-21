@@ -744,6 +744,7 @@ async fn broken_bundle_rolls_back_everything() {
             {
                 let mut b = sample_bundle();
                 b.clients[0].phones.push(ClientPhone {
+                    country: None,
                     phone: "+7 921 1234567".into(),
                     note: String::new(),
                 });

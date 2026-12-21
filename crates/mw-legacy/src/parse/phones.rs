@@ -96,6 +96,7 @@ fn add_phone(out: &mut PhoneSplit, number: String) -> usize {
         return i;
     }
     out.phones.push(ClientPhone {
+        country: None,
         phone: number,
         note: String::new(),
     });

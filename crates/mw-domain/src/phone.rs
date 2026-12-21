@@ -1,5 +1,8 @@
 //! Нормализация телефонных номеров для поиска и сопоставления.
 
+mod metadata;
+pub use metadata::{calling_code, split_code, valid_number};
+
 /// Оставляет в строке только цифры.
 pub fn normalize_phone(input: &str) -> String {
     input.chars().filter(char::is_ascii_digit).collect()
@@ -13,11 +16,54 @@ pub fn mobile_without_code(digits: &str) -> Option<&str> {
         .filter(|part| part.starts_with('9'))
 }
 
-/// Ключ сопоставления: последние 10 цифр номера, если цифр 10 и больше,
-/// иначе все цифры. Так `+7…`, `8…` и номер без кода страны совпадают.
+/// Старые российские номера имеют ключ из десяти цифр. Все остальные полные номера
+/// сравниваем целиком. «+» отличает международные от местных («=» при длине от 10).
+pub fn key(input: &str, country: Option<&str>) -> String {
+    let digits = normalize_phone(input);
+    if digits.is_empty() {
+        return digits;
+    }
+    match country {
+        None if digits.len() == 10 => digits,
+        None if digits.len() == 11 && digits.starts_with(['7', '8']) => digits[1..].to_owned(),
+        None | Some("none") if digits.len() >= 10 => format!("={digits}"),
+        None | Some("none") => digits,
+        Some(_) if digits.len() == 11 && digits.starts_with('7') => digits[1..].to_owned(),
+        Some(_) => format!("+{digits}"),
+    }
+}
+
+/// Историческое правило импорта MyWork 2 для разбора склеенных групп цифр
+/// и привязки исходных строк. Для записей рабочей базы используется [key].
 pub fn phone_key(input: &str) -> String {
     let digits = normalize_phone(input);
-    last_digits(&digits, 10).to_owned()
+    digits[digits.len().saturating_sub(10)..].to_owned()
+}
+
+pub fn dial_number(input: &str, country: Option<&str>) -> String {
+    let digits = normalize_phone(input);
+    if digits.is_empty() {
+        return digits;
+    }
+    match country {
+        None if digits.len() == 10 => format!("+7{digits}"),
+        None if digits.len() == 11 && digits.starts_with(['7', '8']) => {
+            format!("+7{}", &digits[1..])
+        }
+        None | Some("none") => digits,
+        Some(_) => format!("+{digits}"),
+    }
+}
+
+pub fn display(digits: &str, country: Option<&str>) -> String {
+    match country {
+        None => format_phone(digits),
+        Some("none") => digits.to_owned(),
+        Some(_) if digits.is_empty() || !digits.bytes().all(|n| n.is_ascii_digit()) => {
+            digits.to_owned()
+        }
+        Some(_) => metadata::international(digits),
+    }
 }
 
 /// Номер для показа и печати: российский (10 цифр, 11 с 7 или 8 в начале) — «+7 921 123-45-67»,
@@ -50,14 +96,54 @@ pub fn format_phone(digits: &str) -> String {
     digits.to_owned()
 }
 
-fn last_digits(digits: &str, n: usize) -> &str {
-    // Цифры ASCII, поэтому длина в байтах равна длине в символах.
-    &digits[digits.len().saturating_sub(n)..]
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn old_full_foreign_digits_do_not_collide_with_a_russian_number() {
+        assert_ne!(key("12025550143", None), key("72025550143", None));
+        assert_eq!(phone_key("10009211234567"), phone_key("89211234567"));
+    }
+
+    #[test]
+    fn country_is_preserved_in_display_dial_and_comparison() {
+        for (number, country, shown, dial) in [
+            ("12025550143", "US", "+1 202 555-0143", "+12025550143"),
+            ("375290000000", "BY", "+375 29 000 00 00", "+375290000000"),
+            ("77010000000", "KZ", "+7 701 000-00-00", "+77010000000"),
+            ("390212345678", "IT", "+39 02 1234 5678", "+390212345678"),
+            ("0123456789", "none", "0123456789", "0123456789"),
+            (
+                "88812345678901",
+                "intl",
+                "+888 123 456 78901",
+                "+88812345678901",
+            ),
+        ] {
+            assert!(valid_number(number, country));
+            assert_eq!(display(number, Some(country)), shown);
+            assert_eq!(dial_number(number, Some(country)), dial);
+        }
+        assert_eq!(key("79000000000", Some("RU")), key("89000000000", None));
+        assert_ne!(key("12025550143", Some("US")), key("12025550143", None));
+        assert_ne!(
+            key("12025550143", Some("US")),
+            key("72025550143", Some("RU"))
+        );
+        assert_ne!(key("0123456789", Some("none")), key("0123456789", None));
+        assert_eq!(key("812345", Some("none")), key("812345", None));
+        for (number, country) in [
+            ("1", "US"),
+            ("12025550143", "BY"),
+            ("37529", "BY"),
+            ("12345", "ZZ"),
+            ("1234", "none"),
+            ("99999999999", "intl"),
+        ] {
+            assert!(!valid_number(number, country));
+        }
+    }
 
     /// Общие примеры с `formatPhone` (`apps/ui/src/lib/format/phone.test.ts`).
     const FORMAT_PHONE_EXAMPLES: [(&str, &str); 8] = [

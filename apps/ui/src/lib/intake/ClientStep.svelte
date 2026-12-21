@@ -37,11 +37,15 @@
 
 	let {
 		draft = $bindable(),
+		defaultCountry,
+		phoneError,
 		sources,
 		errors,
 		onchosen
 	}: {
 		draft: IntakeDraft;
+		defaultCountry?: string;
+		phoneError?: { index: number; message: string };
 		/** «Откуда узнали» of the dictionary. */
 		sources: string[];
 		errors: { contact?: string; phones?: string; client?: string };
@@ -52,6 +56,11 @@
 	const NAME_ID = 'intake-name';
 	const t = ru.intake;
 	const compact = $derived(display.phone && display.value.layoutWidth < 320);
+
+	const numberByLabel = $derived(
+		compact ||
+			(!!defaultCountry && (display.phone ? display.value.layoutWidth < 390 : !display.cardColumns))
+	);
 
 	let chosen = $state.raw<Client | null>(null);
 	let chosenError = $state<string | null>(null);
@@ -161,7 +170,9 @@
 
 	/** «+7 921 123-45-67 · жена · основной». */
 	function phoneLine(p: ClientPhone, main: boolean): string {
-		return [formatPhone(p.phone), p.note, main ? t.mainPhone : ''].filter(Boolean).join(' · ');
+		return [formatPhone(p.phone, p.country), p.note, main ? t.mainPhone : '']
+			.filter(Boolean)
+			.join(' · ');
 	}
 
 	async function focus(id: string) {
@@ -242,7 +253,7 @@
 
 {#snippet card(c: Client)}
 	<div class="head">
-		<Avatar name={c.full_name || formatPhone(c.phones[0]?.phone ?? '')} />
+		<Avatar name={c.full_name || formatPhone(c.phones[0]?.phone ?? '', c.phones[0]?.country)} />
 		<strong>{displayName(c.full_name) || t.noName}</strong>
 	</div>
 	{#if c.blacklisted}<Callout tone="danger">{t.blacklisted}</Callout>{/if}
@@ -259,8 +270,8 @@
 	{#if c.note}<p class="note">{c.note}</p>{/if}
 {/snippet}
 
-{#snippet suggestion(c: Client, field: ClientSuggestionField, query: string)}
-	{@const row = clientSuggestion(c, field, query)}
+{#snippet suggestion(c: Client, field: ClientSuggestionField, query: string, country?: string)}
+	{@const row = clientSuggestion(c, field, query, country)}
 	{#each row.primary as part, index (index)}{#if part.match}<mark>{part.text}</mark
 			>{:else}{part.text}{/if}{/each}{#if row.detail}{` · ${row.detail}`}{/if}
 {/snippet}
@@ -297,18 +308,24 @@
 				label={t.phone}
 				listLabel={t.found}
 				help={ru.help.intake.phone}
-				error={errors.contact ?? errors.phones}
-				labelAction={compact ? addNumber : undefined}
-				suffix={compact ? undefined : addNumber}
+				error={phoneError?.index === 0 ? phoneError.message : (errors.contact ?? errors.phones)}
+				labelAction={numberByLabel ? addNumber : undefined}
+				suffix={numberByLabel ? undefined : addNumber}
 				phone
+				defaultCountry={defaultCountry ??
+					draft.phones[0]?.entry?.selected ??
+					draft.phones[0]?.country}
+				phoneRow={draft.phones[0]}
+				onphone={(next) => (draft.phones[0] = next)}
 				bind:value={draft.phones[0]!.phone}
-				lookup={(q, signal) => suggestClients({ field: 'phone', q }, signal)}
+				lookup={(q, signal, country) =>
+					suggestClients({ field: 'phone', q, ...(country ? { country } : {}) }, signal)}
 				onpick={choose}
 				manualLabel={t.newClient}
 				bind:manual={draft.newClient}
 				onmanual={() => void focus(NAME_ID)}
 			>
-				{#snippet option(c, q)}{@render suggestion(c, 'phone', q)}{/snippet}
+				{#snippet option(c, q, country)}{@render suggestion(c, 'phone', q, country)}{/snippet}
 			</LookupInput>
 			<TextInput
 				label={t.phoneNote}
@@ -319,7 +336,15 @@
 		{#each draft.phones as p, i (i)}
 			{#if i > 0}
 				<div class="grid two">
-					<PhoneInput id="intake-phone-{i}" label={t.phoneN(i + 1)} bind:value={p.phone} />
+					<PhoneInput
+						id="intake-phone-{i}"
+						label={t.phoneN(i + 1)}
+						bind:value={p.phone}
+						error={phoneError?.index === i ? phoneError.message : undefined}
+						defaultCountry={defaultCountry ?? p.entry?.selected ?? p.country}
+						row={p}
+						onphone={(next) => (draft.phones[i] = next)}
+					/>
 					<div class="note-row">
 						<TextInput label={t.phoneNoteN(i + 1)} bind:value={p.note} />
 						<IconButton label={t.removePhone(i + 1)} icon={X} onclick={() => removePhone(i)} />

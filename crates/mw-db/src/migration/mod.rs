@@ -56,6 +56,7 @@ mod m20261217_000001_cash_ledger;
 mod m20261219_000001_stock_operations;
 mod m20261219_000002_stock_catalog;
 mod m20261220_001105_audit_log_action_at;
+mod m20261222_000001_client_phone_country;
 
 pub struct Migrator;
 
@@ -115,6 +116,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261219_000001_stock_operations::Migration),
             Box::new(m20261219_000002_stock_catalog::Migration),
             Box::new(m20261220_001105_audit_log_action_at::Migration),
+            Box::new(m20261222_000001_client_phone_country::Migration),
         ]
     }
 }

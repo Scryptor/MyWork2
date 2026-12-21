@@ -13,7 +13,7 @@ use mw_db::ids::{IdTable, set_next_id};
 use mw_domain::dictionary::{DEFAULT_DICTIONARY, DictionaryKind};
 use mw_domain::payment::PaymentStage;
 use mw_domain::permission::Permission;
-use mw_domain::phone::{normalize_phone, phone_key};
+use mw_domain::phone::normalize_phone;
 use mw_domain::search::normalize_search;
 use mw_domain::status::StatusKind;
 use mw_domain::stock::{MAX_STOCK_PRICE, MAX_STOCK_QUANTITY};
@@ -64,6 +64,12 @@ fn check_unique_names<'a>(
 
 /// Очищенные номера клиента пакета; нарушение правил — ошибка импорта.
 fn clean_client_phones(c: &ImportedClient) -> Result<Vec<crate::ClientPhone>, CoreError> {
+    if c.phones.iter().any(|p| p.country.is_some()) {
+        return Err(bad(format!(
+            "у клиента №{} в старой базе не задаётся код страны",
+            c.id
+        )));
+    }
     if c.phones
         .iter()
         .any(|p| normalize_phone(&p.phone).is_empty())
@@ -199,6 +205,7 @@ fn validate_bundle(b: &ImportBundle) -> Result<(), CoreError> {
         ));
     }
     for (field, present) in [
+        ("phone_country", values.phone_country.is_some()),
         ("ready_stale_days", values.ready_stale_days.is_some()),
         (
             "show_partner_order_number",
@@ -522,7 +529,10 @@ async fn write_clients(conn: &impl ConnectionTrait, b: &ImportBundle) -> Result<
         clients.push(client::ActiveModel {
             id: Set(c.id),
             full_name: Set(c.full_name.clone()),
-            phone_key: Set(phone_key(&main)),
+            phone_key: Set(list
+                .first()
+                .map(crate::ClientPhone::key)
+                .unwrap_or_default()),
             phone: Set(main),
             address: Set(c.address.clone()),
             note: Set(c.note.clone()),
@@ -550,7 +560,8 @@ async fn write_clients(conn: &impl ConnectionTrait, b: &ImportBundle) -> Result<
                 id: NotSet,
                 client_id: Set(c.id),
                 position: Set(i as i32),
-                phone_key: Set(phone_key(&p.phone)),
+                phone_key: Set(p.key()),
+                country: Set(None),
                 phone: Set(p.phone.clone()),
                 note: Set(p.note.clone()),
             });
@@ -720,6 +731,7 @@ async fn write_settings(
         intake_terms,
         issue_terms,
         timezone: _,
+        phone_country: _,
         default_service_point_id: _,
         default_master_user_id: _,
         ready_stale_days: _,

@@ -34,6 +34,7 @@
 		client,
 		autosave,
 		sources,
+		defaultCountry,
 		readonly = false,
 		errors = {},
 		conflicts = new Map(),
@@ -43,6 +44,7 @@
 		onflashend
 	}: {
 		client: Client;
+		defaultCountry?: string;
 		autosave: Autosave<ClientValues>;
 		/** The dictionary «Откуда узнали». */
 		sources: string[];
@@ -101,6 +103,13 @@
 		if (!sameValue(next.phones, phones)) autosave.edit('phones', next.phones);
 	}
 
+	function commitNumber(i: number, next: ClientPhone) {
+		if (phonesLocked) return;
+		const updated = i < phones.length ? phones.with(i, next) : [...phones, next];
+		if (i === phones.length) draft = null;
+		autosave.commit('phones', updated);
+	}
+
 	function setNote(i: number, note: string) {
 		if (i < phones.length) autosave.edit('phones', phones.with(i, { ...phones[i]!, note }));
 		else if (draft) draft = { ...draft, note };
@@ -140,7 +149,7 @@
 		if (typeof v === 'boolean') return v ? o.yes : o.no;
 		if (Array.isArray(v)) {
 			const list = (v as ClientPhone[])
-				.map((p) => [formatPhone(p.phone), p.note].filter(Boolean).join(' '))
+				.map((p) => [formatPhone(p.phone, p.country), p.note].filter(Boolean).join(' '))
 				.join(', ');
 			return list || o.empty;
 		}
@@ -187,14 +196,24 @@
 	{#snippet list()}
 		{#each rows as p, i (i)}
 			{@const real = i < phones.length}
-			<div class="phone" role="group" aria-label={t.phoneGroup(i + 1)}>
-				<PhoneInput
-					id={numberId(i)}
-					label={i === 0 ? t.phone : t.phoneN(i + 1)}
-					hint={i === 0 && rows.length > 1 ? t.primary : undefined}
-					disabled={phonesLocked}
-					bind:value={() => p.phone, (v) => setNumber(i, v)}
-				/>
+			<div
+				class="phone"
+				class:international={!!defaultCountry}
+				role="group"
+				aria-label={t.phoneGroup(i + 1)}
+			>
+				{#key defaultCountry && [p.country, p.phone].join('/')}
+					<PhoneInput
+						id={numberId(i)}
+						label={i === 0 ? t.phone : t.phoneN(i + 1)}
+						hint={i === 0 && rows.length > 1 ? t.primary : undefined}
+						disabled={phonesLocked}
+						{defaultCountry}
+						row={p}
+						oncommit={(next) => commitNumber(i, next)}
+						bind:value={() => p.phone, (v) => setNumber(i, v)}
+					/>
+				{/key}
 				<div class="note">
 					<TextInput
 						id="client-phone-note-{i}"
@@ -317,6 +336,10 @@
 		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
 		align-items: start;
 		gap: var(--space-1) var(--space-3);
+	}
+	.phone.international {
+		/* В узкой панели оставляем место для трёхзначного кода страны. */
+		grid-template-columns: minmax(min(55%, 14rem), 1fr) minmax(0, 1fr);
 	}
 	.note {
 		display: flex;

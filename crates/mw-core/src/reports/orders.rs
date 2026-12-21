@@ -494,15 +494,18 @@ impl Core {
                 .equals((client::Entity, client::Column::Id)),
         );
         if details {
-            q.left_join(
-                client_phone::Entity,
-                Condition::all()
-                    .add(
-                        Expr::col((client_phone::Entity, client_phone::Column::ClientId))
-                            .equals((order::Entity, order::Column::ClientId)),
-                    )
-                    .add(Expr::col((client_phone::Entity, client_phone::Column::Position)).eq(0)),
-            );
+            q.column((client_phone::Entity, client_phone::Column::Country))
+                .left_join(
+                    client_phone::Entity,
+                    Condition::all()
+                        .add(
+                            Expr::col((client_phone::Entity, client_phone::Column::ClientId))
+                                .equals((order::Entity, order::Column::ClientId)),
+                        )
+                        .add(
+                            Expr::col((client_phone::Entity, client_phone::Column::Position)).eq(0),
+                        ),
+                );
         }
         q.cond_where(base_condition(filter))
             .order_by((order::Entity, order::Column::IssuedAt), Order::Asc)
@@ -589,9 +592,15 @@ impl Core {
                 received_at: r.try_get_by_index(1)?,
                 issued_at,
                 client_name: r.try_get_by_index(17)?,
-                phone: r
-                    .try_get_by_index::<Option<String>>(19)?
-                    .unwrap_or_default(),
+                phone: if details {
+                    mw_domain::phone::display(
+                        &r.try_get_by_index::<Option<String>>(19)?
+                            .unwrap_or_default(),
+                        r.try_get::<Option<String>>("", "country")?.as_deref(),
+                    )
+                } else {
+                    String::new()
+                },
                 device_type: r.try_get_by_index(3)?,
                 brand: r.try_get_by_index(4)?,
                 model: r.try_get_by_index(5)?,

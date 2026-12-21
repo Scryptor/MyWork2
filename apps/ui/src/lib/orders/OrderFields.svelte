@@ -547,7 +547,9 @@
 		</p>
 		{#if mainPhone}
 			<p class="line num">
-				<a href="tel:{dialNumber(mainPhone.phone)}">{formatPhone(mainPhone.phone)}</a>
+				<a href="tel:{dialNumber(mainPhone.phone, mainPhone.country)}"
+					>{formatPhone(mainPhone.phone, mainPhone.country)}</a
+				>
 				{#if mainPhone.note}<span class="muted">{mainPhone.note}</span>{/if}
 				{#if otherPhones.length > 0 && !allPhones}
 					<button type="button" class="link" onclick={() => (allPhones = true)}>
@@ -560,7 +562,7 @@
 		{#if allPhones}
 			{#each otherPhones as p, i (i)}
 				<p class="line num">
-					<a href="tel:{dialNumber(p.phone)}">{formatPhone(p.phone)}</a>
+					<a href="tel:{dialNumber(p.phone, p.country)}">{formatPhone(p.phone, p.country)}</a>
 					{#if p.note}<span class="muted">{p.note}</span>{/if}
 				</p>
 			{/each}

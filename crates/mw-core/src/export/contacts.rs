@@ -1,9 +1,8 @@
 //! Контакты клиентов для телефонной книги: CSV для Google Контактов и vCard.
 
 use chrono::{NaiveDate, NaiveTime};
-use mw_domain::contacts::{Contact, contact_phone, contacts_csv, contacts_vcard};
+use mw_domain::contacts::{Contact, contact_number, contacts_csv, contacts_vcard};
 use mw_domain::permission::Permission;
-use mw_domain::phone::phone_key;
 use mw_domain::validation::FieldError;
 use sea_orm::{ColumnTrait, QueryFilter, QuerySelect};
 use serde::{Deserialize, Serialize};
@@ -60,8 +59,8 @@ impl Core {
             let numbers: Vec<String> = stored
                 .iter()
                 .filter_map(|p| {
-                    let number = contact_phone(&p.phone)?;
-                    seen.insert(phone_key(&p.phone)).then_some(number)
+                    let number = contact_number(&p.phone, p.country.as_deref())?;
+                    seen.insert(p.key()).then_some(number)
                 })
                 .collect();
             if !numbers.is_empty() {

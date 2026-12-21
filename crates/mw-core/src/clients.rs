@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use mw_db::entity::{client, client_phone, order};
 use mw_domain::money::{AdjustmentKind, Money, PriceAdjustment};
 use mw_domain::permission::Permission;
-use mw_domain::phone::{mobile_without_code, normalize_phone, phone_key};
+use mw_domain::phone::{mobile_without_code, normalize_phone};
 use mw_domain::search::{like_contains, normalize_search, search_tokens};
 use mw_domain::validation::FieldError;
 use sea_orm::ExprTrait;
@@ -35,8 +35,31 @@ pub const MAX_CLIENT_PHONES: usize = 10;
 pub struct ClientPhone {
     /// Номер; при записи остаются только цифры.
     pub phone: String,
+    /// Регион, «none» для местного, «intl» для общего кода. У старых записей отсутствует.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::patch::present"
+    )]
+    #[ts(optional)]
+    #[schema(nullable = false)]
+    pub country: Option<String>,
     /// Пометка к номеру.
     pub note: String,
+}
+
+impl ClientPhone {
+    pub fn key(&self) -> String {
+        mw_domain::phone::key(&self.phone, self.country.as_deref())
+    }
+
+    pub fn display(&self) -> String {
+        mw_domain::phone::display(&self.phone, self.country.as_deref())
+    }
+
+    pub fn dial(&self) -> String {
+        mw_domain::phone::dial_number(&self.phone, self.country.as_deref())
+    }
 }
 
 /// Клиент.
@@ -140,6 +163,10 @@ pub struct ClientPatch {
     #[serde(default, deserialize_with = "crate::patch::present")]
     #[schema(nullable = false)]
     pub phones: Option<Vec<ClientPhone>>,
+    /// Редактор передаёт страны и может удалить номер, в том числе последний с кодом.
+    #[serde(default, deserialize_with = "crate::patch::present")]
+    #[schema(nullable = false)]
+    pub phone_countries: Option<bool>,
     /// Адрес.
     #[serde(default, deserialize_with = "crate::patch::present")]
     #[schema(nullable = false)]
@@ -169,11 +196,35 @@ fn clean_phones(raw: &[ClientPhone]) -> Vec<ClientPhone> {
         .filter_map(|p| {
             let digits = normalize_phone(p.phone.trim());
             (!digits.is_empty()).then(|| ClientPhone {
+                country: p.country.clone(),
                 phone: digits,
                 note: p.note.trim().to_owned(),
             })
         })
         .collect()
+}
+
+/// Старая форма может поменять порядок или пометку, передав только цифры.
+/// Если соответствие потеряно или неоднозначно, не заменяем сохранённый номер.
+fn inherit_countries(phones: &mut [ClientPhone], current: &[ClientPhone]) -> Result<(), CoreError> {
+    for old in current.iter().filter(|p| p.country.is_some()) {
+        let mut matches = phones
+            .iter_mut()
+            .filter(|p| normalize_phone(&p.phone) == old.phone);
+        let invalid = || CoreError::Validation(vec![FieldError::new("phones", "country_required")]);
+        let Some(row) = matches.next() else {
+            return Err(invalid());
+        };
+        if row.country.is_none() {
+            if matches.next().is_some()
+                || current.iter().filter(|p| p.phone == old.phone).count() > 1
+            {
+                return Err(invalid());
+            }
+            row.country.clone_from(&old.country);
+        }
+    }
+    Ok(())
 }
 
 /// Проверяет ФИО и список телефонов; возвращает очищенный список (только цифры, без пустых записей).
@@ -183,9 +234,19 @@ pub(crate) fn validate_client(
 ) -> Result<Vec<ClientPhone>, Vec<FieldError>> {
     let mut errors = Vec::new();
     let phones = clean_phones(raw);
-    let invalid = raw
-        .iter()
-        .any(|p| normalize_phone(p.phone.trim()).is_empty() && !p.note.trim().is_empty());
+    let invalid = raw.iter().any(|p| match &p.country {
+        Some(country) => {
+            // Не превращаем мусор, добавочный или два телефона в один после очистки.
+            let raw = p.phone.trim();
+            let body = raw.strip_prefix('+').unwrap_or(raw);
+            (country == "none" && raw.starts_with('+'))
+                || !body
+                    .chars()
+                    .all(|c| c.is_ascii_digit() || " ()\t\u{a0}\u{202f}.-‐‑‒–—".contains(c))
+                || !mw_domain::phone::valid_number(&normalize_phone(body), country)
+        }
+        None => normalize_phone(&p.phone).is_empty() && !p.note.trim().is_empty(),
+    });
     if full_name.trim().is_empty() && phones.is_empty() {
         errors.push(FieldError::required("full_name"));
     }
@@ -195,7 +256,7 @@ pub(crate) fn validate_client(
         errors.push(FieldError::new("phones", "out_of_range"));
     } else {
         let mut seen = HashSet::new();
-        if !phones.iter().all(|p| seen.insert(phone_key(&p.phone))) {
+        if !phones.iter().all(|p| seen.insert(p.key())) {
             errors.push(FieldError::new("phones", "duplicate"));
         }
     }
@@ -224,6 +285,7 @@ pub(crate) async fn load_phones(
             .await?;
         for r in rows {
             map.entry(r.client_id).or_default().push(ClientPhone {
+                country: r.country,
                 phone: r.phone,
                 note: r.note,
             });
@@ -267,7 +329,8 @@ pub(crate) async fn write_phones(
             client_id: Set(client_id),
             position: Set(i as i32),
             phone: Set(p.phone.clone()),
-            phone_key: Set(phone_key(&p.phone)),
+            country: Set(p.country.clone()),
+            phone_key: Set(p.key()),
             note: Set(p.note.clone()),
         }
     }))
@@ -295,7 +358,7 @@ pub(crate) async fn insert_client(
             &phones,
             new.blacklisted,
         )),
-        phone_key: Set(phone_key(&main)),
+        phone_key: Set(phones.first().map(ClientPhone::key).unwrap_or_default()),
         name_key: Set(normalize_search(&full_name)),
         full_name: Set(full_name),
         phone: Set(main),
@@ -449,7 +512,7 @@ const ORDERS_COUNT_SQL: &str =
 const LAST_ORDER_SQL: &str = "(SELECT MAX(o.received_at) FROM orders o WHERE o.client_id = clients.id AND o.deleted_at IS NULL)";
 
 /// У клиента есть другой живой клиент с тем же непустым ключом имени или общим телефоном
-/// (сравниваются `phone_key` — последние 10 цифр; номера короче 6 цифр не считаются).
+/// (сравниваются полные ключи телефонов; номера короче 6 цифр не считаются).
 /// Два отдельных `EXISTS`, каждый по своему индексу (`name_key`, `phone_key`): общий подзапрос
 /// по всем клиентам делал фильтр квадратичным.
 const HAS_SIMILAR_SQL: &str = "((clients.name_key <> '' AND EXISTS (SELECT 1 FROM clients c2 \
@@ -499,7 +562,10 @@ pub(crate) async fn apply_client_fields(
     let res = client::Entity::update_many()
         .col_expr(client::Column::FullName, Expr::value(f.full_name))
         .col_expr(client::Column::Phone, Expr::value(main.clone()))
-        .col_expr(client::Column::PhoneKey, Expr::value(phone_key(&main)))
+        .col_expr(
+            client::Column::PhoneKey,
+            Expr::value(f.phones.first().map(ClientPhone::key).unwrap_or_default()),
+        )
         .col_expr(client::Column::Address, Expr::value(f.address))
         .col_expr(client::Column::Discount, Expr::value(f.discount.kopecks()))
         .col_expr(client::Column::DiscountBps, Expr::value(f.discount_bps))
@@ -624,7 +690,14 @@ impl Core {
             .await?
             .remove(&id)
             .unwrap_or_default();
-        let raw_phones = patch.phones.unwrap_or_else(|| current_phones.clone());
+        let raw_phones = if let Some(mut rows) = patch.phones {
+            if patch.phone_countries != Some(true) {
+                inherit_countries(&mut rows, &current_phones)?;
+            }
+            rows
+        } else {
+            current_phones.clone()
+        };
         let address = patch
             .address
             .map_or_else(|| current.address.clone(), |v| v.trim().to_owned());
@@ -784,14 +857,29 @@ impl Core {
         phone: &str,
     ) -> Result<Vec<Client>, CoreError> {
         client_access(actor)?;
-        let key = phone_key(phone);
-        if key.is_empty() {
+        let digits = normalize_phone(phone);
+        if digits.is_empty() {
             return Ok(Vec::new());
+        }
+        let plus = phone.trim_start().starts_with('+');
+        let mut keys = vec![mw_domain::phone::key(&digits, Some("intl"))];
+        if !plus {
+            keys.push(mw_domain::phone::key(&digits, None));
+            keys.push(mw_domain::phone::key(&digits, Some("none")));
+        }
+        let mut matched = Condition::any().add(client_phone::Column::PhoneKey.is_in(keys));
+        if plus {
+            // До появления стран полные иностранные номера сохранялись без знака «+».
+            matched = matched.add(
+                Condition::all()
+                    .add(client_phone::Column::Country.is_null())
+                    .add(client_phone::Column::PhoneKey.eq(format!("={digits}"))),
+            );
         }
         let by_key = Query::select()
             .column(client_phone::Column::ClientId)
             .from(client_phone::Entity)
-            .and_where(Expr::col(client_phone::Column::PhoneKey).eq(key))
+            .cond_where(matched)
             .to_owned();
         let models = client::Entity::find()
             .filter(client::Column::DeletedAt.is_null())
@@ -812,12 +900,20 @@ impl Core {
         actor: &Actor,
         field: ClientSuggestionField,
         query: &str,
+        country: Option<&str>,
     ) -> Result<Vec<Client>, CoreError> {
         client_access(actor)?;
         let mut select = client::Entity::find().filter(client::Column::DeletedAt.is_null());
         match field {
             ClientSuggestionField::Phone => {
-                let Some(matched) = phone_suggestion_ids(query) else {
+                if country
+                    .is_some_and(|c| c != "none" && mw_domain::phone::calling_code(c).is_none())
+                {
+                    return Err(CoreError::Validation(vec![FieldError::new(
+                        "country", "invalid",
+                    )]));
+                }
+                let Some(matched) = phone_suggestion_ids(query, country) else {
                     return Ok(Vec::new());
                 };
                 select = select.filter(client::Column::Id.in_subquery(matched));
@@ -860,27 +956,53 @@ fn digit_prefix(column: client_phone::Column, digits: &str) -> Condition {
     range
 }
 
-/// Номера для подбора при приёме. Десять цифр, либо одиннадцать с 7/8 — как при показе
-/// с +7. У остальных номеров код не отделяется. Голое «812» допускает и код города 812.
-fn phone_suggestion_ids(query: &str) -> Option<SelectStatement> {
+/// Выбранная страна уточняет именно национальный ввод. Явный «+» заменяет
+/// настройку, а для старых форм без страны остаётся поиск по прежним правилам.
+fn phone_suggestion_ids(query: &str, country: Option<&str>) -> Option<SelectStatement> {
     let digits = normalize_phone(query);
     let plus = query.trim_start().starts_with('+');
-    if digits.is_empty() || digits == "7" || (digits == "8" && !plus) {
+    let code = country.and_then(mw_domain::phone::calling_code);
+    if digits.is_empty()
+        || ((country.is_none() || code == Some("7") || plus)
+            && (digits == "7" || (digits == "8" && !plus)))
+    {
         return None;
     }
     let phone = client_phone::Column::Phone;
     let key = client_phone::Column::PhoneKey;
-    let domestic = Condition::any()
-        .add(phone.like("__________"))
-        .add(phone.like("7__________"))
-        .add(phone.like("8__________"));
-    let direct = || {
+    let region = client_phone::Column::Country;
+    // Только национальная часть +7 имеет ключ из десяти цифр без служебного знака.
+    let domestic = Condition::all()
+        .add(key.like("__________"))
+        .add(key.not_like("+%"));
+    let local = || {
         Condition::all()
             .add(digit_prefix(phone, &digits))
+            .add(
+                Condition::any()
+                    .add(region.eq("none"))
+                    .add(region.is_null()),
+            )
             .add(domestic.clone().not())
     };
+    let international = |prefix: &str| {
+        Condition::all().add(digit_prefix(phone, prefix)).add(
+            Condition::any()
+                .add(key.like("+%"))
+                .add(Condition::all().add(region.is_null()).add(key.like("=%"))),
+        )
+    };
     let matched = if plus && !digits.starts_with('7') {
-        direct()
+        international(&digits)
+    } else if !plus && country == Some("none") {
+        local()
+    } else if !plus
+        && let Some(cc) = code
+        && cc != "7"
+    {
+        Condition::any()
+            .add(international(&format!("{cc}{digits}")))
+            .add(local())
     } else {
         let stripped = digits.strip_prefix(['7', '8']);
         let prefix = stripped.unwrap_or(&digits);
@@ -891,11 +1013,25 @@ fn phone_suggestion_ids(query: &str) -> Option<SelectStatement> {
                 .add(domestic.clone())
         };
         let mut any = Condition::any().add(by_national(prefix));
+        // У длинных номеров зоны +7 ключ включает код, как у прочих международных.
+        if plus {
+            any = any.add(international(&digits));
+        } else if code == Some("7") {
+            any = any.add(digit_prefix(key, &format!("+7{digits}")));
+        }
         if !plus && stripped.is_some() && !mobile_with_code {
             any = any.add(by_national(&digits));
         }
-        if !plus && !mobile_with_code {
-            any = any.add(direct());
+        if !plus && country.is_some() {
+            any = any.add(local());
+        } else if !plus && !mobile_with_code {
+            // Единый диапазон для старой формы. Два одинаковых диапазона через OR
+            // приводят к полному перебору в SQLite при вводе первой «9».
+            any = any.add(
+                Condition::all()
+                    .add(digit_prefix(phone, &digits))
+                    .add(domestic.not()),
+            );
         }
         any
     };
@@ -908,17 +1044,35 @@ fn phone_suggestion_ids(query: &str) -> Option<SelectStatement> {
     )
 }
 
+/// Явный код в справочнике и заказах нельзя сокращать до последних десяти цифр.
+/// Для обычных числовых запросов (в том числе IMEI) остаётся общий разбор.
+pub(crate) fn phone_filter(input: &str) -> Option<SelectStatement> {
+    let query = input.trim();
+    if !query.starts_with('+')
+        || !query[1..]
+            .chars()
+            .all(|c| c.is_ascii_digit() || c.is_whitespace() || "-().".contains(c))
+    {
+        return None;
+    }
+    phone_suggestion_ids(query, None)
+}
+
 /// Условия списка клиентов; общие для списка и выгрузки.
 pub(crate) fn client_filtered(filter: &ClientFilter) -> Select<client::Entity> {
     let mut select = client::Entity::find().filter(client::Column::DeletedAt.is_null());
-    for token in search_tokens(&filter.query) {
-        let matches =
-            |column| Expr::col(column).like(LikeExpr::new(like_contains(&token)).escape('\\'));
-        select = select.filter(
-            Condition::any()
-                .add(matches(client::Column::SearchText))
-                .add(matches(client::Column::DirectoryText)),
-        );
+    if let Some(ids) = phone_filter(&filter.query) {
+        select = select.filter(client::Column::Id.in_subquery(ids));
+    } else {
+        for token in search_tokens(&filter.query) {
+            let matches =
+                |column| Expr::col(column).like(LikeExpr::new(like_contains(&token)).escape('\\'));
+            select = select.filter(
+                Condition::any()
+                    .add(matches(client::Column::SearchText))
+                    .add(matches(client::Column::DirectoryText)),
+            );
+        }
     }
     if filter.duplicates {
         select = select.filter(Expr::cust(HAS_SIMILAR_SQL));
@@ -1065,8 +1219,20 @@ mod tests {
             if label != "sqlite" {
                 continue;
             }
-            for input in ["9", "+7 900", "8 900", "812", "+44 198"] {
-                let query = phone_suggestion_ids(input)
+            for (input, country) in [
+                ("9", None),
+                ("+7 900", None),
+                ("8 900", None),
+                ("812", None),
+                ("+44 198", None),
+                ("+375 29", None),
+                ("9", Some("RU")),
+                ("812", Some("RU")),
+                ("29", Some("BY")),
+                ("9", Some("US")),
+                ("9", Some("none")),
+            ] {
+                let query = phone_suggestion_ids(input, country)
                     .unwrap()
                     .to_string(sea_orm::sea_query::SqliteQueryBuilder);
                 let plan = db
@@ -1084,11 +1250,11 @@ mod tests {
                     steps
                         .iter()
                         .any(|s| s.contains("SEARCH client_phones USING INDEX")),
-                    "{input}: {steps:?}"
+                    "{input}, {country:?}: {steps:?}"
                 );
                 assert!(
                     !steps.iter().any(|s| s.contains("SCAN client_phones")),
-                    "{input}: {steps:?}"
+                    "{input}, {country:?}: {steps:?}"
                 );
             }
         }

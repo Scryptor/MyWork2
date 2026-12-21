@@ -61,6 +61,23 @@ fn order_with_client(phones_list: &[&str]) -> NewOrder {
 }
 
 #[tokio::test]
+async fn international_phone_prints_once_with_code() -> Result<(), CoreError> {
+    for t in cores().await {
+        let order = create_order_with(&t, |n| {
+            n.client = ClientRef::New(NewClient {
+                full_name: "Мария".into(),
+                phones: vec![country_phone("12025550143", "US")],
+                ..Default::default()
+            })
+        })
+        .await;
+        let act = text(&t, request(DocumentKind::IntakeAct, Some(order.id))).await;
+        assert_twice(t.label, &act, &["Телефон+1 202 555-0143".into()]);
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn intake_act_and_sticker_print_the_selected_day() -> Result<(), CoreError> {
     for t in cores().await {
         let order = t

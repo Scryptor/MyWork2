@@ -633,7 +633,8 @@ test('draft survives a reload', async ({ page }) => {
 	await expect(page.getByRole('heading', { name: 'Заказы', level: 1 })).toBeVisible();
 	await page.keyboard.press('n');
 	await expect(malfunctionOf(page)).toHaveValue('Разбит экран');
-	await expect(phoneOf(page)).toHaveValue('+7 000 123-45-67');
+	await expect(sheetOf(page).getByRole('button', { name: /\+7/ })).toBeVisible();
+	await expect(phoneOf(page)).toHaveValue('000 123-45-67');
 	await expect(prepaymentOf(page)).toHaveValue(/^1\s500$/);
 
 	// «Отмена» drops the draft.
@@ -1048,7 +1049,7 @@ test('«Принять» again after no answer and an edit: the order is that of
 	await expect(page.getByRole('dialog', { name: /^Акт приёма/ })).toHaveCount(0);
 });
 
-for (const by of ['телефону', 'ФИО']) {
+for (const by of ['телефону', 'международному телефону', 'ФИО']) {
 	test(`После потери ответа выбор клиента по ${by} сохраняет единственный заказ`, async ({
 		page,
 		request
@@ -1058,6 +1059,8 @@ for (const by of ['телефону', 'ФИО']) {
 		await page.clock.install();
 		await openIntake(page);
 		if (by === 'телефону') await phoneOf(page).fill(uniqPhone());
+		if (by === 'международному телефону')
+			await phoneOf(page).pressSequentially('+120255501' + uniqPhone().slice(-2));
 		await nameOf(page).fill(name);
 		await fillByHand(page, marker);
 		const late = await answerLate(page);
@@ -1720,7 +1723,8 @@ test.describe('Приём на телефоне', () => {
 			const phone = phoneOf(page);
 			await phone.fill('79000000000');
 			await nameOf(page).focus();
-			await expect(phone).toHaveValue('+7 900 000-00-00');
+			await expect(sheetOf(page).getByRole('button', { name: /\+7/ })).toBeVisible();
+			await expect(phone).toHaveValue('900 000-00-00');
 			const extra = sheetOf(page).getByRole('button', { name: '＋ номер' });
 			await expect(extra).toBeVisible();
 			expect

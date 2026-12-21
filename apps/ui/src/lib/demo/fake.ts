@@ -424,6 +424,7 @@ export function makeOrders(count: number, seed = 1): OrderListItem[] {
 			partner_order_number: null,
 			client_name: client.name,
 			client_phone: client.phone,
+			client_phone_country: null,
 			client_blacklisted: client.blacklisted,
 			service_point_id:
 				rng() < 0.05

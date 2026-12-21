@@ -10,6 +10,41 @@ use mw_domain::permission::Permission;
 use mw_domain::validation::FieldError;
 
 #[tokio::test]
+async fn phone_country_is_shared_validated_and_protected() -> Result<(), CoreError> {
+    let patch = |code: &str| {
+        serde_json::from_value::<SettingsPatch>(serde_json::json!({"phone_country":code})).unwrap()
+    };
+    let code =
+        |core: &Core| serde_json::to_value(core.settings()).unwrap()["phone_country"].clone();
+    for t in cores().await {
+        assert_eq!(code(&t.core), "RU");
+        assert!(matches!(
+            t.core
+                .update_settings(&actor_with(&[Permission::OrdersEdit]), patch("BY"))
+                .await,
+            Err(CoreError::Forbidden(Permission::SettingsManage))
+        ));
+        for bad in ["", "+7", "ZZ", "ru", "intl"] {
+            assert_validation(
+                t.core.update_settings(&admin(), patch(bad)).await,
+                &[("phone_country", "invalid")],
+            );
+        }
+        t.core.update_settings(&admin(), patch("BY")).await?;
+        let reopened = Core::open(t.core.db().clone(), t.clock.clone(), "UTC").await?;
+        assert_eq!(code(&reopened), "BY");
+        reopened.update_settings(&admin(), patch("BY")).await?;
+        reopened
+            .update_settings(&admin(), SettingsPatch::default())
+            .await?;
+        assert_eq!(count_audit(&reopened, "settings.updated").await, 1);
+        reopened.update_settings(&admin(), patch("none")).await?;
+        assert_eq!(code(&reopened), "none");
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn partner_order_number_visibility_is_shared_and_protected() -> Result<(), CoreError> {
     for t in cores().await {
         let visible = |core: &Core| {

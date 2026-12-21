@@ -297,3 +297,14 @@ it('не отправляет скрытые поля вместе с досту
 	});
 	editor.dispose();
 });
+
+it('явно сообщает о поддержке страны при удалении последнего такого номера', async () => {
+	const server = fakeServer(
+		client(5, { phones: [{ phone: '0202555014', country: 'none', note: '' }] })
+	);
+	const ed = createClientEditor(server.current, { api: server.api });
+	ed.autosave.commit('phones', []);
+	await settle();
+	expect(server.api.updateClient).toHaveBeenCalledWith(5, 1, { phones: [], phone_countries: true });
+	ed.dispose();
+});

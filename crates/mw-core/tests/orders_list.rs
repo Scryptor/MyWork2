@@ -17,6 +17,43 @@ fn order_query(query: &str) -> OrderFilter {
 }
 
 #[tokio::test]
+async fn international_phone_list_uses_full_code_and_main_country() -> Result<(), CoreError> {
+    for t in cores().await {
+        let ru = make_client(&t, "Россия", &["82025550143"]).await;
+        make_order_for(&t, ru.id).await;
+        let us = t
+            .core
+            .create_client(
+                &admin(),
+                mw_core::NewClient {
+                    full_name: "Иван".into(),
+                    phones: vec![
+                        country_phone("12025550143", "US"),
+                        country_phone("375290000000", "BY"),
+                    ],
+                    ..Default::default()
+                },
+            )
+            .await?;
+        let expected = make_order_for(&t, us.id).await;
+        for q in ["+1 (202) 555-0143", "+375 29 000"] {
+            let page = t
+                .core
+                .list_orders(&admin(), &order_query(q), OrderSort::default(), 10, 0)
+                .await?;
+            assert_eq!(page.total, 1, "{q}");
+            assert_eq!(page.items[0].id, expected.id);
+            assert_eq!(page.items[0].client_phone, "12025550143");
+            assert_eq!(
+                serde_json::to_value(&page.items[0]).unwrap()["client_phone_country"],
+                "US"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn partner_order_exact_matches_precede_partial_matches_before_paging() -> Result<(), CoreError>
 {
     for t in cores().await {

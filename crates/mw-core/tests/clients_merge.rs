@@ -24,6 +24,37 @@ fn merge(target: &mw_core::Client, sources: &[(i64, i64)]) -> MergeClients {
 }
 
 #[tokio::test]
+async fn international_phone_merge_drops_only_one_key() -> Result<(), CoreError> {
+    for t in cores().await {
+        let target = make_client(&t, "Один", &["82025550143"]).await;
+        let local = common::country_phone("2025550143", "none");
+        let us = common::country_phone("12025550143", "US");
+        let source = t
+            .core
+            .create_client(
+                &admin(),
+                mw_core::NewClient {
+                    full_name: "Другой".into(),
+                    phones: vec![us.clone(), local.clone()],
+                    ..Default::default()
+                },
+            )
+            .await?;
+        assert!(
+            t.core
+                .similar_clients(&admin(), target.id)
+                .await?
+                .is_empty()
+        );
+        let mut m = merge(&target, &[(source.id, 1)]);
+        m.drop_phones.push(us.key());
+        let kept = t.core.merge_clients(&admin(), m).await?;
+        assert_eq!(kept.phones, [target.phones[0].clone(), local]);
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn merge_bumps_moved_order_and_device_versions() -> Result<(), CoreError> {
     for t in cores().await {
         let c = &t.core;
@@ -83,6 +114,7 @@ async fn merge_moves_orders_merges_phones_and_keeps_snapshots() -> Result<(), Co
                 mw_core::NewClient {
                     full_name: "Анна Ким".into(),
                     phones: vec![ClientPhone {
+                        country: None,
                         phone: "8 911 000-00-01".into(),
                         note: "жена".into(),
                     }],
@@ -98,10 +130,12 @@ async fn merge_moves_orders_merges_phones_and_keeps_snapshots() -> Result<(), Co
                     full_name: "Ким Анна".into(),
                     phones: vec![
                         ClientPhone {
+                            country: None,
                             phone: "+7 911 000-00-01".into(),
                             note: "дубль".into(),
                         },
                         ClientPhone {
+                            country: None,
                             phone: "8 911 000-00-02".into(),
                             note: "раб".into(),
                         },
@@ -124,10 +158,12 @@ async fn merge_moves_orders_merges_phones_and_keeps_snapshots() -> Result<(), Co
             merged.phones,
             vec![
                 ClientPhone {
+                    country: None,
                     phone: "89110000001".into(),
                     note: "жена".into()
                 },
                 ClientPhone {
+                    country: None,
                     phone: "89110000002".into(),
                     note: "раб".into()
                 },

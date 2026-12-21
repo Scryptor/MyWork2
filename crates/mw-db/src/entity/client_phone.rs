@@ -9,6 +9,7 @@ pub struct Model {
     pub client_id: i64,
     pub position: i32,
     pub phone: String,
+    pub country: Option<String>,
     pub phone_key: String,
     pub note: String,
 }

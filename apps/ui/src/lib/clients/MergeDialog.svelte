@@ -132,7 +132,9 @@
 		c.phones.length === 0
 			? [t.empty]
 			: c.phones.map((p) =>
-					p.note ? `${formatPhone(p.phone)} (${p.note})` : formatPhone(p.phone)
+					p.note
+						? `${formatPhone(p.phone, p.country)} (${p.note})`
+						: formatPhone(p.phone, p.country)
 				);
 	function shown(c: Client, f: MergeField): string {
 		if (f === 'blacklisted') return c.blacklisted ? t.yes : t.no;
@@ -143,14 +145,14 @@
 	const request = $derived(clients && choice ? toMergeRequest(choice, clients, dropped) : null);
 	/** Every number of the clients joined; more than a client may have: some have to be left out. */
 	const joined = $derived(clients && choice ? mergedPhones(clients, choice.targetId) : []);
-	const kept = $derived(joined.filter((p) => !dropped.has(phoneKey(p.phone))));
+	const kept = $derived(joined.filter((p) => !dropped.has(phoneKey(p.phone, p.country))));
 	const tooMany = $derived(kept.length > MAX_CLIENT_PHONES);
 	const canMerge = $derived(!!request && !tooMany && !loading && loadError === null);
-	function keepPhone(phone: string, keep: boolean) {
+	function keepPhone(key: string, keep: boolean) {
 		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- a copy that replaces the raw state
 		const next = new Set(dropped);
-		if (keep) next.delete(phoneKey(phone));
-		else next.add(phoneKey(phone));
+		if (keep) next.delete(key);
+		else next.add(key);
 		dropped = next;
 	}
 	const summary = $derived.by(() => {
@@ -160,7 +162,9 @@
 		return [
 			`${t.stays}: ${displayName(request.full_name) || ru.client.noName}`,
 			countLabel(orders, ru.orders.forms),
-			phones.length === 0 ? t.noPhones : phones.map((p) => formatPhone(p.phone)).join(', ')
+			phones.length === 0
+				? t.noPhones
+				: phones.map((p) => formatPhone(p.phone, p.country)).join(', ')
 		].join(' · ');
 	});
 	const confirmText = $derived(
@@ -257,15 +261,15 @@
 			{#if joined.length > MAX_CLIENT_PHONES}
 				<Callout tone="danger" title={t.phonesTooMany(joined.length, MAX_CLIENT_PHONES)}>
 					<div role="group" aria-label={t.phonesGroup} class="keep-phones">
-						{#each joined as p (phoneKey(p.phone))}
+						{#each joined as p (phoneKey(p.phone, p.country))}
 							<label class="keep-phone">
 								<input
 									type="checkbox"
-									aria-label={t.phoneKeep(formatPhone(p.phone))}
-									checked={!dropped.has(phoneKey(p.phone))}
-									onchange={(e) => keepPhone(p.phone, e.currentTarget.checked)}
+									aria-label={t.phoneKeep(formatPhone(p.phone, p.country))}
+									checked={!dropped.has(phoneKey(p.phone, p.country))}
+									onchange={(e) => keepPhone(phoneKey(p.phone, p.country), e.currentTarget.checked)}
 								/>
-								<span class="num">{formatPhone(p.phone)}</span>
+								<span class="num">{formatPhone(p.phone, p.country)}</span>
 								{#if p.note}<span class="muted">{p.note}</span>{/if}
 							</label>
 						{/each}

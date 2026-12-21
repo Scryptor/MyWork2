@@ -3,7 +3,10 @@
 	import { untrack, type Snippet } from 'svelte';
 	import { layers } from '#lib/design/layers.svelte.js';
 	import { formatPhone, phoneDigits } from '#lib/format/phone.js';
+	import type { PhoneDraft } from '#lib/format/phone-entry.js';
 	import Field from './Field.svelte';
+	import PhoneCountry from './PhoneCountry.svelte';
+	import { phoneField } from './phone-field.svelte.js';
 	import './popup.css';
 
 	let {
@@ -22,6 +25,9 @@
 		help,
 		error,
 		phone = false,
+		defaultCountry,
+		phoneRow,
+		onphone,
 		lookup,
 		option,
 		suffix,
@@ -46,8 +52,11 @@
 		help?: string | readonly string[];
 		error?: string;
 		phone?: boolean;
-		lookup: (query: string, signal: AbortSignal) => Promise<T[]>;
-		option: Snippet<[T, string]>;
+		defaultCountry?: string;
+		phoneRow?: PhoneDraft;
+		onphone?: (next: PhoneDraft) => void;
+		lookup: (query: string, signal: AbortSignal, country?: string) => Promise<T[]>;
+		option: Snippet<[T, string, string?]>;
 		suffix?: Snippet;
 		onpick: (item: T) => void;
 		manualLabel: string;
@@ -62,9 +71,28 @@
 	let searching = $state(false);
 	let open = $state(false);
 	let items = $state.raw<T[]>([]);
+	const international = $derived(phone && !!defaultCountry);
+	const field = phoneField({
+		get row() {
+			return phoneRow ?? { phone: value, note: '' };
+		},
+		get defaultCountry() {
+			return defaultCountry;
+		},
+		get disabled() {
+			return disabled;
+		},
+		get onphone() {
+			return onphone;
+		},
+		onchange: startSearch
+	});
 	const withPlus = $derived(phone && explicitNumber === value);
-	const query = $derived(withPlus && value ? '+' + value : value.trim());
+	const query = $derived(
+		international ? field.query : withPlus && value ? '+' + value : value.trim()
+	);
 	const shown = $derived.by(() => {
+		if (international) return field.shown;
 		if (editing !== null) return editing;
 		if (!phone) return value;
 		if (withPlus && !/^7\d{10}$/.test(value)) return '+' + value;
@@ -78,13 +106,14 @@
 
 	$effect(() => {
 		const q = query;
+		const country = international ? field.queryCountry : undefined;
 		items = [];
 		open = false;
-		if (disabled || !searching || !q || (phone && /^(?:\+?7|8)$/.test(q))) return;
+		if (disabled || !searching || !q || (phone && !international && /^(?:\+?7|8)$/.test(q))) return;
 		const controller = new AbortController();
 		const timer = setTimeout(async () => {
 			try {
-				const result = await lookup(q, controller.signal);
+				const result = await lookup(q, controller.signal, country);
 				if (!controller.signal.aborted) {
 					items = result;
 					open = result.length > 0;
@@ -115,6 +144,7 @@
 	}
 
 	function onInput(e: Event & { currentTarget: HTMLInputElement }) {
+		if (international) return field.input(e);
 		const input = e.currentTarget;
 		const typed = input.value;
 		editing = phone ? typed : null;
@@ -143,14 +173,21 @@
 			value={String(item.id)}
 			disabled={optionDisabled?.(item) ?? false}
 		>
-			<span>{@render option(item, query)}</span>
+			<span>{@render option(item, query, international ? field.queryCountry : undefined)}</span>
 		</Combobox.Item>
 	{/each}
 	{#if items.length}<Combobox.Item class="mw-option" value="manual">{manualLabel}</Combobox.Item
 		>{/if}
 {/snippet}
 
-<Field id={id ?? uid} {label} {labelAction} {hint} {help} {error}>
+<Field
+	id={id ?? uid}
+	{label}
+	{labelAction}
+	{hint}
+	{help}
+	error={(international && field.error) || error}
+>
 	{#snippet children(f)}
 		<Combobox.Root
 			type="single"
@@ -166,6 +203,21 @@
 			inputValue={shown}
 		>
 			<div class="mw-box" class:disabled class:invalid={f.invalid}>
+				{#if international}
+					<PhoneCountry
+						country={field.country}
+						code={field.code}
+						{disabled}
+						input={ref}
+						onselect={field.select}
+						onopen={() => {
+							close();
+							field.open();
+						}}
+						onclose={field.close}
+						onblur={field.blur}
+					/>
+				{/if}
 				<Combobox.Input
 					id={f.id}
 					{placeholder}
@@ -180,17 +232,26 @@
 						if (searchOnFocus) searching = !manual;
 					}}
 					oninput={onInput}
+					onpaste={international ? field.paste : undefined}
+					oncopy={international ? field.copy : undefined}
 					onkeydown={(e) => {
+						if (international) field.keydown(e);
 						if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) e.preventDefault();
 						if (e.key === 'ArrowDown' || e.key === 'ArrowUp') startSearch();
 					}}
-					onblur={() => {
+					onblur={(e) => {
+						if (international) field.blur(e);
 						editing = null;
 						close();
 					}}
 				>
 					{#snippet child({ props })}
-						<input {...props} bind:this={ref} value={shown} />
+						<input
+							{...props}
+							onbeforeinput={international ? field.beforeinput : undefined}
+							bind:this={ref}
+							value={shown}
+						/>
 					{/snippet}
 				</Combobox.Input>
 				{#if suffix}<span class="mw-affix">{@render suffix()}</span>{/if}

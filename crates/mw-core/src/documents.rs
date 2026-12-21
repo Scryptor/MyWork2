@@ -23,7 +23,6 @@ use mw_domain::money::{Money, doc_text, format_money_doc};
 use mw_domain::pages::PageSelection;
 use mw_domain::pattern::pattern_text;
 use mw_domain::permission::Permission;
-use mw_domain::phone::format_phone;
 use mw_domain::settlement::SettlementKind;
 use mw_domain::stock_place::cell_code;
 use mw_domain::validation::FieldError;
@@ -1153,7 +1152,7 @@ fn order_data(
     let phones: Vec<String> = client
         .phones
         .iter()
-        .map(|p| format_phone(&p.phone))
+        .map(crate::ClientPhone::display)
         .collect();
     let warranty = order.device.as_ref().filter(|d| d.warranty_state.is_some());
     let source = warranty
@@ -1580,6 +1579,7 @@ mod tests {
 
     fn phone(digits: &str) -> ClientPhone {
         ClientPhone {
+            country: None,
             phone: digits.into(),
             note: "мама".into(),
         }

@@ -104,6 +104,7 @@
 		lateAnswer,
 		mergeSuggestions,
 		missingRequired,
+		phoneIssue,
 		newDraftKey,
 		parseDraft,
 		photoLock,
@@ -773,6 +774,7 @@
 	/** «intake_required_fields»: the server also wants the brand and the model. */
 	const strict = $derived(app.settings.intake_required_fields);
 	const missing = $derived(missingRequired(draft, strict));
+	const badPhone = $derived(phoneIssue(draft, app.settings.phone_country));
 	const wrong = $derived(MONEY_KEYS.filter((k) => wrongMoney[k]));
 	const unadded = $derived(LIST_KEYS.filter((k) => pending[k].trim() !== ''));
 	const required = (key: RequiredKey, text: string) =>
@@ -804,6 +806,14 @@
 		// В раскрытом выборе обе комбинации с Enter подтверждают только дату.
 		if (editingDate) return applyDate(dateValue);
 		if (intake.submitting) return;
+		if (badPhone) {
+			attempted = true;
+			await tick();
+			document
+				.getElementById(badPhone.index ? 'intake-phone-' + badPhone.index : PHONE_ID)
+				?.focus();
+			return;
+		}
 		if (draft.device && draft.needsSource) {
 			showError('Выберите исходный заказ для этого обращения');
 			document.getElementById('intake-device-source')?.focus();
@@ -1052,7 +1062,14 @@
 		<div class="form" bind:this={formElement} inert={intake.formLocked}>
 			<Card padding="sm"
 				><div class="client-step">
-					<ClientStep bind:draft sources={dictionaries.client_source} {errors} onchosen={chosen} />
+					<ClientStep
+						bind:draft
+						defaultCountry={app.settings.phone_country}
+						phoneError={attempted || !app.settings.phone_country ? badPhone : undefined}
+						sources={dictionaries.client_source}
+						{errors}
+						onchosen={chosen}
+					/>
 					{#if app.settings.show_partner_order_number !== false}
 						{#if partnerOpen}
 							<TextInput
@@ -1351,6 +1368,7 @@
 
 		<IntakeAside
 			{missing}
+			phoneError={badPhone && !missing.includes('contact') ? t.checkPhone : undefined}
 			wrong={wrong.map((k) => MONEY_FIELDS[k].label)}
 			clientId={draft.clientId}
 			serial={draft.serial}

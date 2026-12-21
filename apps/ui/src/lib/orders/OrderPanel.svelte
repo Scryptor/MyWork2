@@ -408,7 +408,11 @@
 	{#snippet footer()}
 		{#if display.phone}
 			{#if mainPhone}
-				<Button size="sm" href="tel:{dialNumber(mainPhone)}" icon={Phone}>{t.call}</Button>
+				<Button
+					size="sm"
+					href="tel:{dialNumber(mainPhone, shownClient?.phones[0]?.country)}"
+					icon={Phone}>{t.call}</Button
+				>
 			{/if}
 			{#if media && canEdit}
 				<Button

@@ -7,6 +7,187 @@ use mw_core::{
 use mw_domain::permission::Permission;
 
 #[tokio::test]
+async fn international_phone_search_respects_country_and_legacy_digits() -> Result<(), CoreError> {
+    for t in cores().await {
+        let local = common::make_client(&t, "Местный", &["82025550143"]).await;
+        let old = common::make_client(&t, "А", &["12025550143"]).await;
+        let us = t
+            .core
+            .create_client(
+                &admin(),
+                NewClient {
+                    full_name: "Б".into(),
+                    phones: vec![common::country_phone("12025550143", "US")],
+                    ..Default::default()
+                },
+            )
+            .await?;
+        t.core
+            .create_client(
+                &admin(),
+                NewClient {
+                    full_name: "В".into(),
+                    phones: vec![common::country_phone("12025550143", "none")],
+                    ..Default::default()
+                },
+            )
+            .await?;
+        assert_eq!(
+            ids(t
+                .core
+                .find_clients_by_phone(&admin(), "+1 202 555 0143")
+                .await?),
+            [old.id, us.id]
+        );
+        assert_eq!(
+            ids(t
+                .core
+                .find_clients_by_phone(&admin(), "+7 202 555 0143")
+                .await?),
+            [local.id]
+        );
+        let mut found = ids(t
+            .core
+            .find_clients(&admin(), "+1 (202) 555-0143", 50, 0)
+            .await?
+            .items);
+        found.sort();
+        assert_eq!(found, [old.id, us.id]);
+        assert_eq!(
+            ids(t
+                .core
+                .find_clients(&admin(), "+7 202 555", 50, 0)
+                .await?
+                .items),
+            [local.id]
+        );
+        assert_eq!(
+            t.core.find_clients(&admin(), "5550143", 50, 0).await?.total,
+            4
+        );
+        assert!(t.core.similar_clients(&admin(), us.id).await?.is_empty());
+        let long = t
+            .core
+            .create_client(
+                &admin(),
+                NewClient {
+                    full_name: "Длинный".into(),
+                    phones: vec![common::country_phone("790000000000001", "RU")],
+                    ..Default::default()
+                },
+            )
+            .await?;
+        assert_eq!(
+            ids(t
+                .core
+                .find_clients(&admin(), "+790000000000001", 50, 0)
+                .await?
+                .items),
+            [long.id]
+        );
+        assert_eq!(
+            ids(t
+                .core
+                .suggest_clients(
+                    &admin(),
+                    mw_core::ClientSuggestionField::Phone,
+                    "900",
+                    Some("RU")
+                )
+                .await?),
+            [long.id]
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn phone_country_roundtrip_and_old_editor() -> Result<(), CoreError> {
+    let marked = |phone: &str, country: &str| {
+        serde_json::from_value::<ClientPhone>(
+            serde_json::json!({"phone":phone,"country":country,"note":""}),
+        )
+        .unwrap()
+    };
+    for t in cores().await {
+        let actor = admin();
+        let create = |phones| {
+            t.core.create_client(
+                &actor,
+                NewClient {
+                    full_name: "Анна".into(),
+                    phones,
+                    ..Default::default()
+                },
+            )
+        };
+        for (number, country) in [
+            ("12025550143", "RU"),
+            ("12025550143", "ZZ"),
+            ("1234", "none"),
+            ("+1", "US"),
+            ("999123456789", "intl"),
+            ("+7", "intl"),
+            ("+7 900 000 00 доб. 00", "RU"),
+            ("+1 202 55 +5 0143", "US"),
+            ("12345 / 67890", "none"),
+            ("", "US"),
+        ] {
+            assert_validation(
+                create(vec![marked(number, country)]).await,
+                &[("phones", "invalid")],
+            );
+        }
+        let us = marked("12025550143", "US");
+        let ru = marked("72025550143", "RU");
+        let local = marked("0202555014", "none");
+        assert_validation(
+            create(vec![ru.clone(), phones(&["82025550143"]).remove(0)]).await,
+            &[("phones", "duplicate")],
+        );
+        let original = create(vec![us.clone(), ru.clone(), local.clone()]).await?;
+        assert_eq!(
+            t.core.get_client(&admin(), original.id).await?.phones,
+            original.phones
+        );
+        let mut reordered = phones(&["0202555014", "12025550143", "72025550143"]);
+        reordered[1].note = "другой".into();
+        let patch = |phones| ClientPatch {
+            phones: Some(phones),
+            ..Default::default()
+        };
+        let saved = t
+            .core
+            .update_client(&admin(), original.id, 1, patch(reordered.clone()))
+            .await?;
+        let mut changed = us;
+        changed.note = "другой".into();
+        assert_eq!(saved.phones, [local, changed, ru]);
+        assert_eq!(
+            t.core
+                .update_client(&admin(), original.id, 1, patch(reordered.clone()))
+                .await?
+                .version,
+            2
+        );
+        reordered[1].phone = "12025550155".into();
+        assert_validation(
+            t.core
+                .update_client(&admin(), original.id, 2, patch(reordered))
+                .await,
+            &[("phones", "country_required")],
+        );
+        assert_eq!(
+            t.core.get_client(&admin(), original.id).await?.phones,
+            saved.phones
+        );
+        let intl = marked("12025550143", "intl");
+        assert_eq!(create(vec![intl.clone()]).await?.phones, [intl]);
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn create_search_and_optimistic_locking() -> Result<(), CoreError> {
     for t in cores().await {
         // create_normalizes_and_finds_by_any_phone_format
@@ -273,10 +454,12 @@ async fn phones_list_keeps_order_and_any_number_finds_the_client() -> Result<(),
                     full_name: "ИВАНОВ ИВАН".into(),
                     phones: vec![
                         ClientPhone {
+                            country: None,
                             phone: "+7 (921) 123-45-67".into(),
                             note: String::new(),
                         },
                         ClientPhone {
+                            country: None,
                             phone: "8 911 765 43 21".into(),
                             note: " жена ".into(),
                         },
@@ -289,10 +472,12 @@ async fn phones_list_keeps_order_and_any_number_finds_the_client() -> Result<(),
             c.phones,
             vec![
                 ClientPhone {
+                    country: None,
                     phone: "79211234567".into(),
                     note: String::new()
                 },
                 ClientPhone {
+                    country: None,
                     phone: "89117654321".into(),
                     note: "жена".into()
                 }
@@ -389,6 +574,7 @@ async fn phone_list_validation() -> Result<(), CoreError> {
                 .create_client(
                     &admin(),
                     bad(vec![ClientPhone {
+                        country: None,
                         phone: "нет".into(),
                         note: "x".into(),
                     }]),
@@ -422,6 +608,7 @@ async fn phone_list_validation() -> Result<(), CoreError> {
                     &admin(),
                     NewClient {
                         phones: vec![ClientPhone {
+                            country: None,
                             phone: " ".into(),
                             note: " ".into(),
                         }],
@@ -456,6 +643,7 @@ async fn phone_input_is_validated_on_update_even_when_cleaned_list_is_unchanged(
         };
         let mut with_note_only = phones(&["89211234567"]);
         with_note_only.push(ClientPhone {
+            country: None,
             phone: "нет".into(),
             note: "x".into(),
         });
@@ -666,6 +854,7 @@ async fn seed_many_clients(t: &common::TestCore, n: usize) -> u64 {
                 id: Set(i64::try_from(i).unwrap() + 1),
                 client_id: Set(i64::try_from(i).unwrap() + 1),
                 position: Set(0),
+                country: Set(None),
                 phone_key: Set(phone_key(&phone)),
                 phone: Set(phone),
                 note: Set(String::new()),
@@ -718,6 +907,7 @@ async fn directory_search_includes_private_fields_and_phone_notes() -> Result<()
                     note: "По вечерам".into(),
                     source: "Рекомендация".into(),
                     phones: vec![ClientPhone {
+                        country: None,
                         phone: "79001112233".into(),
                         note: "Рабочий".into(),
                     }],

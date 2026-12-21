@@ -4,7 +4,6 @@ use std::collections::HashSet;
 
 use mw_db::entity::{attachment, client, client_phone, order};
 use mw_domain::permission::Permission;
-use mw_domain::phone::phone_key;
 use mw_domain::validation::FieldError;
 use sea_orm::ExprTrait;
 use sea_orm::sea_query::{Expr, Order, Query};
@@ -59,6 +58,7 @@ pub struct MergeClients {
     /// Итоговый клиент в чёрном списке.
     pub blacklisted: bool,
     /// Номера, которые не попадут в итогового клиента (по ключу номера: `8…` и `+7…` — один номер).
+    /// Международный ключ начинается с «+», местный от десяти цифр — с «=».
     /// Лишний, неизвестный ключ пропускается. Нужен, когда вместе больше десяти телефонов.
     #[serde(default)]
     pub drop_phones: Vec<String>,
@@ -104,7 +104,7 @@ impl Core {
             .remove(&id)
             .unwrap_or_default()
             .iter()
-            .map(|p| phone_key(&p.phone))
+            .map(ClientPhone::key)
             .filter(|k| k.len() >= 6)
             .collect();
         let mut cond = Condition::any();
@@ -179,7 +179,18 @@ impl Core {
         }
 
         // Телефоны цели, затем источников по порядку; номера с одинаковым ключом не повторяются.
-        let dropped: HashSet<String> = m.drop_phones.iter().map(|p| phone_key(p)).collect();
+        let dropped: HashSet<String> = m
+            .drop_phones
+            .iter()
+            .map(|p| {
+                let mode = match p.trim().as_bytes().first() {
+                    Some(b'+') => Some("intl"),
+                    Some(b'=') => Some("none"),
+                    _ => None,
+                };
+                mw_domain::phone::key(p, mode)
+            })
+            .collect();
         let mut seen = HashSet::new();
         let mut merged_phones: Vec<ClientPhone> = Vec::new();
         let target_phones = phone_map.remove(&target.id).unwrap_or_default();
@@ -187,7 +198,7 @@ impl Core {
             .iter()
             .chain(snapshots.iter().flat_map(|c| c.phones.iter()))
         {
-            let key = phone_key(&p.phone);
+            let key = p.key();
             if !dropped.contains(&key) && seen.insert(key) {
                 merged_phones.push(p.clone());
             }

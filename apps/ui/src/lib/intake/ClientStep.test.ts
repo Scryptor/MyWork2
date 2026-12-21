@@ -302,3 +302,24 @@ it.each([
 	await userEvent.click(phone);
 	expect((await screen.findAllByRole('option', hidden))[0]).toHaveTextContent('Тестова Анна');
 });
+
+it('код в строке, отдельный выбор для второго телефона и полный номер в заказе', async () => {
+	const fetch = server('phone', 'unused');
+	render(Harness, { defaultCountry: 'RU' });
+	const user = userEvent.setup();
+	const input = field('Телефон');
+	expect(screen.getByRole('button', { name: /Россия.*\+7/ })).toBeVisible();
+	expect(payload().new.phones).toHaveLength(0);
+	await user.click(input);
+	await user.paste('+1 (202) 555-0143');
+	expect(input).toHaveValue('202 555-0143');
+	expect(payload().new.phones).toEqual([{ phone: '12025550143', country: 'US', note: '' }]);
+	await waitFor(() => expect(fetch).toHaveBeenCalled());
+	expect(new URL(fetch.mock.calls.at(-1)![0], 'http://localhost').searchParams.get('q')).toBe(
+		'+12025550143'
+	);
+	await user.click(screen.getByRole('button', { name: /номер/i }));
+	expect(screen.getByRole('button', { name: /Россия.*\+7/ })).toBeVisible();
+	await user.type(screen.getByRole('textbox', { name: 'Номер 2' }), '89111234567');
+	expect(payload().new.phones[1]).toEqual({ phone: '79111234567', country: 'RU', note: '' });
+});

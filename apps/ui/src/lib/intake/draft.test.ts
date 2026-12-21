@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { phoneDraft } from '#lib/format/phone-entry.js';
 import type { AppSettings } from '$api/AppSettings';
 import type { Status } from '$api/Status';
 import { device, order, STATUSES } from '#lib/app/fixtures.test-helper.js';
@@ -20,6 +21,7 @@ import {
 	missingRequired,
 	newDraftKey,
 	parseDraft,
+	phoneIssue,
 	photoLock,
 	prepareTemplatePublication,
 	photosMayBeOrders,
@@ -56,7 +58,8 @@ const SETTINGS: AppSettings = {
 	intake_terms: '',
 	issue_terms: '',
 	client_part_warranty: 'Условия сервиса.',
-	timezone: 'UTC'
+	timezone: 'UTC',
+	phone_country: 'RU'
 };
 const STATUS_LIST: Status[] = [
 	...STATUSES,
@@ -1160,4 +1163,66 @@ describe('повторный приём того же аппарата', () => {
 		const statuses = [...STATUS_LIST, { ...STATUS_LIST[0]!, id: 57, warranty_intake: true }];
 		expect(intakeStatuses(statuses).some((s) => s.id === 57)).toBe(false);
 	});
+});
+
+it('сохраняет выбор страны, недописанный международный номер и повтор после смены настроек', () => {
+	const row = phoneDraft({ selected: 'RU', text: '+1 202 555-0143' }, 'рабочий');
+	const d = filled({ phones: [row] });
+	const sent = { ...d, attempt: attemptOf(d) };
+	const restored = parseDraft(
+		JSON.stringify(sent),
+		{ ...SETTINGS, phone_country: 'BY' },
+		STATUS_LIST
+	);
+	expect(restored.phones).toEqual([row]);
+	expect(attemptOf(restored)).toBe(sent.attempt);
+	expect(
+		startsAnotherOrder(restored, {
+			id: 5,
+			full_name: '',
+			phones: [{ phone: '12025550143', country: 'US', note: '' }]
+		})
+	).toBe(false);
+	expect(
+		startsAnotherOrder(restored, {
+			id: 6,
+			full_name: '',
+			phones: [{ phone: '12025550143', country: 'none', note: '' }]
+		})
+	).toBe(true);
+	const entry = { selected: 'BY', manual: true, text: '+1' };
+	const unfinished = filled({ phones: [phoneDraft(entry, '')] });
+	expect(parseDraft(JSON.stringify(unfinished), SETTINGS, STATUS_LIST).phones[0]?.entry).toEqual(
+		entry
+	);
+	expect(phoneIssue(unfinished, 'RU')?.index).toBe(0);
+	expect(phoneIssue(restored, undefined)?.message).toContain('обновите сервер');
+	expect(phoneIssue(restored, 'none')).toBeUndefined();
+});
+
+it('не отправляет ошибочный номер даже при заполненном ФИО, не меняет старые номера', () => {
+	for (const text of ['+', '+999', '+120255', '890000000', '9000000000000']) {
+		const d = filled({
+			fullName: 'Мария',
+			phones: [{ phone: '', note: '' }, phoneDraft({ selected: 'RU', text }, '')]
+		});
+		expect(phoneIssue(d, 'RU')?.index).toBe(1);
+		expect(phoneIssue({ ...d, clientId: 17 }, 'RU')).toBeUndefined();
+	}
+	const local = filled({ phones: [phoneDraft({ selected: 'RU', text: '812345' }, '')] });
+	expect(toNewOrder(local, null).client).toMatchObject({
+		new: { phones: [{ phone: '812345', country: 'none' }] }
+	});
+	const old = filled({ phones: [{ phone: '123456789', note: 'старый' }] });
+	expect(phoneIssue(old, 'RU')).toBeUndefined();
+	expect(parseDraft(JSON.stringify(old), SETTINGS, STATUS_LIST).phones).toEqual(old.phones);
+});
+
+it('не отправляет прежний номер после неоднозначной вставки, даже после перезапуска', () => {
+	const old = phoneDraft({ selected: 'RU', text: '9000000000' }, '');
+	const d = filled({ phones: [{ ...old, rejectedPaste: true }] });
+	const restored = parseDraft(JSON.stringify(d), SETTINGS, STATUS_LIST);
+	expect(phoneIssue(restored, 'RU')?.message).toContain('Введите один номер');
+	restored.phones[0] = old;
+	expect(phoneIssue(restored, 'RU')).toBeUndefined();
 });

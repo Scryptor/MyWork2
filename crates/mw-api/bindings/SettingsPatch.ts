@@ -83,6 +83,10 @@ client_part_warranty?: string,
  */
 timezone?: string, 
 /**
+ * Код региона для новых телефонов клиента или «none» для ввода без префикса.
+ */
+phone_country?: string, 
+/**
  * Что должно быть заполнено в заказе перед выдачей (без повторов, порядок не важен).
  */
 issue_required?: Array<IssueRequirement>, };

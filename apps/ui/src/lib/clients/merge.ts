@@ -79,7 +79,7 @@ export function mergedPhones(clients: readonly Client[], targetId: number): Clie
 	const out: ClientPhone[] = [];
 	for (const c of ordered) {
 		for (const p of c.phones) {
-			const key = phoneKey(p.phone);
+			const key = phoneKey(p.phone, p.country);
 			if (key === '' || seen.has(key)) continue;
 			seen.add(key);
 			out.push(p);
@@ -94,7 +94,7 @@ export function keptMergedPhones(
 	targetId: number,
 	dropped: ReadonlySet<string>
 ): ClientPhone[] {
-	return mergedPhones(clients, targetId).filter((p) => !dropped.has(phoneKey(p.phone)));
+	return mergedPhones(clients, targetId).filter((p) => !dropped.has(phoneKey(p.phone, p.country)));
 }
 
 /** The choice after the clients were read again: values the user picked stay while their client is there. */

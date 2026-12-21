@@ -10,6 +10,38 @@ use mw_domain::status::StatusKind;
 use sea_orm::EntityTrait;
 
 #[tokio::test]
+async fn international_phone_retry_keeps_first_country() -> Result<(), CoreError> {
+    for t in cores().await {
+        let us = country_phone("12025550143", "US");
+        let request = NewOrder {
+            request_key: Some("phone-retry".into()),
+            client: ClientRef::New(NewClient {
+                phones: vec![us.clone()],
+                ..Default::default()
+            }),
+            ..sample_new_order()
+        };
+        let first = t.core.create_order(&admin(), request.clone()).await?;
+        t.core
+            .update_settings(
+                &admin(),
+                SettingsPatch {
+                    phone_country: Some("none".into()),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        assert_eq!(first.id, t.core.create_order(&admin(), request).await?.id);
+        assert_eq!(
+            t.core.get_client(&admin(), first.client_id).await?.phones,
+            [us]
+        );
+        assert_eq!(count_audit(&t.core, "order.created").await, 1);
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn backdated_intake_preserves_audit_and_payment() -> Result<(), CoreError> {
     use mw_db::entity::{audit_log, order_payment};
     use sea_orm::{ColumnTrait, QueryFilter};

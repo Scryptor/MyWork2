@@ -1979,8 +1979,17 @@
           {
             "name": "q",
             "in": "query",
-            "description": "Введённое начало номера (с +7, с 8 или без кода) или часть ФИО.",
+            "description": "Начало номера или часть ФИО. Явный «+» заменяет выбранный код.",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "country",
+            "in": "query",
+            "description": "Регион для национального ввода или «none» для местного номера.",
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -12860,6 +12869,7 @@
           "issue_terms",
           "client_part_warranty",
           "timezone",
+          "phone_country",
           "issue_required"
         ],
         "properties": {
@@ -12944,6 +12954,10 @@
             "format": "int32",
             "description": "Процент мастера, 0–100.",
             "minimum": 0
+          },
+          "phone_country": {
+            "type": "string",
+            "description": "Код региона для новых телефонов клиента или «none» для ввода без префикса."
           },
           "ready_stale_days": {
             "type": "integer",
@@ -15441,6 +15455,10 @@
             "type": "string",
             "description": "Заметка."
           },
+          "phone_countries": {
+            "type": "boolean",
+            "description": "Редактор передаёт страны и может удалить номер, в том числе последний с кодом."
+          },
           "phones": {
             "type": "array",
             "items": {
@@ -15463,6 +15481,10 @@
           "note"
         ],
         "properties": {
+          "country": {
+            "type": "string",
+            "description": "Регион, «none» для местного, «intl» для общего кода. У старых записей отсутствует."
+          },
           "note": {
             "type": "string",
             "description": "Пометка к номеру."
@@ -17651,7 +17673,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Номера, которые не попадут в итогового клиента (по ключу номера: `8…` и `+7…` — один номер).\nЛишний, неизвестный ключ пропускается. Нужен, когда вместе больше десяти телефонов."
+            "description": "Номера, которые не попадут в итогового клиента (по ключу номера: `8…` и `+7…` — один номер).\nМеждународный ключ начинается с «+», местный от десяти цифр — с «=».\nЛишний, неизвестный ключ пропускается. Нужен, когда вместе больше десяти телефонов."
           },
           "full_name": {
             "type": "string",
@@ -19422,6 +19444,7 @@
           "client_name",
           "partner_order_number",
           "client_phone",
+          "client_phone_country",
           "client_blacklisted",
           "service_point_id",
           "status_id",
@@ -19470,6 +19493,13 @@
           "client_phone": {
             "type": "string",
             "description": "Телефон клиента."
+          },
+          "client_phone_country": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Регион или режим основного телефона. Не задан у старых номеров."
           },
           "deleted_at": {
             "type": [
@@ -21361,6 +21391,10 @@
             "format": "int32",
             "description": "Процент мастера, 0–100.",
             "minimum": 0
+          },
+          "phone_country": {
+            "type": "string",
+            "description": "Код региона для новых телефонов клиента или «none» для ввода без префикса."
           },
           "ready_stale_days": {
             "type": "integer",

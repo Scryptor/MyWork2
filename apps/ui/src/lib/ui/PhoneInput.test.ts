@@ -1,6 +1,7 @@
-import { render, screen } from '@testing-library/svelte';
+import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
+import PhoneInput from './PhoneInput.svelte';
 import Harness from './FieldHarness.test-helper.svelte';
 
 describe('PhoneInput', () => {
@@ -35,5 +36,133 @@ describe('PhoneInput', () => {
 		expect(input).toHaveValue('+7 000 123-45-67');
 		expect(screen.getByTestId('out')).toHaveTextContent('70001234567');
 		expect(onwrite).not.toHaveBeenCalled();
+	});
+});
+
+describe('телефон с выбором страны', () => {
+	function setup() {
+		const oncommit = vi.fn();
+		render(PhoneInput, { value: '', label: 'Телефон', defaultCountry: 'RU', oncommit });
+		const input = screen.getByRole('textbox', { name: 'Телефон' }) as HTMLInputElement;
+		return { user: userEvent.setup(), input, oncommit };
+	}
+
+	it('кнопка +7 не подставляет цифры до ввода и не вызывает сохранение', async () => {
+		const { user, input, oncommit } = setup();
+		expect(screen.getByRole('button', { name: /Россия.*\+7/ })).toBeVisible();
+		await user.click(input);
+		expect(input).toHaveValue('');
+		await user.tab();
+		expect(oncommit).not.toHaveBeenCalled();
+	});
+
+	it('код распознаётся и при наборе по символам, очищается до значения по умолчанию', async () => {
+		const { user, input, oncommit } = setup();
+		await user.type(input, '+1');
+		expect(screen.getByRole('button', { name: /\+1/ })).toBeVisible();
+		expect(input).toHaveValue('');
+		await user.keyboard('2025550143');
+		expect(input).toHaveValue('2025550143');
+		await user.clear(input);
+		expect(screen.getByRole('button', { name: /Россия.*\+7/ })).toBeVisible();
+		await user.keyboard('89000000000');
+		expect(input).toHaveValue('9000000000');
+		expect(oncommit).not.toHaveBeenCalled();
+		await user.tab();
+		expect(oncommit).toHaveBeenCalledWith({ phone: '79000000000', country: 'RU', note: '' });
+	});
+
+	it('вставка заменяет номер, целиком копируется с кодом, фрагмент отдельно', async () => {
+		const { user, input } = setup();
+		await user.type(input, '812');
+		await user.paste('+1 (202) 555-0143');
+		expect(input).toHaveValue('202 555-0143');
+		input.select();
+		expect((await user.copy())?.getData('text/plain')).toBe('+12025550143');
+		input.setSelectionRange(0, 3);
+		expect((await user.copy())?.getData('text/plain')).toBe('202');
+		await user.paste('+375 29 000 00 00');
+		expect(screen.getByRole('button', { name: /Беларусь.*\+375/ })).toBeVisible();
+		expect(input).toHaveValue('29 000 00 00');
+	});
+
+	it('при замене всего ввода возвращает автоматический код к обычному, при правке части сохраняет', async () => {
+		const { user, input, oncommit } = setup();
+		await user.click(input);
+		await user.paste('+1 202 555-0143');
+		input.setSelectionRange(0, 3);
+		await user.keyboard('3');
+		expect(screen.getByRole('button', { name: /\+1/ })).toBeVisible();
+		input.select();
+		await user.keyboard('8');
+		expect(screen.getByRole('button', { name: /Россия.*\+7/ })).toBeVisible();
+		await user.keyboard('9000000000');
+		await user.paste('+375 29 000 00 00');
+		input.select();
+		await user.paste('8 (900) 000-00-00');
+		expect(input).toHaveValue('900 000-00-00');
+		await user.tab();
+		expect(oncommit).toHaveBeenCalledWith({ phone: '79000000000', country: 'RU', note: '' });
+	});
+
+	it('откладывает запись при переходе к кнопке страны до выхода из всей строки', async () => {
+		const { user, input, oncommit } = setup();
+		await user.type(input, '9000000000');
+		await user.tab({ shift: true });
+		expect(oncommit).not.toHaveBeenCalled();
+		await user.tab({ shift: true });
+		expect(oncommit).toHaveBeenCalledOnce();
+	});
+
+	it('при вставке полного номера через 8 заменяет прежний телефон целиком', async () => {
+		const { user, input, oncommit } = setup();
+		await user.click(input);
+		await user.paste('+1 202 555-0143');
+		input.setSelectionRange(3, 3);
+		await user.paste('8 900 000 00 00');
+		expect(input).toHaveValue('900 000-00-00');
+		await user.tab();
+		expect(oncommit).toHaveBeenCalledWith({ phone: '79000000000', country: 'RU', note: '' });
+	});
+
+	it('для общего диапазона показывает код без догадки о стране', async () => {
+		const { user, input, oncommit } = setup();
+		await user.click(input);
+		await user.paste('+1 800 555-0143');
+		expect(screen.getByRole('button', { name: /Международный код.*\+1/ })).toBeVisible();
+		await user.tab();
+		expect(oncommit).toHaveBeenCalledWith({ phone: '18005550143', country: 'intl', note: '' });
+	});
+
+	it('не склеивает два телефона и не обрезает добавочный', async () => {
+		const { user, input, oncommit } = setup();
+		await user.type(input, '123');
+		for (const text of ['+7 900 000 00 00\n+1 202 555 0143', '123456 доб. 7', '123456 987654']) {
+			await user.paste(text);
+			expect(screen.getByText(/Введите один номер/)).toBeVisible();
+			expect(input).toHaveValue('123');
+		}
+		await user.tab();
+		expect(oncommit).not.toHaveBeenCalled();
+	});
+
+	it('переводит фокус в поиск, Escape закрывает только список, Enter возвращает фокус', async () => {
+		Element.prototype.scrollIntoView ??= () => {};
+		const { user, input, oncommit } = setup();
+		await user.type(input, '290000000');
+		const button = screen.getByRole('button', { name: /Россия.*\+7/ });
+		await user.click(button);
+		const search = await screen.findByLabelText('Страна или код');
+		await waitFor(() => expect(search).toHaveFocus());
+		await user.keyboard('{Escape}');
+		await waitFor(() => expect(screen.queryByLabelText('Страна или код')).toBeNull());
+		await user.click(button);
+		await waitFor(() => expect(screen.getByLabelText('Страна или код')).toHaveFocus());
+		await user.keyboard('375{ArrowDown}{Enter}');
+		await waitFor(() => expect(input).toHaveFocus());
+		expect(screen.getByRole('button', { name: /Беларусь.*\+375/ })).toBeVisible();
+		expect(oncommit).not.toHaveBeenCalled();
+		await fireEvent.blur(input);
+		expect(oncommit).toHaveBeenCalledWith({ phone: '375290000000', country: 'BY', note: '' });
 	});
 });

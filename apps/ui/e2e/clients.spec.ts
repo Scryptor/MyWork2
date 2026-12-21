@@ -229,7 +229,7 @@ test('«＋ номер» with the note «жена»: the client has two phones',
 	await panel.getByRole('textbox', { name: 'Пометка 2' }).fill('жена');
 	await expect
 		.poll(async () => (await fetchClient(request, c.id)).phones)
-		.toEqual([c.phones[0], { phone: phone.replace(/\D/g, ''), note: 'жена' }]);
+		.toEqual([c.phones[0], { phone: phone.replace(/\D/g, ''), country: 'RU', note: 'жена' }]);
 	await expect(panel.getByText('✓ Сохранено')).toBeVisible();
 });
 
@@ -300,11 +300,14 @@ test('a number erased with Backspace is not saved in pieces; a new whole number 
 	);
 	await page.keyboard.press('Tab');
 	await expect(number).toHaveValue(
-		`+7 911 ${second.slice(5, 8)}-${second.slice(8, 10)}-${second.slice(10)}`
+		`911 ${second.slice(5, 8)}-${second.slice(8, 10)}-${second.slice(10)}`
 	);
 
 	const other = uniqPhone();
 	await number.fill(other);
+	await page.clock.fastForward(30_000);
+	expect(sent).toEqual([]);
+	await number.press('Tab');
 	await expect
 		.poll(async () => (await fetchClient(request, c.id)).phones.map((p) => p.phone))
 		.toEqual([first, other].map((p) => p.replace(/\D/g, '')));

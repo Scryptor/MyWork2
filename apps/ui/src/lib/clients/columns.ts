@@ -51,5 +51,7 @@ export function phonesText(phones: readonly ClientPhone[]): string {
 	const main = phones[0];
 	if (!main) return '';
 	const more = phones.length - 1;
-	return more > 0 ? `${formatPhone(main.phone)} ＋${more}` : formatPhone(main.phone);
+	return more > 0
+		? `${formatPhone(main.phone, main.country)} ＋${more}`
+		: formatPhone(main.phone, main.country);
 }

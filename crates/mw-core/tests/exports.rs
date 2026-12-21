@@ -36,6 +36,53 @@ fn sheet(bytes: Vec<u8>, name: &str) -> Vec<Vec<String>> {
 }
 
 #[tokio::test]
+async fn international_phone_exports_keep_full_and_local_numbers_separate() -> Result<(), CoreError>
+{
+    for t in cores().await {
+        let client = t
+            .core
+            .create_client(
+                &admin(),
+                NewClient {
+                    full_name: "Иван".into(),
+                    phones: vec![
+                        country_phone("12025550143", "US"),
+                        country_phone("0202555014", "none"),
+                    ],
+                    ..Default::default()
+                },
+            )
+            .await?;
+        make_order_for(&t, client.id).await;
+        let filter = ClientFilter::default();
+        for format in [ContactsFormat::Csv, ContactsFormat::Vcard] {
+            let contacts = text(
+                t.core
+                    .export_contacts(&admin(), &filter, None, format)
+                    .await?,
+            );
+            assert!(contacts.contains("+12025550143"), "{contacts}");
+            assert!(contacts.contains("0202555014") && !contacts.contains("+70202555014"));
+            assert!(!contacts.contains("внутренняя"));
+        }
+        let clients = sheet(
+            t.core.export_clients_xlsx(&admin(), &filter).await?.bytes,
+            "Клиенты",
+        );
+        assert_eq!(clients[1][2], "+1 202 555-0143, 0202555014");
+        let orders = sheet(
+            t.core
+                .export_orders_xlsx(&admin(), &OrderFilter::default(), OrderSort::default())
+                .await?
+                .bytes,
+            "Заказы",
+        );
+        assert!(orders[1].iter().any(|text| text == "+1 202 555-0143"));
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn handoff_export_includes_only_distinct_orders_of_the_selected_person()
 -> Result<(), CoreError> {
     for t in cores().await {

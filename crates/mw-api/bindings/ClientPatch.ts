@@ -19,6 +19,10 @@ full_name?: string,
  */
 phones?: Array<ClientPhone>, 
 /**
+ * Редактор передаёт страны и может удалить номер, в том числе последний с кодом.
+ */
+phone_countries?: boolean, 
+/**
  * Адрес.
  */
 address?: string, 

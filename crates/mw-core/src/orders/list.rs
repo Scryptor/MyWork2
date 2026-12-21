@@ -8,7 +8,7 @@ use crate::master_rates::ReportRates;
 use chrono::{Duration, NaiveDate, NaiveDateTime};
 pub use details::OrderListDetails;
 use details::{Calculation, parts_by_order};
-use mw_db::entity::{client, order, status};
+use mw_db::entity::{client, client_phone, order, status};
 use mw_db::ids::{IdTable, max_id, next_id, set_next_id};
 use mw_domain::barcode::{normalize_scanned, order_barcode};
 use mw_domain::money::Money;
@@ -206,6 +206,9 @@ pub struct OrderListItem {
     pub partner_order_number: Option<String>,
     /// Телефон клиента.
     pub client_phone: String,
+    /// Регион или режим основного телефона. Не задан у старых номеров.
+    #[schema(required = true)]
+    pub client_phone_country: Option<String>,
     /// Клиент в чёрном списке.
     pub client_blacklisted: bool,
     /// Номер точки обслуживания; пусто — не указана.
@@ -288,6 +291,7 @@ struct Row {
     client_name: String,
     partner_order_number: Option<String>,
     client_phone: String,
+    client_phone_country: Option<String>,
     client_blacklisted: bool,
     service_point_id: Option<i64>,
     status_id: i64,
@@ -341,6 +345,7 @@ impl OrderListItem {
             client_name: r.client_name,
             partner_order_number: r.partner_order_number,
             client_phone: r.client_phone,
+            client_phone_country: r.client_phone_country,
             client_blacklisted: r.client_blacklisted,
             service_point_id: r.service_point_id,
             status_id: r.status_id,
@@ -482,6 +487,19 @@ impl Core {
         )
         .expr_as(cl(client::Column::FullName), "client_name")
         .expr_as(cl(client::Column::Phone), "client_phone")
+        .left_join(
+            client_phone::Entity,
+            Condition::all()
+                .add(
+                    Expr::col((client_phone::Entity, client_phone::Column::ClientId))
+                        .equals((client::Entity, client::Column::Id)),
+                )
+                .add(Expr::col((client_phone::Entity, client_phone::Column::Position)).eq(0)),
+        )
+        .expr_as(
+            Expr::col((client_phone::Entity, client_phone::Column::Country)),
+            "client_phone_country",
+        )
         .expr_as(cl(client::Column::Blacklisted), "client_blacklisted");
         if crate::clients::client_access(actor).is_ok() {
             q.expr_as(cl(client::Column::Address), "client_address")
@@ -569,20 +587,25 @@ impl Core {
         if !filter.include_deleted {
             cond = cond.add(o(order::Column::DeletedAt).is_null());
         }
-        for token in search_tokens(&order_query(&filter.query)) {
-            let p = like_contains(&token);
-            let partner = partner_number_key(&token);
-            cond = cond.add(
-                Condition::any()
-                    .add(contains(o(order::Column::SearchText), &p))
-                    .add(contains(cl(client::Column::SearchText), &p))
-                    .add_option((!partner.is_empty()).then(|| {
-                        contains(
-                            o(order::Column::PartnerOrderNumberKey),
-                            &like_contains(&partner),
-                        )
-                    })),
-            );
+        let query = order_query(&filter.query);
+        if let Some(ids) = crate::clients::phone_filter(&query) {
+            cond = cond.add(o(order::Column::ClientId).in_subquery(ids));
+        } else {
+            for token in search_tokens(&query) {
+                let p = like_contains(&token);
+                let partner = partner_number_key(&token);
+                cond = cond.add(
+                    Condition::any()
+                        .add(contains(o(order::Column::SearchText), &p))
+                        .add(contains(cl(client::Column::SearchText), &p))
+                        .add_option((!partner.is_empty()).then(|| {
+                            contains(
+                                o(order::Column::PartnerOrderNumberKey),
+                                &like_contains(&partner),
+                            )
+                        })),
+                );
+            }
         }
         if !filter.status_ids.is_empty() {
             cond = cond.add(o(order::Column::StatusId).is_in(filter.status_ids.iter().copied()));

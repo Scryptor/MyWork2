@@ -14,6 +14,25 @@ const FORMAT_EXAMPLES: [string, string][] = [
 ];
 
 describe('phone', () => {
+	it.each([
+		['12025550143', 'US', '+1 202 555-0143', '+12025550143'],
+		['375290000000', 'BY', '+375 29 000 00 00', '+375290000000'],
+		['77010000000', 'KZ', '+7 701 000-00-00', '+77010000000'],
+		['390212345678', 'IT', '+39 02 1234 5678', '+390212345678'],
+		['0123456789', 'none', '0123456789', '0123456789']
+	])('показывает и набирает %s по правилам %s', (phone, country, shown, dial) => {
+		expect(formatPhone(phone, country)).toBe(shown);
+		expect(dialNumber(phone, country)).toBe(dial);
+	});
+
+	it('сравнивает все цифры с кодом, не теряя местные номера', () => {
+		expect(phoneKey('12025550143', 'US')).not.toBe(phoneKey('72025550143', 'RU'));
+		expect(phoneKey('12025550143', 'US')).not.toBe(phoneKey('12025550143'));
+		expect(phoneKey('12025550143', 'US')).toBe(phoneKey('12025550143', 'intl'));
+		expect(phoneKey('79000000000', 'RU')).toBe(phoneKey('89000000000'));
+		expect(phoneKey('9000000000', 'none')).not.toBe(phoneKey('9000000000'));
+		expect(phoneKey('812345', 'none')).toBe(phoneKey('812345'));
+	});
 	it.each(FORMAT_EXAMPLES)('formats «%s»', (digits, shown) => {
 		expect(formatPhone(digits)).toBe(shown);
 	});

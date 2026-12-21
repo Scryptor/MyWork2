@@ -24,3 +24,41 @@ it('выделяет все фрагменты запроса внутри ФИ�
 	const { primary } = clientSuggestion(example([]), 'name', 'етр дор');
 	expect(primary.filter((p) => p.match).map((p) => p.text)).toEqual(['дор', 'ётр']);
 });
+
+it('показывает дополнительный номер выбранной страны при одинаковом начале', () => {
+	const c = client(2, {
+		phones: [
+			{ phone: '72900000000', country: 'RU', note: '' },
+			{ phone: '375290000000', country: 'BY', note: '' }
+		]
+	});
+	const national = clientSuggestion(c, 'phone', '290', 'BY');
+	expect(national.primary.map((p) => p.text).join('')).toBe('+375 29 000 00 00');
+	expect(national.primary.filter((p) => p.match).map((p) => p.text)).toEqual(['29 0']);
+	const full = clientSuggestion(c, 'phone', '+37529');
+	expect(full.primary.filter((p) => p.match).map((p) => p.text)).toEqual(['375 29']);
+	const none = clientSuggestion(
+		client(3, { phones: [{ phone: '0202555014', country: 'none', note: '' }] }),
+		'phone',
+		'02',
+		'none'
+	);
+	expect(none.primary.map((p) => p.text).join('')).toBe('0202555014');
+});
+
+it('выделяет начало длинного телефона зоны +7 при вводе с кодом и без него', () => {
+	const c = client(4, { phones: [{ phone: '790000000000001', country: 'RU', note: '' }] });
+	for (const [q, country] of [
+		['+7900', undefined],
+		['900', 'RU']
+	] as const) {
+		const { primary } = clientSuggestion(c, 'phone', q, country);
+		expect(
+			primary
+				.filter((p) => p.match)
+				.map((p) => p.text)
+				.join('')
+				.replace(/\D/g, '')
+		).toBe(q.replace('+', ''));
+	}
+});

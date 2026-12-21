@@ -11,6 +11,58 @@ use sea_orm::EntityTrait;
 use serde_json::json;
 
 #[tokio::test]
+async fn international_phone_rebuilt_before_first_request() -> Result<(), CoreError> {
+    use mw_db::entity::{client, client_phone};
+    use sea_orm::{ActiveModelTrait, Set, sea_query::Expr};
+    for t in cores().await {
+        let us = common::country_phone("12025550143", "US");
+        let c = t
+            .core
+            .create_client(
+                &admin(),
+                NewClient {
+                    phones: vec![us.clone()],
+                    ..Default::default()
+                },
+            )
+            .await?;
+        client::ActiveModel {
+            id: Set(c.id),
+            phone_key: Set("2025550143".into()),
+            ..Default::default()
+        }
+        .update(t.core.db())
+        .await?;
+        client_phone::Entity::update_many()
+            .col_expr(client_phone::Column::PhoneKey, Expr::value("2025550143"))
+            .exec(t.core.db())
+            .await?;
+        set_setting_directly(&t.core, "search_index_version", json!(11)).await;
+        let opened = Core::open(t.core.db().clone(), t.clock.clone(), "UTC").await?;
+        let row = client::Entity::find_by_id(c.id)
+            .one(opened.db())
+            .await?
+            .unwrap();
+        assert_eq!(row.phone_key, us.key());
+        assert_eq!(row.version, c.version);
+        assert_eq!(opened.get_client(&admin(), c.id).await?.phones, [us]);
+        assert_eq!(
+            ids(opened
+                .find_clients_by_phone(&admin(), "+12025550143")
+                .await?),
+            [c.id]
+        );
+        assert!(
+            opened
+                .find_clients_by_phone(&admin(), "+72025550143")
+                .await?
+                .is_empty()
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn open_reindexes_when_version_differs() -> Result<(), CoreError> {
     for t in cores().await {
         let c = t
@@ -376,7 +428,7 @@ async fn open_does_not_reindex() -> Result<(), CoreError> {
         let id = sample_clients(&t, 1200).await;
         let sample = common::make_order_for(&t, id).await;
         common::copy_orders(&t, sample.id, 1199).await;
-        set_setting_directly(&t.core, "search_index_version", json!(9)).await;
+        set_setting_directly(&t.core, "search_index_version", json!(SEARCH_INDEX_VERSION)).await;
         let (opened, log) = common::logged_core(&t).await;
         let rows = log.rows(t.core.db()).await;
         let all = full_scans(&log);
@@ -387,7 +439,7 @@ async fn open_does_not_reindex() -> Result<(), CoreError> {
         }
         assert_eq!(
             setting_value(&opened, "search_index_version").await,
-            json!(9)
+            json!(SEARCH_INDEX_VERSION)
         );
         let client = mw_db::entity::client::Entity::find_by_id(id)
             .one(opened.db())
@@ -457,8 +509,8 @@ async fn refresh_reads_in_chunks() -> Result<(), CoreError> {
             )
             .await?;
         spoil_stock_index(&t.core, stock.id).await;
-        set_setting_directly(&t.core, "search_index_version", json!(9)).await;
         let (opened, log) = common::logged_core(&t).await;
+        set_setting_directly(&t.core, "search_index_version", json!(9)).await;
         log.take();
         let stats = opened.refresh_search_index().await?.unwrap();
         let all = full_scans(&log);
@@ -536,7 +588,8 @@ async fn refresh_stops_on_shutdown() -> Result<(), CoreError> {
             json!(9)
         );
         let opened = Core::open(t.core.db().clone(), t.clock.clone(), "UTC").await?;
-        assert_eq!(opened.refresh_search_index().await?.unwrap().clients, 1);
+        assert_eq!(opened.refresh_search_index().await?, None);
+        assert_eq!(opened.reindex_search(&admin()).await?.clients, 0);
         assert_eq!(
             setting_value(&opened, "search_index_version").await,
             json!(SEARCH_INDEX_VERSION)

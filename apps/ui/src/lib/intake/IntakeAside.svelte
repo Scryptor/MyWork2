@@ -29,6 +29,7 @@
 	let {
 		missing,
 		wrong,
+		phoneError,
 		clientId,
 		serial,
 		locked,
@@ -42,6 +43,7 @@
 		missing: RequiredKey[];
 		/** Labels of the money fields holding text that is not an amount. */
 		wrong: string[];
+		phoneError?: string;
 		clientId: number | null;
 		serial: string;
 		locked: boolean;
@@ -83,12 +85,13 @@
 			{#if missing.length > 0}
 				<p class="missing">{t.missing(missing.map((k) => REQUIRED_LABELS[k]).join(', '))}</p>
 			{/if}
+			{#if phoneError}<p class="missing">{phoneError}</p>{/if}
 			{#if wrong.length > 0}
 				<p class="missing">{t.wrongSum(wrong.join(', '))}</p>
 			{/if}
 			{#if needsSource}<p class="missing">Укажите исходный ремонт</p>{/if}
 			{#if needsConfirmation}<p class="missing">Проверьте открытый заказ</p>{/if}
-			{#if missing.length === 0 && wrong.length === 0 && !needsSource && !needsConfirmation}
+			{#if missing.length === 0 && wrong.length === 0 && !phoneError && !needsSource && !needsConfirmation}
 				<p class="ready">{t.ready}</p>
 			{/if}
 		</Section>

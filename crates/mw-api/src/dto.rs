@@ -655,8 +655,11 @@ pub struct PhoneQuery {
 pub struct ClientSuggestionsQuery {
     /// Искать по телефону или по ФИО.
     pub field: mw_core::ClientSuggestionField,
-    /// Введённое начало номера (с +7, с 8 или без кода) или часть ФИО.
+    /// Начало номера или часть ФИО. Явный «+» заменяет выбранный код.
     pub q: String,
+    /// Регион для национального ввода или «none» для местного номера.
+    #[ts(optional)]
+    pub country: Option<String>,
 }
 
 /// Имя внутри рабочей папки заказа.

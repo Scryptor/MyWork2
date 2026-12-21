@@ -37,6 +37,10 @@ partner_order_number: string | null,
  */
 client_phone: string, 
 /**
+ * Регион или режим основного телефона. Не задан у старых номеров.
+ */
+client_phone_country: string | null, 
+/**
  * Клиент в чёрном списке.
  */
 client_blacklisted: boolean, 

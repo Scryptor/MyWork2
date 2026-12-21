@@ -190,3 +190,61 @@ it('не отправляет часть ошибочно введённого �
 	await autosave.flush();
 	expect(saved.at(-1)).toEqual({ discount_rule: { percent_bps: 800 } });
 });
+
+it('не заменяет записанный номер обрывком, при переходе к выбору страны и при паузе', async () => {
+	const { autosave, saved, asked } = recordingAutosave();
+	const user = userEvent.setup();
+	const first = { phone: '12025550143', country: 'US', note: 'рабочий' };
+	render(ClientFields, {
+		client: client(8, { phones: [first] }),
+		defaultCountry: 'RU',
+		autosave,
+		sources: []
+	});
+	const number = screen.getByRole('textbox', { name: 'Телефон' });
+	expect(number).toHaveValue('202 555-0143');
+	await user.clear(number);
+	await user.type(number, '+37529000');
+	await autosave.flush();
+	expect(asked()).toEqual([]);
+	await user.click(screen.getByRole('button', { name: /\+375/ }));
+	expect(asked()).toEqual([]);
+	await user.keyboard('{Escape}');
+	await user.click(number);
+	await user.tab();
+	expect(screen.getByText(/Проверьте длину/)).toBeVisible();
+	expect(saved).toEqual([]);
+	await user.clear(number);
+	await user.paste('+375 29 000 00 00');
+	expect(asked()).toEqual([]);
+	await user.tab();
+	await autosave.flush();
+	expect(saved).toEqual([{ phones: [{ phone: '375290000000', country: 'BY', note: 'рабочий' }] }]);
+	autosave.dispose();
+});
+
+it('очистка возвращает сохранённый номер, незавершённое исправление не переходит к соседу', async () => {
+	const { autosave, saved } = recordingAutosave();
+	const user = userEvent.setup();
+	const first = { phone: '12025550143', country: 'US', note: 'рабочий' };
+	const other = { phone: '123456', note: 'домашний' };
+	const { rerender } = render(ClientFields, {
+		client: client(8, { phones: [first, other] }),
+		defaultCountry: 'RU',
+		autosave,
+		sources: []
+	});
+	const primary = () => screen.getByRole('textbox', { name: 'Телефон' });
+	await user.clear(primary());
+	await user.tab();
+	expect(primary()).toHaveValue('202 555-0143');
+	expect(saved).toEqual([]);
+	await user.clear(primary());
+	await user.keyboard('+37529');
+	await user.click(screen.getByRole('button', { name: 'Убрать номер 1' }));
+	await autosave.flush();
+	expect(saved).toEqual([{ phones: [other] }]);
+	await rerender({ client: client(8, { phones: [other] }) });
+	expect(primary()).toHaveValue('12-34-56');
+	autosave.dispose();
+});
