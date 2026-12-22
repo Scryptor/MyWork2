@@ -279,13 +279,18 @@ impl CheckpointStore {
 
         // Проверяем фактический будущий JSON, включая смену статусов всех
         // попыток и событие исполнителя. Ряд уже проверен и в JSON не входит.
-        // Самая длинная возможная ссылка ведёт на последний выделенный номер.
+        // Без местного экспорта останется исходная ссылка. Длина UUID одинакова,
+        // поэтому для оценки выбираем ссылку с бо́льшим номером редакции.
         let last_sample = report.samples.last().map(|r| r.t_ms).or(self.last_sample);
         report.samples.clear();
-        let baseline = (reserved > 0).then_some(Baseline {
-            report_id: self.id,
-            revision: reserved,
-        });
+        let baseline = match report.baseline {
+            Some(original) if original.revision >= reserved => Some(original),
+            _ if reserved > 0 => Some(Baseline {
+                report_id: self.id,
+                revision: reserved,
+            }),
+            _ => None,
+        };
         let restored = super::recovery::restore(report, Uuid::new_v4(), baseline)?;
         if reserved > self.reserved {
             self.owner.hold(reserved)?;

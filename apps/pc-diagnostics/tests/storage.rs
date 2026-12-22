@@ -1042,3 +1042,74 @@ fn previously_accepted_oversized_projection_falls_back_to_an_older_generation() 
     assert_eq!(item.latest, Some(saved));
     assert_eq!(item.working.unwrap().generation, 1);
 }
+
+fn check_retained_baseline_budget(revision: u32, count: usize, status: CheckStatus, spare: usize) {
+    let dir = tempdir().unwrap();
+    let mut r = (*snapshot(1)).clone();
+    let original = Baseline {
+        report_id: uuid::uuid!("12ac347e-9fd9-45f1-b236-000000000002"),
+        revision,
+    };
+    r.baseline = Some(original);
+    let mut writer = CheckpointStore::new(dir.path(), ID).unwrap();
+    let mut exact = near_limit(r, count, status, spare);
+    writer
+        .append(CheckpointDelta::from_report(&exact, 0).unwrap())
+        .unwrap();
+    exact.checks[0].note.push('a');
+    assert_eq!(
+        serde_json::to_vec(&exact).unwrap().len(),
+        MAX_REPORT_BYTES - spare + 1
+    );
+    validate(&exact).unwrap();
+    let next = CheckpointDelta::from_report(&exact, writer.rows()).unwrap();
+    assert!(matches!(
+        writer.append(next),
+        Err(SaveError::Report(ReportError::Limit("report.json")))
+    ));
+    drop(writer);
+    let item = recover(dir.path()).unwrap().pop().unwrap();
+    assert!(item.latest.is_none());
+    assert!(!item.damaged_generation);
+    let restored = item.working.unwrap();
+    assert_eq!(restored.generation, 1);
+    assert_eq!(restored.report.baseline, Some(original));
+    assert_ne!(restored.report.report_id, ID);
+    assert_eq!(
+        serde_json::to_vec(&*restored.report).unwrap().len(),
+        MAX_REPORT_BYTES
+    );
+}
+
+#[test]
+fn retained_baseline_with_two_digits_fits_only_at_sixteen_spare_bytes() {
+    check_retained_baseline_budget(10, 2048, CheckStatus::Passed, 16);
+}
+
+#[test]
+fn retained_baseline_at_the_version_one_limit_fits_only_at_sixteen_spare_bytes() {
+    check_retained_baseline_budget(i32::MAX as u32, 2048, CheckStatus::Passed, 16);
+}
+
+#[test]
+fn retained_baseline_with_all_pending_attempts_needs_exactly_16400_bytes() {
+    // 16 байт для прогона и по 4 на каждый переход pending → interrupted.
+    check_retained_baseline_budget(i32::MAX as u32, 4096, CheckStatus::Pending, 16_400);
+}
+
+#[test]
+fn retained_baseline_above_the_version_one_limit_is_rejected() {
+    let dir = tempdir().unwrap();
+    let mut writer = CheckpointStore::new(dir.path(), ID).unwrap();
+    let mut r = (*snapshot(1)).clone();
+    r.baseline = Some(Baseline {
+        report_id: uuid::uuid!("12ac347e-9fd9-45f1-b236-000000000002"),
+        revision: u32::MAX,
+    });
+    let delta = CheckpointDelta::from_report(&r, 0).unwrap();
+    assert!(matches!(
+        writer.append(delta),
+        Err(SaveError::Report(ReportError::Invalid("baseline")))
+    ));
+    assert_eq!(writer.rows(), 0);
+}
