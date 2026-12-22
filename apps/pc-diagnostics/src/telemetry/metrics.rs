@@ -24,28 +24,28 @@ pub enum Metric {
 }
 
 impl Metric {
+    pub const ALL: [Self; 17] = [
+        Self::CpuUsage,
+        Self::CpuMeanFrequency,
+        Self::CpuTemperature,
+        Self::PackageTemperature,
+        Self::TdieTemperature,
+        Self::TctlTdieTemperature,
+        Self::WmiCpuTemperature,
+        Self::WmiPackageTemperature,
+        Self::WmiTdieTemperature,
+        Self::WmiTctlTdieTemperature,
+        Self::MemoryUsage,
+        Self::MemoryUsed,
+        Self::MemoryAvailable,
+        Self::GpuTemperature,
+        Self::GpuFan,
+        Self::GpuMemoryFrequency,
+        Self::GpuPower,
+    ];
+
     pub fn from_channel(channel: &Channel) -> Option<Self> {
-        [
-            Self::CpuUsage,
-            Self::CpuMeanFrequency,
-            Self::CpuTemperature,
-            Self::PackageTemperature,
-            Self::TdieTemperature,
-            Self::TctlTdieTemperature,
-            Self::WmiCpuTemperature,
-            Self::WmiPackageTemperature,
-            Self::WmiTdieTemperature,
-            Self::WmiTctlTdieTemperature,
-            Self::MemoryUsage,
-            Self::MemoryUsed,
-            Self::MemoryAvailable,
-            Self::GpuTemperature,
-            Self::GpuFan,
-            Self::GpuMemoryFrequency,
-            Self::GpuPower,
-        ]
-        .into_iter()
-        .find(|m| {
+        Self::ALL.into_iter().find(|m| {
             m.key() == channel.metric && m.unit() == channel.unit && m.source() == channel.source
         })
     }

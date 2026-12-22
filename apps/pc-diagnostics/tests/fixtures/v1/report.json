@@ -1,0 +1,52 @@
+{
+  "format_version": 1,
+  "app_version": "0.1.0",
+  "report_id": "12ac347e-9fd9-45f1-b236-000000000001",
+  "revision": 2,
+  "baseline": null,
+  "stage": "before",
+  "order": { "kind": "number", "value": "1050" },
+  "started_at": "2026-12-22T10:15:00Z",
+  "captured_at": "2026-12-22T10:15:17Z",
+  "elapsed_ms": 17000,
+  "state": "running",
+  "stop_reason": null,
+  "collection": {
+    "mode": "full",
+    "auto_at_ms": 15000,
+    "groups": {
+      "system": "complete", "pnp": "complete", "storage": "denied",
+      "power": "unsupported", "events": "complete", "sensors": "partial", "network": "timeout"
+    }
+  },
+  "history": [],
+  "machine": { "model": "Orion N15", "serial": "DEMO-015" },
+  "inventory": [
+    { "scope": "system", "key": "os", "value": "Windows 11", "unit": null, "source": "wmi", "reason": null }
+  ],
+  "devices": [
+    { "id": "cpu0", "kind": "cpu", "name": "Demo CPU", "present": true, "hardware_ids": [], "driver": null, "problem_code": null },
+    { "id": "bt0", "kind": "bluetooth", "name": "Demo Bluetooth", "present": true, "hardware_ids": ["USB-DEMO-BT"], "driver": null, "problem_code": 28 },
+    { "id": "cam0", "kind": "camera", "name": "Demo Camera", "present": true, "hardware_ids": [], "driver": { "provider": "Demo", "version": "1.2", "date": "2026-10-01", "inf": "demo.inf", "signature": "signed" }, "problem_code": null }
+  ],
+  "checks": [
+    { "id": "camera.preview", "device": "cam0", "attempt": 1, "method": "manual", "status": "passed", "at_ms": 16000, "details": { "moving_frames": true }, "note": "" },
+    { "id": "bluetooth.connection", "device": "bt0", "attempt": 1, "method": "automatic", "status": "no_driver", "at_ms": 14000, "details": {}, "note": "" }
+  ],
+  "run": {
+    "mode": "monitor",
+    "state": "running",
+    "stop_reason": null,
+    "stopped_at_ms": null,
+    "profile": null,
+    "power": "ac",
+    "phases": [{ "phase": "observe", "start_ms": 15000, "end_ms": null }]
+  },
+  "channels": [
+    { "id": "cpu_temp", "device": "cpu0", "metric": "package_temperature", "unit": "degC", "source": "demo" }
+  ],
+  "events": [
+    { "at_ms": 16000, "kind": "sample_missing", "target": "cpu_temp" }
+  ],
+  "note": "Снимок перед проверкой разъёмов"
+}
