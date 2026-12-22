@@ -275,7 +275,7 @@ fn documented_operations_match_the_api_map() {
             }
         }
     }
-    assert_eq!(ops.len(), 208, "{ops:#?}");
+    assert_eq!(ops.len(), 210, "{ops:#?}");
     for expected in [
         "POST /api/v1/stock/catalog/search",
         "GET /api/v1/stock/catalog/suppliers",
@@ -381,6 +381,8 @@ fn documented_operations_match_the_api_map() {
         "GET /api/v1/stock",
         "GET /api/v1/reports/orders",
         "GET /api/v1/reports/orders/details",
+        "POST /api/v1/reports/orders/finance/preview",
+        "PUT /api/v1/reports/orders/finance",
         "GET /api/v1/reports/orders/xlsx",
         "GET /api/v1/exports/orders",
         "GET /api/v1/exports/clients",

@@ -116,11 +116,13 @@ pub use orders::{
 };
 pub use page::{Page, PageRequest};
 pub use reports::{
-    ClientDebt, DebtOrder, DebtReport, HandoffFilter, HandoffReport, HandoffRow, HandoffSelection,
-    HandoffSide, HandoffSummary, MoveItem, MoveRoute, MovesFilter, MovesReport, OrderReport,
-    OrderReportDetails, OrderReportGroup, ReceiptDay, ReceiptTotals, ReceiptsReport,
-    ReportDetailRow, ReportFilter, ReportGroupBy, ReportPoint, ReportStep, ReportTotals,
-    ReviewOrder, StockReport, StockReportFilter, StockReportRow, StockReportTotals,
+    ClientDebt, DebtOrder, DebtReport, FinanceChange, FinanceCost, FinanceHistory, FinanceMode,
+    FinanceParticipant, FinancePayout, FinancePeriod, FinanceReserve, FinanceRule, HandoffFilter,
+    HandoffReport, HandoffRow, HandoffSelection, HandoffSide, HandoffSummary, MoveItem, MoveRoute,
+    MovesFilter, MovesReport, OrderFinance, OrderReport, OrderReportDetails, OrderReportGroup,
+    ReceiptDay, ReceiptTotals, ReceiptsReport, ReportDetailRow, ReportFilter, ReportGroupBy,
+    ReportPoint, ReportStep, ReportTotals, ReviewOrder, StockReport, StockReportFilter,
+    StockReportRow, StockReportTotals,
 };
 pub use search_index::{ReindexStats, SEARCH_INDEX_COMPATIBLE, SEARCH_INDEX_VERSION};
 pub use service_points::{ServicePoint, ServicePointPatch};

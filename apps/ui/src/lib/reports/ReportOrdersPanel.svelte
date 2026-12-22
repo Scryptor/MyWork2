@@ -17,6 +17,7 @@
 		query,
 		open,
 		revision = 0,
+		showOrderPay = true,
 		onloaded,
 		onclose,
 		onorder
@@ -25,6 +26,7 @@
 		query: OrderReportQuery;
 		open: boolean;
 		revision?: number;
+		showOrderPay?: boolean;
 		onloaded?: (totals: ReportTotals) => void;
 		onclose: () => void;
 		onorder: (id: number, ids: number[]) => void;
@@ -82,18 +84,22 @@
 {/snippet}
 
 {#snippet sums(
-	values: Pick<ReportTotals, 'revenue' | 'costs' | 'profit' | 'waiver' | 'buyout' | 'master_pay'>,
+	values: Pick<
+		ReportTotals,
+		'revenue' | 'costs' | 'profit' | 'waiver' | 'buyout' | 'master_pay' | 'workshop'
+	>,
 	percent?: number | null
 )}
 	<span class="sums">
 		{@render money(t.revenue, values.revenue)}
 		{@render money(t.costs, values.costs)}
 		{@render money(t.profit, values.profit)}
-		{#if values.master_pay !== undefined}
+		{#if showOrderPay && values.master_pay !== undefined}
 			{@render money(
 				percent === undefined ? t.masterPay : t.masterLine(percent),
 				values.master_pay
 			)}
+			{@render money(t.workshop, values.workshop ?? values.profit - values.master_pay)}
 		{/if}
 		{#if values.waiver}{@render money(ru.settlement.waiver, values.waiver)}{/if}
 		{#if values.buyout}{@render money(ru.settlement.payout, values.buyout)}{/if}

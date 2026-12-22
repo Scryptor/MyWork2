@@ -7,6 +7,8 @@ import type { HandoffReport } from '$api/HandoffReport';
 import type { HandoffReportQuery } from '$api/HandoffReportQuery';
 import type { MovesReport } from '$api/MovesReport';
 import type { MovesReportQuery } from '$api/MovesReportQuery';
+import type { FinanceHistory } from '$api/FinanceHistory';
+import type { FinanceChange } from '$api/FinanceChange';
 import type { OrderReportDetails } from '$api/OrderReportDetails';
 import type { OrderReport } from '$api/OrderReport';
 import type { OrderReportQuery } from '$api/OrderReportQuery';
@@ -21,6 +23,15 @@ const UNNAMED_REPORT = 'report.xlsx';
 /** The report of the issued orders; `signal` calls a request off when the view has changed. */
 export const orderReport = (query: OrderReportQuery, signal?: AbortSignal) =>
 	request<OrderReport>('GET', '/reports/orders', { query, signal });
+
+export const previewOrderFinance = (
+	query: OrderReportQuery,
+	body: FinanceChange,
+	signal?: AbortSignal
+) => request<OrderReport>('POST', '/reports/orders/finance/preview', { query, body, signal });
+
+export const saveOrderFinance = (body: FinanceChange) =>
+	request<FinanceHistory>('PUT', '/reports/orders/finance', { body });
 
 export const handoffReport = (query: HandoffReportQuery, signal?: AbortSignal) =>
 	request<HandoffReport>('GET', '/reports/handoffs', { query, signal });

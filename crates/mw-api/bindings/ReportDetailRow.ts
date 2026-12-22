@@ -63,6 +63,10 @@ profit: Money,
  */
 master_percent: number | null, 
 /**
+ * Остаток по заказу после начисления мастеру.
+ */
+workshop: Money, 
+/**
  * Начислено мастеру за заказ в копейках.
  */
 master_pay: Money, };

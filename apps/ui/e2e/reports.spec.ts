@@ -155,10 +155,15 @@ test('the report counts the issued orders: tiles, table, grouping, address and f
 
 		const tiles = page.getByRole('group', { name: 'Итоги' });
 		const metric = (name: string) => tiles.getByRole('group', { name, exact: true });
-		await expect(metric('Выдано заказов').getByRole('definition')).toHaveText([
-			'2',
-			'без ремонта: 1'
+		await expect(page.getByRole('group', { name: 'Выдано заказов' })).toHaveText(
+			/2.*без ремонта: 1/
+		);
+		await expect(metric('Мастерской').getByRole('definition')).toHaveText([
+			money(sums.totals.workshop),
+			'до общих расходов'
 		]);
+		await expect(page.getByRole('button', { name: 'Показать все заказы' })).toBeVisible();
+		await expect(page.getByRole('button', { name: /Итог за период/ })).toHaveCount(0);
 		await expect(metric('Выручка').getByRole('definition')).toHaveText([
 			money(140_000),
 			'скидки: 100 ₽'
@@ -223,6 +228,113 @@ test('the report counts the issued orders: tiles, table, grouping, address and f
 		expect(downloadName(download)).toBe('Отчёт по заказам за всё время.xlsx');
 		const path = await download.path();
 		expect(statSync(path).size).toBeGreaterThan(0);
+	});
+});
+
+test('итог мастерской сохраняет резерв и долю, не меняет оплату заказов и доступен на телефоне', async ({
+	page,
+	playwright
+}) => {
+	await withOrders(page, playwright, async (api) => {
+		await page.goto('/reports?period=today');
+		const expand = page.getByRole('button', { name: /Итог за период/ });
+		await expect(expand).toHaveAttribute('aria-expanded', 'false');
+		const current = async () =>
+			(await (await api.get('/api/v1/reports/orders')).json()) as OrderReport;
+		const before = await current();
+		const saved = before.finance!.history!;
+		try {
+			await expand.click();
+			await page.getByRole('button', { name: 'Добавить резерв' }).click();
+			await page.getByLabel('Название резерва').fill('Аренда');
+			await page.getByLabel('Сумма резерва').fill('100');
+			await page.getByRole('radio', { name: 'По долям' }).check();
+			await page.getByRole('combobox', { name: 'Участник 1' }).fill('Алексей');
+			await page.getByLabel('Доля 1').fill('40');
+			await expect(page.getByRole('button', { name: 'В Excel' })).toBeDisabled();
+			const save = page.getByRole('button', { name: 'Сохранить расчёт' });
+			await expect(save).toBeEnabled();
+			expect((await current()).finance?.history).toEqual(saved);
+			await save.click();
+			await expect(save).toHaveCount(0);
+			await expect(page.getByRole('button', { name: 'В Excel' })).toBeEnabled();
+			const after = await current();
+			expect(after.totals.master_pay).toEqual(before.totals.master_pay);
+			expect(after.finance?.history?.version).toBe(saved.version + 1);
+			const p = after.finance!.periods.at(-1)!;
+			expect(p.expenses).toBe(10000);
+			expect(p.paid).toBe(Math.round((p.profit - 10000) * 0.4));
+			expect(p.workshop).toBe(p.profit - 10000 - p.paid);
+			await page.reload();
+			await expect(page.getByRole('radio', { name: 'По долям' })).toBeChecked();
+			await expect(page.getByRole('button', { name: 'Изменить резерв «Аренда»' })).toBeVisible();
+			await expect(page.getByRole('columnheader', { name: 'Мастеру' })).toHaveCount(0);
+			await expect(expand.getByText(money(p.workshop))).toBeVisible();
+			await page.setViewportSize({ width: 390, height: 844 });
+			await expect(page.getByRole('button', { name: 'Добавить участника' })).toBeVisible();
+			await expect
+				.poll(() => expand.evaluate((el) => el.getBoundingClientRect().right <= window.innerWidth))
+				.toBe(true);
+			await page.getByRole('button', { name: 'Добавить участника' }).click();
+			await page.getByRole('combobox', { name: 'Участник 2' }).fill('Ольга');
+			await page.getByLabel('Доля 2').fill('60');
+			await expect(save).toBeEnabled();
+			await expect(expand.getByText(money(0))).toBeVisible();
+			await page.getByRole('button', { name: 'Отменить', exact: true }).click();
+			await expect(expand.getByText(money(p.workshop))).toBeVisible();
+		} finally {
+			const version = (await current()).finance!.history!.version;
+			if (version !== saved.version) {
+				const res = await api.put('/api/v1/reports/orders/finance', {
+					data: { history: { ...saved, version }, confirm_past: true }
+				});
+				expect(res.ok(), await res.text()).toBe(true);
+			}
+		}
+	});
+});
+
+test('при смене группировки предпросмотр не переходит в новый отчёт', async ({
+	page,
+	playwright
+}) => {
+	await withOrders(page, playwright, async (api) => {
+		await page.goto('/reports?period=today');
+		const expand = page.getByRole('button', { name: /Итог за период/ });
+		await expand.click();
+		await page.getByRole('radio', { name: 'По долям' }).check();
+		await page.getByRole('combobox', { name: 'Участник 1' }).fill('Проверка');
+		await page.getByLabel('Доля 1').fill('40');
+		await expect(page.getByRole('button', { name: 'Сохранить расчёт' })).toBeEnabled();
+		const brands = page.getByRole('radio', { name: 'Бренды', exact: true });
+		await brands.click();
+		const dialog = page.getByRole('alertdialog', { name: 'Отменить изменения расчёта?' });
+		await dialog.getByRole('button', { name: 'Отмена', exact: true }).click();
+		await expect(page.getByRole('radio', { name: 'По долям' })).toBeChecked();
+		await expect(page.getByRole('radio', { name: 'Мастера', exact: true })).toBeChecked();
+		const refresh = Promise.withResolvers<void>();
+		let copied = false;
+		await page.route('**/api/v1/reports/orders?*', async (route) => {
+			if (route.request().url().includes('group_by=brand')) await refresh.promise;
+			await route.continue();
+		});
+		page.on('request', (req) => {
+			if (req.url().includes('finance/preview') && req.url().includes('group_by=brand'))
+				copied = true;
+		});
+		try {
+			await brands.click();
+			await dialog.getByRole('button', { name: 'Отменить изменения', exact: true }).click();
+			await expect(page).toHaveURL(/by=brand/);
+			await expect(expand).toHaveCount(0, { timeout: 1500 });
+		} finally {
+			refresh.resolve();
+		}
+		await expect(expand).toBeVisible();
+		await expect(page.getByRole('radio', { name: 'По заказам' })).toBeChecked();
+		expect(copied).toBe(false);
+		const report = (await (await api.get('/api/v1/reports/orders')).json()) as OrderReport;
+		expect(report.finance?.history?.rules).toEqual([]);
 	});
 });
 

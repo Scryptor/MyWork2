@@ -24,6 +24,7 @@ const data = {
 		waiver: 0,
 		buyout: 0,
 		without_repair: 0,
+		workshop: 1310000,
 		master_pay: 340000
 	},
 	rows: [
@@ -42,6 +43,7 @@ const data = {
 			revenue: 900000,
 			profit: 850000,
 			master_percent: 40,
+			workshop: 510000,
 			master_pay: 340000
 		},
 		{
@@ -59,6 +61,7 @@ const data = {
 			revenue: 800000,
 			profit: 800000,
 			master_percent: null,
+			workshop: 800000,
 			master_pay: 0
 		}
 	]
@@ -98,12 +101,13 @@ describe('ReportOrdersPanel', () => {
 		const row = await panel.findByRole('button', { name: /№ 21.*Планшет Альфа/ });
 		expect(api.orderReportDetails).toHaveBeenCalledWith(query, expect.any(AbortSignal));
 		expect(panel.getByText('2 заказа')).toBeVisible();
-		for (const sum of ['17 000 ₽', '16 500 ₽', '500 ₽']) {
+		for (const sum of ['17 000 ₽', '16 500 ₽', '500 ₽', '13 100 ₽']) {
 			expect(panel.getAllByText(sum)[0]).toBeVisible();
 		}
 		for (const value of [
 			'9 000 ₽',
 			'8 500 ₽',
+			'5 100 ₽',
 			'500 ₽',
 			'200 ₽',
 			'Клиент А',
@@ -121,6 +125,15 @@ describe('ReportOrdersPanel', () => {
 		expect(row).toHaveFocus();
 		await fireEvent.click(panel.getByRole('button', { name: 'Закрыть' }));
 		expect(options.onclose).toHaveBeenCalledOnce();
+	});
+
+	it('не показывает справочные начисления в заказах при распределении долей', async () => {
+		api.orderReportDetails.mockResolvedValue(data);
+		render(ReportOrdersPanel, { ...props(), showOrderPay: false });
+		await screen.findByRole('button', { name: /№ 21/ });
+		expect(screen.queryByText('Мастерской')).toBeNull();
+		expect(screen.queryByText(/Мастеру ·/)).toBeNull();
+		expect(screen.queryByText('Оплата мастерам')).toBeNull();
 	});
 
 	it('ignores a late response for the previous date and cancels outstanding requests on close', async () => {

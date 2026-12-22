@@ -30,6 +30,7 @@ const totals = (over: Partial<ReportTotals> = {}): ReportTotals => ({
 	costs: rub(300),
 	profit: rub(1100),
 	master_pay: rub(550),
+	workshop: (over.profit ?? rub(1100)) - (over.master_pay ?? rub(550)),
 	...over
 });
 const report = (over: Partial<OrderReport> = {}): OrderReport => ({
@@ -43,6 +44,7 @@ const report = (over: Partial<OrderReport> = {}): OrderReport => ({
 		{ start: '2026-11-24', totals: totals() },
 		{ start: '2026-11-25', totals: totals({ orders: 0 }) }
 	],
+	finance: null,
 	master_percent: 50,
 	master_percents: [50],
 	...over
@@ -70,7 +72,7 @@ describe('OrdersReport', () => {
 			within(tiles)
 				.getAllByRole('term')
 				.map((term) => term.textContent?.trim())
-		).toEqual(['Выручка', 'Затраты', 'Прибыль', 'Оплата мастерам', 'Выдано заказов']);
+		).toEqual(['Выручка', 'Затраты', 'Прибыль', 'Оплата мастерам', 'Мастерской']);
 		expect(within(tiles).getByText(`В среднем ${formatMoney(rub(550))} с заказа`)).toBeVisible();
 		const metric = (name: string) => within(within(tiles).getByRole('group', { name }));
 		expect(metric('Выручка').getByText(formatMoney(rub(1400)))).toBeVisible();
@@ -78,11 +80,114 @@ describe('OrdersReport', () => {
 		expect(metric('Затраты').getByText(formatMoney(rub(300)))).toBeVisible();
 		expect(metric('Затраты').getByText('расходы и запчасти')).toBeVisible();
 		expect(metric('Прибыль').getByText(formatMoney(rub(1100)))).toBeVisible();
-		expect(metric('Выдано заказов').getByText('без ремонта: 1')).toBeVisible();
+		expect(screen.getByRole('group', { name: 'Выдано заказов' })).toHaveTextContent(
+			'без ремонта: 1'
+		);
+		expect(metric('Мастерской').getByText(formatMoney(rub(700)))).toBeVisible();
+		expect(metric('Мастерской').getByText('до общих расходов')).toBeVisible();
+		expect(screen.getByRole('columnheader', { name: 'Мастерской' })).toBeVisible();
+		expect(screen.queryByRole('button', { name: /Итог за период/ })).toBeNull();
 		expect(metric('Оплата мастерам').getByText(formatMoney(rub(400)))).toBeVisible();
 		expect(metric('Оплата мастерам').getByText('Ставка мастера · 50 %')).toBeVisible();
 		await fireEvent.click(within(tiles).getByRole('button', { name: 'Что такое «Прибыль»' }));
 		expect(within(screen.getByRole('dialog')).getByText(/до оплаты мастерам/i)).toBeVisible();
+	});
+
+	it('в режиме долей не смешивает оплату по заказам и по общей прибыли', async () => {
+		localStorage.clear();
+		show(
+			report({
+				finance: {
+					history: null,
+					categories: [],
+					expenses: rub(100),
+					paid: rub(400),
+					workshop: rub(600),
+					periods: [
+						{
+							from: '2026-11-24',
+							to: '2026-11-25',
+							mode: 'shares',
+							profit: rub(1100),
+							after_expenses: rub(1000),
+							paid: rub(400),
+							workshop: rub(600),
+							expenses: rub(100),
+							payouts: [{ name: 'Денис', bps: 4000, amount: rub(400) }],
+							reserves: [],
+							costs: [{ category: 'Доставка', amount: rub(100), included: true }]
+						}
+					]
+				}
+			})
+		);
+		const tiles = within(screen.getByRole('group', { name: 'Итоги' }));
+		expect(tiles.getByRole('group', { name: 'К распределению' })).toHaveTextContent('1 000 ₽');
+		expect(tiles.queryByText('Оплата мастерам')).toBeNull();
+		expect(screen.queryByRole('columnheader', { name: 'Мастеру' })).toBeNull();
+		const button = screen.getByRole('button', { name: /Итог за период/ });
+		expect(button).toHaveAttribute('aria-expanded', 'false');
+		expect(button).toHaveTextContent('600 ₽');
+		await fireEvent.click(button);
+		expect(screen.getByText('Денис')).toBeVisible();
+		expect(screen.getByText('Доставка')).toBeVisible();
+		expect(screen.queryByRole('radio', { name: 'По долям' })).toBeNull();
+		expect(screen.queryByRole('button', { name: 'Добавить резерв' })).toBeNull();
+	});
+
+	it('не вычитает убыток предыдущего правила из выплат нового периода', () => {
+		localStorage.clear();
+		const day = { mode: 'shares' as const, payouts: [], reserves: [], costs: [] };
+		show(
+			report({
+				totals: totals({ profit: rub(1000) }),
+				finance: {
+					history: null,
+					categories: [],
+					paid: rub(1000),
+					workshop: rub(-100),
+					expenses: rub(100),
+					periods: [
+						{
+							...day,
+							from: '2026-11-24',
+							to: '2026-11-24',
+							profit: 0,
+							after_expenses: rub(-100),
+							expenses: rub(100),
+							paid: 0,
+							workshop: rub(-100)
+						},
+						{
+							...day,
+							from: '2026-11-25',
+							to: '2026-11-25',
+							profit: rub(1000),
+							after_expenses: rub(1000),
+							expenses: 0,
+							paid: rub(1000),
+							workshop: 0
+						}
+					]
+				}
+			})
+		);
+		expect(screen.getByRole('group', { name: 'Начислено' })).toHaveTextContent('1 000 ₽');
+		expect(screen.getByRole('button', { name: /Итог за период/ })).toHaveTextContent('−100 ₽');
+	});
+
+	it('при фильтре по заказам объясняет, как вернуться к общим расходам', async () => {
+		const onclearfilters = vi.fn();
+		render(OrdersReport, {
+			report: report(),
+			groupBy: 'master',
+			ongroupchange: vi.fn(),
+			canCash: true,
+			query: { brand: 'Марка' },
+			onclearfilters
+		});
+		await fireEvent.click(screen.getByRole('button', { name: 'Показать все заказы' }));
+		expect(onclearfilters).toHaveBeenCalledOnce();
 	});
 
 	it('отделяет повтор дефекта от гарантии и отмечает суммы, уже включённые в итог', () => {

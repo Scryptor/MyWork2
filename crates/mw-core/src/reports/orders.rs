@@ -24,7 +24,7 @@ use sea_orm::sea_query::{Condition, Expr, ExprTrait, Order, Query};
 use sea_orm::{ConnectionTrait, EntityTrait, StatementBuilder};
 use serde::{Deserialize, Serialize};
 
-use super::{check_period, period_bounds, point_title};
+use super::{FinanceChange, OrderFinance, check_period, finance, period_bounds, point_title};
 use crate::core::read_snapshot;
 use crate::master_rates::ReportRates;
 use crate::orders::device_line;
@@ -129,6 +129,8 @@ pub struct ReportTotals {
     pub profit: Money,
     /// Оплата мастерам.
     pub master_pay: Money,
+    /// Остаток по заказам после начислений, до общих расходов.
+    pub workshop: Money,
 }
 
 /// Группа разреза.
@@ -166,6 +168,9 @@ pub struct OrderReport {
     pub master_percent: u8,
     /// Применённые ставки по возрастанию без повторов. Пусто, если ставок нет.
     pub master_percents: Vec<u8>,
+    /// По всей мастерской или точке, только с правом просмотра кассы.
+    #[schema(required = true)]
+    pub finance: Option<OrderFinance>,
 }
 
 /// Заказ в расшифровке столбика отчёта.
@@ -205,6 +210,8 @@ pub struct ReportDetailRow {
     /// Применённая ставка. Без мастера и при выкупе без выручки — null.
     #[schema(required = true)]
     pub master_percent: Option<u8>,
+    /// Остаток по заказу после начисления мастеру.
+    pub workshop: Money,
     /// Начислено мастеру за заказ в копейках.
     pub master_pay: Money,
 }
@@ -265,6 +272,7 @@ pub(crate) struct ReportOrderRow {
     pub profit: Money,
     pub master_percent: Option<u8>,
     pub master_pay: Money,
+    pub workshop: Money,
     pub without_repair: bool,
 }
 
@@ -349,6 +357,7 @@ impl ReportTotals {
         self.profit = add(self.profit, row.profit)?;
         debug_assert!(row.master_percent.is_some() || row.master_pay == Money::ZERO);
         self.master_pay = add(self.master_pay, row.master_pay)?;
+        self.workshop = sub(self.profit, self.master_pay)?;
         Ok(())
     }
 }
@@ -423,12 +432,11 @@ pub(super) fn order_status_join(
 impl Core {
     /// Заказы отчёта по возрастанию даты выдачи, затем номера, с посчитанными суммами.
     async fn report_rows(
-        &self,
+        tx: &sea_orm::DatabaseTransaction,
         filter: &ReportFilter,
         details: bool,
     ) -> Result<Vec<ReportOrderRow>, CoreError> {
-        let backend = self.db.get_database_backend();
-        let tx = read_snapshot(&self.db).await?;
+        let backend = tx.get_database_backend();
 
         let o = |c: order::Column| (order::Entity, c);
         let mut q = Query::select();
@@ -519,20 +527,19 @@ impl Core {
 
         // Названия точек и имена мастеров-пользователей.
         let points: HashMap<i64, service_point::Model> = service_point::Entity::find()
-            .all(&tx)
+            .all(tx)
             .await?
             .into_iter()
             .map(|p| (p.id, p))
             .collect();
         let users: HashMap<i64, String> = user::Entity::find()
-            .all(&tx)
+            .all(tx)
             .await?
             .into_iter()
             .map(|u| (u.id, u.display_name))
             .collect();
-        let parts = Self::report_parts_cost(&tx, filter).await?;
-        let rates = ReportRates::load(&tx).await?;
-        tx.commit().await?;
+        let parts = Self::report_parts_cost(tx, filter).await?;
+        let rates = ReportRates::load(tx).await?;
 
         let mut rows = Vec::with_capacity(raw_rows.len());
         for r in &raw_rows {
@@ -625,6 +632,7 @@ impl Core {
                 profit,
                 master_percent,
                 master_pay,
+                workshop: sub(profit, master_pay)?,
             });
         }
         Ok(rows)
@@ -691,7 +699,9 @@ impl Core {
                 "Выберите дни в пределах одного календарного месяца",
             )]));
         }
-        let orders = self.report_rows(filter, true).await?;
+        let tx = read_snapshot(&self.db).await?;
+        let orders = Self::report_rows(&tx, filter, true).await?;
+        tx.commit().await?;
         let mut totals = ReportTotals::default();
         let mut rows = Vec::with_capacity(orders.len());
         for order in orders {
@@ -714,6 +724,7 @@ impl Core {
                 profit: order.profit,
                 master_percent: order.master_percent,
                 master_pay: order.master_pay,
+                workshop: order.workshop,
             });
         }
         Ok(OrderReportDetails { rows, totals })
@@ -726,9 +737,37 @@ impl Core {
         filter: &ReportFilter,
         details: bool,
     ) -> Result<(OrderReport, Vec<ReportOrderRow>), CoreError> {
+        self.report_snapshot(actor, filter, details, None).await
+    }
+
+    /// Проверка изменений в отчёте без сохранения.
+    pub async fn preview_order_finance(
+        &self,
+        actor: &Actor,
+        filter: &ReportFilter,
+        change: FinanceChange,
+    ) -> Result<OrderReport, CoreError> {
+        finance::require_edit(actor)?;
+        Ok(self
+            .report_snapshot(actor, filter, false, Some(change))
+            .await?
+            .0)
+    }
+
+    async fn report_snapshot(
+        &self,
+        actor: &Actor,
+        filter: &ReportFilter,
+        details: bool,
+        preview: Option<FinanceChange>,
+    ) -> Result<(OrderReport, Vec<ReportOrderRow>), CoreError> {
         actor.require(Permission::ReportsView)?;
         check_period(filter.from, filter.to)?;
-        let rows = self.report_rows(filter, details).await?;
+        let tx = read_snapshot(&self.db).await?;
+        let rows = Self::report_rows(&tx, filter, details).await?;
+        let finance =
+            finance::finance(&tx, actor, filter, &rows, self.now().date(), preview).await?;
+        tx.commit().await?;
         let mut totals = ReportTotals::default();
         let mut rates = BTreeSet::new();
         for row in &rows {
@@ -749,6 +788,7 @@ impl Core {
                 _ => self.settings().master_percent,
             },
             master_percents,
+            finance,
         };
         Ok((report, rows))
     }

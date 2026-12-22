@@ -181,6 +181,7 @@ async fn report_workbook_has_three_sheets() -> Result<(), CoreError> {
         assert_eq!(money("Скидки"), 100.0);
         assert_eq!(money("Затраты"), 300.0);
         assert_eq!(money("Прибыль"), 1100.0);
+        assert_eq!(money("Мастерской до общих расходов"), 800.0);
         assert_eq!(money("Оплата мастерам"), 300.0);
         assert_eq!(value("Процент мастера"), Data::String("50 %".into()));
 
@@ -197,7 +198,8 @@ async fn report_workbook_has_three_sheets() -> Result<(), CoreError> {
                 "Прибыль",
                 "Оплата мастеру",
                 "Уступки",
-                "Согласовано к выплате за выкуп"
+                "Согласовано к выплате за выкуп",
+                "Мастерской до общих расходов"
             ]
         );
         let total = by_master.rows().next_back().unwrap();
@@ -210,7 +212,9 @@ async fn report_workbook_has_three_sheets() -> Result<(), CoreError> {
 
         let orders = book.worksheet_range("Заказы").unwrap();
         let head: Vec<String> = orders.rows().next().unwrap().iter().map(text).collect();
-        assert_eq!(head.len(), 27);
+        assert_eq!(head.len(), 28);
+        assert_eq!(head[27], "Мастерской до общих расходов");
+        assert_eq!(num(&total[9]), 800.0);
         assert_eq!(head[26], "Процент мастера");
         assert_eq!(head[24], "Исходный заказ");
         assert_eq!(head[25], "Обращение");
@@ -232,6 +236,7 @@ async fn report_workbook_has_three_sheets() -> Result<(), CoreError> {
         assert_eq!(num(&body[0][col("Скидка")]), 100.0);
         assert_eq!(num(&body[0][col("Затраты")]), 300.0);
         assert_eq!(num(&body[0][col("Прибыль")]), 600.0);
+        assert_eq!(num(&body[0][27]), 300.0);
         assert_eq!(num(&body[0][col("Оплата мастеру")]), 300.0);
         assert_eq!(text(&body[0][col("Процент мастера")]), "50 %");
         assert_eq!(body[1][col("Процент мастера")], Data::Empty);
@@ -249,6 +254,38 @@ async fn report_workbook_has_three_sheets() -> Result<(), CoreError> {
         assert!(matches!(body[1][col("Выдан")], Data::DateTime(_)));
         assert_eq!(num(&body[1][col("Дней в сервисе")]), 0.0);
         assert!(num(&body[0][col("№ заказа")]) < num(&body[1][col("№ заказа")]));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn financial_rows_require_cash_view_and_match_the_report() -> Result<(), CoreError> {
+    for t in cores().await {
+        seed(&t, "Экспорт").await?;
+        let update=serde_json::from_value(serde_json::json!({"history":{"version":0,
+        "rules":[{"start":"2026-11-11","mode":"shares","categories":[],"participants":[{"name":"Участник","bps":4000}]}],
+        "reserves":[{"name":"Аренда","amount":10000,"day":"2026-11-11","point_id":0}]}})).unwrap();
+        t.core.save_order_finance(&admin(), update).await?;
+        let day = NaiveDate::from_ymd_opt(2026, 11, 11);
+        let filter = ReportFilter {
+            from: day,
+            to: day,
+            ..Default::default()
+        };
+        let mut book = open(t.core.order_report_xlsx(&admin(), &filter).await?.bytes);
+        let sums = book.worksheet_range("Итоги").unwrap();
+        let amount = |label: &str| num(&sums.rows().find(|r| text(&r[0]) == label).unwrap()[1]);
+        assert_eq!(amount("Общие расходы и резервы"), 100.0);
+        assert_eq!(amount("К распределению"), 1000.0);
+        assert_eq!(amount("Участник · 40 %"), 400.0);
+        assert_eq!(amount("Начислено по расчёту"), 400.0);
+        assert_eq!(amount("Остаётся мастерской"), 600.0);
+        let viewer = actor_with(&[Permission::ReportsView, Permission::DataExport]);
+        let mut public = open(t.core.order_report_xlsx(&viewer, &filter).await?.bytes);
+        let rows = public.worksheet_range("Итоги").unwrap();
+        assert!(!rows.rows().any(|r| text(&r[0]).contains("Участник")
+            || text(&r[0]).contains("Аренда")
+            || text(&r[0]) == "Остаётся мастерской"));
     }
     Ok(())
 }

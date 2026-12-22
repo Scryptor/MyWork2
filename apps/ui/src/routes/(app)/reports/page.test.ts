@@ -69,6 +69,7 @@ it.each(['buyout', 'warranty_rejected', null] as const)(
 			buyout: 0,
 			costs: 0,
 			profit: 100,
+			workshop: 100,
 			master_pay: 0
 		};
 		const start = '2026-11-24';
@@ -79,7 +80,8 @@ it.each(['buyout', 'warranty_rejected', null] as const)(
 			step: 'day',
 			timeline: [{ start, totals }],
 			master_percent: 0,
-			master_percents: []
+			master_percents: [],
+			finance: null
 		});
 		api.orderReportDetails.mockResolvedValue({
 			totals: field ? { ...totals, [field]: 1 } : { ...totals },

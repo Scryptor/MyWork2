@@ -33,6 +33,14 @@ pub fn master_pay(profit: Money, percent: u8) -> Money {
     }))
 }
 
+/// Часть общей прибыли между двумя накопленными долями в сотых процента.
+/// Границы округляются одинаково, поэтому при 100 % не теряется ни копейки.
+pub fn share_amount(base: Money, before_bps: u16, after_bps: u16) -> Money {
+    let available = i128::from(base.kopecks().max(0));
+    let rounded = |bps: u16| (available * i128::from(bps.min(10_000)) + 5_000) / 10_000;
+    Money::from_kopecks((rounded(after_bps) - rounded(before_bps)).max(0) as i64)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -53,6 +61,23 @@ mod tests {
         {
             assert!(!is_without_repair(no), "{no:?}");
         }
+    }
+
+    #[test]
+    fn shares_split_the_available_amount_once() {
+        let rub = Money::from_rubles;
+        let paid = [
+            share_amount(rub(5000), 0, 4000),
+            share_amount(rub(5000), 4000, 10000),
+        ];
+        assert_eq!(paid, [rub(2000), rub(3000)]);
+        assert_eq!(share_amount(rub(-20), 0, 10000), Money::ZERO);
+        let cent = Money::from_kopecks(1);
+        assert_eq!(share_amount(cent, 0, 5000), cent);
+        assert_eq!(share_amount(cent, 5000, 10000), Money::ZERO);
+        assert_eq!(share_amount(rub(100), 0, 3333), Money::from_kopecks(3333));
+        let max = Money::from_kopecks(i64::MAX);
+        assert_eq!(share_amount(max, 0, 10000), max);
     }
 
     #[test]

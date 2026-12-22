@@ -2,7 +2,10 @@
 
 use axum::extract::State;
 use axum::response::Response;
-use mw_core::{DebtReport, MovesReport, OrderReport, OrderReportDetails, ReceiptsReport};
+use mw_core::{
+    DebtReport, FinanceChange, FinanceHistory, MovesReport, OrderReport, OrderReportDetails,
+    ReceiptsReport,
+};
 use utoipa::IntoParams;
 use utoipa::openapi::{
     Required,
@@ -77,6 +80,55 @@ pub(super) async fn order_report(
     Query(q): Query<OrderReportQuery>,
 ) -> Result<Json<OrderReport>, ApiError> {
     Ok(Json(state.core.order_report(&actor, &q.filter()).await?))
+}
+
+/// Пересчитать отчёт с предложенными правилами без записи в базу.
+#[utoipa::path(
+    post,
+    path = "/api/v1/reports/orders/finance/preview",
+    tag = "Отчёты",
+    security(("bearer" = [])),
+    params(OrderReportQuery),
+    request_body = FinanceChange,
+    responses(
+        (status = 200, description = "Предпросмотр итогов мастерской", body = OrderReport),
+        (status = 403, description = "Нужны права на отчёты, кассу и настройку программы"),
+        (status = 409, description = "Правила изменены другим сотрудником")
+    )
+)]
+pub(super) async fn preview_order_finance(
+    State(state): State<AppState>,
+    CurrentActor(actor): CurrentActor,
+    Query(q): Query<OrderReportQuery>,
+    Json(change): Json<FinanceChange>,
+) -> Result<Json<OrderReport>, ApiError> {
+    Ok(Json(
+        state
+            .core
+            .preview_order_finance(&actor, &q.filter(), change)
+            .await?,
+    ))
+}
+
+/// Сохранить историю правил и резервов только для отчёта по заказам.
+#[utoipa::path(
+    put,
+    path = "/api/v1/reports/orders/finance",
+    tag = "Отчёты",
+    security(("bearer" = [])),
+    request_body = FinanceChange,
+    responses(
+        (status = 200, description = "Сохранённые правила и резервы", body = FinanceHistory),
+        (status = 403, description = "Нужны права на отчёты, кассу и настройку программы"),
+        (status = 409, description = "Правила изменены другим сотрудником")
+    )
+)]
+pub(super) async fn save_order_finance(
+    State(state): State<AppState>,
+    CurrentActor(actor): CurrentActor,
+    Json(change): Json<FinanceChange>,
+) -> Result<Json<FinanceHistory>, ApiError> {
+    Ok(Json(state.core.save_order_finance(&actor, change).await?))
 }
 
 /// В расшифровке действуют фильтры отчёта, но обе границы периода обязательны.

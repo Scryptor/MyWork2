@@ -45,6 +45,7 @@
 		type ReportView
 	} from '#lib/reports/view.js';
 	import Callout from '#lib/ui/Callout.svelte';
+	import ConfirmDialog from '#lib/ui/ConfirmDialog.svelte';
 	import Button from '#lib/ui/Button.svelte';
 	import EmptyState from '#lib/ui/EmptyState.svelte';
 	import Skeleton from '#lib/ui/Skeleton.svelte';
@@ -90,12 +91,28 @@
 	);
 
 	// The view the address is going to have: a change made before the last one has arrived builds on it.
+	let financeDirty = $state(false);
+	let showShares = $state(false);
+	let discardOpen = $state(false);
+	let requestedView = $state.raw<ReportView | null>(null);
+	// При отмене диалога восстанавливаем выбор в полях и в переключателе группировки.
+	const controls = $derived(discardOpen && requestedView ? requestedView : view);
+	let discardReplace = false;
 	let pending: ReportView | null = null;
 	async function navigate(change: (v: ReportView) => ReportView, replace = false) {
 		if ((view.point || handoffs) && orderPanel.id !== null && !(await orderPanel.close())) return;
 		const next = change({ ...(pending ?? view), point: undefined });
 		const search = reportViewToSearch(next);
 		if (search === reportViewToSearch(pending ?? view)) return;
+		if (
+			financeDirty &&
+			(next.tab !== view.tab || JSON.stringify(reportQuery(next, today)) !== queryKey)
+		) {
+			requestedView = next;
+			discardReplace = replace;
+			discardOpen = true;
+			return;
+		}
 		pending = next;
 		const arrived = goto(search ? resolve(`reports?${search}`) : resolve('reports'), {
 			replace,
@@ -235,6 +252,7 @@
 
 	let exporting = $state(false);
 	async function exportFile() {
+		if (financeDirty || reversed) return;
 		exporting = true;
 		try {
 			await downloadOrderReport(query);
@@ -261,13 +279,13 @@
 		<ReportHeader
 			orders={view.tab === 'orders'}
 			{exporting}
-			disabled={reversed}
+			disabled={reversed || financeDirty}
 			onexport={exportFile}
 		/>
 		<Tabs
 			items={tabItems}
 			bind:value={
-				() => view.tab,
+				() => controls.tab,
 				(tab) =>
 					navigate((v) => ({
 						...v,
@@ -278,7 +296,7 @@
 		/>
 		{#if !debts && (!stock || canStock)}
 			<ReportFilters
-				{view}
+				view={controls}
 				{today}
 				onchange={(change, replace) =>
 					navigate((v) => ({ ...change(v), handoffPage: undefined }), replace)}
@@ -319,7 +337,7 @@
 						back: { label: t.backToHandoffs, href: resolve(`reports?${reportViewToSearch(view)}`) }
 					})}
 			/>
-		{:else if debts ? outstanding : moves ? transfers : receipts ? received : report}
+		{:else if debts ? outstanding : moves ? transfers : receipts ? received : report && loadedKey === queryKey}
 			<div class="body" class:stale={loading} aria-busy={loading}>
 				{#if debts && outstanding}
 					<DebtsReport
@@ -340,13 +358,36 @@
 						onorder={(id, ids) => void orderPanel.open(id, { neighbors: () => [...ids] })}
 					/>
 				{:else if report}
-					<OrdersReport
-						{report}
-						groupBy={view.groupBy}
-						selectedPoint={selected}
-						onpointselect={selectPoint}
-						ongroupchange={(groupBy) => navigate((v) => ({ ...v, groupBy }))}
-					/>
+					{#key loadedKey}
+						<OrdersReport
+							{report}
+							{query}
+							{today}
+							canCash={app.can('cash_view')}
+							onclearfilters={() =>
+								navigate((v) => ({
+									...v,
+									masterUserId: undefined,
+									brand: undefined,
+									deviceType: undefined,
+									source: undefined
+								}))}
+							ondirty={(active) => {
+								financeDirty = active;
+							}}
+							onreload={() => {
+								revision++;
+							}}
+							onshares={(shares) => {
+								showShares = shares;
+							}}
+							groupBy={view.groupBy}
+							groupChoice={controls.groupBy}
+							selectedPoint={selected}
+							onpointselect={selectPoint}
+							ongroupchange={(groupBy) => navigate((v) => ({ ...v, groupBy }))}
+						/>
+					{/key}
 				{/if}
 			</div>
 		{:else if loading}
@@ -355,11 +396,25 @@
 	</div>
 {/if}
 
+{#if discardOpen}
+	<ConfirmDialog
+		bind:open={discardOpen}
+		title={t.finance.discardTitle}
+		description={t.finance.discardBody}
+		confirmLabel={t.finance.discard}
+		onconfirm={() => {
+			financeDirty = false;
+			return navigate((current) => requestedView ?? current, discardReplace);
+		}}
+	/>
+{/if}
+
 {#if canView && view.tab === 'orders' && details}
 	<ReportOrdersPanel
 		open
 		title={t.issuedFor(periodLabel)}
 		query={details}
+		showOrderPay={!showShares}
 		onloaded={syncTotals}
 		{revision}
 		onclose={() => navigate((v) => v, true)}
