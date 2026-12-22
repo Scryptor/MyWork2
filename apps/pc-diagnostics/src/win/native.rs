@@ -76,28 +76,36 @@ fn one_processor() -> bool {
     }
 }
 
-fn read_cpu_temperature(deadline: Instant) -> Result<Observation, ReadingStatus> {
+pub(super) fn read_cpu_temperature(deadline: Instant) -> Result<Observation, ReadingStatus> {
     if !one_processor() {
         return Err(ReadingStatus::Ambiguous);
     }
     let wmi = LocalWmi::connect(r"root\LibreHardwareMonitor")?;
-    let cpus = wmi.query(
-        "SELECT Identifier FROM Hardware WHERE HardwareType = 'Cpu'",
-        deadline,
-        64,
-        |row| row.text(w!("Identifier")).unwrap_or_default(),
-    )?;
-    let sensors = wmi.query(
-        "SELECT Identifier, Parent, Name, Value FROM Sensor WHERE SensorType = 'Temperature'",
-        deadline,
-        2048,
-        |row| WmiTemperature {
-            parent: row.text(w!("Parent")).unwrap_or_default(),
-            identifier: row.text(w!("Identifier")).unwrap_or_default(),
-            name: row.text(w!("Name")).unwrap_or_default(),
-            value: row.float(w!("Value")),
-        },
-    )?;
+    let cpus = wmi
+        .query(
+            "SELECT Identifier FROM Hardware WHERE HardwareType = 'Cpu'",
+            deadline,
+            64,
+            |row| row.text(w!("Identifier")).map(Option::unwrap_or_default),
+        )?
+        .into_iter()
+        .collect::<Result<Vec<_>, _>>()?;
+    let sensors = wmi
+        .query(
+            "SELECT Identifier, Parent, Name, Value FROM Sensor WHERE SensorType = 'Temperature'",
+            deadline,
+            2048,
+            |row| {
+                Ok::<_, ReadingStatus>(WmiTemperature {
+                    parent: row.text(w!("Parent"))?.unwrap_or_default(),
+                    identifier: row.text(w!("Identifier"))?.unwrap_or_default(),
+                    name: row.text(w!("Name"))?.unwrap_or_default(),
+                    value: row.float(w!("Value"))?,
+                })
+            },
+        )?
+        .into_iter()
+        .collect::<Result<Vec<_>, _>>()?;
     Ok(wmi_cpu_temperature(&cpus, &sensors))
 }
 
@@ -216,10 +224,24 @@ impl GraphicsHandle {
 
 /// Новый список после каждого изменения PnP. Программные и удалённые адаптеры исключены.
 pub fn enumerate_adapters() -> Result<Vec<Adapter>, ProbeError> {
+    Ok(graphics()?
+        .into_iter()
+        .map(|(adapter, _, _)| adapter)
+        .collect())
+}
+
+pub(super) fn gpu_temperature(adapter: Adapter) -> Result<Observation, ReadingStatus> {
+    Ok(GraphicsHandle::read(adapter)?.observations()[0])
+}
+
+pub(super) fn graphics() -> Result<Vec<(Adapter, u64, u64)>, ProbeError> {
     let factory: IDXGIFactory1 =
         unsafe { CreateDXGIFactory1() }.map_err(|_| ProbeError::Unavailable)?;
     let mut list = Vec::new();
     for index in 0.. {
+        if index > crate::MAX_DEVICES as u32 {
+            return Err(ProbeError::Invalid);
+        }
         let item = match unsafe { factory.EnumAdapters1(index) } {
             Ok(item) => item,
             Err(error) if error.code() == DXGI_ERROR_NOT_FOUND => break,
@@ -230,15 +252,19 @@ pub fn enumerate_adapters() -> Result<Vec<Adapter>, ProbeError> {
             continue;
         }
         let luid = ((desc.AdapterLuid.HighPart as u64) << 32) | u64::from(desc.AdapterLuid.LowPart);
-        list.push(Adapter {
-            luid,
-            vendor_id: desc.VendorId,
-            device_id: desc.DeviceId,
-            subsystem_id: (desc.SubSysId != 0).then_some(desc.SubSysId),
-            location: GraphicsHandle::open(luid)
-                .ok()
-                .and_then(|gpu| gpu.location()),
-        });
+        list.push((
+            Adapter {
+                luid,
+                vendor_id: desc.VendorId,
+                device_id: desc.DeviceId,
+                subsystem_id: (desc.SubSysId != 0).then_some(desc.SubSysId),
+                location: GraphicsHandle::open(luid)
+                    .ok()
+                    .and_then(|gpu| gpu.location()),
+            },
+            desc.DedicatedVideoMemory as u64,
+            desc.SharedSystemMemory as u64,
+        ));
     }
     Ok(list)
 }

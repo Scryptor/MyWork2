@@ -125,3 +125,40 @@ impl SensorSource for CpuSource<'_> {
 }
 
 pub use super::native::{LiveAdapter, NativeSensors, enumerate_adapters};
+
+impl ProbeClient {
+    /// Та же последовательность сообщений, что и при наблюдении CPU.
+    /// При отказе сохраняем уже принятые страницы и закрываем соединение.
+    pub fn inventory(&mut self, deadline: Instant) -> [Result<bool, crate::MissingReason>; 3] {
+        let mut pages = [Err(crate::MissingReason::Error); 3];
+        for field in ProtectedField::ALL {
+            match self.page(field, deadline) {
+                Ok(value) => pages[field as usize] = value,
+                Err(ProbeError::Timeout) => {
+                    pages[field as usize..].fill(Err(crate::MissingReason::Timeout));
+                    break;
+                }
+                Err(_) => break,
+            }
+        }
+        pages
+    }
+
+    fn page(
+        &mut self,
+        field: ProtectedField,
+        deadline: Instant,
+    ) -> Result<Result<bool, crate::MissingReason>, ProbeError> {
+        let pipe = self.pipe.take().ok_or(ProbeError::Disconnected)?;
+        let deadline = deadline.min(Instant::now() + Duration::from_millis(RESPONSE_TIMEOUT_MS));
+        self.seq = self.seq.checked_add(1).ok_or(ProbeError::Invalid)?;
+        let request = encode_inventory_page(self.session, self.seq, field)?;
+        let bytes = pipe.exchange(&request, deadline)?;
+        let page = decode_inventory_page(&bytes, self.session, self.seq, field)?;
+        if Instant::now() > deadline {
+            return Err(ProbeError::Timeout);
+        }
+        self.pipe = Some(pipe);
+        Ok(page)
+    }
+}

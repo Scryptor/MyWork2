@@ -20,7 +20,7 @@ internal interface IProbe : IDisposable
     Observation Capture();
 }
 
-internal sealed class Collector(IProbe[] sources) : IDisposable
+internal sealed class Collector(IProbe[] sources, Func<ProtectedField, bool?>? inventory = null) : IDisposable
 {
     private const int MaxFrame = 256 * 1024;
     private static readonly JsonSerializerOptions Json = new()
@@ -32,7 +32,7 @@ internal sealed class Collector(IProbe[] sources) : IDisposable
         MaxDepth = 6
     };
 
-    private sealed record Request(uint Version, Guid Session, ulong Seq, string Command);
+    private sealed record Request(uint Version, Guid Session, ulong Seq, string Command, JsonElement Page = default);
     private sealed record Response(uint Version, Guid Session, ulong Seq, string Command, Observation[] Readings);
 
     internal Observation[] Read(CancellationToken cancellation)
@@ -77,7 +77,8 @@ internal sealed class Collector(IProbe[] sources) : IDisposable
 
     internal async Task ServeAsync(Stream stream, Guid session, CancellationToken cancellation)
     {
-        Task<Observation[]>? pending = null;
+        Task? pending = null;
+        uint nextPage = 0;
         try
         {
             var header = new byte[4];
@@ -95,15 +96,34 @@ internal sealed class Collector(IProbe[] sources) : IDisposable
                 var input = new byte[size];
                 await stream.ReadExactlyAsync(input, token);
                 var request = Parse(input, session, next);
-                Observation[] readings = [];
-                if (request.Command == "read")
+                byte[] output;
+                if (request.Page.ValueKind != JsonValueKind.Undefined)
                 {
-                    pending = Task.Run(() => Read(token), token);
-                    readings = await pending.WaitAsync(token);
+                    if (request.Command != "read" || request.Page.ValueKind != JsonValueKind.Number ||
+                        !request.Page.TryGetUInt32(out uint page) || page != nextPage || page >= Inventory.Pages)
+                        throw new InvalidDataException();
+                    var capture = Task.Run(() => Inventory.Capture(session, request.Seq, page, inventory), token);
+                    pending = capture;
+                    var reply = await capture.WaitAsync(token);
                     pending = null;
+                    nextPage = reply.More ? page + 1 : 0;
+                    output = JsonSerializer.SerializeToUtf8Bytes(reply, Json);
                 }
-                var response = new Response(1, session, next++, request.Command, readings);
-                var output = JsonSerializer.SerializeToUtf8Bytes(response, Json);
+                else
+                {
+                    Observation[] readings = [];
+                    if (request.Command == "read")
+                    {
+                        if (nextPage != 0) throw new InvalidDataException();
+                        var capture = Task.Run(() => Read(token), token);
+                        pending = capture;
+                        readings = await capture.WaitAsync(token);
+                        pending = null;
+                    }
+                    var response = new Response(1, session, next, request.Command, readings);
+                    output = JsonSerializer.SerializeToUtf8Bytes(response, Json);
+                }
+                next = checked(next + 1);
                 if (output.Length > MaxFrame) throw new InvalidDataException();
                 BinaryPrimitives.WriteInt32LittleEndian(header, output.Length);
                 await stream.WriteAsync(header, token);

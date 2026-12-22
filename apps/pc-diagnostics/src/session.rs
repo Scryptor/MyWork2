@@ -9,7 +9,10 @@ use thiserror::Error;
 use uuid::Uuid;
 
 use crate::{
-    devices::{Device, DeviceId},
+    devices::{
+        DeviceChange, DeviceId, DeviceKey, DeviceRegistry, FoundDevice, InventoryLimit, Origin,
+    },
+    inventory::{self, ProbeResult},
     model::*,
 };
 
@@ -115,7 +118,7 @@ pub struct Session {
     polls: BTreeMap<Group, Poll>,
     deferred_refresh: BTreeSet<Group>,
     generation: u64,
-    next_device: usize,
+    registry: DeviceRegistry,
     milestones: VecDeque<(Milestone, Arc<Report>)>,
     destination: Option<SocketAddr>,
     consent: Option<Milestone>,
@@ -169,7 +172,7 @@ impl Session {
             polls: BTreeMap::new(),
             deferred_refresh: BTreeSet::new(),
             generation: 0,
-            next_device: 0,
+            registry: DeviceRegistry::new(id),
             milestones: VecDeque::new(),
             destination: None,
             consent: None,
@@ -178,6 +181,162 @@ impl Session {
             session.begin_full();
         }
         session
+    }
+
+    /// Текущее содержимое для окна. Публичная редакция выделяется только snapshot.
+    pub fn view(&self) -> &Report {
+        &self.report
+    }
+
+    pub fn device_id(&self, key: &DeviceKey) -> Option<&DeviceId> {
+        self.registry.lookup(key)
+    }
+
+    pub fn register_instance(&mut self, device: FoundDevice) -> Result<DeviceId, SessionError> {
+        if self.report.state != State::Running {
+            return Err(SessionError::Closed);
+        }
+        let id = self.registry.select(device).ok_or(SessionError::Limit)?;
+        self.copy_registry();
+        Ok(id)
+    }
+
+    pub fn register_port(&mut self, location: &str) -> Result<DeviceId, SessionError> {
+        if self.report.state != State::Running {
+            return Err(SessionError::Closed);
+        }
+        if self.report.devices.len() >= MAX_DEVICES || !crate::report::fields::device_name(location)
+        {
+            return Err(SessionError::Limit);
+        }
+        self.registry
+            .register("port".into(), location.into(), Origin::Manual);
+        self.copy_registry();
+        Ok(self.report.devices.last().unwrap().id.clone())
+    }
+
+    fn copy_registry(&mut self) {
+        self.dirty = true;
+        let report = Arc::make_mut(&mut self.report);
+        report.devices = self.registry.devices().to_vec();
+        report.inventory.retain(|entry| entry.scope == "system");
+        report.inventory.extend(self.registry.entries().cloned());
+        if report.collection.mode == CollectionMode::Selected {
+            report
+                .collection
+                .groups
+                .insert(Group::Pnp, GroupState::Partial);
+        }
+    }
+
+    /// Обработчик потери устройства отзывает разрешение исполнителя или
+    /// закрывает поток до публикации результатов. Его нельзя блокировать.
+    pub fn merge_probe(
+        &mut self,
+        poll: Poll,
+        result: ProbeResult,
+        mut lost: impl FnMut(&DeviceId),
+    ) -> Result<Vec<DeviceChange>, SessionError> {
+        if self.poll(poll.group) != Some(poll) {
+            return Ok(vec![]);
+        }
+        if result.group != poll.group
+            || result.state.waiting()
+            || result.state == GroupState::NotRequested
+        {
+            return Err(SessionError::InvalidTransition);
+        }
+        if self.report.revision >= i32::MAX as u32 {
+            return Err(SessionError::Limit);
+        }
+        let at_ms = self.elapsed_ms();
+        let initial = self.report.collection.auto_at_ms.is_none();
+        let report = Arc::make_mut(&mut self.report);
+        // Запас для системных полей, истории Windows и причины остановки.
+        // Остальное занято уже известными результатами мастера и событиями.
+        let other = serde_json::to_vec(&(
+            &report.checks,
+            &report.events,
+            &report.run,
+            &report.channels,
+            &report.note,
+        ))
+        .map_err(|_| SessionError::Limit)?
+        .len();
+        self.registry.budget = crate::report::MAX_REPORT_BYTES.saturating_sub(other + 128 * 1024);
+        let (mut state, mut changes) = inventory::merge(
+            &mut self.registry,
+            &mut report.inventory,
+            &mut report.machine,
+            &mut report.history,
+            poll,
+            result,
+        );
+        let mut stop = false;
+        for change in &changes {
+            if let DeviceChange::Removed(id) = change {
+                lost(id);
+                if report.run.state == RunState::Running
+                    && let Some(profile) = &report.run.profile
+                {
+                    stop |= profile.targets.contains(id)
+                        || report.channels.iter().any(|c| {
+                            c.device == *id && profile.limits.iter().any(|l| l.channel == c.id)
+                        });
+                }
+            }
+        }
+        report.devices = self.registry.devices().to_vec();
+        self.dirty = true;
+        let mut limited = None;
+        let mut remaining = self
+            .registry
+            .budget
+            .saturating_sub(self.registry.bytes_used());
+        for change in &changes {
+            let (kind, target) = match change {
+                DeviceChange::Removed(target) => {
+                    for check in &mut report.checks {
+                        if check.device.as_ref() == Some(target)
+                            && check.status == CheckStatus::Running
+                        {
+                            check.status = CheckStatus::Interrupted;
+                            check.details.reason = Some(CheckReason::DeviceLost);
+                            check.at_ms = at_ms;
+                        }
+                    }
+                    ("device_removed", target)
+                }
+                DeviceChange::Added(target) if !initial => ("device_added", target),
+                _ => continue,
+            };
+            if report.events.len() >= crate::report::MAX_EVENTS - 2 {
+                limited = Some(InventoryLimit::Events);
+                continue;
+            }
+            if remaining < 192 {
+                limited = Some(InventoryLimit::ReportBytes);
+                continue;
+            }
+            remaining -= 192;
+            report.events.push(ReportEvent {
+                at_ms,
+                kind: kind.into(),
+                target: Some(target.as_str().into()),
+                code: None,
+                cause: None,
+                value: None,
+            });
+        }
+        if let Some(limit) = limited {
+            state = GroupState::Partial;
+            changes.push(DeviceChange::Limit(limit));
+        }
+        if stop {
+            self.apply(Event::RunStopped(StopReason::DeviceLost))?;
+        }
+        self.finish_poll(poll.group, state, at_ms);
+        Ok(changes)
     }
 
     pub fn poll(&self, group: Group) -> Option<Poll> {
@@ -204,7 +363,7 @@ impl Session {
         Ok(self.report.devices.last().unwrap().id.clone())
     }
 
-    fn elapsed_ms(&self) -> u64 {
+    pub fn elapsed_ms(&self) -> u64 {
         self.clock.monotonic_ms - self.started_ms
     }
 
@@ -307,9 +466,9 @@ impl Session {
                     return Err(SessionError::InvalidTransition);
                 }
                 // Обновление не должно изменить состав или сроки первой сводки.
-                if self.report.collection.auto_at_ms.is_none() {
+                if self.report.collection.auto_at_ms.is_none() || self.polls.contains_key(&group) {
                     self.deferred_refresh.insert(group);
-                } else if !self.polls.contains_key(&group) {
+                } else {
                     self.begin_poll(group);
                 }
             }
@@ -329,22 +488,8 @@ impl Session {
                 {
                     return Err(SessionError::Limit);
                 }
-                let id = loop {
-                    let id = DeviceId::local(self.report.report_id, self.next_device);
-                    self.next_device += 1;
-                    if self.report.channels.iter().all(|c| c.id != id.as_str()) {
-                        break id;
-                    }
-                };
-                let device = Device::detected(id, kind, name);
-                let report = self.change();
-                report.devices.push(device);
-                if report.collection.mode == CollectionMode::Selected {
-                    report
-                        .collection
-                        .groups
-                        .insert(Group::Pnp, GroupState::Partial);
-                }
+                self.registry.register(kind, name, Origin::Detected);
+                self.copy_registry();
             }
             Event::RecordCheck {
                 id,
@@ -462,6 +607,10 @@ impl Session {
             for group in std::mem::take(&mut self.deferred_refresh) {
                 self.begin_poll(group);
             }
+        } else if self.report.collection.auto_at_ms.is_some()
+            && self.deferred_refresh.remove(&group)
+        {
+            self.begin_poll(group);
         }
     }
 
@@ -606,11 +755,19 @@ impl Session {
             ..Run::default()
         };
         report.channels = channels;
+        let ids: Vec<_> = report
+            .channels
+            .iter()
+            .map(|channel| channel.id.clone())
+            .collect();
         if report.collection.mode == CollectionMode::Selected {
             report
                 .collection
                 .groups
                 .insert(Group::Sensors, GroupState::Partial);
+        }
+        for id in ids {
+            self.registry.reserve(&id);
         }
         Ok(())
     }

@@ -56,7 +56,8 @@ internal static class Program
                 return 3;
 
             // Все источники открываются лениво при первом read.
-            var collector = new Collector([new CpuFrequency(), new CpuTemperature(elevated)]);
+            var collector = new Collector([new CpuFrequency(), new CpuTemperature(elevated)],
+                elevated ? Inventory.ReadWindows : null);
             await collector.ServeAsync(pipe, launch.Session, CancellationToken.None);
             return 0;
         }

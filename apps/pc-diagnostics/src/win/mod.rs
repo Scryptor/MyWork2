@@ -1,4 +1,11 @@
+mod events;
+pub mod inventory;
 mod native;
+mod notifications;
 mod pipe;
+mod pnp;
+mod power;
 pub mod sensors;
+mod storage;
+mod system;
 pub(crate) mod wmi;

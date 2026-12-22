@@ -180,6 +180,11 @@ pub fn inventory_field(scope: &str, key: &str) -> Option<InventoryField> {
         }
         ("system", "bios_date") => (Date, None),
         ("system", "last_boot") => (Utc, None),
+        (
+            "system",
+            "cpu_temperature_available" | "gpu_temperature_available" | "memory_status_available",
+        )
+        | ("battery", "capacity_anomaly") => (Flag, None),
         ("system", "secure_boot" | "tpm" | "disk_protection") => (Flag, None),
         ("system", "power") => (Power, None),
         ("system", "board_serial") => (Identifier, None),
@@ -215,6 +220,11 @@ pub fn inventory_field(scope: &str, key: &str) -> Option<InventoryField> {
         ("network" | "wifi" | "ethernet", "speed") => (Magnitude, Some("Mbps")),
         (_, "model" | "manufacturer") if scope == "system" || DEVICE_KINDS.contains(&scope) => {
             (Name, None)
+        }
+        (_, "identity_uncertain" | "driver_bound" | "local_packages_available")
+            if DEVICE_KINDS.contains(&scope) =>
+        {
+            (Flag, None)
         }
         (_, "class") if DEVICE_KINDS.contains(&scope) => (Name, None),
         (
@@ -254,7 +264,7 @@ pub(super) fn number(value: &Scalar) -> Option<f64> {
     }
 }
 
-pub(super) fn inventory(entry: &InventoryEntry, scope: &str) -> Result<(), ReportError> {
+pub(crate) fn inventory(entry: &InventoryEntry, scope: &str) -> Result<(), ReportError> {
     use ValueKind::*;
     let field = inventory_field(scope, &entry.key).ok_or(Invalid("inventory.key"))?;
     if !inventory_source(scope, &entry.source) {
@@ -276,6 +286,15 @@ pub(super) fn inventory(entry: &InventoryEntry, scope: &str) -> Result<(), Repor
         (Flag, Scalar::Flag(_)) | (Count, Scalar::Unsigned(_)) => true,
         (Temperature, _) => number(value).is_some_and(|x| x >= -273.15),
         (Magnitude, _) => number(value).is_some_and(|x| x >= 0.0),
+        // В NVME_HEALTH_INFO_LOG расход расчётного ресурса может
+        // превышать 100 %. Код 255 означает «больше 254 %».
+        (Percent, Scalar::Unsigned(n))
+            if matches!(scope, "disk" | "storage")
+                && entry.key == "wear_percent"
+                && entry.source == "nvme" =>
+        {
+            *n <= 255
+        }
         (Percent, _) => number(value).is_some_and(|x| (0.0..=100.0).contains(&x)),
         (Date, Scalar::Text(s)) => json::date(s),
         (Utc, Scalar::Text(s)) => json::utc(s),
@@ -362,16 +381,16 @@ fn plain_text(s: &str, limit: usize) -> bool {
         && !s.contains("://")
 }
 
-pub(super) fn safe_text(s: &str, limit: usize) -> bool {
+pub(crate) fn safe_text(s: &str, limit: usize) -> bool {
     plain_text(s, limit) && !network_address(s, false)
 }
 
-pub(super) fn device_name(s: &str) -> bool {
+pub(crate) fn device_name(s: &str) -> bool {
     plain_text(s, MAX_NAME_CHARS) && !network_address(s, true)
 }
 
 // Версии пакетов Windows могут состоять из четырёх небольших чисел через точку.
-pub(super) fn version(value: &str) -> bool {
+pub(crate) fn version(value: &str) -> bool {
     let numeric = value.strip_prefix(['v', 'V']).unwrap_or(value);
     plain_text(value, MAX_NAME_CHARS)
         && !value.contains('/')

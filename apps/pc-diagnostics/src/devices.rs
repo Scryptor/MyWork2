@@ -106,3 +106,112 @@ impl Device {
         }
     }
 }
+
+mod registry;
+pub use registry::*;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DeviceFinding {
+    Disconnected,
+    NoDriver,
+    StartFailed,
+    RestartRequired,
+    Disabled,
+    ReportedFailure,
+    SignatureUnverified,
+    UnknownCode(u32),
+    BasicDisplay,
+    DriverBound,
+    Unverified,
+}
+
+impl DeviceFinding {
+    pub fn current_problem(self) -> bool {
+        matches!(
+            self,
+            Self::NoDriver | Self::StartFailed | Self::ReportedFailure | Self::SignatureUnverified
+        )
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Disconnected => "Сейчас не подключено",
+            Self::NoDriver => "Нет драйвера",
+            Self::StartFailed => "Не удалось запустить",
+            Self::RestartRequired => "Требуется перезагрузка",
+            Self::Disabled => "Отключено",
+            Self::ReportedFailure => "Устройство сообщило о сбое",
+            Self::SignatureUnverified => "Подпись не проверена",
+            Self::UnknownCode(_) => "Неизвестный код Windows",
+            Self::BasicDisplay => "Базовый видеоадаптер Майкрософт · ограниченный режим",
+            Self::DriverBound => "Драйвер установлен",
+            Self::Unverified => "Нет сведений о драйвере",
+        }
+    }
+}
+
+pub fn classify_device(device: &Device) -> DeviceFinding {
+    use DeviceFinding::*;
+    if device.present == Some(false) {
+        return Disconnected;
+    }
+    match device.problem_code {
+        Some(10) => StartFailed,
+        Some(14) => RestartRequired,
+        Some(22) => Disabled,
+        Some(28) => NoDriver,
+        Some(43) => ReportedFailure,
+        Some(45) => Disconnected,
+        Some(52) => SignatureUnverified,
+        Some(n) if n != 0 => UnknownCode(n),
+        _ if device.kind == "gpu"
+            && device
+                .driver
+                .as_ref()
+                .is_some_and(|d| d.basic_display == Some(true)) =>
+        {
+            BasicDisplay
+        }
+        _ if device.driver.is_some() => DriverBound,
+        _ => Unverified,
+    }
+}
+
+/// Драйверы присоединяются к уже обнаруженным узлам по экземпляру Windows.
+/// Совместимые пакеты не подтверждают назначение драйвера.
+pub fn attach_drivers(rows: &mut [FoundDevice], drivers: Vec<(DeviceKey, Driver)>) {
+    let mut by_key = std::collections::BTreeMap::new();
+    for (key, driver) in drivers {
+        let known = by_key.entry(key).or_insert_with(|| Some(driver.clone()));
+        if known.as_ref() != Some(&driver) {
+            *known = None;
+        }
+    }
+    for row in rows {
+        if row.device.problem_code != Some(28)
+            && let Some(Some(driver)) = by_key.get(&row.key)
+        {
+            if let Some(current) = row.device.driver.as_mut() {
+                if current.inf.is_some()
+                    && driver.inf.is_some()
+                    && !crate::inventory::same_package(current, driver)
+                    || current
+                        .version
+                        .as_ref()
+                        .zip(driver.version.as_ref())
+                        .is_some_and(|(a, b)| a != b)
+                {
+                    continue;
+                }
+                current.provider = current.provider.take().or_else(|| driver.provider.clone());
+                current.version = current.version.take().or_else(|| driver.version.clone());
+                current.date = current.date.or(driver.date);
+                current.inf = current.inf.take().or_else(|| driver.inf.clone());
+                current.signature = driver.signature;
+                current.signer = driver.signer.clone();
+            } else {
+                row.device.driver = Some(driver.clone());
+            }
+        }
+    }
+}
