@@ -228,6 +228,13 @@ impl Session {
         let mut changes = self.registry.disconnect(keys, first, self.generation);
         if !changes.is_empty() {
             self.publish_changes(&mut changes, true, lost)?;
+        } else if self
+            .report
+            .inventory
+            .iter()
+            .any(|entry| self.registry.retired_gpu_field(entry))
+        {
+            self.copy_registry();
         }
         Ok(changes)
     }
@@ -250,7 +257,9 @@ impl Session {
         self.dirty = true;
         let report = Arc::make_mut(&mut self.report);
         report.devices = self.registry.devices().to_vec();
-        report.inventory.retain(|entry| entry.scope == "system");
+        report
+            .inventory
+            .retain(|entry| entry.scope == "system" && !self.registry.retired_gpu_field(entry));
         report.inventory.extend(self.registry.entries().cloned());
         if report.collection.mode == CollectionMode::Selected {
             report
@@ -329,7 +338,6 @@ impl Session {
         emit_added: bool,
         mut lost: impl FnMut(&DeviceId),
     ) -> Result<(), SessionError> {
-        let at_ms = self.elapsed_ms();
         let report = &self.report;
         let mut stop = false;
         for change in changes.iter() {
@@ -345,6 +353,15 @@ impl Session {
                 }
             }
         }
+        self.record_device_changes(changes, emit_added);
+        if stop {
+            self.apply(Event::RunStopped(StopReason::DeviceLost))?;
+        }
+        Ok(())
+    }
+
+    fn record_device_changes(&mut self, changes: &mut Vec<DeviceChange>, emit_added: bool) {
+        let at_ms = self.elapsed_ms();
         self.copy_registry();
         let report = Arc::make_mut(&mut self.report);
         let mut limited = None;
@@ -390,10 +407,6 @@ impl Session {
         if let Some(limit) = limited {
             changes.push(DeviceChange::Limit(limit));
         }
-        if stop {
-            self.apply(Event::RunStopped(StopReason::DeviceLost))?;
-        }
-        Ok(())
     }
 
     pub fn poll(&self, group: Group) -> Option<Poll> {
@@ -438,6 +451,9 @@ impl Session {
 
     fn begin_poll(&mut self, group: Group) {
         self.generation += 1;
+        if group == Group::Storage {
+            self.registry.request_storage(self.generation);
+        }
         let poll = Poll {
             report_id: self.report.report_id,
             group,
@@ -655,9 +671,39 @@ impl Session {
         }
     }
 
+    // У тайм-аута и закрытия нет ProbeResult. Отложены только строки уже
+    // отключённых устройств, поэтому публикация не создаёт повторной потери.
+    fn finish_unconfirmed_disks(&mut self, generation: u64) {
+        if self.registry.needs_storage() && self.prepare_inventory().is_err() {
+            self.registry.budget = self.registry.bytes_used();
+        }
+        let mut changes = vec![];
+        self.registry.finish_storage(generation, &mut changes);
+        if !changes.is_empty() {
+            self.record_device_changes(&mut changes, self.report.collection.auto_at_ms.is_some());
+            if changes
+                .iter()
+                .any(|change| matches!(change, DeviceChange::Limit(_)))
+            {
+                self.change()
+                    .collection
+                    .groups
+                    .insert(Group::Pnp, GroupState::Partial);
+            }
+        }
+    }
+
     fn finish_poll(&mut self, group: Group, state: GroupState, at_ms: u64) {
-        self.polls.remove(&group);
+        if let Some(poll) = self.polls.remove(&group)
+            && group == Group::Storage
+        {
+            self.finish_unconfirmed_disks(poll.generation);
+        }
         self.change().collection.groups.insert(group, state);
+        if self.registry.needs_storage() && !self.polls.contains_key(&Group::Storage) {
+            self.deferred_refresh.remove(&Group::Storage);
+            self.begin_poll(Group::Storage);
+        }
         if self.polls.is_empty() && self.report.collection.auto_at_ms.is_none() {
             self.change().collection.auto_at_ms = Some(at_ms);
             self.emit(Milestone::InventoryReady);
@@ -852,6 +898,9 @@ impl Session {
                 None => (RunState::Stopped, StopReason::Manual),
             };
             self.end_run(state, Some(cause))?;
+        }
+        if self.registry.needs_storage() {
+            self.finish_unconfirmed_disks(self.generation);
         }
         self.polls.clear();
         self.deferred_refresh.clear();

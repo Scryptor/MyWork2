@@ -299,7 +299,7 @@ pub(crate) fn merge(
         entries.retain(|existing| existing.key != entry.key);
         entries.push(entry);
     }
-    let (mut changes, complete) = reconcile_scan(
+    let (mut changes, mut complete) = reconcile_scan(
         registry,
         GroupScan {
             poll,
@@ -307,7 +307,8 @@ pub(crate) fn merge(
             devices: result.devices,
         },
     );
-    registry.match_gpu_temperatures(poll, result.gpu_sources, &mut changes);
+    complete &= registry.match_gpu_temperatures(poll, result.gpu_sources, &mut changes);
+    entries.retain(|entry| !registry.retired_gpu_field(entry));
     changes.extend(result.limits.into_iter().map(DeviceChange::Limit));
     let limited = changes
         .iter()

@@ -399,3 +399,53 @@ fn an_unreadable_devnode_status_preserves_its_code_until_a_successful_query() {
     assert_eq!(registry.devices()[0].problem_code, None);
     assert_eq!(registry.devices()[0].started, Some(true));
 }
+
+#[test]
+fn an_older_enumeration_cannot_remove_the_replacement_by_omission_or_explicit_status() {
+    for omitted in [true, false] {
+        let mut registry = DeviceRegistry::new(ID);
+        let disk = FoundDevice::new("disk-bridge", "disk", "Учебный диск");
+        let storage = |generation, serial: &str| {
+            let mut item = disk.clone();
+            item.witness = Some(serial.into());
+            let mut probe = scan(generation, GroupState::Complete, vec![item]);
+            probe.poll.group = Group::Storage;
+            probe
+        };
+        reconcile_devices(
+            &mut registry,
+            scan(1, GroupState::Complete, vec![disk.clone()]),
+        );
+        reconcile_devices(&mut registry, storage(2, "Old"));
+        reconcile_devices(&mut registry, storage(9, "New"));
+        let current = registry.lookup(&disk.key).unwrap().clone();
+        let mut gone = disk.clone();
+        gone.device.problem_code = Some(45);
+        let stale = scan(
+            8,
+            GroupState::Complete,
+            if omitted { vec![] } else { vec![gone] },
+        );
+        assert!(reconcile_devices(&mut registry, stale).is_empty());
+        assert_eq!(registry.devices()[1].present, Some(true));
+        assert_eq!(
+            reconcile_devices(&mut registry, scan(10, GroupState::Complete, vec![])),
+            [DeviceChange::Removed(current)]
+        );
+    }
+}
+
+#[test]
+fn a_new_status_for_an_already_absent_device_updates_it_without_another_removal() {
+    let mut registry = DeviceRegistry::new(ID);
+    let mut node = camera("historical");
+    reconcile_devices(
+        &mut registry,
+        scan(1, GroupState::Complete, vec![node.clone()]),
+    );
+    let id = registry.lookup(&node.key).unwrap().clone();
+    reconcile_devices(&mut registry, scan(2, GroupState::Complete, vec![]));
+    node.device.problem_code = Some(45);
+    let events = reconcile_devices(&mut registry, scan(3, GroupState::Complete, vec![node]));
+    assert_eq!(events, [DeviceChange::Updated(id)]);
+}
