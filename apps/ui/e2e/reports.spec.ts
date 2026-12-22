@@ -721,6 +721,8 @@ test('debts group issued orders by client and refresh after the order closes', a
 
 test('после ошибки отчёт можно запросить повторно', async ({ page, playwright }) => {
 	await withOrders(page, playwright, async (_api, brand) => {
+		// Проверяем ручной повтор без автоматической загрузки по событию ready.
+		await page.routeWebSocket('**/api/v1/orders/events*', () => {});
 		await page.route(
 			(url) => url.pathname === '/api/v1/reports/orders',
 			(route) => route.abort(),
