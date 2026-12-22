@@ -275,7 +275,14 @@ pub(super) fn all(s: &mut Scene) {
 pub(super) fn test(s: &mut Scene, view: &ViewState, id: CheckId) {
     let b = s.body;
     let (label, icon) = tool(id);
-    s.title(b.row(0, 44), label);
+    let active = view.active_check.and_then(|i| {
+        let report = view.report()?;
+        Some((report, report.checks.get(i)?))
+    });
+    let title = active
+        .filter(|(_, c)| c.device.is_some())
+        .map_or_else(|| label.to_owned(), |(r, c)| summary::check_title(r, c));
+    s.title(b.row(0, 44).part(0, b.w - 194), title);
     s.button(
         b.row(4, 36).part(b.w - 184, 184),
         "Этап и заказ",
@@ -301,11 +308,10 @@ pub(super) fn test(s: &mut Scene, view: &ViewState, id: CheckId) {
     );
     s.label(
         content.row(content.h / 2, 36),
-        if view.check_note.is_empty() {
-            "Можно оставить замечание и отметить пропуск."
-        } else {
-            &view.check_note
-        },
+        active
+            .map(|(_, c)| c.note.as_str())
+            .filter(|note| !note.is_empty())
+            .unwrap_or("Можно оставить замечание и отметить пропуск."),
         16,
         SOFT,
         false,
@@ -332,10 +338,10 @@ pub(super) fn result(s: &mut Scene, view: &ViewState, index: usize) {
         return;
     };
     let b = s.body;
-    let (label, icon) = tool(check.id);
+    let (_, icon) = tool(check.id);
     s.title(
-        b.row(0, 46),
-        format!("{label}   ·   Попытка {}", check.attempt),
+        b.row(0, 46).part(0, b.w - 168),
+        summary::check_title(report, check),
     );
     s.button(
         b.row(5, 36).part(b.w - 158, 158),

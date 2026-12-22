@@ -900,3 +900,292 @@ fn failure_details_include_the_time_and_note() {
         "{text}"
     );
 }
+
+fn system_properties(view: &mut ViewState, fields: &[(&str, &str)]) {
+    let session = view.session_mut().unwrap();
+    if session.poll(Group::System).is_none() {
+        session.apply(Event::Refresh(Group::System)).unwrap();
+    }
+    let mut result = inventory::ProbeResult::empty(Group::System, GroupState::Complete);
+    for &(key, value) in fields {
+        result.system_field(key, "wmi", inventory::text(value));
+    }
+    session
+        .merge_probe(session.poll(Group::System).unwrap(), result, |_| {})
+        .unwrap();
+}
+
+#[test]
+fn opened_property_follows_its_key_when_an_inventory_reply_reorders_the_rows() {
+    for (index, wanted, other) in [(0, "Unit-01-X", "Demo-44-X"), (1, "Demo-44-X", "Unit-01-X")] {
+        let mut view = inspect();
+        act(&mut view, Action::Full);
+        system_properties(&mut view, &[("model", "Unit-01"), ("serial", "Demo-44")]);
+        act(&mut view, Action::Tab(Tab::System));
+        act(&mut view, Action::Detail(Detail::Info(index)));
+        reduce(&mut view, UiEvent::Tick(at(15_000)));
+        system_properties(
+            &mut view,
+            &[("serial", "Demo-44-X"), ("model", "Unit-01-X")],
+        );
+        reduce(&mut view, UiEvent::Tick(at(15_001)));
+        let scene = view.reflow(860, 410);
+        assert!(scene.text().contains(wanted), "{}", scene.text());
+        assert!(!scene.text().contains(other));
+        assert!(scene.find(Action::Back).is_some());
+        act(&mut view, Action::Back);
+        assert_eq!(view.page, Page::Summary(Tab::System));
+    }
+}
+
+#[test]
+fn disappearing_property_still_offers_a_way_back_to_the_list() {
+    let mut view = inspect();
+    act(&mut view, Action::Full);
+    let session = view.session_mut().unwrap();
+    let mut result = inventory::ProbeResult::empty(Group::Sensors, GroupState::Complete);
+    result.gpu_temperatures(vec![(
+        telemetry::Adapter {
+            luid: 180,
+            vendor_id: 0x1234,
+            device_id: 0x5999,
+            subsystem_id: None,
+            location: None,
+        },
+        Ok(()),
+    )]);
+    session
+        .merge_probe(session.poll(Group::Sensors).unwrap(), result, |_| {})
+        .unwrap();
+    let index = session
+        .view()
+        .inventory
+        .iter()
+        .position(|e| e.key == "gpu_temperature_available")
+        .unwrap();
+    act(&mut view, Action::Tab(Tab::System));
+    act(&mut view, Action::Detail(Detail::Info(index)));
+    view.session_mut()
+        .unwrap()
+        .disconnect_instances([DeviceKey::new("pci-demo")], |_| {})
+        .unwrap();
+    assert!(view.report().unwrap().inventory.is_empty());
+    let scene = view.reflow(760, 360);
+    assert!(scene.find(Action::Back).is_some(), "{}", scene.text());
+    assert!(scene.text().contains("недоступно"));
+    act(&mut view, Action::Back);
+    assert_eq!(view.page, Page::Summary(Tab::System));
+}
+
+fn two_cameras() -> ViewState {
+    let mut view = inspect();
+    act(&mut view, Action::Full);
+    let session = view.session_mut().unwrap();
+    for (key, place, status) in [
+        ("cam-left", "Слева", CheckStatus::Failed),
+        ("cam-right", "Справа", CheckStatus::Passed),
+    ] {
+        let mut camera = FoundDevice::new(key, "camera", "Общая модель");
+        camera.device.location = Some(place.into());
+        camera.set("class", "setupapi", inventory::text("Camera"));
+        let id = session.register_instance(camera).unwrap();
+        session
+            .apply(check(CheckId::CameraPreview, Some(&id), status))
+            .unwrap();
+    }
+    reduce(&mut view, UiEvent::Tick(at(15_000)));
+    view
+}
+
+#[test]
+fn two_cameras_keep_their_device_number_and_location_in_the_list_and_in_details() {
+    let mut view = two_cameras();
+    let snapshot = view.session_mut().unwrap().snapshot(at(16_000));
+    let mut reader = ViewState::new(LaunchMode::View(None), at(0));
+    reduce(
+        &mut reader,
+        UiEvent::Opened(Ok(Opened {
+            report: snapshot,
+            file: None,
+        })),
+    );
+    for v in [&mut view, &mut reader] {
+        for tab in [Tab::Overview, Tab::Checks] {
+            act(v, Action::Tab(tab));
+            let scene = v.reflow(1490, 1080);
+            let text = scene.text();
+            for (index, number, location, result) in [
+                (0, "№1", "Слева", "Не работает"),
+                (1, "№2", "Справа", "Работает"),
+            ] {
+                let mut lines = text.lines();
+                assert!(
+                    lines.any(|l| l.contains("Камера")
+                        && l.contains(number)
+                        && l.contains(location)),
+                    "{text}"
+                );
+                assert_eq!(lines.next(), Some(result));
+                act(v, Action::Detail(Detail::Check(index)));
+                let card = v.reflow(1100, 695).text();
+                for expected in [number, location, result, "Общая модель"] {
+                    assert!(card.contains(expected), "{card}");
+                }
+                act(v, Action::Back);
+            }
+        }
+        for tab in [Tab::Devices, Tab::System] {
+            act(v, Action::Tab(tab));
+            let list = v.reflow(980, 670).text();
+            for (i, number, location) in [(0, "№1", "Слева"), (1, "№2", "Справа")] {
+                assert!(
+                    list.lines().any(|l| l.contains(number)
+                        && l.contains(location)
+                        && l.contains("Общая модель")),
+                    "{list}"
+                );
+                let detail = if tab == Tab::Devices {
+                    Detail::Device(i)
+                } else {
+                    Detail::Info(i)
+                };
+                act(v, Action::Detail(detail));
+                let card = v.reflow(1100, 695).text();
+                assert!(card.contains(number) && card.contains(location), "{card}");
+                act(v, Action::Back);
+            }
+        }
+    }
+}
+
+#[test]
+fn active_camera_and_result_identify_the_selected_device() {
+    let mut view = two_cameras();
+    act(&mut view, Action::Detail(Detail::Device(1)));
+    for action in [
+        Action::Check(CheckId::CameraPreview),
+        Action::Skip,
+        Action::Repeat,
+    ] {
+        act(&mut view, action);
+        let text = view.reflow(760, 360).text();
+        assert!(text.contains("№2") && text.contains("Справа"), "{text}");
+        assert!(!text.contains("Слева"));
+    }
+}
+
+#[test]
+fn a_delayed_picker_keeps_the_chosen_path_and_does_not_replace_a_failed_export() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("Другой отчёт.mwdiag");
+    for picked_first in [true, false] {
+        let mut view = ViewState::new(LaunchMode::View(None), at(0));
+        reduce(&mut view, UiEvent::Opened(Ok(opened())));
+        let original = view.saved().unwrap().clone();
+        let jobs = save_to(&mut view, dir.path());
+        assert!(matches!(jobs.as_slice(), [Effect::File(FileOp::Save(..))]));
+        reduce(&mut view, UiEvent::Saved(Ok(original.clone())));
+        assert!(matches!(
+            act(&mut view, Action::Open).as_slice(),
+            [Effect::Choose(Picker::Open)]
+        ));
+        assert!(matches!(
+            act(&mut view, Action::Save).as_slice(),
+            [Effect::File(FileOp::Save(..))]
+        ));
+        let picked = UiEvent::Chosen(Picker::Open, Some(target.clone()));
+        let failed = UiEvent::Saved(Err(report::SaveError::Denied));
+        let replies = if picked_first {
+            [picked, failed]
+        } else {
+            [failed, picked]
+        };
+        for event in replies {
+            assert!(reduce(&mut view, event).is_empty());
+        }
+        assert_eq!(view.error, Some(report::SaveError::Denied.to_string()));
+        assert_eq!(view.saved(), Some(&original));
+        assert_eq!(view.panel, Some(Panel::Open));
+        assert_eq!(view.input, target.to_string_lossy());
+        assert!(
+            matches!(act(&mut view,Action::Apply).as_slice(),[Effect::File(FileOp::Read(p))] if *p==target)
+        );
+    }
+}
+
+#[test]
+fn cancel_after_an_invalid_note_keeps_the_last_confirmed_text_for_skip() {
+    let mut view = inspect();
+    act(&mut view, Action::Check(CheckId::KeyboardKeys));
+    act(&mut view, Action::CheckNote);
+    view.input = "Проверить правый Shift".into();
+    act(&mut view, Action::Apply);
+    act(&mut view, Action::CheckNote);
+    view.input = "я".repeat(2001);
+    act(&mut view, Action::Apply);
+    assert!(view.error.is_some());
+    assert_eq!(view.panel, Some(Panel::CheckNote));
+    act(&mut view, Action::Back);
+    act(&mut view, Action::Skip);
+    assert_eq!(view.page, Page::Result(0));
+    assert!(view.error.is_none());
+    let check = &view.report().unwrap().checks[0];
+    assert_eq!(check.note, "Проверить правый Shift");
+    assert_eq!(check.status, CheckStatus::Skipped);
+}
+
+#[test]
+fn the_same_gpu_property_in_another_scope_cannot_replace_the_open_system_fact() {
+    let mut view = inspect();
+    act(&mut view, Action::Full);
+    let session = view.session_mut().unwrap();
+    let mut sensors = inventory::ProbeResult::empty(Group::Sensors, GroupState::Complete);
+    let mut rows = vec![];
+    let mut readings = vec![];
+    for bus in [1, 2] {
+        let mut gpu = FoundDevice::new(&format!("pci-demo-{bus}"), "gpu", "Графический адаптер");
+        gpu.device
+            .hardware_ids
+            .push(r"PCI\VEN_1234&DEV_5999".into());
+        let location = telemetry::PciAddress::new(bus, 0, 0);
+        gpu.device.location = location.map(|p| p.to_string());
+        rows.push(gpu);
+        readings.push((
+            telemetry::Adapter {
+                luid: u64::from(bus),
+                vendor_id: 0x1234,
+                device_id: 0x5999,
+                subsystem_id: None,
+                location,
+            },
+            Ok(()),
+        ));
+    }
+    sensors.gpu_temperatures(readings);
+    let devices = inventory::ProbeResult::devices(Group::Pnp, GroupState::Complete, rows);
+    for result in [devices, sensors] {
+        session
+            .merge_probe(session.poll(result.group).unwrap(), result, |_| {})
+            .unwrap();
+    }
+    let key = "gpu_temperature_available";
+    let i = session
+        .view()
+        .inventory
+        .iter()
+        .position(|e| e.scope == "system" && e.key == key)
+        .unwrap();
+    act(&mut view, Action::Tab(Tab::System));
+    act(&mut view, Action::Detail(Detail::Info(i)));
+    view.session_mut()
+        .unwrap()
+        .disconnect_instances([DeviceKey::new("pci-demo-1")], |_| {})
+        .unwrap();
+    let rows = &view.report().unwrap().inventory;
+    assert!(!rows.iter().any(|e| e.scope == "system" && e.key == key));
+    assert_eq!(rows[i].key, key);
+    let scene = view.reflow(1050, 610);
+    assert!(scene.find(Action::Back).is_some());
+    assert!(scene.text().contains("недоступно"), "{}", scene.text());
+    assert!(!scene.text().contains("Графический адаптер"));
+}

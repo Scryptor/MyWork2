@@ -6,6 +6,7 @@ use crate::{
     HistoryKind, InventoryEntry, Method, MissingReason, Order, Period, RunState, Scalar, Signature,
     StopReason, classify_device, report::fields,
 };
+use std::collections::HashMap;
 
 pub(super) fn order(r: &Report) -> String {
     match &r.order {
@@ -136,8 +137,34 @@ fn device_row(r: &Report, d: &Device, index: usize) -> Row {
         StartFailed | ReportedFailure => RED,
         _ => AMBER,
     };
-    Row::new(format!("{}   {}", index + 1, d.name), status, color)
-        .link(Action::Detail(Detail::Device(index)))
+    Row::new(device_label(index + 1, d), status, color).link(Action::Detail(Detail::Device(index)))
+}
+
+fn device_label(number: usize, d: &Device) -> String {
+    let mut label = format!("№{number}   {}", d.name);
+    if let Some(place) = &d.location {
+        label.push_str(&format!(" · {place}"));
+    }
+    label
+}
+
+// Номер — позиция в одном и том же списке устройств отчёта, а не порядковый
+// номер камеры, проверки или строки на странице.
+fn devices(r: &Report) -> HashMap<&str, (usize, &Device)> {
+    r.devices
+        .iter()
+        .enumerate()
+        .map(|(i, d)| (d.id.as_str(), (i + 1, d)))
+        .collect()
+}
+
+fn target<'a>(r: &'a Report, c: &Check) -> Option<(usize, &'a Device)> {
+    let id = c.device.as_ref()?;
+    r.devices
+        .iter()
+        .enumerate()
+        .find(|(_, d)| d.id == *id)
+        .map(|(i, d)| (i + 1, d))
 }
 
 fn check_name(id: CheckId) -> &'static str {
@@ -148,14 +175,30 @@ fn check_name(id: CheckId) -> &'static str {
     }
 }
 
-fn check_row(c: &Check, index: usize) -> Row {
+fn attempt(c: &Check, device: Option<(usize, &Device)>) -> String {
+    let mut title = check_name(c.id).to_owned();
+    if let Some((number, _)) = device {
+        title.push_str(&format!(" №{number}"));
+    }
+    title.push_str(&format!(" · Попытка {}", c.attempt));
+    if let Some(place) = device.and_then(|(_, d)| d.location.as_ref()) {
+        title.push_str(&format!(" · {place}"));
+    }
+    title
+}
+
+pub(super) fn check_title(r: &Report, c: &Check) -> String {
+    attempt(c, target(r, c))
+}
+
+fn check_row(c: &Check, index: usize, devices: &HashMap<&str, (usize, &Device)>) -> Row {
     let (text, color) = check_status(c.status);
-    Row::new(
-        format!("{}   ·   Попытка {}", check_name(c.id), c.attempt),
-        text,
-        color,
-    )
-    .link(Action::Detail(Detail::Check(index)))
+    let device = c
+        .device
+        .as_ref()
+        .and_then(|id| devices.get(id.as_str()))
+        .copied();
+    Row::new(attempt(c, device), text, color).link(Action::Detail(Detail::Check(index)))
 }
 
 fn overview(view: &ViewState, r: &Report) -> Vec<Row> {
@@ -164,12 +207,13 @@ fn overview(view: &ViewState, r: &Report) -> Vec<Row> {
         rows.push(Row::new("Прогон", run(r), AMBER).link(Action::Tab(Tab::File)));
     }
     let mut seen = std::collections::HashSet::new();
+    let devices = devices(r);
     let mut other_checks = vec![];
     for (index, c) in r.checks.iter().enumerate().rev() {
         if !seen.insert((std::mem::discriminant(&c.id), &c.device)) {
             continue;
         }
-        let mut row = check_row(c, index);
+        let mut row = check_row(c, index, &devices);
         let confirmed = r.last_confirmed(c.id, c.device.as_ref());
         if let Some(previous) = confirmed.filter(|old| old.attempt != c.attempt) {
             row.value
@@ -283,10 +327,11 @@ fn rows_for(view: &ViewState, r: &Report, tab: Tab) -> Vec<Row> {
             .map(|(i, d)| device_row(r, d, i))
             .collect(),
         Tab::System => {
-            let names: std::collections::HashMap<_, _> = r
+            let names: HashMap<_, _> = r
                 .devices
                 .iter()
-                .map(|d| (d.id.as_str(), d.name.as_str()))
+                .enumerate()
+                .map(|(i, d)| (d.id.as_str(), device_label(i + 1, d)))
                 .collect();
             r.inventory
                 .iter()
@@ -295,7 +340,10 @@ fn rows_for(view: &ViewState, r: &Report, tab: Tab) -> Vec<Row> {
                     let category = if e.scope == "system" {
                         "Система"
                     } else {
-                        names.get(e.scope.as_str()).copied().unwrap_or("Устройство")
+                        names
+                            .get(e.scope.as_str())
+                            .map(String::as_str)
+                            .unwrap_or("Устройство")
                     };
                     Row::new(
                         format!("{category}   ·   {}", key(&e.key)),
@@ -316,13 +364,15 @@ fn rows_for(view: &ViewState, r: &Report, tab: Tab) -> Vec<Row> {
                 Row::new(group(g), status, color)
             })
             .collect(),
-        Tab::Checks => r
-            .checks
-            .iter()
-            .enumerate()
-            .rev()
-            .map(|(i, c)| check_row(c, i))
-            .collect(),
+        Tab::Checks => {
+            let devices = devices(r);
+            r.checks
+                .iter()
+                .enumerate()
+                .rev()
+                .map(|(i, c)| check_row(c, i, &devices))
+                .collect()
+        }
         Tab::History => r
             .history
             .iter()
@@ -640,6 +690,13 @@ fn push_text(rows: &mut Vec<Row>, label: &str, text: &str) {
     }
 }
 
+fn push_device(rows: &mut Vec<Row>, number: usize, d: &Device) {
+    push_text(rows, &format!("Устройство №{number}"), &d.name);
+    if let Some(place) = &d.location {
+        push_text(rows, "Расположение", place);
+    }
+}
+
 fn driver(rows: &mut Vec<Row>, d: &Driver, label: &str) {
     let signature = match d.signature {
         Signature::Signed => "Подписан",
@@ -773,7 +830,7 @@ pub(super) fn detail(s: &mut Scene, view: &ViewState, detail: Detail) {
                 fields::check_device(id, &d.kind)
                     || (id == CheckId::KeyboardKeys && d.kind == "keyboard")
             });
-            format!("Устройство {}", i + 1)
+            format!("Устройство №{}", i + 1)
         }
         Detail::Check(i) => {
             let Some(c) = r.checks.get(i) else { return };
@@ -804,24 +861,37 @@ pub(super) fn detail(s: &mut Scene, view: &ViewState, detail: Detail) {
                 format!("{} с", c.at_ms / 1000),
                 SOFT,
             ));
-            if let Some(id) = &c.device
-                && let Some(d) = r.devices.iter().find(|d| d.id == *id)
-            {
-                push_text(&mut rows, "Устройство", &d.name);
+            let device = target(r, c);
+            if let Some((number, d)) = device {
+                push_device(&mut rows, number, d);
             }
             if !c.note.is_empty() {
                 push_text(&mut rows, "Замечание", &c.note);
             }
             test = Some(c.id);
-            check_name(c.id).to_owned()
+            attempt(c, device)
         }
-        Detail::Info(i) => {
-            let Some(e) = r.inventory.get(i) else { return };
-            property(&mut rows, r, e);
-            if let Some(d) = r.devices.iter().find(|d| d.id.as_str() == e.scope) {
-                push_text(&mut rows, "Устройство", &d.name);
+        Detail::Info(_) => {
+            let entry = view.property.as_ref().and_then(|(scope, field)| {
+                r.inventory
+                    .iter()
+                    .find(|e| e.scope == *scope && e.key == *field)
+            });
+            if let Some(e) = entry {
+                property(&mut rows, r, e);
+                if let Some((i, d)) = r
+                    .devices
+                    .iter()
+                    .enumerate()
+                    .find(|(_, d)| d.id.as_str() == e.scope)
+                {
+                    push_device(&mut rows, i + 1, d);
+                }
+                key(&e.key).to_owned()
+            } else {
+                rows.push(Row::new("Свойство больше недоступно", "", AMBER));
+                "Сведения обновлены".into()
             }
-            key(&e.key).to_owned()
         }
     };
     let b = s.body;

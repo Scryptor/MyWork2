@@ -127,7 +127,15 @@ impl ViewState {
                 self.picker = None;
                 if let Some(path) = path {
                     match (picker, self.panel) {
-                        (Picker::Open, Some(Panel::Open)) => self.read(path, effects),
+                        (Picker::Open, Some(Panel::Open)) => {
+                            // Пока диалог открыт, с нижней панели можно начать
+                            // запись. Её ошибку нельзя скрывать новым отчётом.
+                            if self.reading || self.saving() || self.error.is_some() {
+                                self.input = path.to_string_lossy().into();
+                            } else {
+                                self.read(path, effects);
+                            }
+                        }
                         (Picker::Folder, Some(Panel::Folder | Panel::Recover)) => {
                             self.input = path.to_string_lossy().into();
                         }
@@ -285,7 +293,6 @@ impl ViewState {
             .map_err(|e| e.to_string())?;
         // Сеанс только дополняет список. Последней может оказаться фоновая проверка.
         self.active_check = Some(session.view().checks.len() - 1);
-        self.check_note.clear();
         self.go(Page::Test(id));
         Ok(())
     }
@@ -306,7 +313,11 @@ impl ViewState {
             outcome: Outcome {
                 status,
                 details: check.details.clone(),
-                note: self.check_note.clone(),
+                note: if self.panel == Some(Panel::CheckNote) {
+                    self.input.clone()
+                } else {
+                    check.note.clone()
+                },
             },
         };
         self.apply(event)?;
@@ -509,7 +520,9 @@ impl ViewState {
                 self.panel = Some(Panel::Note);
             }
             CheckNote if matches!(self.page, Page::Test(_)) => {
-                self.input = self.check_note.clone();
+                if let Some(i) = self.active_check {
+                    self.input = self.report().unwrap().checks[i].note.clone();
+                }
                 self.panel = Some(Panel::CheckNote);
             }
             Folder if self.report().is_some() => self.folder(effects),
@@ -632,7 +645,6 @@ impl ViewState {
                 self.checkpoint(CheckpointTrigger::Change, effects);
             }
             Some(Panel::CheckNote) => {
-                self.check_note = self.input.clone();
                 self.update_check(CheckStatus::Running, effects)?;
                 self.panel = None;
             }

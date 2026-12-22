@@ -170,6 +170,7 @@ pub struct ViewState {
     pub notice: Option<String>,
     pub page_number: usize,
     previous: (Page, usize),
+    property: Option<(String, String)>,
     live: Option<Session>,
     opened: Option<Opened>,
     recovery: Vec<Recovery>,
@@ -182,7 +183,6 @@ pub struct ViewState {
     stage: Stage,
     barcode: bool,
     active_check: Option<usize>,
-    check_note: String,
     close_after_save: bool,
     pub notifications_missing: bool,
 }
@@ -201,6 +201,7 @@ impl ViewState {
             notice: None,
             page_number: 0,
             previous: (Page::Start, 0),
+            property: None,
             live: None,
             opened: None,
             recovery: vec![],
@@ -213,7 +214,6 @@ impl ViewState {
             stage: Stage::Before,
             barcode: false,
             active_check: None,
-            check_note: String::new(),
             close_after_save: false,
             notifications_missing: false,
         }
@@ -267,6 +267,15 @@ impl ViewState {
     }
 
     fn go(&mut self, page: Page) {
+        // Номер строки относится к текущему списку. При новом ответе опроса
+        // устройство и его свойство могут оказаться совсем на другой строке.
+        self.property = match page {
+            Page::Detail(Detail::Info(i)) => self
+                .report()
+                .and_then(|r| r.inventory.get(i))
+                .map(|e| (e.scope.clone(), e.key.clone())),
+            _ => None,
+        };
         self.page = page;
         self.page_number = 0;
         self.panel = None;
