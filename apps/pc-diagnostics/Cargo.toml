@@ -16,6 +16,8 @@ flate2 = { version = "1.1.11", default-features = false, features = ["zlib-rs"] 
 serde = { version = "1", features = ["derive"] }
 thiserror = "2"
 serde_json = { version = "1", features = ["float_roundtrip"] }
+sha2 = "0.11.1"
+tempfile = "3.27.0"
 zip = { version = "9.8.2", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 uuid = { version = "1", features = ["serde", "v4"] }
 

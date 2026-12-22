@@ -109,6 +109,7 @@ pub enum SessionError {
 pub struct Session {
     report: Arc<Report>,
     dirty: bool,
+    frozen_inputs: Option<(Option<Order>, Stage, String)>,
     clock: Timestamp,
     started_ms: u64,
     polls: BTreeMap<Group, Poll>,
@@ -162,6 +163,7 @@ impl Session {
         let mut session = Self {
             report: Arc::new(report),
             dirty: true,
+            frozen_inputs: None,
             clock: now,
             started_ms: now.monotonic_ms,
             polls: BTreeMap::new(),
@@ -243,13 +245,33 @@ impl Session {
         self.freeze()
     }
 
+    /// Рабочая точка на момент последнего Tick. Не выдаёт номер публичной редакции.
+    pub fn checkpoint(
+        &self,
+        first_row: usize,
+    ) -> Result<crate::report::CheckpointDelta, crate::report::SaveError> {
+        let mut delta = crate::report::CheckpointDelta::from_report(&self.report, first_row)?;
+        delta.set_time(self.clock.utc, self.elapsed_ms());
+        Ok(delta)
+    }
+
     fn freeze(&mut self) -> Arc<Report> {
-        if self.dirty {
+        // Редактирование с последующей отменой не меняет время и номер снимка.
+        let changed = self
+            .frozen_inputs
+            .as_ref()
+            .is_none_or(|(order, stage, note)| {
+                *order != self.report.order
+                    || *stage != self.report.stage
+                    || *note != self.report.note
+            });
+        if self.dirty || changed {
             let elapsed_ms = self.elapsed_ms();
             let report = Arc::make_mut(&mut self.report);
             report.revision += 1;
             report.captured_at = self.clock.utc;
             report.elapsed_ms = elapsed_ms;
+            self.frozen_inputs = Some((report.order.clone(), report.stage, report.note.clone()));
             self.dirty = false;
         }
         Arc::clone(&self.report)
@@ -357,7 +379,7 @@ impl Session {
             Event::SetOrder(order) => self.set_order(order)?,
             Event::SetStage(stage) => {
                 if self.report.stage != stage {
-                    self.change().stage = stage;
+                    Arc::make_mut(&mut self.report).stage = stage;
                     self.consent = None;
                 }
             }
@@ -366,7 +388,7 @@ impl Session {
                     return Err(SessionError::Limit);
                 }
                 if self.report.note != note {
-                    self.change().note = note;
+                    Arc::make_mut(&mut self.report).note = note;
                 }
             }
             Event::SetDestination(address) => {
@@ -409,7 +431,7 @@ impl Session {
             return Err(SessionError::InvalidOrder);
         }
         if self.report.order != order {
-            self.change().order = order;
+            Arc::make_mut(&mut self.report).order = order;
             self.consent = None;
         }
         Ok(())
