@@ -9,7 +9,7 @@ import OrderFinance from './OrderFinance.svelte';
 const api = vi.hoisted(() => ({ previewOrderFinance: vi.fn(), saveOrderFinance: vi.fn() }));
 vi.mock('#lib/api/reports.js', () => api);
 vi.mock('#lib/api/masters.js', () => ({
-	listMasters: vi.fn().mockResolvedValue([{ display_name: 'Олег' }])
+	listMasters: vi.fn().mockResolvedValue([{ display_name: 'Олег' }, { display_name: 'Олег' }])
 }));
 vi.mock('#lib/app/context.svelte.js', () => ({ app: { points: [] } }));
 const today = '2026-11-25';
@@ -41,7 +41,7 @@ const props = () => ({
 	query,
 	today,
 	onpreview: vi.fn(),
-	ondirty: vi.fn(),
+	oneditstate: vi.fn(),
 	onreload: vi.fn()
 });
 async function open() {
@@ -74,16 +74,55 @@ it('расходы видны до сохранения, прошлую дату
 		},
 		expect.any(AbortSignal)
 	);
-	expect(callbacks.ondirty).toHaveBeenLastCalledWith(true);
+	expect(callbacks.oneditstate).toHaveBeenLastCalledWith(true, false);
 	expect(api.saveOrderFinance).not.toHaveBeenCalled();
 	const save = screen.getByRole('button', { name: 'Сохранить расчёт' });
 	expect(save).toBeDisabled();
 	await fireEvent.click(screen.getByRole('checkbox', { name: /Подтверждаю пересчёт/ }));
+	const saving = Promise.withResolvers<Finance['history']>();
+	api.saveOrderFinance.mockReturnValueOnce(saving.promise);
 	await fireEvent.click(save);
-	await waitFor(() => expect(callbacks.onreload).toHaveBeenCalledOnce());
+	expect(callbacks.oneditstate).toHaveBeenLastCalledWith(true, true);
+	const history = { version: 3, rules: [], reserves: [] };
+	saving.resolve(history);
+	await waitFor(() =>
+		expect(callbacks.onreload).toHaveBeenCalledWith({
+			...preview,
+			finance: { ...preview.finance, history }
+		})
+	);
+	expect(callbacks.oneditstate).toHaveBeenLastCalledWith(false, false);
 	expect(api.saveOrderFinance).toHaveBeenCalledWith(
 		expect.objectContaining({ confirm_past: true })
 	);
+});
+
+it('повторное чтение с тем же черновиком сохраняет подтверждение, правка требует его снова', async () => {
+	const { callbacks, view } = await open();
+	await fireEvent.click(screen.getByRole('checkbox', { name: 'Доставка' }));
+	const confirm = screen.getByRole('checkbox', { name: /Подтверждаю пересчёт/ });
+	await fireEvent.click(confirm);
+	await view.rerender({ ...callbacks, finance: structuredClone(finance) });
+	expect(confirm).toBeChecked();
+	const save = screen.getByRole('button', { name: 'Сохранить расчёт' });
+	await waitFor(() => expect(save).toBeEnabled());
+	await fireEvent.click(screen.getByRole('button', { name: 'Добавить резерв' }));
+	expect(confirm).not.toBeChecked();
+	expect(save).toBeDisabled();
+});
+
+it('при смене правила отмечает, что список резервов относится ко всему периоду', async () => {
+	const first = finance.periods[0]!;
+	const split = {
+		...finance,
+		periods: [
+			{ ...first, to: '2026-11-24' },
+			{ ...first, from: today }
+		]
+	};
+	render(OrderFinance, { ...props(), finance: split }, { wrapper: Tooltip.Provider });
+	await fireEvent.click(screen.getByRole('button', { name: /Итог за период/ }));
+	expect(screen.getByRole('heading', { name: 'Резервы за весь период' })).toBeVisible();
 });
 
 it('отмена прерывает предпросмотр, запоздалый ответ не меняет итог', async () => {
@@ -98,7 +137,7 @@ it('отмена прерывает предпросмотр, запоздалы
 	delayed.resolve(preview as OrderReport);
 	await delayed.promise;
 	expect(toggle).toHaveTextContent('500 ₽');
-	expect(callbacks.ondirty).toHaveBeenLastCalledWith(false);
+	expect(callbacks.oneditstate).toHaveBeenLastCalledWith(false, false);
 	expect(api.saveOrderFinance).not.toHaveBeenCalled();
 });
 
@@ -165,6 +204,27 @@ it('поля резерва можно свернуть без удаления 
 	expect(api.saveOrderFinance).not.toHaveBeenCalled();
 });
 
+it('фоновое обновление без изменения правил сохраняет открытые поля резерва', async () => {
+	const saved = {
+		...finance,
+		history: {
+			version: 3,
+			rules: [],
+			reserves: [{ day: today, name: 'Аренда', amount: 5000, point_id: 0 }]
+		}
+	};
+	const callbacks = props();
+	const view = render(
+		OrderFinance,
+		{ ...callbacks, finance: saved },
+		{ wrapper: Tooltip.Provider }
+	);
+	await fireEvent.click(screen.getByRole('button', { name: /Итог за период/ }));
+	await fireEvent.click(screen.getByRole('button', { name: 'Изменить резерв «Аренда»' }));
+	await view.rerender({ ...callbacks, finance: structuredClone(saved) });
+	expect(screen.getByLabelText('Сумма резерва')).toBeVisible();
+});
+
 it('при ручном вводе даты загружает действовавшее правило после неполной даты', async () => {
 	const saved = {
 		...finance,
@@ -190,6 +250,37 @@ it('при ручном вводе даты загружает действов�
 	await fireEvent.input(input, { target: { value: '10.11.2026' } });
 	await fireEvent.blur(input);
 	expect(screen.getByRole('checkbox', { name: 'Доставка' })).toBeChecked();
+	expect(screen.queryByRole('button', { name: 'Сохранить расчёт' })).toBeNull();
+});
+
+it('подсказывает одинаковое имя только один раз', async () => {
+	await open();
+	await fireEvent.click(screen.getByRole('radio', { name: 'По долям' }));
+	await fireEvent.click(screen.getByRole('combobox', { name: 'Участник 1' }));
+	expect(await screen.findAllByRole('option', { name: 'Олег' })).toHaveLength(1);
+});
+
+it('ошибка ввода доли объясняет точность процента', async () => {
+	await open();
+	await fireEvent.click(screen.getByRole('radio', { name: 'По долям' }));
+	const share = screen.getByLabelText('Доля 1');
+	await fireEvent.focus(share);
+	await fireEvent.input(share, { target: { value: '33,333' } });
+	await fireEvent.blur(share);
+	expect(screen.getByText(/двух знаков после запятой.*33,33/)).toBeVisible();
+});
+
+it('отмена сбрасывает неверный текст даты вместе с ошибкой', async () => {
+	await open();
+	const input = screen.getByLabelText('Применять с');
+	await fireEvent.focus(input);
+	await fireEvent.input(input, { target: { value: '32.11.2026' } });
+	await fireEvent.blur(input);
+	expect(input).toHaveAttribute('aria-invalid', 'true');
+	await fireEvent.click(screen.getByRole('button', { name: 'Отменить' }));
+	const restored = screen.getByLabelText('Применять с');
+	expect(restored).toHaveValue('01.11.2026');
+	expect(restored).not.toHaveAttribute('aria-invalid', 'true');
 	expect(screen.queryByRole('button', { name: 'Сохранить расчёт' })).toBeNull();
 });
 

@@ -1,7 +1,7 @@
 <!-- Вид отчёта и выбранная строка живут в адресе. При смене вкладки отменяем прежний запрос. -->
 <script lang="ts">
 	import ChartColumn from '@lucide/svelte/icons/chart-column';
-	import { untrack } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
@@ -11,7 +11,7 @@
 	import type { MovesReport } from '$api/MovesReport';
 	import type { ReportTotals } from '$api/ReportTotals';
 	import type { OrderReport } from '$api/OrderReport';
-	import { errorReason } from '#lib/api/client.js';
+	import { ApiError, errorReason } from '#lib/api/client.js';
 	import { watchListChanges } from '#lib/api/order-events.js';
 	import {
 		debtReport,
@@ -24,6 +24,7 @@
 	import { app } from '#lib/app/context.svelte.js';
 	import { formatDateRange, isoDay } from '#lib/format/date.js';
 	import { ru } from '#lib/i18n/ru.js';
+	import { leaveGuard } from '#lib/navigation/leave-guard.svelte.js';
 	import { onOrderChanged, onOrderPaid } from '#lib/orders/events.js';
 	import { orderPanel } from '#lib/orders/panel.svelte.js';
 	import DebtsReport from '#lib/reports/DebtsReport.svelte';
@@ -60,7 +61,11 @@
 	/** The enterprise's local day by the server's clock, not the browser's UTC day. */
 	let today = $state(isoDay(serverClock.now()));
 	$effect(() => serverClock.watchDay(app.settings.timezone, (day) => (today = day)));
-	const query = $derived(reportQuery(view, today));
+	// В полночь держим исходный диапазон до сохранения или отмены черновика.
+	// Редактор при этом знает новый день и запросит подтверждение прошедших дат.
+	let editDay = $state<string | null>(null);
+	const rangeDay = $derived(editDay ?? today);
+	const query = $derived(reportQuery(view, rangeDay));
 	const handoffs = $derived(view.tab === 'handoffs');
 	const moves = $derived(view.tab === 'moves');
 	const debts = $derived(view.tab === 'debts');
@@ -90,29 +95,56 @@
 			view.to < view.from
 	);
 
-	// The view the address is going to have: a change made before the last one has arrived builds on it.
 	let financeDirty = $state(false);
+	let financeSaving = $state(false);
 	let showShares = $state(false);
-	let discardOpen = $state(false);
 	let requestedView = $state.raw<ReportView | null>(null);
-	// При отмене диалога восстанавливаем выбор в полях и в переключателе группировки.
-	const controls = $derived(discardOpen && requestedView ? requestedView : view);
-	let discardReplace = false;
+	let resolveDiscard = $state.raw<((ok: boolean) => void) | null>(null);
+	const controls = $derived(requestedView ?? view);
+
+	function sameReport(next: ReportView) {
+		return next.tab === view.tab && JSON.stringify(reportQuery(next, rangeDay)) === queryKey;
+	}
+	async function askDiscard(next: ReportView | null) {
+		if (resolveDiscard) return false;
+		requestedView = next;
+		if (financeSaving) {
+			// Запись уже отправлена. Возвращаем переключатели к текущему отчёту.
+			await tick();
+			requestedView = null;
+			return false;
+		}
+		return new Promise<boolean>((resolve) => {
+			resolveDiscard = resolve;
+		});
+	}
+	function decideDiscard(ok: boolean) {
+		if (!resolveDiscard) return;
+		if (ok) financeDirty = false;
+		resolveDiscard(ok);
+		resolveDiscard = null;
+		requestedView = null;
+	}
+	// Ссылки, история браузера и перезагрузка. Расшифровка столбика сохраняет тот же редактор.
+	leaveGuard({
+		editor: () => loadedKey,
+		unsaved: () => financeDirty || financeSaving,
+		saved: () => askDiscard(null),
+		skip: (nav) =>
+			!nav.willUnload &&
+			!!nav.to &&
+			nav.to.url.pathname === page.url.pathname &&
+			sameReport(reportViewFromSearch(nav.to.url.searchParams))
+	});
+
+	// Следующее изменение фильтра учитывает переход, который ещё не завершился.
 	let pending: ReportView | null = null;
 	async function navigate(change: (v: ReportView) => ReportView, replace = false) {
 		if ((view.point || handoffs) && orderPanel.id !== null && !(await orderPanel.close())) return;
 		const next = change({ ...(pending ?? view), point: undefined });
 		const search = reportViewToSearch(next);
 		if (search === reportViewToSearch(pending ?? view)) return;
-		if (
-			financeDirty &&
-			(next.tab !== view.tab || JSON.stringify(reportQuery(next, today)) !== queryKey)
-		) {
-			requestedView = next;
-			discardReplace = replace;
-			discardOpen = true;
-			return;
-		}
+		if ((financeDirty || financeSaving) && !sameReport(next) && !(await askDiscard(next))) return;
 		pending = next;
 		const arrived = goto(search ? resolve(`reports?${search}`) : resolve('reports'), {
 			replace,
@@ -163,8 +195,7 @@
 		}
 		const stopLocal = onOrderChanged(refresh);
 		const stopPayments = debts || receipts ? onOrderPaid(refresh) : undefined;
-		const stopRemote =
-			handoffs || debts || receipts ? watchListChanges('orders', refresh) : undefined;
+		const stopRemote = moves ? undefined : watchListChanges('orders', refresh);
 		return () => {
 			clearTimeout(timer);
 			stopLocal();
@@ -214,7 +245,12 @@
 			if (tab === 'debts') outstanding = null;
 			else if (tab === 'moves') transfers = null;
 			else if (tab === 'receipts') received = null;
-			else report = null;
+			else {
+				// Ошибка фонового запроса не должна уничтожать черновик. При отказе в доступе
+				// или при другом фильтре прежние суммы показывать нельзя.
+				const temporary = e instanceof ApiError && (e.status === 0 || e.status >= 500);
+				if (!temporary || loadedKey !== JSON.stringify(ask)) report = null;
+			}
 			error = errorReason(e);
 		} finally {
 			if (controller === mine) loading = false;
@@ -252,7 +288,7 @@
 
 	let exporting = $state(false);
 	async function exportFile() {
-		if (financeDirty || reversed) return;
+		if (financeDirty || financeSaving || reversed || error) return;
 		exporting = true;
 		try {
 			await downloadOrderReport(query);
@@ -279,7 +315,7 @@
 		<ReportHeader
 			orders={view.tab === 'orders'}
 			{exporting}
-			disabled={reversed || financeDirty}
+			disabled={reversed || financeDirty || financeSaving || !!error}
 			onexport={exportFile}
 		/>
 		<Tabs
@@ -297,7 +333,7 @@
 		{#if !debts && (!stock || canStock)}
 			<ReportFilters
 				view={controls}
-				{today}
+				today={rangeDay}
 				onchange={(change, replace) =>
 					navigate((v) => ({ ...change(v), handoffPage: undefined }), replace)}
 			/>
@@ -372,10 +408,20 @@
 									deviceType: undefined,
 									source: undefined
 								}))}
-							ondirty={(active) => {
-								financeDirty = active;
+							oneditstate={(dirty, saving) => {
+								financeDirty = dirty;
+								financeSaving = saving;
+								if (dirty || saving) editDay ??= today;
+								else editDay = null;
 							}}
-							onreload={() => {
+							onreload={(submitted) => {
+								if (
+									submitted?.finance?.history &&
+									report?.finance?.history &&
+									submitted.finance.history.version > report.finance.history.version
+								) {
+									report = submitted;
+								}
 								revision++;
 							}}
 							onshares={(shares) => {
@@ -396,16 +442,18 @@
 	</div>
 {/if}
 
-{#if discardOpen}
+{#if resolveDiscard}
 	<ConfirmDialog
-		bind:open={discardOpen}
+		bind:open={
+			() => !!resolveDiscard,
+			(open) => {
+				if (!open) decideDiscard(false);
+			}
+		}
 		title={t.finance.discardTitle}
 		description={t.finance.discardBody}
 		confirmLabel={t.finance.discard}
-		onconfirm={() => {
-			financeDirty = false;
-			return navigate((current) => requestedView ?? current, discardReplace);
-		}}
+		onconfirm={() => decideDiscard(true)}
 	/>
 {/if}
 

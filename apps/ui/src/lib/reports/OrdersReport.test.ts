@@ -6,6 +6,9 @@ import type { ReportTotals } from '$api/ReportTotals';
 import { formatMoney as format } from '#lib/format/index.js';
 import OrdersReport from './OrdersReportHarness.test-helper.svelte';
 
+vi.mock('#lib/app/context.svelte.js', () => ({
+	app: { points: [{ id: 98, name: 'Центр', archived: false }] }
+}));
 vi.mock('#lib/ui/Chart.svelte', async () => ({
 	default: (await import('./ChartStub.test-helper.svelte')).default
 }));
@@ -130,12 +133,13 @@ describe('OrdersReport', () => {
 		expect(button).toHaveTextContent('600 ₽');
 		await fireEvent.click(button);
 		expect(screen.getByText('Денис')).toBeVisible();
+		expect(screen.getByText('Участникам').parentElement).toHaveTextContent('400 ₽');
 		expect(screen.getByText('Доставка')).toBeVisible();
 		expect(screen.queryByRole('radio', { name: 'По долям' })).toBeNull();
 		expect(screen.queryByRole('button', { name: 'Добавить резерв' })).toBeNull();
 	});
 
-	it('не вычитает убыток предыдущего правила из выплат нового периода', () => {
+	it('не вычитает убыток предыдущего правила из выплат нового периода', async () => {
 		localStorage.clear();
 		const day = { mode: 'shares' as const, payouts: [], reserves: [], costs: [] };
 		show(
@@ -155,6 +159,10 @@ describe('OrdersReport', () => {
 							profit: 0,
 							after_expenses: rub(-100),
 							expenses: rub(100),
+							reserves: [
+								{ name: 'Аренда', point_id: 0, amount: rub(50), day: '2026-11-24' },
+								{ name: 'Аренда', point_id: 98, amount: rub(50), day: '2026-11-24' }
+							],
 							paid: 0,
 							workshop: rub(-100)
 						},
@@ -173,7 +181,16 @@ describe('OrdersReport', () => {
 			})
 		);
 		expect(screen.getByRole('group', { name: 'Начислено' })).toHaveTextContent('1 000 ₽');
-		expect(screen.getByRole('button', { name: /Итог за период/ })).toHaveTextContent('−100 ₽');
+		const summary = screen.getByRole('button', { name: /Итог за период/ });
+		expect(summary).toHaveTextContent('−100 ₽');
+		await fireEvent.click(summary);
+		expect(screen.getByText(/Аренда.*Общая касса/)).toBeInTheDocument();
+		expect(screen.getByText(/Аренда.*Центр/)).toBeInTheDocument();
+		const sums = screen.getAllByText('Участникам');
+		expect(sums).toHaveLength(2);
+		expect(sums[0]!.parentElement).toHaveTextContent('0 ₽');
+		expect(sums[1]!.parentElement).toHaveTextContent('1 000 ₽');
+		expect(screen.getAllByText('К распределению')[0]!.parentElement).toHaveTextContent('0 ₽');
 	});
 
 	it('при фильтре по заказам объясняет, как вернуться к общим расходам', async () => {

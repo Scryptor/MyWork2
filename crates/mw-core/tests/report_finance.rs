@@ -186,6 +186,55 @@ async fn history_uses_local_dates_and_a_reserve_only_once() -> Result<(), CoreEr
 }
 
 #[tokio::test]
+async fn master_without_display_name_has_a_recipient_in_the_report_and_excel()
+-> Result<(), CoreError> {
+    use calamine::{DataType, Reader, Xlsx, open_workbook_from_rs};
+    use std::io::Cursor;
+
+    for t in cores().await {
+        let c = &t.core;
+        let a = admin();
+        let login = "master-ivan";
+        let master = c
+            .create_user(
+                &a,
+                mw_core::NewUser {
+                    login: login.into(),
+                    display_name: String::new(),
+                    role_id: role_id_by_name(c, "Мастер").await,
+                    password: String::new(),
+                    can_sign_in: false,
+                    is_master: true,
+                },
+            )
+            .await?
+            .id;
+        issue(c, master, None).await?;
+        let report = c.order_report(&a, &period(11, 11)).await?;
+        assert_eq!(report.finance.unwrap().periods[0].payouts[0].name, login);
+        assert_eq!(report.groups[0].label, login);
+        let empty = ReportFilter {
+            master_user_id: Some(master),
+            ..period(12, 12)
+        };
+        let value = |bytes, label: &str| {
+            let mut book: Xlsx<Cursor<Vec<u8>>> =
+                open_workbook_from_rs(Cursor::new(bytes)).unwrap();
+            let sums = book.worksheet_range("Итоги").unwrap();
+            sums.rows().find(|r| r[0] == label).unwrap()[1].clone()
+        };
+        let paid = c.order_report_xlsx(&a, &period(11, 11)).await?;
+        assert_eq!(
+            value(paid.bytes, "master-ivan · 50 %").as_f64(),
+            Some(3500.0)
+        );
+        let filtered = c.order_report_xlsx(&a, &empty).await?;
+        assert_eq!(value(filtered.bytes, "Мастер").get_string(), Some(login));
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn regular_costs_only_reduce_workshop_and_slices_are_independent() -> Result<(), CoreError> {
     for t in cores().await {
         let c = &t.core;

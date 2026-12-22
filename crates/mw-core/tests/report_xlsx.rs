@@ -262,9 +262,13 @@ async fn report_workbook_has_three_sheets() -> Result<(), CoreError> {
 async fn financial_rows_require_cash_view_and_match_the_report() -> Result<(), CoreError> {
     for t in cores().await {
         seed(&t, "Экспорт").await?;
+        let point = t.core.create_service_point(&admin(), "Центр").await?.id;
         let update=serde_json::from_value(serde_json::json!({"history":{"version":0,
         "rules":[{"start":"2026-11-11","mode":"shares","categories":[],"participants":[{"name":"Участник","bps":4000}]}],
-        "reserves":[{"name":"Аренда","amount":10000,"day":"2026-11-11","point_id":0}]}})).unwrap();
+        "reserves":[
+            {"name":"Аренда","amount":6000,"day":"2026-11-11","point_id":0},
+            {"name":"Аренда","amount":4000,"day":"2026-11-11","point_id":point}
+        ]}})).unwrap();
         t.core.save_order_finance(&admin(), update).await?;
         let day = NaiveDate::from_ymd_opt(2026, 11, 11);
         let filter = ReportFilter {
@@ -275,6 +279,8 @@ async fn financial_rows_require_cash_view_and_match_the_report() -> Result<(), C
         let mut book = open(t.core.order_report_xlsx(&admin(), &filter).await?.bytes);
         let sums = book.worksheet_range("Итоги").unwrap();
         let amount = |label: &str| num(&sums.rows().find(|r| text(&r[0]) == label).unwrap()[1]);
+        assert_eq!(amount("Резерв · 11.11.2026 · Аренда · Общая касса"), 60.0);
+        assert_eq!(amount("Резерв · 11.11.2026 · Аренда · Центр"), 40.0);
         assert_eq!(amount("Общие расходы и резервы"), 100.0);
         assert_eq!(amount("К распределению"), 1000.0);
         assert_eq!(amount("Участник · 40 %"), 400.0);

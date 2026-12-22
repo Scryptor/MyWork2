@@ -429,13 +429,28 @@ pub(super) fn order_status_join(
     )
 }
 
+/// Подписи для Excel берём из того же снимка, даже если у точки или мастера не было заказов.
+pub(crate) struct ReportRows {
+    pub(crate) rows: Vec<ReportOrderRow>,
+    points: HashMap<i64, service_point::Model>,
+    pub(crate) filter_master: Option<String>,
+}
+
+impl ReportRows {
+    pub(crate) fn point_label(&self, id: i64) -> Option<String> {
+        self.points
+            .get(&id)
+            .map(|p| point_title(&p.name, p.archived))
+    }
+}
+
 impl Core {
     /// Заказы отчёта по возрастанию даты выдачи, затем номера, с посчитанными суммами.
     async fn report_rows(
         tx: &sea_orm::DatabaseTransaction,
         filter: &ReportFilter,
         details: bool,
-    ) -> Result<Vec<ReportOrderRow>, CoreError> {
+    ) -> Result<ReportRows, CoreError> {
         let backend = tx.get_database_backend();
 
         let o = |c: order::Column| (order::Entity, c);
@@ -532,11 +547,11 @@ impl Core {
             .into_iter()
             .map(|p| (p.id, p))
             .collect();
-        let users: HashMap<i64, String> = user::Entity::find()
+        let mut users: HashMap<i64, String> = user::Entity::find()
             .all(tx)
             .await?
             .into_iter()
-            .map(|u| (u.id, u.display_name))
+            .map(|u| (u.id, crate::auth::shown_name(&u).to_owned()))
             .collect();
         let parts = Self::report_parts_cost(tx, filter).await?;
         let rates = ReportRates::load(tx).await?;
@@ -635,7 +650,11 @@ impl Core {
                 workshop: sub(profit, master_pay)?,
             });
         }
-        Ok(rows)
+        Ok(ReportRows {
+            rows,
+            points,
+            filter_master: filter.master_user_id.and_then(|id| users.remove(&id)),
+        })
     }
 
     /// Стоимость запчастей по заказам отчёта.
@@ -700,7 +719,7 @@ impl Core {
             )]));
         }
         let tx = read_snapshot(&self.db).await?;
-        let orders = Self::report_rows(&tx, filter, true).await?;
+        let orders = Self::report_rows(&tx, filter, true).await?.rows;
         tx.commit().await?;
         let mut totals = ReportTotals::default();
         let mut rows = Vec::with_capacity(orders.len());
@@ -736,7 +755,7 @@ impl Core {
         actor: &Actor,
         filter: &ReportFilter,
         details: bool,
-    ) -> Result<(OrderReport, Vec<ReportOrderRow>), CoreError> {
+    ) -> Result<(OrderReport, ReportRows), CoreError> {
         self.report_snapshot(actor, filter, details, None).await
     }
 
@@ -760,27 +779,28 @@ impl Core {
         filter: &ReportFilter,
         details: bool,
         preview: Option<FinanceChange>,
-    ) -> Result<(OrderReport, Vec<ReportOrderRow>), CoreError> {
+    ) -> Result<(OrderReport, ReportRows), CoreError> {
         actor.require(Permission::ReportsView)?;
         check_period(filter.from, filter.to)?;
         let tx = read_snapshot(&self.db).await?;
-        let rows = Self::report_rows(&tx, filter, details).await?;
+        let data = Self::report_rows(&tx, filter, details).await?;
+        let rows = &data.rows;
         let finance =
-            finance::finance(&tx, actor, filter, &rows, self.now().date(), preview).await?;
+            finance::finance(&tx, actor, filter, rows, self.now().date(), preview).await?;
         tx.commit().await?;
         let mut totals = ReportTotals::default();
         let mut rates = BTreeSet::new();
-        for row in &rows {
+        for row in rows {
             totals.add_row(row)?;
             if let Some(percent) = row.master_percent {
                 rates.insert(percent);
             }
         }
         let master_percents: Vec<_> = rates.into_iter().collect();
-        let (step, timeline) = timeline(filter, &rows)?;
+        let (step, timeline) = timeline(filter, rows)?;
         let report = OrderReport {
             totals,
-            groups: groups(filter.group_by, &rows)?,
+            groups: groups(filter.group_by, rows)?,
             step,
             timeline,
             master_percent: match master_percents.as_slice() {
@@ -790,7 +810,7 @@ impl Core {
             master_percents,
             finance,
         };
-        Ok((report, rows))
+        Ok((report, data))
     }
 }
 

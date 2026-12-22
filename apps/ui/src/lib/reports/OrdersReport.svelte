@@ -19,7 +19,7 @@
 		today = '',
 		canCash = false,
 		onclearfilters,
-		ondirty,
+		oneditstate,
 		onreload,
 		onshares,
 		groupBy,
@@ -33,8 +33,8 @@
 		today?: string;
 		canCash?: boolean;
 		onclearfilters?: () => void;
-		ondirty?: (active: boolean) => void;
-		onreload?: () => void;
+		oneditstate?: (dirty: boolean, saving: boolean) => void;
+		onreload?: (saved?: OrderReport) => void;
 		onshares?: (shares: boolean) => void;
 		groupBy: ReportGroupBy;
 		groupChoice?: ReportGroupBy;
@@ -167,7 +167,7 @@
 			finance={saved.finance}
 			{query}
 			{today}
-			{ondirty}
+			{oneditstate}
 			{onreload}
 			onpreview={(next) => {
 				preview = next;

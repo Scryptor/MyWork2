@@ -42,7 +42,10 @@
 		let current = true;
 		listMasters().then(
 			(list) => {
-				if (current) suggestions = list.map((m) => ({ value: m.display_name }));
+				if (current)
+					suggestions = Array.from(new Set(list.map((m) => m.display_name)), (value) => ({
+						value
+					}));
 			},
 			() => {}
 		);
@@ -98,6 +101,7 @@
 			<MoneyInput
 				label={t.share(i + 1)}
 				currency="%"
+				rangeError={t.shareError}
 				bind:value={member.bps}
 				bind:invalid={member.invalid}
 				{disabled}
@@ -117,19 +121,19 @@
 	{#each period?.payouts ?? [] as payout (payout)}
 		<div class="line">
 			<span
-				>{payout.name}<span class="rate"
-					>{payout.bps === null ? t.differentRates : percent(payout.bps)}</span
+				>{payout.name}
+				<span class="rate">{payout.bps === null ? t.differentRates : percent(payout.bps)}</span
 				></span
 			>
 			<strong class="num">{amount(payout.amount)}</strong>
 		</div>
 	{/each}
 {/if}
-{#if !shares}
-	<div class="line">
-		<span>{t.payToMasters}</span><strong class="num">{amount(period?.paid)}</strong>
-	</div>
-{/if}
+<div class="line">
+	<span>{shares ? t.payToMembers : t.payToMasters}</span><strong class="num"
+		>{amount(period?.paid)}</strong
+	>
+</div>
 <div class="line balance" class:negative={(period?.workshop ?? 0) < 0}>
 	<span
 		>{(period?.workshop ?? 0) < 0 ? t.loss : ru.reports.workshop}

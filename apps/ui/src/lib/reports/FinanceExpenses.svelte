@@ -5,7 +5,6 @@
 	import X from '@lucide/svelte/icons/x';
 	import type { FinancePeriod } from '$api/FinancePeriod';
 	import type { OrderReportQuery } from '$api/OrderReportQuery';
-	import { app } from '#lib/app/context.svelte.js';
 	import { formatDate } from '#lib/format/date.js';
 	import { formatMoney } from '#lib/format/money.js';
 	import { ru } from '#lib/i18n/ru.js';
@@ -24,6 +23,8 @@
 		today,
 		period,
 		categories,
+		multiple,
+		points,
 		editable,
 		disabled
 	}: {
@@ -32,6 +33,8 @@
 		today: string;
 		period?: FinancePeriod;
 		categories: string[];
+		multiple: boolean;
+		points: { value: number; label: string }[];
 		editable: boolean;
 		disabled: boolean;
 	} = $props();
@@ -41,12 +44,6 @@
 	const more = $derived(
 		categories.filter((c) => !amounts.has(c) && !draft.rule.categories.includes(c))
 	);
-	const points = $derived([
-		{ value: 0, label: t.common },
-		...app.points
-			.filter((p) => !p.archived || draft.reserves.some((r) => r.point_id === p.id))
-			.map((p) => ({ value: p.id, label: p.archived ? ru.order.pointArchived(p.name) : p.name }))
-	]);
 
 	function toggle(category: string, selected: boolean) {
 		draft.rule.categories = selected
@@ -113,7 +110,7 @@
 
 {#if editable || draft.reserves.length}
 	<div class="reserve-head">
-		<h3>{t.reserves}</h3>
+		<h3>{multiple ? t.allReserves : t.reserves}</h3>
 		{#if editable}<Button size="sm" icon={Plus} variant="ghost" {disabled} onclick={add}
 				>{t.addReserve}</Button
 			>{/if}

@@ -7,6 +7,7 @@
 	import type { OrderReportQuery } from '$api/OrderReportQuery';
 	import { ApiError, errorReason } from '#lib/api/client.js';
 	import { previewOrderFinance, saveOrderFinance } from '#lib/api/reports.js';
+	import { app } from '#lib/app/context.svelte.js';
 	import { readStorage, writeStorage } from '#lib/design/storage.js';
 	import { formatDate } from '#lib/format/date.js';
 	import { formatMoney } from '#lib/format/money.js';
@@ -35,15 +36,15 @@
 		query,
 		today,
 		onpreview,
-		ondirty,
+		oneditstate,
 		onreload
 	}: {
 		finance: OrderFinance;
 		query: OrderReportQuery;
 		today: string;
 		onpreview?: (report: OrderReport | null) => void;
-		ondirty?: (active: boolean) => void;
-		onreload?: () => void;
+		oneditstate?: (dirty: boolean, saving: boolean) => void;
+		onreload?: (saved?: OrderReport) => void;
 	} = $props();
 
 	const t = ru.reports.finance;
@@ -99,6 +100,12 @@
 		}
 		return periodOn(current.periods, selected);
 	});
+	const points = $derived([
+		{ value: 0, label: t.common },
+		...app.points
+			.filter((p) => !p.archived || draft.reserves.some((r) => r.point_id === p.id))
+			.map((p) => ({ value: p.id, label: p.archived ? ru.order.pointArchived(p.name) : p.name }))
+	]);
 	const canEdit = $derived(!!base && !!finance.history && !draft.remove);
 	const disabled = $derived(saving || stale);
 
@@ -126,12 +133,16 @@
 		onreload?.();
 	}
 	async function save() {
-		if (!next || !ready || saving || (past && !confirmed)) return;
+		if (!next || !ready || !preview?.finance || saving || (past && !confirmed)) return;
+		const submitted = preview;
+		const calculation = preview.finance;
 		saving = true;
 		problem = null;
 		try {
-			await saveOrderFinance({ history: next, confirm_past: past && confirmed });
-			reload();
+			const history = await saveOrderFinance({ history: next, confirm_past: past && confirmed });
+			reset();
+			// Если после записи прервётся связь, на экране останется подтверждённый расчёт.
+			onreload?.({ ...submitted, finance: { ...calculation, history } });
 		} catch (e) {
 			fail(e);
 		} finally {
@@ -140,29 +151,36 @@
 	}
 
 	$effect(() => {
-		if (!dirty && origin !== finance) untrack(reset);
+		if (dirty || origin === finance) return;
+		if (base && base.version === finance.history?.version) return;
+		untrack(reset);
 	});
 	$effect(() => {
-		ondirty?.(dirty);
+		oneditstate?.(dirty, saving);
 	});
 	$effect(() => {
 		onpreview?.(ready ? preview : null);
 	});
 	$effect(() => () => {
-		ondirty?.(false);
+		oneditstate?.(false, false);
 		onpreview?.(null);
+	});
+	// Подтверждение относится к конкретной правке и дню. Повторный запрос с ними его сохраняет.
+	const confirmationKey = $derived(today + requestKey);
+	$effect(() => {
+		void confirmationKey;
+		confirmed = false;
 	});
 	$effect(() => {
 		const key = requestKey;
 		const ask = query;
 		const source = finance;
 		void attempt;
-		confirmed = false;
 		preview = null;
 		acknowledged = '';
 		problem = null;
 		conflict = false;
-		if (!key || !source.history) return;
+		if (!key || !source.history || source.history.version !== base?.version) return;
 		const controller = new AbortController();
 		const timer = setTimeout(async () => {
 			try {
@@ -230,16 +248,32 @@
 								{/each}
 								{#each p.reserves as r (r)}
 									<div>
-										<dt>{r.name} · {formatDate(r.day)}</dt>
+										<dt>
+											{r.name} · {formatDate(r.day)}
+											{#if query.service_point_id === undefined}
+												· {points.find((p) => p.value === r.point_id)?.label ??
+													ru.order.pointNumber(r.point_id)}
+											{/if}
+										</dt>
 										<dd class="num">{formatMoney(r.amount)}</dd>
 									</div>
 								{/each}
+								{#if p.mode === 'shares'}
+									<div>
+										<dt>{t.net}</dt>
+										<dd class="num">{formatMoney(Math.max(0, p.after_expenses))}</dd>
+									</div>
+								{/if}
 								{#each p.payouts as item (item)}
 									<div>
 										<dt>{item.name}{item.bps === null ? '' : ' · ' + percent(item.bps)}</dt>
 										<dd class="num">{formatMoney(item.amount)}</dd>
 									</div>
 								{/each}
+								<div>
+									<dt>{p.mode === 'shares' ? t.payToMembers : t.payToMasters}</dt>
+									<dd class="num">{formatMoney(p.paid)}</dd>
+								</div>
 							</dl>
 						</details>
 					{/each}
@@ -256,6 +290,8 @@
 							{query}
 							{today}
 							categories={finance.categories}
+							{multiple}
+							{points}
 							editable={canEdit}
 							{disabled}
 						/>
@@ -274,13 +310,15 @@
 			{#if canEdit}
 				<div class="rule">
 					<div class="date">
-						<DateInput
-							label={t.dateLabel}
-							bind:value={() => draft.rule.start, choose}
-							bind:invalid={draft.rule.invalid}
-							{today}
-							{disabled}
-						/>
+						{#key draft}
+							<DateInput
+								label={t.dateLabel}
+								bind:value={() => draft.rule.start, choose}
+								bind:invalid={draft.rule.invalid}
+								{today}
+								{disabled}
+							/>
+						{/key}
 					</div>
 					<p>{t.everyPoint}</p>
 					{#if base?.rules.length}
@@ -321,7 +359,9 @@
 	{#if dirty}
 		<div class="actions">
 			<div class="status">
-				{#if stale}
+				{#if saving}
+					<strong role="status">{ru.save.saving}</strong>
+				{:else if stale}
 					<span role="alert">{t.conflict}</span>
 					<Button size="sm" onclick={reload}>{t.reload}</Button>
 				{:else if invalid || problem}
