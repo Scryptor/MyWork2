@@ -289,39 +289,69 @@ pub(super) fn inventory(entry: &InventoryEntry, scope: &str) -> Result<(), Repor
     Ok(())
 }
 
-fn network_address(text: &str, compact: bool) -> bool {
-    if text
-        .split(|c: char| !c.is_ascii_digit() && c != '.')
-        .any(|part| part.trim_matches('.').parse::<std::net::Ipv4Addr>().is_ok())
-        || text
-            .split(|c: char| !c.is_ascii_hexdigit() && !matches!(c, ':' | '.'))
-            .any(|part| {
-                let part = part.trim_matches('.');
-                if part.contains(':') {
-                    return part.parse::<std::net::Ipv6Addr>().is_ok()
-                        || part
-                            .strip_prefix(':')
-                            .is_some_and(|ip| ip.parse::<std::net::Ipv6Addr>().is_ok());
-                }
-                // MAC в записи XXXX.XXXX.XXXX.
-                part.len() == 14 && part.split('.').all(|group| group.len() == 4)
-            })
-    {
-        return true;
-    }
-
-    text.split(|c: char| !c.is_ascii_hexdigit() && !matches!(c, '-' | ':'))
-        .any(|part| {
-            // Последний компонент GUID класса устройства тоже состоит из 12 знаков.
-            if part.len() == 36 && uuid::Uuid::try_parse(part).is_ok() {
-                return false;
-            }
-            let mut octets = 0;
-            part.split(['-', ':']).any(|s| {
-                octets = if s.len() == 2 { octets + 1 } else { 0 };
-                octets == 6 || (compact && s.len() == 12)
-            })
+fn dotted_address(text: &str) -> bool {
+    fn groups(part: &str, required: usize, valid: impl Fn(&str) -> bool) -> bool {
+        let mut count = 0;
+        part.split('.').any(|group| {
+            count = if valid(group) { count + 1 } else { 0 };
+            count == required
         })
+    }
+    // У IPv4 группы десятичные, у MAC в записи XXXX.XXXX.XXXX шестнадцатеричные.
+    text.split(|c: char| !c.is_ascii_digit() && c != '.')
+        .any(|part| groups(part, 4, |g| g.len() <= 3 && g.parse::<u8>().is_ok()))
+        || text
+            .split(|c: char| !c.is_ascii_hexdigit() && c != '.')
+            .any(|part| groups(part, 3, |g| g.len() == 4))
+}
+
+fn ipv6_component(mut part: &str) -> bool {
+    // Двоеточие может отделять адрес от имени. Проверяем с каждой границы
+    // не более 8 групп по 4 цифры с разделителями. Хвост IPv4 проверен отдельно.
+    const MAX_IPV6: usize = 8 * 4 + 7;
+    while let Some((_, next)) = part.split_once(':') {
+        if part
+            .match_indices(':')
+            .skip(2)
+            .map(|(i, _)| i)
+            .chain([part.len()])
+            .take_while(|&end| end <= MAX_IPV6)
+            .any(|end| part[..end].parse::<std::net::Ipv6Addr>().is_ok())
+        {
+            return true;
+        }
+        part = next;
+    }
+    false
+}
+
+fn mac_component(part: &str, compact: bool) -> bool {
+    let (mut octets, mut end) = (0, 0);
+    for group in part.split(['-', ':']) {
+        end += group.len();
+        octets = if group.len() == 2 { octets + 1 } else { 0 };
+        // Последняя группа GUID класса устройства тоже состоит из 12 знаков.
+        if octets == 6
+            || (compact
+                && group.len() == 12
+                && (end < 36 || uuid::Uuid::try_parse(&part[end - 36..end]).is_err()))
+        {
+            return true;
+        }
+        end += 1;
+    }
+    false
+}
+
+fn network_address(text: &str, compact: bool) -> bool {
+    (text.contains('.') && dotted_address(text))
+        || (text.contains(':')
+            && text
+                .split(|c: char| !c.is_ascii_hexdigit() && c != ':')
+                .any(ipv6_component))
+        || text
+            .split(|c: char| !c.is_ascii_hexdigit() && !matches!(c, '-' | ':'))
+            .any(|part| mac_component(part, compact))
 }
 
 fn plain_text(s: &str, limit: usize) -> bool {

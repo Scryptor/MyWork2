@@ -1508,3 +1508,60 @@ fn network_addresses_are_rejected_inside_names_and_identifiers() {
     report.checks[1].details.transfer_ok = Some(true);
     roundtrip(&report);
 }
+
+#[test]
+fn dotted_addresses_after_hardware_id_components() {
+    for value in [
+        r"USB\DEV_AA.0011.2233.4455",
+        r"USB\DEV_AA.0011.2233.4455.FF",
+        r"PCI\DEV_7.192.0.2.1.8",
+        r"USB\DEV_D192.0.2.1",
+        r"HID\DEV_AA.001122334455.FF",
+        r"USB\DEV_AA-00-11-22-33-44-55-BB",
+    ] {
+        let mut report = example();
+        report.devices[0].hardware_ids.push(value.into());
+        invalid_both_ways(&report, "devices.hardware_ids");
+    }
+}
+
+#[test]
+fn mac_addresses_at_name_component_boundaries() {
+    for value in [
+        "Demo MAC:0011.2233.4455",
+        "Demo MAC:0011.2233.4455:AA",
+        "Demo MAC:001122334455:AA",
+        "Demo MAC:00:11:22:33:44:55:AA",
+        "Demo MAC:00-11-22-33-44-55-AA",
+    ] {
+        let mut report = example();
+        report.devices[0].name = value.into();
+        invalid_both_ways(&report, "devices.name");
+    }
+}
+
+#[test]
+fn ipv6_addresses_at_name_component_boundaries() {
+    for value in [
+        "Demo IPv6:2001:0db8:0000:0000:0000:0000:0000:0001",
+        "Demo IPv6:2001:0db8:0000:0000:0000:0000:0000:0001:AA",
+        "Demo IPv6:2001:db8::1.AA",
+        "Demo IPv6:2001:db8::1:FFFF:12345",
+        "Demo IPv6:::ffff:192.0.2.1",
+    ] {
+        let mut report = example();
+        report.devices[0].name = value.into();
+        invalid_both_ways(&report, "devices.name");
+    }
+}
+
+#[test]
+fn component_checks_preserve_guids_versions_and_pci_locations() {
+    let mut report = example();
+    report.devices[0].name = "Demo ID:0000110B-0000-1000-8000-00805F9B34FB".into();
+    report.devices[0].location = Some("pci:255:31:7".into());
+    report.devices[2].driver.as_mut().unwrap().version = Some("31.0.101.5333".into());
+    roundtrip(&report);
+    report.devices[0].name = "A1234:".repeat(42);
+    roundtrip(&report);
+}
