@@ -629,11 +629,10 @@ impl Session {
         {
             *state = GroupState::Interrupted;
         }
-        for check in report
-            .checks
-            .iter_mut()
-            .filter(|c| c.status == CheckStatus::Running)
-        {
+        for check in report.checks.iter_mut().filter(|c| match reason {
+            Some(InterruptReason::Crash) => c.status.unfinished(),
+            _ => c.status == CheckStatus::Running,
+        }) {
             check.status = CheckStatus::Interrupted;
             check.at_ms = at_ms;
         }

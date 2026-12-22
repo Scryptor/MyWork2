@@ -367,6 +367,32 @@ fn attempts_stay_with_their_device_and_open_attempts_close_in_place() {
 }
 
 #[test]
+fn crash_interrupts_pending_and_running_attempts_only() {
+    let mut session = Session::start(ID, at(0), CollectionMode::Selected);
+    let camera = session.register_device("camera", "Demo Camera").unwrap();
+    for status in [CheckStatus::Failed, CheckStatus::Running] {
+        session
+            .apply(check(CheckId::CameraPreview, Some(&camera), status))
+            .unwrap();
+    }
+    session
+        .apply(check(CheckId::KeyboardKeys, None, CheckStatus::Pending))
+        .unwrap();
+    session.apply(Event::Tick(at(3_200))).unwrap();
+    session
+        .apply(Event::Interrupt(InterruptReason::Crash))
+        .unwrap();
+    let r = session.snapshot(at(5_000));
+    assert_eq!(r.stop_reason, Some(InterruptReason::Crash));
+    assert_eq!(r.checks[0].status, CheckStatus::Failed);
+    assert_eq!(r.checks[0].at_ms, 0);
+    assert_eq!(r.checks[1].status, CheckStatus::Interrupted);
+    assert_eq!(r.checks[1].at_ms, 3_200);
+    assert_eq!(r.checks[2].status, CheckStatus::Interrupted);
+    assert_eq!(r.checks[2].at_ms, 3_200);
+}
+
+#[test]
 fn interruption_and_manual_stop_are_distinct_from_completion() {
     for (event, state, run_state, reason) in [
         (
