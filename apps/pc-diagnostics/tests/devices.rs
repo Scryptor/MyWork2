@@ -308,3 +308,94 @@ fn present_instance_wins_over_stale_disconnected_listing() {
     assert_eq!(registry.devices().len(), 1);
     assert_eq!(registry.devices()[0].present, Some(true));
 }
+
+#[test]
+fn confirmed_pnp_class_refines_unknown_device_without_reusing_unrelated_attempts() {
+    for prior in ["other", "unknown"] {
+        for kind in [
+            "gpu",
+            "disk",
+            "camera",
+            "monitor",
+            "battery",
+            "keyboard",
+            "input",
+            "audio",
+            "network",
+            "controller",
+            "usb",
+        ] {
+            let mut registry = DeviceRegistry::new(ID);
+            let mut before = FoundDevice::new("root-unit", prior, "Первичный узел");
+            before.device.problem_code = Some(28);
+            reconcile_devices(&mut registry, scan(1, GroupState::Complete, vec![before]));
+            let old = registry.devices()[0].clone();
+            let mut next = FoundDevice::new("root-unit", kind, "Опознанное устройство");
+            next.device.driver = Some(empty_driver());
+            if kind == "gpu" {
+                next.set("dedicated_memory", "dxgi", Ok(Scalar::Unsigned(512_000)));
+            }
+            reconcile_devices(&mut registry, scan(2, GroupState::Complete, vec![next]));
+            let current = &registry.devices()[0];
+            assert_eq!(registry.devices().len(), 1);
+            assert_eq!(current.id, old.id);
+            assert_eq!(current.kind, kind);
+            assert_eq!(classify_device(&old), DeviceFinding::NoDriver);
+            assert_eq!(classify_device(current), DeviceFinding::DriverBound);
+            assert_eq!(registry.gpus().count(), usize::from(kind == "gpu"));
+        }
+    }
+}
+
+#[test]
+fn an_empty_package_list_is_authoritative_only_after_a_successful_query() {
+    let mut registry = DeviceRegistry::new(ID);
+    let mut node = camera("usb-1");
+    let mut driver = empty_driver();
+    driver.inf = Some("old.inf".into());
+    node.device.local_packages.push(driver.clone());
+    node.device.driver = Some(empty_driver());
+    reconcile_devices(&mut registry, scan(1, GroupState::Complete, vec![node]));
+    let mut unavailable = camera("usb-1");
+    unavailable.set(
+        "local_packages_available",
+        "setupapi",
+        Err(MissingReason::Denied),
+    );
+    unavailable.set("driver_bound", "setupapi", Err(MissingReason::Denied));
+    reconcile_devices(
+        &mut registry,
+        scan(2, GroupState::Partial, vec![unavailable]),
+    );
+    assert_eq!(registry.devices()[0].local_packages, [driver]);
+    assert!(registry.devices()[0].driver.is_some());
+    let mut empty = camera("usb-1");
+    empty.set(
+        "local_packages_available",
+        "setupapi",
+        Ok(Scalar::Flag(true)),
+    );
+    empty.set("driver_bound", "setupapi", Ok(Scalar::Flag(false)));
+    reconcile_devices(&mut registry, scan(3, GroupState::Partial, vec![empty]));
+    assert!(registry.devices()[0].local_packages.is_empty());
+    assert!(registry.devices()[0].driver.is_none());
+}
+
+#[test]
+fn an_unreadable_devnode_status_preserves_its_code_until_a_successful_query() {
+    let mut registry = DeviceRegistry::new(ID);
+    let mut before = camera("usb-1");
+    before.device.started = Some(false);
+    before.device.problem_code = Some(43);
+    reconcile_devices(&mut registry, scan(1, GroupState::Complete, vec![before]));
+    reconcile_devices(
+        &mut registry,
+        scan(2, GroupState::Partial, vec![camera("usb-1")]),
+    );
+    assert_eq!(registry.devices()[0].problem_code, Some(43));
+    let mut fresh = camera("usb-1");
+    fresh.device.started = Some(true);
+    reconcile_devices(&mut registry, scan(3, GroupState::Partial, vec![fresh]));
+    assert_eq!(registry.devices()[0].problem_code, None);
+    assert_eq!(registry.devices()[0].started, Some(true));
+}

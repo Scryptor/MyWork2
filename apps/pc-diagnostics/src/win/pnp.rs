@@ -469,6 +469,7 @@ pub(super) fn collect(deadline: Instant) -> ProbeResult {
     let mut result = ProbeResult::empty(Group::Pnp, GroupState::Complete);
     let mut seen = BTreeSet::new();
     let mut details = vec![];
+    let mut partial = false;
     let until = deadline - Duration::from_millis(750);
     for connected in [true, false] {
         let set = if connected {
@@ -511,6 +512,7 @@ pub(super) fn collect(deadline: Instant) -> ProbeResult {
             let node = Node { set, data };
             let mut row = node.collect(&instance, Some(connected));
             if connected {
+                partial |= row.device.started.is_none();
                 details.push((result.devices.len(), data));
             } else {
                 row.set("local_packages_available", "setupapi", Err(Reason::Absent));
@@ -536,7 +538,6 @@ pub(super) fn collect(deadline: Instant) -> ProbeResult {
                 }
             }
         });
-    let mut partial = false;
     for (i, data) in details {
         let row = &mut result.devices[i];
         let node = Node {

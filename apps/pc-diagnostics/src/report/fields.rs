@@ -184,6 +184,7 @@ pub fn inventory_field(scope: &str, key: &str) -> Option<InventoryField> {
             "system",
             "cpu_temperature_available" | "gpu_temperature_available" | "memory_status_available",
         )
+        | ("gpu", "gpu_temperature_available")
         | ("battery", "capacity_anomaly") => (Flag, None),
         ("system", "secure_boot" | "tpm" | "disk_protection") => (Flag, None),
         ("system", "power") => (Power, None),

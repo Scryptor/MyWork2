@@ -82,13 +82,23 @@ impl WindowsInventory {
         &mut self,
         session: &mut Session,
         now: Timestamp,
-        lost: impl FnMut(&DeviceId),
+        mut lost: impl FnMut(&DeviceId),
     ) -> Result<Vec<DeviceChange>, SessionError> {
         if self.id != session.view().report_id || session.view().state != State::Running {
             return Ok(vec![]);
         }
         self.subscribe(session);
-        if matches!(&self.notifications,Some(Ok(w)) if w.take()) {
+        let mut changes = Vec::new();
+        if let Some(Ok(watcher)) = &self.notifications
+            && let Some((removed, overflow)) = watcher.take()
+        {
+            session.apply(Event::Tick(now))?;
+            if !removed.is_empty() {
+                changes.extend(session.disconnect_instances(removed, &mut lost)?);
+            }
+            if overflow {
+                changes.push(DeviceChange::Limit(crate::InventoryLimit::Source));
+            }
             for group in [
                 Group::Pnp,
                 Group::Storage,
@@ -99,7 +109,23 @@ impl WindowsInventory {
                 session.apply(Event::Refresh(group))?;
             }
         }
-        self.collector.update(session, now, lost)
+        changes.extend(self.collector.update(session, now, lost)?);
+        // Если новое устройство распознано вторым источником, ранее прочитанный
+        // драйвер остаётся только у прежнего экземпляра. Уточняем его новым PnP.
+        let missing_driver = changes.iter().any(|change| {
+            let DeviceChange::NeedsReview(id) = change else {
+                return false;
+            };
+            session
+                .view()
+                .devices
+                .iter()
+                .any(|d| d.id == *id && d.kind == "disk" && d.driver.is_none())
+        });
+        if missing_driver {
+            session.apply(Event::Refresh(Group::Pnp))?;
+        }
+        Ok(changes)
     }
 }
 

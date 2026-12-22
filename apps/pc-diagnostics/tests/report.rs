@@ -1565,3 +1565,26 @@ fn component_checks_preserve_guids_versions_and_pci_locations() {
     report.devices[0].name = "A1234:".repeat(42);
     roundtrip(&report);
 }
+
+#[test]
+fn gpu_availability_is_a_flag_on_the_gpu_or_system_only() {
+    let mut session = Session::start(ID, at(0), CollectionMode::Selected);
+    let gpu = session.register_device("gpu", "Видеоадаптер").unwrap();
+    let camera = session.register_device("camera", "Камера").unwrap();
+    let mut report = (*session.snapshot(at(50))).clone();
+    report.inventory.push(InventoryEntry {
+        scope: gpu.as_str().into(),
+        key: "gpu_temperature_available".into(),
+        source: "win32".into(),
+        value: Some(Scalar::Flag(true)),
+        unit: None,
+        reason: None,
+    });
+    let bytes = encode(&report).unwrap();
+    assert_eq!(decode(Cursor::new(bytes)).unwrap(), report);
+    report.inventory[0].value = None;
+    report.inventory[0].reason = Some(MissingReason::Denied);
+    validate(&report).unwrap();
+    report.inventory[0].scope = camera.as_str().into();
+    invalid(&report, "inventory.key");
+}

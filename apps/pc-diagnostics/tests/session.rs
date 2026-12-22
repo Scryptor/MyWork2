@@ -635,3 +635,128 @@ fn run_channels_cannot_shadow_devices_system_or_each_other() {
     assert_eq!(r.run.stop_reason, Some(StopReason::Manual));
     assert_eq!(r.run.stopped_at_ms, Some(0));
 }
+
+fn camera_at_port(witness: &str) -> FoundDevice {
+    let mut camera = FoundDevice::new("USB-5", "camera", "Камера");
+    camera.witness = Some(witness.into());
+    camera
+}
+
+#[test]
+fn reselecting_a_replaced_camera_interrupts_only_its_active_attempt() {
+    let mut session = Session::start(ID, at(0), CollectionMode::Selected);
+    let id = session.register_instance(camera_at_port("before")).unwrap();
+    let other = session
+        .register_instance(FoundDevice::new("USB-6", "camera", "Камера"))
+        .unwrap();
+    session
+        .apply(check(
+            CheckId::CameraPreview,
+            Some(&id),
+            CheckStatus::Failed,
+        ))
+        .unwrap();
+    for device in [&id, &other] {
+        session
+            .apply(check(
+                CheckId::CameraPreview,
+                Some(device),
+                CheckStatus::Running,
+            ))
+            .unwrap();
+    }
+    let old = session.snapshot(at(500));
+    assert_eq!(
+        session.register_instance(camera_at_port("before")).unwrap(),
+        id
+    );
+    session.apply(Event::Tick(at(710))).unwrap();
+    let next = session.register_instance(camera_at_port("after")).unwrap();
+    let report = session.snapshot(at(720));
+    assert_ne!(id, next);
+    assert_eq!(report.checks[0].status, CheckStatus::Failed);
+    assert_eq!(report.checks[1].status, CheckStatus::Interrupted);
+    assert_eq!(
+        report.checks[1].details.reason,
+        Some(CheckReason::DeviceLost)
+    );
+    assert_eq!(report.checks[1].at_ms, 710);
+    assert_eq!(report.checks[2].status, CheckStatus::Running);
+    assert_eq!(old.checks[1].status, CheckStatus::Running);
+    assert!(
+        report
+            .events
+            .iter()
+            .any(|e| e.kind == "device_removed" && e.target.as_deref() == Some(id.as_str()))
+    );
+    report::validate(&report).unwrap();
+}
+
+#[test]
+fn explicit_selection_and_unplug_report_loss_once_while_a_probe_is_outstanding() {
+    let mut session = Session::start(ID, at(0), CollectionMode::Selected);
+    let first = session.register_instance(camera_at_port("one")).unwrap();
+    let mut lost = vec![];
+    session
+        .apply(check(
+            CheckId::CameraPreview,
+            Some(&first),
+            CheckStatus::Running,
+        ))
+        .unwrap();
+    let second = session
+        .register_instance_with_loss(camera_at_port("two"), |id| lost.push(id.clone()))
+        .unwrap();
+    assert_eq!(lost, std::slice::from_ref(&first));
+    assert_ne!(first, second);
+    session
+        .apply(check(
+            CheckId::CameraPreview,
+            Some(&second),
+            CheckStatus::Running,
+        ))
+        .unwrap();
+    session.apply(Event::BeginFullInspection).unwrap();
+    let stale = session.poll(Group::Pnp).unwrap();
+    session.apply(Event::Tick(at(120))).unwrap();
+    let changes = session
+        .disconnect_instances([DeviceKey::new("USB-5"), DeviceKey::new("usb-5")], |id| {
+            lost.push(id.clone())
+        })
+        .unwrap();
+    assert_eq!(changes, [DeviceChange::Removed(second.clone())]);
+    assert_eq!(lost, [first, second.clone()]);
+    assert_eq!(session.view().checks[1].status, CheckStatus::Interrupted);
+    assert_eq!(session.view().checks[1].at_ms, 120);
+    let third = session.register_instance(camera_at_port("three")).unwrap();
+    session.apply(Event::Tick(at(14_999))).unwrap();
+    let mut stale_row = camera_at_port("two");
+    stale_row.set("model", "setupapi", inventory::text("Устаревший ответ"));
+    session
+        .merge_probe(
+            stale,
+            inventory::ProbeResult::devices(Group::Pnp, GroupState::Complete, vec![stale_row]),
+            |_| panic!(),
+        )
+        .unwrap();
+    let snap = session.snapshot(at(14_999));
+    assert_eq!(snap.collection.groups[&Group::Pnp], GroupState::Partial);
+    assert_eq!(session.device_id(&DeviceKey::new("usb-5")), Some(&third));
+    assert!(!snap.inventory.iter().any(|e| e.key == "model"));
+    assert_eq!(snap.devices.len(), 3);
+    report::validate(&snap).unwrap();
+}
+
+#[test]
+fn selecting_a_historical_device_publishes_the_row_without_an_arrival_event() {
+    let mut session = Session::start(ID, at(0), CollectionMode::Selected);
+    let mut camera = camera_at_port("last");
+    camera.device.problem_code = Some(45);
+    let id = session.register_instance(camera).unwrap();
+    let snapshot = session.snapshot(at(100));
+    assert_eq!(snapshot.devices.len(), 1);
+    assert_eq!(snapshot.devices[0].id, id);
+    assert_eq!(snapshot.devices[0].present, Some(false));
+    assert!(snapshot.events.is_empty());
+    report::validate(&snapshot).unwrap();
+}

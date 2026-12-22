@@ -192,13 +192,44 @@ impl Session {
         self.registry.lookup(key)
     }
 
+    pub fn unmatched_gpu_temperatures(&self) -> &[inventory::GpuAvailability] {
+        self.registry.unmatched_gpu_temperatures()
+    }
+
     pub fn register_instance(&mut self, device: FoundDevice) -> Result<DeviceId, SessionError> {
-        if self.report.state != State::Running {
-            return Err(SessionError::Closed);
+        self.register_instance_with_loss(device, |_| {})
+    }
+
+    /// Повторный выбор во время проверки или прогона должен закрыть прежний
+    /// поток точно так же, как при замене устройства во время полного осмотра.
+    pub fn register_instance_with_loss(
+        &mut self,
+        device: FoundDevice,
+        lost: impl FnMut(&DeviceId),
+    ) -> Result<DeviceId, SessionError> {
+        self.prepare_inventory()?;
+        self.generation += 1;
+        let (id, mut changes) = self.registry.select(device, self.generation);
+        if !changes.is_empty() || self.report.devices.len() != self.registry.devices().len() {
+            self.publish_changes(&mut changes, true, lost)?;
         }
-        let id = self.registry.select(device).ok_or(SessionError::Limit)?;
-        self.copy_registry();
-        Ok(id)
+        id.ok_or(SessionError::Limit)
+    }
+
+    /// Вызывать после Tick перед обработкой ответов опроса. Ключи только
+    /// для текущего осмотра. Одновременный возврат потребует свежего ответа.
+    pub fn disconnect_instances(
+        &mut self,
+        keys: impl IntoIterator<Item = DeviceKey>,
+        lost: impl FnMut(&DeviceId),
+    ) -> Result<Vec<DeviceChange>, SessionError> {
+        self.prepare_inventory()?;
+        let first = self.polls.values().map(|p| p.generation).min();
+        let mut changes = self.registry.disconnect(keys, first, self.generation);
+        if !changes.is_empty() {
+            self.publish_changes(&mut changes, true, lost)?;
+        }
+        Ok(changes)
     }
 
     pub fn register_port(&mut self, location: &str) -> Result<DeviceId, SessionError> {
@@ -235,7 +266,7 @@ impl Session {
         &mut self,
         poll: Poll,
         result: ProbeResult,
-        mut lost: impl FnMut(&DeviceId),
+        lost: impl FnMut(&DeviceId),
     ) -> Result<Vec<DeviceChange>, SessionError> {
         if self.poll(poll.group) != Some(poll) {
             return Ok(vec![]);
@@ -246,12 +277,37 @@ impl Session {
         {
             return Err(SessionError::InvalidTransition);
         }
+        self.prepare_inventory()?;
+        let at_ms = self.elapsed_ms();
+        let emit_added = self.report.collection.auto_at_ms.is_some();
+        let report = Arc::make_mut(&mut self.report);
+        let (mut state, mut changes) = inventory::merge(
+            &mut self.registry,
+            &mut report.inventory,
+            &mut report.machine,
+            &mut report.history,
+            poll,
+            result,
+        );
+        self.publish_changes(&mut changes, emit_added, lost)?;
+        if changes
+            .iter()
+            .any(|change| matches!(change, DeviceChange::Limit(_)))
+        {
+            state = GroupState::Partial;
+        }
+        self.finish_poll(poll.group, state, at_ms);
+        Ok(changes)
+    }
+
+    fn prepare_inventory(&mut self) -> Result<(), SessionError> {
+        if self.report.state != State::Running {
+            return Err(SessionError::Closed);
+        }
         if self.report.revision >= i32::MAX as u32 {
             return Err(SessionError::Limit);
         }
-        let at_ms = self.elapsed_ms();
-        let initial = self.report.collection.auto_at_ms.is_none();
-        let report = Arc::make_mut(&mut self.report);
+        let report = &self.report;
         // Запас для системных полей, истории Windows и причины остановки.
         // Остальное занято уже известными результатами мастера и событиями.
         let other = serde_json::to_vec(&(
@@ -264,16 +320,19 @@ impl Session {
         .map_err(|_| SessionError::Limit)?
         .len();
         self.registry.budget = crate::report::MAX_REPORT_BYTES.saturating_sub(other + 128 * 1024);
-        let (mut state, mut changes) = inventory::merge(
-            &mut self.registry,
-            &mut report.inventory,
-            &mut report.machine,
-            &mut report.history,
-            poll,
-            result,
-        );
+        Ok(())
+    }
+
+    fn publish_changes(
+        &mut self,
+        changes: &mut Vec<DeviceChange>,
+        emit_added: bool,
+        mut lost: impl FnMut(&DeviceId),
+    ) -> Result<(), SessionError> {
+        let at_ms = self.elapsed_ms();
+        let report = &self.report;
         let mut stop = false;
-        for change in &changes {
+        for change in changes.iter() {
             if let DeviceChange::Removed(id) = change {
                 lost(id);
                 if report.run.state == RunState::Running
@@ -286,14 +345,14 @@ impl Session {
                 }
             }
         }
-        report.devices = self.registry.devices().to_vec();
-        self.dirty = true;
+        self.copy_registry();
+        let report = Arc::make_mut(&mut self.report);
         let mut limited = None;
         let mut remaining = self
             .registry
             .budget
             .saturating_sub(self.registry.bytes_used());
-        for change in &changes {
+        for change in changes.iter() {
             let (kind, target) = match change {
                 DeviceChange::Removed(target) => {
                     for check in &mut report.checks {
@@ -307,7 +366,7 @@ impl Session {
                     }
                     ("device_removed", target)
                 }
-                DeviceChange::Added(target) if !initial => ("device_added", target),
+                DeviceChange::Added(target) if emit_added => ("device_added", target),
                 _ => continue,
             };
             if report.events.len() >= crate::report::MAX_EVENTS - 2 {
@@ -329,14 +388,12 @@ impl Session {
             });
         }
         if let Some(limit) = limited {
-            state = GroupState::Partial;
             changes.push(DeviceChange::Limit(limit));
         }
         if stop {
             self.apply(Event::RunStopped(StopReason::DeviceLost))?;
         }
-        self.finish_poll(poll.group, state, at_ms);
-        Ok(changes)
+        Ok(())
     }
 
     pub fn poll(&self, group: Group) -> Option<Poll> {

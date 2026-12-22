@@ -527,25 +527,25 @@ pub(super) fn sensors(deadline: Instant) -> ProbeResult {
         "win32",
         memory().map(|_| Scalar::Flag(true)),
     );
-    let gpu = native::enumerate_adapters()
-        .map_err(|_| Reason::Unsupported)
-        .and_then(|adapters| {
-            let mut readings = adapters.into_iter().map(|adapter| {
-                native::gpu_temperature(adapter)
-                    .map_err(reason)
-                    .and_then(available)
-            });
-            let mut value = readings.next().unwrap_or(Err(Reason::Absent));
-            for next in readings {
-                if next.is_ok() {
-                    value = next;
-                } else {
-                    result.partial();
-                }
-            }
-            value
-        });
-    result.system_field("gpu_temperature_available", "win32", gpu);
+    match native::enumerate_adapters() {
+        Ok(adapters) => result.gpu_temperatures(
+            adapters
+                .into_iter()
+                .map(|adapter| {
+                    let status = native::gpu_temperature(adapter)
+                        .map_err(reason)
+                        .and_then(available)
+                        .map(|_| ());
+                    (adapter, status)
+                })
+                .collect(),
+        ),
+        Err(_) => result.system_field(
+            "gpu_temperature_available",
+            "win32",
+            Err(Reason::Unsupported),
+        ),
+    }
     let cpu = native::read_cpu_temperature(deadline - Duration::from_millis(200))
         .map_err(reason)
         .and_then(available);

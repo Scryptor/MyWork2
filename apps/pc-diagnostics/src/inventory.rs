@@ -17,6 +17,17 @@ use crate::{
 };
 
 pub type Value = Result<Scalar, MissingReason>;
+/// Привязка живёт только в сеансе. В сохранённой записи остаются локальный ID
+/// и доступность показания, но не LUID или параметры адаптера.
+pub type GpuAvailability = (crate::telemetry::Adapter, Result<(), MissingReason>);
+
+pub(crate) fn keep_confirmed(partial: bool, old: &InventoryEntry, next: &InventoryEntry) -> bool {
+    partial
+        && old.value.is_some()
+        && next.reason.is_some()
+        && !next.key.ends_with("_available")
+        && next.key != "driver_bound"
+}
 
 pub fn text(value: &str) -> Value {
     let value = value.trim();
@@ -90,6 +101,7 @@ pub struct ProbeResult {
     pub system: Vec<InventoryEntry>,
     pub history: Vec<HistoryEntry>,
     pub limits: Vec<InventoryLimit>,
+    gpu_sources: Vec<GpuAvailability>,
 }
 
 impl ProbeResult {
@@ -101,6 +113,7 @@ impl ProbeResult {
             system: Vec::new(),
             history: Vec::new(),
             limits: Vec::new(),
+            gpu_sources: Vec::new(),
         }
     }
 
@@ -110,6 +123,35 @@ impl ProbeResult {
 
     pub fn system_field(&mut self, key: &str, source: &str, value: Value) {
         self.system.push(field("system", key, source, value));
+    }
+
+    pub fn gpu_temperatures(&mut self, mut readings: Vec<GpuAvailability>) {
+        if self.group != Group::Sensors {
+            return;
+        }
+        if readings.len() > crate::MAX_DEVICES {
+            self.limited(InventoryLimit::Source);
+            // Усечённый список мог бы ошибочно превратить неоднозначную пару
+            // в единственное совпадение.
+            readings.clear();
+        }
+        if readings.is_empty() || readings.iter().any(|(_, v)| v.is_err()) {
+            self.partial();
+        }
+        let available = if readings.iter().any(|(_, v)| v.is_ok()) {
+            Ok(Scalar::Flag(true))
+        } else {
+            use MissingReason::*;
+            let reason = [Denied, Timeout, Error, Unsupported]
+                .into_iter()
+                .find(|why| readings.iter().any(|(_, v)| *v == Err(*why)))
+                .unwrap_or(Absent);
+            Err(reason)
+        };
+        self.system
+            .retain(|entry| entry.key != "gpu_temperature_available");
+        self.system_field("gpu_temperature_available", "win32", available);
+        self.gpu_sources = readings;
     }
 
     pub fn protected_pages(&mut self, pages: [Result<bool, MissingReason>; 3]) {
@@ -158,6 +200,7 @@ pub struct Inventory {
     pub history: Vec<HistoryEntry>,
     pub groups: BTreeMap<Group, GroupState>,
     pub limits: Vec<InventoryLimit>,
+    pub unmatched_gpu_temperatures: Vec<GpuAvailability>,
 }
 
 pub fn combine(results: Vec<ProbeResult>) -> Inventory {
@@ -170,6 +213,7 @@ pub fn combine(results: Vec<ProbeResult>) -> Inventory {
         history: vec![],
         groups: BTreeMap::new(),
         limits: vec![],
+        unmatched_gpu_temperatures: vec![],
     };
     for (generation, result) in results.into_iter().enumerate() {
         let poll = Poll {
@@ -195,6 +239,8 @@ pub fn combine(results: Vec<ProbeResult>) -> Inventory {
             }));
     }
     inventory.devices = registry.devices().to_vec();
+    inventory.entries.extend(registry.entries().cloned());
+    inventory.unmatched_gpu_temperatures = registry.unmatched_gpu_temperatures().to_vec();
     inventory
 }
 
@@ -230,6 +276,12 @@ pub(crate) fn merge(
         if entry.scope != "system" || fields::inventory(&entry, "system").is_err() {
             continue;
         }
+        if entries.iter().any(|old| {
+            old.key == entry.key
+                && keep_confirmed(result.state != GroupState::Complete, old, &entry)
+        }) {
+            continue;
+        }
         let text = match &entry.value {
             Some(Scalar::Text(v)) => Some(v.clone()),
             _ => None,
@@ -255,11 +307,11 @@ pub(crate) fn merge(
             devices: result.devices,
         },
     );
+    registry.match_gpu_temperatures(poll, result.gpu_sources, &mut changes);
     changes.extend(result.limits.into_iter().map(DeviceChange::Limit));
     let limited = changes
         .iter()
         .any(|change| matches!(change, DeviceChange::Limit(_)));
-    entries.extend(registry.entries().cloned());
     (
         if limited || !complete && result.state == GroupState::Complete {
             GroupState::Partial
