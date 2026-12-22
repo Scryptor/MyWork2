@@ -1,0 +1,650 @@
+use std::{
+    collections::{BTreeMap, BTreeSet, VecDeque},
+    net::SocketAddr,
+    sync::Arc,
+};
+
+use chrono::{DateTime, Utc};
+use thiserror::Error;
+use uuid::Uuid;
+
+use crate::{
+    devices::{Device, DeviceId},
+    model::*,
+};
+
+pub const POLL_TIMEOUT_MS: u64 = 15_000;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Timestamp {
+    pub utc: DateTime<Utc>,
+    pub monotonic_ms: u64,
+}
+
+/// Опрос одного источника. Поздний ответ нельзя привязать к другому сеансу или повтору.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Poll {
+    pub report_id: Uuid,
+    pub group: Group,
+    pub generation: u64,
+    pub started_ms: u64,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Milestone {
+    InventoryReady,
+    RunEnded,
+    InspectionCompleted,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Outcome {
+    pub status: CheckStatus,
+    pub details: CheckDetails,
+    pub note: String,
+}
+
+#[derive(Debug)]
+pub enum Event {
+    Tick(Timestamp),
+    BeginFullInspection,
+    Refresh(Group),
+    GroupFinished {
+        poll: Poll,
+        state: GroupState,
+    },
+    RegisterDevice {
+        kind: String,
+        name: String,
+    },
+    RecordCheck {
+        id: CheckId,
+        device: Option<DeviceId>,
+        method: Method,
+        outcome: Outcome,
+    },
+    UpdateCheck {
+        id: CheckId,
+        device: Option<DeviceId>,
+        attempt: u32,
+        outcome: Outcome,
+    },
+    RunStarted {
+        profile: Option<Profile>,
+        power: Power,
+        channels: Vec<Channel>,
+    },
+    RunStopped(StopReason),
+    RunFinished,
+    SetOrder(Option<Order>),
+    SetStage(Stage),
+    SetNote(String),
+    SetDestination(Option<SocketAddr>),
+    SetConsent(Option<Milestone>),
+    Complete,
+    Interrupt(InterruptReason),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Error)]
+pub enum SessionError {
+    #[error("Осмотр уже закрыт")]
+    Closed,
+    #[error("Монотонное время не может идти назад")]
+    ClockRegression,
+    #[error("Действие недоступно в текущем состоянии")]
+    InvalidTransition,
+    #[error("Устройство не зарегистрировано в этом осмотре")]
+    UnknownDevice,
+    #[error("Указан неверный номер заказа или штрихкод")]
+    InvalidOrder,
+    #[error("Превышено ограничение формата отчёта")]
+    Limit,
+    #[error("Для автоматической отправки выберите получателя, заказ и предстоящее событие")]
+    InvalidConsent,
+    #[error("Параметры прогона не согласованы с устройствами и каналами")]
+    InvalidRun,
+}
+
+/// Только этот объект изменяет открытый осмотр. Выбор мастерской в файл не попадает.
+pub struct Session {
+    report: Arc<Report>,
+    dirty: bool,
+    clock: Timestamp,
+    started_ms: u64,
+    polls: BTreeMap<Group, Poll>,
+    deferred_refresh: BTreeSet<Group>,
+    generation: u64,
+    next_device: usize,
+    milestones: VecDeque<(Milestone, Arc<Report>)>,
+    destination: Option<SocketAddr>,
+    consent: Option<Milestone>,
+}
+
+impl Session {
+    pub fn start(id: Uuid, now: Timestamp, mode: CollectionMode) -> Session {
+        let groups = Group::ALL
+            .into_iter()
+            .map(|g| (g, GroupState::NotRequested))
+            .collect();
+        let report = Report {
+            format_version: FORMAT_VERSION,
+            app_version: env!("CARGO_PKG_VERSION").into(),
+            report_id: id,
+            revision: 0,
+            baseline: None,
+            stage: if mode == CollectionMode::Full {
+                Stage::Before
+            } else {
+                Stage::Standalone
+            },
+            order: None,
+            started_at: now.utc,
+            captured_at: now.utc,
+            elapsed_ms: 0,
+            state: State::Running,
+            stop_reason: None,
+            collection: Collection {
+                mode,
+                auto_at_ms: None,
+                groups,
+            },
+            history: Vec::new(),
+            machine: Machine::default(),
+            inventory: Vec::new(),
+            devices: Vec::new(),
+            checks: Vec::new(),
+            run: Run::default(),
+            channels: Vec::new(),
+            events: Vec::new(),
+            note: String::new(),
+            samples: Vec::new(),
+        };
+        let mut session = Self {
+            report: Arc::new(report),
+            dirty: true,
+            clock: now,
+            started_ms: now.monotonic_ms,
+            polls: BTreeMap::new(),
+            deferred_refresh: BTreeSet::new(),
+            generation: 0,
+            next_device: 0,
+            milestones: VecDeque::new(),
+            destination: None,
+            consent: None,
+        };
+        if mode == CollectionMode::Full {
+            session.begin_full();
+        }
+        session
+    }
+
+    pub fn poll(&self, group: Group) -> Option<Poll> {
+        self.polls.get(&group).copied()
+    }
+
+    pub fn destination(&self) -> Option<SocketAddr> {
+        self.destination
+    }
+
+    pub fn consent(&self) -> Option<Milestone> {
+        self.consent
+    }
+
+    pub fn take_milestone(&mut self) -> Option<(Milestone, Arc<Report>)> {
+        self.milestones.pop_front()
+    }
+
+    pub fn register_device(&mut self, kind: &str, name: &str) -> Result<DeviceId, SessionError> {
+        self.apply(Event::RegisterDevice {
+            kind: kind.into(),
+            name: name.into(),
+        })?;
+        Ok(self.report.devices.last().unwrap().id.clone())
+    }
+
+    fn elapsed_ms(&self) -> u64 {
+        self.clock.monotonic_ms - self.started_ms
+    }
+
+    fn change(&mut self) -> &mut Report {
+        self.dirty = true;
+        Arc::make_mut(&mut self.report)
+    }
+
+    fn begin_full(&mut self) {
+        self.change().collection.mode = CollectionMode::Full;
+        for group in Group::ALL {
+            self.begin_poll(group);
+        }
+    }
+
+    fn begin_poll(&mut self, group: Group) {
+        self.generation += 1;
+        let poll = Poll {
+            report_id: self.report.report_id,
+            group,
+            generation: self.generation,
+            started_ms: self.elapsed_ms(),
+        };
+        self.polls.insert(group, poll);
+        self.change()
+            .collection
+            .groups
+            .insert(group, GroupState::Running);
+    }
+
+    pub fn snapshot(&mut self, now: Timestamp) -> Arc<Report> {
+        if self.report.state == State::Running
+            && self.report.revision < i32::MAX as u32
+            && now.monotonic_ms >= self.clock.monotonic_ms
+        {
+            self.advance(now);
+        }
+        self.freeze()
+    }
+
+    fn freeze(&mut self) -> Arc<Report> {
+        if self.dirty {
+            let elapsed_ms = self.elapsed_ms();
+            let report = Arc::make_mut(&mut self.report);
+            report.revision += 1;
+            report.captured_at = self.clock.utc;
+            report.elapsed_ms = elapsed_ms;
+            self.dirty = false;
+        }
+        Arc::clone(&self.report)
+    }
+
+    fn emit(&mut self, milestone: Milestone) {
+        let snapshot = self.freeze();
+        self.milestones.push_back((milestone, snapshot));
+    }
+
+    /// Отметку времени передают через Tick перед очередной серией одновременных действий.
+    pub fn apply(&mut self, event: Event) -> Result<(), SessionError> {
+        if self.report.state != State::Running {
+            return Err(SessionError::Closed);
+        }
+        if self.report.revision == i32::MAX as u32 {
+            return Err(SessionError::Limit);
+        }
+        match event {
+            Event::Tick(now) => {
+                if now.monotonic_ms < self.clock.monotonic_ms {
+                    return Err(SessionError::ClockRegression);
+                }
+                self.advance(now);
+            }
+            Event::BeginFullInspection => {
+                if self.report.collection.mode == CollectionMode::Selected {
+                    self.begin_full();
+                }
+            }
+            Event::Refresh(group) => {
+                if self.report.collection.mode != CollectionMode::Full {
+                    return Err(SessionError::InvalidTransition);
+                }
+                // Обновление не должно изменить состав или сроки первой сводки.
+                if self.report.collection.auto_at_ms.is_none() {
+                    self.deferred_refresh.insert(group);
+                } else if !self.polls.contains_key(&group) {
+                    self.begin_poll(group);
+                }
+            }
+            Event::GroupFinished { poll, state } => {
+                if self.poll(poll.group) != Some(poll) {
+                    return Ok(());
+                }
+                if state.waiting() || state == GroupState::NotRequested {
+                    return Err(SessionError::InvalidTransition);
+                }
+                self.finish_poll(poll.group, state, self.elapsed_ms());
+            }
+            Event::RegisterDevice { kind, name } => {
+                if self.report.devices.len() >= MAX_DEVICES
+                    || kind.chars().count() > MAX_NAME_CHARS
+                    || name.chars().count() > MAX_NAME_CHARS
+                {
+                    return Err(SessionError::Limit);
+                }
+                let id = loop {
+                    let id = DeviceId::local(self.report.report_id, self.next_device);
+                    self.next_device += 1;
+                    if self.report.channels.iter().all(|c| c.id != id.as_str()) {
+                        break id;
+                    }
+                };
+                let device = Device::detected(id, kind, name);
+                let report = self.change();
+                report.devices.push(device);
+                if report.collection.mode == CollectionMode::Selected {
+                    report
+                        .collection
+                        .groups
+                        .insert(Group::Pnp, GroupState::Partial);
+                }
+            }
+            Event::RecordCheck {
+                id,
+                device,
+                method,
+                outcome,
+            } => self.record_check(id, device, method, outcome)?,
+            Event::UpdateCheck {
+                id,
+                device,
+                attempt,
+                outcome,
+            } => self.update_check(id, device, attempt, outcome)?,
+            Event::RunStarted {
+                profile,
+                power,
+                channels,
+            } => self.start_run(profile, power, channels)?,
+            Event::RunStopped(reason) => {
+                let state = match reason {
+                    StopReason::Manual => RunState::Stopped,
+                    StopReason::Crash => return Err(SessionError::InvalidTransition),
+                    _ => RunState::Protected,
+                };
+                self.end_run(state, Some(reason))?;
+                self.emit(Milestone::RunEnded);
+            }
+            Event::RunFinished => {
+                self.end_run(RunState::Completed, None)?;
+                self.emit(Milestone::RunEnded);
+            }
+            Event::SetOrder(order) => self.set_order(order)?,
+            Event::SetStage(stage) => {
+                if self.report.stage != stage {
+                    self.change().stage = stage;
+                    self.consent = None;
+                }
+            }
+            Event::SetNote(note) => {
+                if note.chars().count() > MAX_NOTE_CHARS {
+                    return Err(SessionError::Limit);
+                }
+                if self.report.note != note {
+                    self.change().note = note;
+                }
+            }
+            Event::SetDestination(address) => {
+                if self.destination != address {
+                    self.destination = address;
+                    self.consent = None;
+                }
+            }
+            Event::SetConsent(target) => {
+                if let Some(event) = target {
+                    let available = match event {
+                        Milestone::InspectionCompleted => true,
+                        Milestone::InventoryReady => {
+                            self.report.collection.mode == CollectionMode::Full
+                                && self.report.collection.auto_at_ms.is_none()
+                        }
+                        Milestone::RunEnded => false,
+                    };
+                    if !available || self.destination.is_none() || self.report.order.is_none() {
+                        return Err(SessionError::InvalidConsent);
+                    }
+                }
+                self.consent = target;
+            }
+            Event::Complete => self.close(None)?,
+            Event::Interrupt(reason) => self.close(Some(reason))?,
+        }
+        Ok(())
+    }
+
+    fn set_order(&mut self, mut order: Option<Order>) -> Result<(), SessionError> {
+        if let Some(Order::Barcode(value)) = &mut order
+            && let Some(code) = value
+                .strip_suffix("\r\n")
+                .or_else(|| value.strip_suffix(['\n', '\r']))
+        {
+            value.truncate(code.len());
+        }
+        if order.as_ref().is_some_and(|o| !o.is_valid()) {
+            return Err(SessionError::InvalidOrder);
+        }
+        if self.report.order != order {
+            self.change().order = order;
+            self.consent = None;
+        }
+        Ok(())
+    }
+
+    fn advance(&mut self, now: Timestamp) {
+        self.clock = now;
+        let elapsed_ms = self.elapsed_ms();
+        for group in Group::ALL {
+            if let Some(poll) = self.poll(group)
+                && elapsed_ms - poll.started_ms >= POLL_TIMEOUT_MS
+            {
+                self.finish_poll(
+                    group,
+                    GroupState::Timeout,
+                    poll.started_ms + POLL_TIMEOUT_MS,
+                );
+            }
+        }
+    }
+
+    fn finish_poll(&mut self, group: Group, state: GroupState, at_ms: u64) {
+        self.polls.remove(&group);
+        self.change().collection.groups.insert(group, state);
+        if self.polls.is_empty() && self.report.collection.auto_at_ms.is_none() {
+            self.change().collection.auto_at_ms = Some(at_ms);
+            self.emit(Milestone::InventoryReady);
+            for group in std::mem::take(&mut self.deferred_refresh) {
+                self.begin_poll(group);
+            }
+        }
+    }
+
+    fn has_device(&self, id: &DeviceId) -> bool {
+        self.report.devices.iter().any(|d| d.id == *id)
+    }
+
+    fn record_check(
+        &mut self,
+        id: CheckId,
+        device: Option<DeviceId>,
+        method: Method,
+        outcome: Outcome,
+    ) -> Result<(), SessionError> {
+        if self.report.checks.len() >= MAX_CHECKS || outcome.note.chars().count() > MAX_NOTE_CHARS {
+            return Err(SessionError::Limit);
+        }
+        if device.as_ref().is_some_and(|d| !self.has_device(d)) {
+            return Err(SessionError::UnknownDevice);
+        }
+        if id == CheckId::KeyboardKeys && (device.is_some() || method != Method::Manual) {
+            return Err(SessionError::InvalidTransition);
+        }
+        let previous = self
+            .report
+            .checks
+            .iter()
+            .rev()
+            .find(|c| c.id == id && c.device == device);
+        if previous.is_some_and(|c| c.status.unfinished()) {
+            return Err(SessionError::InvalidTransition);
+        }
+        let check = Check {
+            id,
+            device,
+            attempt: previous.map_or(1, |c| c.attempt + 1),
+            method,
+            status: outcome.status,
+            at_ms: self.elapsed_ms(),
+            details: outcome.details,
+            note: outcome.note,
+        };
+        self.change().checks.push(check);
+        Ok(())
+    }
+
+    fn update_check(
+        &mut self,
+        id: CheckId,
+        device: Option<DeviceId>,
+        attempt: u32,
+        outcome: Outcome,
+    ) -> Result<(), SessionError> {
+        if outcome.note.chars().count() > MAX_NOTE_CHARS {
+            return Err(SessionError::Limit);
+        }
+        let index = self
+            .report
+            .checks
+            .iter()
+            .rposition(|c| c.id == id && c.device == device && c.attempt == attempt)
+            .ok_or(SessionError::InvalidTransition)?;
+        let current = &self.report.checks[index];
+        if !current.status.unfinished() || outcome.status == CheckStatus::Pending {
+            return Err(SessionError::InvalidTransition);
+        }
+        if current.status != outcome.status
+            || current.details != outcome.details
+            || current.note != outcome.note
+        {
+            let at_ms = self.elapsed_ms();
+            let check = &mut self.change().checks[index];
+            check.at_ms = at_ms;
+            check.status = outcome.status;
+            check.details = outcome.details;
+            check.note = outcome.note;
+        }
+        Ok(())
+    }
+
+    fn start_run(
+        &mut self,
+        profile: Option<Profile>,
+        power: Power,
+        channels: Vec<Channel>,
+    ) -> Result<(), SessionError> {
+        if self.report.run.state != RunState::NotStarted {
+            return Err(SessionError::InvalidTransition);
+        }
+        if channels.len() > MAX_CHANNELS {
+            return Err(SessionError::Limit);
+        }
+        if channels.iter().any(|c| !self.has_device(&c.device)) {
+            return Err(SessionError::UnknownDevice);
+        }
+        let mut ids = BTreeSet::from(["system"]);
+        ids.extend(self.report.devices.iter().map(|d| d.id.as_str()));
+        if channels
+            .iter()
+            .any(|c| c.id.is_empty() || !ids.insert(&c.id))
+        {
+            return Err(SessionError::InvalidRun);
+        }
+        let (mode, phase) = if let Some(p) = &profile {
+            if p.targets.iter().any(|id| !self.has_device(id)) {
+                return Err(SessionError::UnknownDevice);
+            }
+            if p.load_s == 0
+                || u64::from(p.idle_s) + u64::from(p.load_s) + u64::from(p.cooldown_s) > 14_400
+                || p.started.iter().any(|kind| !p.requested.contains(kind))
+                || p.limits.iter().any(|limit| {
+                    !channels
+                        .iter()
+                        .any(|channel| channel.id == limit.channel && channel.unit == Unit::DegC)
+                })
+            {
+                return Err(SessionError::InvalidRun);
+            }
+            (
+                RunMode::Stress,
+                if p.idle_s > 0 {
+                    PhaseKind::Idle
+                } else {
+                    PhaseKind::Load
+                },
+            )
+        } else {
+            (RunMode::Monitor, PhaseKind::Observe)
+        };
+        let start_ms = self.elapsed_ms();
+        let report = self.change();
+        report.run = Run {
+            mode,
+            state: RunState::Running,
+            power,
+            profile,
+            phases: vec![Phase {
+                phase,
+                start_ms,
+                end_ms: None,
+            }],
+            ..Run::default()
+        };
+        report.channels = channels;
+        if report.collection.mode == CollectionMode::Selected {
+            report
+                .collection
+                .groups
+                .insert(Group::Sensors, GroupState::Partial);
+        }
+        Ok(())
+    }
+
+    fn end_run(&mut self, state: RunState, reason: Option<StopReason>) -> Result<(), SessionError> {
+        if self.report.run.state != RunState::Running {
+            return Err(SessionError::InvalidTransition);
+        }
+        let at_ms = self.elapsed_ms();
+        let run = &mut self.change().run;
+        run.state = state;
+        run.stop_reason = reason;
+        run.stopped_at_ms = reason.map(|_| at_ms);
+        if let Some(phase) = run.phases.last_mut() {
+            phase.end_ms = Some(at_ms);
+        }
+        Ok(())
+    }
+
+    fn close(&mut self, reason: Option<InterruptReason>) -> Result<(), SessionError> {
+        if self.report.run.state == RunState::Running {
+            let (state, cause) = match reason {
+                Some(InterruptReason::Crash) => (RunState::Interrupted, StopReason::Crash),
+                Some(InterruptReason::Manual) => (RunState::Interrupted, StopReason::Manual),
+                None => (RunState::Stopped, StopReason::Manual),
+            };
+            self.end_run(state, Some(cause))?;
+        }
+        self.polls.clear();
+        self.deferred_refresh.clear();
+        let at_ms = self.elapsed_ms();
+        let report = self.change();
+        for state in report
+            .collection
+            .groups
+            .values_mut()
+            .filter(|s| s.waiting())
+        {
+            *state = GroupState::Interrupted;
+        }
+        for check in report
+            .checks
+            .iter_mut()
+            .filter(|c| c.status == CheckStatus::Running)
+        {
+            check.status = CheckStatus::Interrupted;
+            check.at_ms = at_ms;
+        }
+        report.stop_reason = reason;
+        if reason.is_some() {
+            report.state = State::Interrupted;
+            self.consent = None;
+        } else {
+            report.state = State::Completed;
+            self.emit(Milestone::InspectionCompleted);
+        }
+        Ok(())
+    }
+}
