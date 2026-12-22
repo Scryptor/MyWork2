@@ -5,7 +5,10 @@ use std::{
     os::windows::io::{AsRawHandle, OwnedHandle},
     time::{Duration, Instant},
 };
-use windows_sys::Win32::{Foundation::WAIT_OBJECT_0, System::Threading::WaitForSingleObject};
+use windows_sys::Win32::{
+    Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT},
+    System::Threading::{GetExitCodeProcess, WaitForSingleObject},
+};
 
 /// Подготовка канала не запускает сборщик и не обращается к датчикам.
 pub struct ProbeLaunch {
@@ -92,12 +95,21 @@ impl ProbeClient {
     pub fn stop(mut self) -> Result<(), ProbeError> {
         self.request(Command::Stop, None)?;
         self.pipe.take();
-        if unsafe { WaitForSingleObject(self.process.as_raw_handle(), RESPONSE_TIMEOUT_MS as u32) }
-            != WAIT_OBJECT_0
-        {
-            return Err(ProbeError::Timeout);
+        // Ответ stop предшествует закрытию источников. Ошибка при закрытии
+        // проявится только в коде завершения этого же процесса.
+        let process = self.process.as_raw_handle();
+        match unsafe { WaitForSingleObject(process, RESPONSE_TIMEOUT_MS as u32) } {
+            WAIT_OBJECT_0 => {
+                let mut code = 0;
+                if unsafe { GetExitCodeProcess(process, &mut code) } != 0 && code == 0 {
+                    Ok(())
+                } else {
+                    Err(ProbeError::Shutdown)
+                }
+            }
+            WAIT_TIMEOUT => Err(ProbeError::Timeout),
+            _ => Err(ProbeError::Shutdown),
         }
-        Ok(())
     }
 }
 

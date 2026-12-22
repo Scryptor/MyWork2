@@ -166,6 +166,26 @@ public sealed class CollectorTests
         Assert.Null(CpuFrequency.FromClocks([]).Value);
     }
 
+#if PROBE_BENCH_CPU
+    [Fact]
+    public void BenchProbeRequiresElevationBeforeAccessingHardware()
+    {
+        using var temperature = new CpuTemperature(false);
+        Assert.Equal("denied", temperature.Capture().Status);
+    }
+#else
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void DefaultBuildRejectsUnverifiedSourceRegardlessOfPrivileges(bool elevated)
+    {
+        using var temperature = new CpuTemperature(elevated);
+        var reading = temperature.Capture();
+        Assert.Null(reading.Value);
+        Assert.Equal("unverified", reading.Status);
+    }
+#endif
+
     [Fact]
     public void CpuThermalDistanceIsNotTemperature()
     {

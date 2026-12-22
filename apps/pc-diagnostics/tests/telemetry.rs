@@ -441,11 +441,22 @@ fn display_labels_distinguish_thermal_sources_with_same_metric() {
     assert_eq!(Metric::from_channel(&local), None);
 }
 
-// Настоящие процессы, дескрипторы и локальный канал Windows. У второго процесса
-// только вымышленные ответы из общего с C# сценария, без доступа к оборудованию.
 #[cfg(windows)]
 #[test]
 fn separate_process_probe_uses_bounded_frames_and_stops() {
+    probe_with_exit_code(0).unwrap();
+}
+
+#[cfg(windows)]
+#[test]
+fn stop_ack_does_not_hide_failed_shutdown() {
+    assert_eq!(probe_with_exit_code(1), Err(ProbeError::Shutdown));
+}
+
+// Настоящие процессы, дескрипторы и локальный канал Windows. У второго процесса
+// только вымышленные ответы из общего с C# сценария, без доступа к оборудованию.
+#[cfg(windows)]
+fn probe_with_exit_code(exit_code: i32) -> Result<(), ProbeError> {
     use pcd::win::sensors::ProbeLaunch;
     use std::{
         fs::OpenOptions,
@@ -455,6 +466,7 @@ fn separate_process_probe_uses_bounded_frames_and_stops() {
     use windows_sys::Win32::Storage::FileSystem::SECURITY_IDENTIFICATION;
 
     const CHILD: &str = "PCD_SYNTHETIC_PROBE_SESSION";
+    const EXIT_CODE: &str = "PCD_SYNTHETIC_EXIT_AFTER_STOP";
     if let Ok(session) = std::env::var(CHILD) {
         let session = Uuid::parse_str(&session).unwrap();
         let mut pipe = OpenOptions::new()
@@ -483,7 +495,11 @@ fn separate_process_probe_uses_bounded_frames_and_stops() {
                 pipe.write_all(chunk).unwrap();
             }
         }
-        return;
+        let code: i32 = std::env::var(EXIT_CODE).unwrap().parse().unwrap();
+        if code != 0 {
+            std::process::exit(code);
+        }
+        return Ok(());
     }
     let start = ProbeLaunch::new().unwrap();
     let child = std::process::Command::new(std::env::current_exe().unwrap())
@@ -492,6 +508,7 @@ fn separate_process_probe_uses_bounded_frames_and_stops() {
             "separate_process_probe_uses_bounded_frames_and_stops",
         ])
         .env(CHILD, &start.arguments()[0])
+        .env(EXIT_CODE, exit_code.to_string())
         .spawn()
         .unwrap();
     let mut client = start.connect(child.into()).unwrap();
@@ -500,5 +517,5 @@ fn separate_process_probe_uses_bounded_frames_and_stops() {
     assert_eq!(batch.readings[0].value, Some(1800.0));
     assert_eq!(batch.readings[0].channel.device, cpu);
     assert_eq!(batch.readings[0].status, ReadingStatus::DisplayOnly);
-    client.stop().unwrap();
+    client.stop()
 }

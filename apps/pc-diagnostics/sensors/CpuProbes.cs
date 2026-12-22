@@ -73,28 +73,43 @@ internal sealed class CpuTemperature(bool elevated) : IProbe
 
     public Observation Capture()
     {
-        if (!elevated) return new(Name, null, "denied");
 #if PROBE_BENCH_CPU
-        if (!PawnIo.IsInstalled) return new(Name, null, "no_driver");
-        if (_computer == null)
-        {
-            _computer = new Computer { IsCpuEnabled = true };
-            _computer.Open();
-        }
-        var cpus = _computer.Hardware.Where(hw => hw.HardwareType == HardwareType.Cpu).ToArray();
-        if (cpus.Length != 1) return new(Name, null, cpus.Length == 0 ? "absent" : "ambiguous");
-        cpus[0].Update();
-        return Select(cpus[0].Sensors.Where(s => s.SensorType == SensorType.Temperature)
-            .Select(s => (s.Name, (double?)s.Value)));
+        if (!elevated) return new(Name, null, "denied");
+        return (_probe ??= new BenchCpu()).Capture();
 #else
-        // Путь с PawnIO отсутствует в обычной поставке до проверки на стенде.
+        // Путь с PawnIO исключён из обычной поставки при любых правах.
+        _ = elevated;
         return new(Name, null, "unverified");
 #endif
     }
 
 #if PROBE_BENCH_CPU
-    private Computer? _computer;
-    public void Dispose() => _computer?.Close();
+    // Связываемся с библиотекой Windows только после проверки прав.
+    private IProbe? _probe;
+    public void Dispose() => _probe?.Dispose();
+
+    private sealed class BenchCpu : IProbe
+    {
+        private Computer? _computer;
+        public string Metric => Name;
+
+        public Observation Capture()
+        {
+            if (!PawnIo.IsInstalled) return new(Name, null, "no_driver");
+            if (_computer == null)
+            {
+                _computer = new Computer { IsCpuEnabled = true };
+                _computer.Open();
+            }
+            var cpus = _computer.Hardware.Where(hw => hw.HardwareType == HardwareType.Cpu).ToArray();
+            if (cpus.Length != 1) return new(Name, null, cpus.Length == 0 ? "absent" : "ambiguous");
+            cpus[0].Update();
+            return Select(cpus[0].Sensors.Where(s => s.SensorType == SensorType.Temperature)
+                .Select(s => (s.Name, (double?)s.Value)));
+        }
+
+        public void Dispose() => _computer?.Close();
+    }
 #else
     public void Dispose() { }
 #endif
