@@ -308,51 +308,60 @@ fn filename(report: &Report, suffix: u32) -> String {
     format!("{order}_{stage}_{started}_{id:08x}_r{revision:04}{extra}.mwdiag")
 }
 
-type RevisionKey = (Uuid, u32);
-type ExportIndex = HashMap<RevisionKey, Option<SavedRevision>>;
+// На съёмном носителе файл могут заменить, сохранив имя, размер и дату.
+// Поэтому перед фиксацией сверяем исходные байты, а по SHA повторно используем
+// только ключ уже проверенного кодеком архива.
+type ExportIndex = HashMap<[u8; 32], Baseline>;
 
-// Учитываем и вручную переименованные файлы. Читаем каталог один раз при первой
-// записи и повторно при исчезновении ранее зарезервированного имени.
-fn index_exports(dir: &Path) -> Result<ExportIndex, SaveError> {
-    let mut index = ExportIndex::new();
+fn find_revision(
+    dir: &Path,
+    target: Baseline,
+    index: &mut ExportIndex,
+) -> Result<Option<SavedRevision>, SaveError> {
+    let mut current = ExportIndex::new();
+    let mut found: Option<SavedRevision> = None;
     for entry in fs::read_dir(dir)? {
         let path = entry?.path();
-        if path
+        if !path
             .extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case("mwdiag"))
-            && let Ok(saved) = SavedRevision::open(&path)
         {
-            index
-                .entry((saved.key.report_id, saved.key.revision))
-                .and_modify(|old| {
-                    if old.as_ref().is_some_and(|old| old.sha256 != saved.sha256) {
-                        *old = None;
-                    }
-                })
-                .or_insert(Some(saved));
+            continue;
+        }
+        let bytes = match read_bounded(&path, MAX_ARCHIVE_BYTES) {
+            Ok(raw) => raw,
+            Err(SaveError::UnsafePath | SaveError::Damaged) => continue,
+            Err(e) => return Err(e),
+        };
+        let sha256 = digest(&bytes);
+        let id = if let Some(key) = index.get(&sha256) {
+            *key
+        } else if let Ok(report) = decode(Cursor::new(&bytes)) {
+            key(&report)
+        } else {
+            continue;
+        };
+        current.insert(sha256, id);
+        if id == target {
+            if found
+                .as_ref()
+                .is_some_and(|previous| previous.sha256 != sha256)
+            {
+                return Err(SaveError::Conflict);
+            }
+            found = Some(SavedRevision {
+                key: id,
+                path,
+                sha256,
+            });
         }
     }
-    Ok(index)
-}
-
-fn check_existing(
-    saved: &SavedRevision,
-    actual: &Report,
-    expected: &Report,
-    original: Option<&[u8]>,
-    reservation: Option<Reservation>,
-) -> Result<(), SaveError> {
-    if actual != expected
-        || reservation.is_some_and(|r| r.sha256 != saved.sha256)
-        || original.is_some_and(|bytes| digest(bytes) != saved.sha256)
-    {
-        return Err(SaveError::Conflict);
-    }
-    Ok(())
+    *index = current;
+    Ok(found)
 }
 
 struct Writer {
-    index: Option<ExportIndex>,
+    index: ExportIndex,
     dir: PathBuf,
     media: Box<dyn ExportMedia>,
     checkpoint: Option<CheckpointStore>,
@@ -367,15 +376,6 @@ impl Writer {
         snapshot: Arc<Report>,
         original: Option<Vec<u8>>,
     ) -> Result<SavedRevision, SaveError> {
-        if let Some((previous, saved)) = &self.last
-            && previous.ptr_eq(&Arc::downgrade(&snapshot))
-        {
-            match saved.original() {
-                Ok(_) => return Ok(saved.clone()),
-                Err(SaveError::Io(e)) if e.kind() == io::ErrorKind::NotFound => self.index = None,
-                Err(e) => return Err(e),
-            }
-        }
         let id = snapshot.report_id;
         let temporary;
         let owner = if let Some(writer) = &self.checkpoint
@@ -394,41 +394,31 @@ impl Writer {
         }
         let k = (id, report.revision);
         let previous = owner.reservation(report.revision)?;
+        if let Some(saved) = find_revision(&self.dir, key(report), &mut self.index)? {
+            let unchanged = self.last.as_ref().is_some_and(|(last, prior)| {
+                last.ptr_eq(&Arc::downgrade(&snapshot)) && prior.sha256 == saved.sha256
+            });
+            if previous.is_some_and(|r| r.sha256 != saved.sha256)
+                || original
+                    .as_ref()
+                    .is_some_and(|bytes| digest(bytes) != saved.sha256)
+                || (!unchanged && saved.read_report()? != *report)
+            {
+                return Err(SaveError::Conflict);
+            }
+            self.last = Some((Arc::downgrade(&snapshot), saved.clone()));
+            return Ok(saved);
+        }
         let mut suffix = previous.map_or(0, |r| r.suffix);
         let path = loop {
             let candidate = self.dir.join(filename(report, suffix));
             match fs::symlink_metadata(&candidate) {
                 Err(e) if e.kind() == io::ErrorKind::NotFound => break candidate,
                 Err(e) => return Err(e.into()),
-                Ok(_) => {}
+                Ok(_) if previous.is_some() => return Err(SaveError::Damaged),
+                Ok(_) => suffix = suffix.checked_add(1).ok_or(SaveError::Conflict)?,
             }
-            if let Ok((saved, actual)) = SavedRevision::open_report(&candidate)
-                && saved.key == key(report)
-            {
-                check_existing(&saved, &actual, report, original.as_deref(), previous)?;
-                self.last = Some((Arc::downgrade(&snapshot), saved.clone()));
-                return Ok(saved);
-            }
-            if previous.is_some() {
-                return Err(SaveError::Damaged);
-            }
-            suffix = suffix.checked_add(1).ok_or(SaveError::Conflict)?;
         };
-        if self.index.is_none() || previous.is_some() {
-            self.index = Some(index_exports(&self.dir)?);
-        }
-        if let Some(entry) = self.index.as_ref().and_then(|index| index.get(&k)) {
-            let saved = entry.as_ref().ok_or(SaveError::Conflict)?;
-            check_existing(
-                saved,
-                &saved.read_report()?,
-                report,
-                original.as_deref(),
-                previous,
-            )?;
-            self.last = Some((Arc::downgrade(&snapshot), saved.clone()));
-            return Ok(saved.clone());
-        }
         let bytes = match original {
             Some(data) => data,
             None => encode(report)?,
@@ -462,6 +452,7 @@ impl Writer {
             sha256,
         };
         saved.original().map_err(|_| SaveError::Uncertain)?;
+        self.index.insert(sha256, saved.key);
         self.last = Some((Arc::downgrade(&snapshot), saved.clone()));
         Ok(saved)
     }
@@ -572,7 +563,7 @@ impl Store {
         check_storage(dir)?;
         let queue = Arc::new(Queue::default());
         let writer = Writer {
-            index: None,
+            index: ExportIndex::new(),
             dir: std::path::absolute(dir)?,
             media: Box::new(media),
             checkpoint: None,

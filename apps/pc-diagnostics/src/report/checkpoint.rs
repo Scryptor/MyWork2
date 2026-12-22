@@ -14,7 +14,7 @@ use super::{
     store::{Owner, digest, read_bounded, regular, stage},
     validate,
 };
-use crate::{Channel, Report, RunMode, RunState, State, Uuid};
+use crate::{Baseline, Channel, Report, RunMode, RunState, State, Uuid};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CheckpointTrigger {
@@ -270,9 +270,6 @@ impl CheckpointStore {
         hash.update(tail);
         let generation = self.generation + 1;
         let reserved = self.reserved.max(report.revision);
-        if reserved > self.reserved {
-            self.owner.hold(reserved)?;
-        }
         let mut bytes = generation.to_le_bytes().to_vec();
         bytes.extend(reserved.to_le_bytes());
         bytes.extend(length.to_le_bytes());
@@ -280,6 +277,19 @@ impl CheckpointStore {
         archive::write_report(&mut bytes, &report)?;
         bytes.extend(digest(&bytes));
 
+        // Проверяем фактический будущий JSON, включая смену статусов всех
+        // попыток и событие исполнителя. Ряд уже проверен и в JSON не входит.
+        // Самая длинная возможная ссылка ведёт на последний выделенный номер.
+        let last_sample = report.samples.last().map(|r| r.t_ms).or(self.last_sample);
+        report.samples.clear();
+        let baseline = (reserved > 0).then_some(Baseline {
+            report_id: self.id,
+            revision: reserved,
+        });
+        let restored = super::recovery::restore(report, Uuid::new_v4(), baseline)?;
+        if reserved > self.reserved {
+            self.owner.hold(reserved)?;
+        }
         let path = self.owner.dir.join(SAMPLES);
         if self.samples.is_none() {
             self.samples = Some(
@@ -334,10 +344,10 @@ impl CheckpointStore {
         self.generation = generation;
         self.length = length;
         self.reserved = reserved;
-        self.elapsed_ms = report.elapsed_ms;
-        self.channels = report.channels;
+        self.elapsed_ms = restored.elapsed_ms;
+        self.channels = restored.channels;
         self.recording_start = start;
-        self.last_sample = report.samples.last().map(|r| r.t_ms).or(self.last_sample);
+        self.last_sample = last_sample;
         Ok(())
     }
 }

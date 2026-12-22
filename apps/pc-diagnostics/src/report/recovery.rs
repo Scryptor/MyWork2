@@ -109,7 +109,7 @@ impl Generation {
     }
 }
 
-fn last_generation(owner: &Owner, item: &mut Recovery) -> Result<Option<Generation>, SaveError> {
+fn generations(owner: &Owner, item: &mut Recovery) -> Result<Vec<Generation>, SaveError> {
     item.reserved = item.reserved.max(owner.largest_reservation()?);
     let mut generations = Vec::new();
     for slot in 0..=1 {
@@ -124,16 +124,57 @@ fn last_generation(owner: &Owner, item: &mut Recovery) -> Result<Option<Generati
         }
     }
     generations.sort_by_key(|s| s.number);
-    while let Some(state) = generations.pop() {
-        match state.verify(owner) {
-            Ok(generation) => return Ok(Some(generation)),
+    Ok(generations)
+}
+
+fn recover_working(owner: &Owner, item: &mut Recovery) -> Result<(), SaveError> {
+    let states = generations(owner, item)?;
+    if states.is_empty() {
+        return Ok(());
+    }
+    let saved = item
+        .latest
+        .as_ref()
+        .map(SavedRevision::read_report)
+        .transpose()?;
+    let baseline = item.latest.as_ref().map(|saved| saved.key);
+    for state in states.into_iter().rev() {
+        let number = state.number;
+        let Ok(state) = state.verify(owner) else {
+            item.damaged_generation = true;
+            continue;
+        };
+        // Неизменившийся открытый осмотр после аварии тоже нужно показать
+        // как прерванный. Исходные байты публичной редакции остаются в latest.
+        if let Some(saved) = &saved
+            && (state.report.revision < saved.revision
+                || state.report.elapsed_ms < saved.elapsed_ms
+                || (saved.state != State::Running && state.report.state == State::Running)
+                || (state.report.state != State::Running && state.report == *saved))
+        {
+            break;
+        }
+        // Старая программа могла принять точку, не оставив места под прерывание.
+        // В этом случае остаётся доступным предыдущее целое поколение.
+        match restore(state.report, Uuid::new_v4(), baseline) {
+            Ok(report) => {
+                item.working = Some(RestoredCheckpoint {
+                    generation: number,
+                    report: Arc::new(report),
+                });
+                break;
+            }
             Err(_) => item.damaged_generation = true,
         }
     }
-    Ok(None)
+    Ok(())
 }
 
-fn restore(mut report: Report, id: Uuid, baseline: Option<Baseline>) -> Result<Report, SaveError> {
+pub(super) fn restore(
+    mut report: Report,
+    id: Uuid,
+    baseline: Option<Baseline>,
+) -> Result<Report, SaveError> {
     // Копию каталога на другом ПК нельзя надёжно отличить от исходного носителя.
     report.report_id = id;
     report.revision = 1;
@@ -244,6 +285,12 @@ pub fn recover(dir: &Path) -> Result<Vec<Recovery>, SaveError> {
         let mut digests = HashMap::new();
         for saved in group.files {
             let n = saved.key.revision;
+            if digests
+                .insert(n, saved.sha256)
+                .is_some_and(|hash| hash != saved.sha256)
+            {
+                return Err(SaveError::Conflict);
+            }
             if let Some(owner) = &owner
                 && !owner
                     .reservation(n)
@@ -252,29 +299,13 @@ pub fn recover(dir: &Path) -> Result<Vec<Recovery>, SaveError> {
                 damaged = true;
                 continue;
             }
-            if digests
-                .insert(n, saved.sha256)
-                .is_some_and(|hash| hash != saved.sha256)
-            {
-                return Err(SaveError::Conflict);
-            }
             if item.latest.as_ref().is_none_or(|old| old.key.revision < n) {
                 item.latest = Some(saved);
                 item.reserved = n;
             }
         }
-        if let Some(owner) = owner
-            && let Some(generation) = last_generation(&owner, &mut item)?
-            && match &item.latest {
-                None => true,
-                Some(saved) => newer(&generation.report, saved.read_report()?),
-            }
-        {
-            let baseline = item.latest.as_ref().map(|saved| saved.key);
-            item.working = Some(RestoredCheckpoint {
-                generation: generation.number,
-                report: Arc::new(restore(generation.report, Uuid::new_v4(), baseline)?),
-            });
+        if let Some(owner) = owner {
+            recover_working(&owner, &mut item)?;
         }
         damaged |= item.damaged_generation;
         if item.latest.is_some() || item.working.is_some() {
@@ -295,8 +326,28 @@ pub fn cleanup_working_copy(
     confirmed: &SavedRevision,
 ) -> Result<(), SaveError> {
     let saved = confirmed.read_report()?;
-    let owner = Owner::acquire(dir, id)?;
-    let generation = last_generation(&owner, &mut Recovery::new(id))?.ok_or(SaveError::Damaged)?;
+    regular(dir, true)?;
+    let owner = Owner::inspect(dir, id)?;
+    let mut item = Recovery::new(id);
+    let states = generations(&owner, &mut item)?;
+    if item.damaged_generation {
+        return Err(SaveError::Damaged);
+    }
+    // Для восстановления достаточно одной верной точки. Удалять можно только
+    // те файлы, принадлежность которых проверена до начала очистки.
+    let mut paths = Vec::new();
+    let mut latest = None;
+    for state in states {
+        let generation = state.verify(&owner)?;
+        paths.push(owner.dir.join(format!("state.{}", generation.number % 2)));
+        latest = Some(generation);
+    }
+    let generation = latest.ok_or(SaveError::Damaged)?;
+    let samples = owner.dir.join(SAMPLES);
+    if fs::metadata(&samples)?.len() != generation.length {
+        return Err(SaveError::Damaged);
+    }
+    paths.push(samples);
     if saved.report_id == id {
         if saved.revision < generation.report.revision
             || saved.elapsed_ms < generation.report.elapsed_ms
@@ -309,13 +360,8 @@ pub fn cleanup_working_copy(
     } else if restore(generation.report, saved.report_id, saved.baseline)? != saved {
         return Err(SaveError::Conflict);
     }
-    for name in ["state.0", "state.1", SAMPLES] {
-        let path = owner.dir.join(name);
-        match regular(&path, false) {
-            Ok(()) => fs::remove_file(path)?,
-            Err(SaveError::Io(e)) if e.kind() == io::ErrorKind::NotFound => (),
-            Err(e) => return Err(e),
-        }
+    for path in paths {
+        fs::remove_file(path)?;
     }
     Ok(())
 }

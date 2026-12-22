@@ -27,7 +27,10 @@ fn files(dir: &Path) -> Vec<PathBuf> {
     fs::read_dir(dir)
         .unwrap()
         .map(|e| e.unwrap().path())
-        .filter(|p| p.extension().is_some_and(|ext| ext == "mwdiag"))
+        .filter(|p| {
+            p.extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("mwdiag"))
+        })
         .collect()
 }
 
@@ -474,7 +477,7 @@ fn invalid_or_missing_rows_leave_the_confirmed_generation_intact() {
 }
 
 #[test]
-fn confirmed_export_does_not_create_an_extra_revision() {
+fn matching_live_checkpoint_has_interrupted_view_and_immutable_export() {
     let dir = tempdir().unwrap();
     let store = Store::new(dir.path()).unwrap();
     let report = snapshot(1);
@@ -487,8 +490,16 @@ fn confirmed_export_does_not_create_an_extra_revision() {
         .unwrap();
     store.finish().unwrap();
     let item = recover(dir.path()).unwrap().pop().unwrap();
-    assert!(item.working.is_none());
+    let restored = item.working.unwrap().report;
+    assert_eq!(restored.state, State::Interrupted);
+    assert_eq!(restored.stop_reason, Some(InterruptReason::Crash));
+    assert_eq!(restored.run.state, RunState::Interrupted);
+    assert_eq!(restored.run.stopped_at_ms, Some(report.elapsed_ms));
+    assert_eq!(restored.baseline, Some(saved.key));
+    assert_ne!(restored.report_id, report.report_id);
     assert_eq!(item.latest.unwrap(), saved);
+    assert_eq!(saved.read_report().unwrap(), *report);
+    assert_eq!(files(dir.path()).len(), 1);
     let work = working_dir(dir.path());
     let other = work.join("не удалять.txt");
     fs::write(&other, b"other").unwrap();
@@ -791,4 +802,243 @@ fn replacing_a_locked_work_directory_does_not_redirect_reservations() {
             .is_err()
     );
     assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn copied_after_first_save_conflicts_before_reservation() {
+    let dir = tempdir().unwrap();
+    let store = Store::new(dir.path()).unwrap();
+    let first = store.save(snapshot(1)).unwrap();
+    let foreign = dir.path().join("привезли.mwdiag");
+    let mut other = (*snapshot(2)).clone();
+    other.note.clear();
+    let bytes = encode(&other).unwrap();
+    fs::write(&foreign, &bytes).unwrap();
+    assert!(matches!(store.save(snapshot(2)), Err(SaveError::Conflict)));
+    assert_eq!(fs::read(&foreign).unwrap(), bytes);
+    assert_eq!(files(dir.path()).len(), 2);
+    assert!(first.read_verified().is_ok());
+    fs::remove_file(foreign).unwrap();
+    assert_eq!(store.save(Arc::new(other)).unwrap().key.revision, 2);
+}
+
+#[test]
+fn a_same_size_replacement_invalidates_the_export_index() {
+    let dir = tempdir().unwrap();
+    let store = Store::new(dir.path()).unwrap();
+    let mut other = (*snapshot(2)).clone();
+    other.order = None;
+    let bytes = encode(&other).unwrap();
+    let file = dir.path().join("копия.MWDIAG");
+    fs::write(&file, vec![0; bytes.len()]).unwrap();
+    let modified = fs::metadata(&file).unwrap().modified().unwrap();
+    store.save(snapshot(1)).unwrap();
+    fs::write(&file, &bytes).unwrap();
+    File::options()
+        .write(true)
+        .open(&file)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+    assert!(matches!(store.save(snapshot(2)), Err(SaveError::Conflict)));
+    assert_eq!(fs::read(&file).unwrap(), bytes);
+    assert_eq!(files(dir.path()).len(), 2);
+}
+
+#[test]
+fn conflicting_valid_files_are_detected_before_reservation_filtering() {
+    let dir = tempdir().unwrap();
+    let store = Store::new(dir.path()).unwrap();
+    let r = snapshot(1);
+    let first = store.save(r.clone()).unwrap();
+    let mut other = (*r).clone();
+    other.note.clear();
+    let file = dir.path().join("другие данные.mwdiag");
+    fs::write(&file, encode(&other).unwrap()).unwrap();
+    assert!(matches!(recover(dir.path()), Err(SaveError::Conflict)));
+    assert!(matches!(store.save(r), Err(SaveError::Conflict)));
+    assert_eq!(
+        first.read_verified().unwrap(),
+        encode(&snapshot(1)).unwrap()
+    );
+    assert_eq!(files(dir.path()).len(), 2);
+}
+
+#[test]
+fn a_terminal_export_wins_over_its_own_or_an_older_running_checkpoint() {
+    let dir = tempdir().unwrap();
+    let store = Store::new(dir.path()).unwrap();
+    let r = snapshot(1);
+    let mut completed = (*snapshot(2)).clone();
+    completed.state = State::Completed;
+    completed.run.state = RunState::Completed;
+    completed.run.phases.last_mut().unwrap().end_ms = Some(completed.elapsed_ms);
+    let completed = Arc::new(completed);
+    let mut writer = CheckpointStore::new(dir.path(), ID).unwrap();
+    writer
+        .append(CheckpointDelta::from_report(&r, 0).unwrap())
+        .unwrap();
+    drop(writer);
+    let saved = store.save(completed.clone()).unwrap();
+    let item = recover(dir.path()).unwrap().pop().unwrap();
+    assert!(item.working.is_none());
+    assert_eq!(item.latest.as_ref(), Some(&saved));
+    cleanup_working_copy(dir.path(), ID, &saved).unwrap();
+    let mut writer = CheckpointStore::new(dir.path(), ID).unwrap();
+    writer
+        .append(CheckpointDelta::from_report(&completed, 0).unwrap())
+        .unwrap();
+    drop(writer);
+    let item = recover(dir.path()).unwrap().pop().unwrap();
+    assert!(item.working.is_none());
+    assert_eq!(item.latest.as_ref(), Some(&saved));
+}
+
+#[test]
+fn cleanup_never_removes_an_unknown_slot() {
+    let dir = tempdir().unwrap();
+    let saved = Store::new(dir.path()).unwrap().save(snapshot(1)).unwrap();
+    let mut writer = CheckpointStore::new(dir.path(), ID).unwrap();
+    writer
+        .append(CheckpointDelta::from_report(&snapshot(1), 0).unwrap())
+        .unwrap();
+    drop(writer);
+    let work = working_dir(dir.path());
+    fs::write(work.join("state.0"), b"foreign").unwrap();
+    assert!(cleanup_working_copy(dir.path(), ID, &saved).is_err());
+    assert_eq!(fs::read(work.join("state.0")).unwrap(), b"foreign");
+    assert!(work.join("state.1").exists());
+    assert!(work.join("samples.ndjson").exists());
+    assert!(saved.read_verified().is_ok());
+}
+
+#[test]
+fn cleanup_checks_both_generations_before_deleting_either() {
+    let dir = tempdir().unwrap();
+    let saved = Store::new(dir.path()).unwrap().save(snapshot(1)).unwrap();
+    let mut writer = CheckpointStore::new(dir.path(), ID).unwrap();
+    writer
+        .append(CheckpointDelta::from_report(&snapshot(1), 0).unwrap())
+        .unwrap();
+    writer
+        .append(CheckpointDelta::from_report(&snapshot(1), 3).unwrap())
+        .unwrap();
+    drop(writer);
+    let work = working_dir(dir.path());
+    let old = work.join("state.1");
+    let new = work.join("state.0");
+    let state = fs::read(&new).unwrap();
+    let moved = work.join("unavailable");
+    fs::rename(&old, &moved).unwrap();
+    fs::create_dir(&old).unwrap();
+    assert!(cleanup_working_copy(dir.path(), ID, &saved).is_err());
+    assert_eq!(fs::read(&new).unwrap(), state);
+    assert!(work.join("samples.ndjson").exists());
+    fs::remove_dir(&old).unwrap();
+    fs::rename(&moved, &old).unwrap();
+    cleanup_working_copy(dir.path(), ID, &saved).unwrap();
+    assert!(!new.exists() && !old.exists() && !work.join("samples.ndjson").exists());
+    assert!(saved.read_verified().is_ok());
+}
+
+fn near_limit(mut r: Report, count: usize, status: CheckStatus, spare: usize) -> Report {
+    let mut check = r.checks[0].clone();
+    check.note.clear();
+    if status != CheckStatus::Passed {
+        check.details = CheckDetails::default();
+    }
+    check.status = status;
+    r.checks = (1..=count)
+        .map(|id| Check {
+            attempt: id as u32,
+            ..check.clone()
+        })
+        .collect();
+    let bytes = MAX_REPORT_BYTES - spare - serde_json::to_vec(&r).unwrap().len();
+    for (i, c) in r.checks.iter_mut().enumerate() {
+        c.note = "a".repeat(bytes / count + usize::from(i < bytes % count));
+        assert!(c.note.len() <= MAX_NOTE_CHARS);
+    }
+    assert_eq!(
+        serde_json::to_vec(&r).unwrap().len(),
+        MAX_REPORT_BYTES - spare
+    );
+    validate(&r).unwrap();
+    r
+}
+
+fn assert_too_large_to_restore(base: &Report, r: Report) {
+    let dir = tempdir().unwrap();
+    let saved = Store::new(dir.path())
+        .unwrap()
+        .save(Arc::new(base.clone()))
+        .unwrap();
+    let mut writer = CheckpointStore::new(dir.path(), ID).unwrap();
+    writer
+        .append(CheckpointDelta::from_report(base, 0).unwrap())
+        .unwrap();
+    let next = CheckpointDelta::from_report(&r, writer.rows()).unwrap();
+    assert!(matches!(
+        writer.append(next),
+        Err(SaveError::Report(ReportError::Limit("report.json")))
+    ));
+    drop(writer);
+    let item = recover(dir.path()).unwrap().pop().unwrap();
+    let restored = item.working.unwrap();
+    assert_eq!(restored.generation, 1);
+    assert_eq!(restored.report.baseline, Some(saved.key));
+    assert_eq!(restored.report.checks.len(), base.checks.len());
+    assert!(saved.read_verified().is_ok());
+}
+
+#[test]
+fn reserve_space_for_new_identity_and_baseline() {
+    let r = snapshot(1);
+    assert_too_large_to_restore(&r, near_limit((*r).clone(), 2048, CheckStatus::Passed, 32));
+}
+
+#[test]
+fn reserve_space_for_every_pending_attempt() {
+    let r = snapshot(1);
+    assert_too_large_to_restore(
+        &r,
+        near_limit((*r).clone(), 4096, CheckStatus::Pending, 4096),
+    );
+}
+
+#[test]
+fn reserve_space_for_worker_outcome_at_the_json_boundary() {
+    let r = active();
+    assert_too_large_to_restore(&r, near_limit(r.clone(), 2048, CheckStatus::Skipped, 105));
+}
+
+#[test]
+fn previously_accepted_oversized_projection_falls_back_to_an_older_generation() {
+    let dir = tempdir().unwrap();
+    let saved = Store::new(dir.path()).unwrap().save(snapshot(1)).unwrap();
+    let mut small = (*snapshot(1)).clone();
+    small.note = "Последняя целая точка".into();
+    let mut writer = CheckpointStore::new(dir.path(), ID).unwrap();
+    writer
+        .append(CheckpointDelta::from_report(&small, 0).unwrap())
+        .unwrap();
+    writer
+        .append(CheckpointDelta::from_report(&small, 3).unwrap())
+        .unwrap();
+    drop(writer);
+    // Воспроизводим старый формат записи до проверки места под прерывание.
+    let path = working_dir(dir.path()).join("state.0");
+    let mut data = fs::read(&path).unwrap();
+    let json = serde_json::to_vec(&small).unwrap();
+    let start = data.len() - json.len() - 32;
+    assert!(data[start..].starts_with(&json));
+    data.truncate(start);
+    let full = near_limit(small, 2048, CheckStatus::Passed, 0);
+    data.extend(serde_json::to_vec(&full).unwrap());
+    data.extend(Sha256::digest(&data));
+    fs::write(path, data).unwrap();
+    let item = recover(dir.path()).unwrap().pop().unwrap();
+    assert!(item.damaged_generation);
+    assert_eq!(item.latest, Some(saved));
+    assert_eq!(item.working.unwrap().generation, 1);
 }
