@@ -451,15 +451,13 @@ impl Session {
 
     fn begin_poll(&mut self, group: Group) {
         self.generation += 1;
-        if group == Group::Storage {
-            self.registry.request_storage(self.generation);
-        }
         let poll = Poll {
             report_id: self.report.report_id,
             group,
             generation: self.generation,
             started_ms: self.elapsed_ms(),
         };
+        self.registry.begin_poll(poll);
         self.polls.insert(group, poll);
         self.change()
             .collection

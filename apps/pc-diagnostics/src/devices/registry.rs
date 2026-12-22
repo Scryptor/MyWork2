@@ -124,6 +124,13 @@ struct PendingDisk {
     pnp: FoundDevice,
 }
 
+#[derive(PartialEq, Eq)]
+enum Observation {
+    Applied,
+    Skipped,
+    Incomplete,
+}
+
 const GPU_AVAILABILITY: &str = "gpu_temperature_available";
 
 pub struct DeviceRegistry {
@@ -133,7 +140,8 @@ pub struct DeviceRegistry {
     generations: BTreeMap<Group, u64>,
     removed_through: BTreeMap<String, u64>,
     pending_disks: BTreeMap<DeviceKey, PendingDisk>,
-    storage_requested: u64,
+    last_started: u64,
+    storage_completed_through: u64,
     gpu_sources: Vec<GpuAvailability>,
     gpu_generation: u64,
     gpu_valid_from: u64,
@@ -154,7 +162,8 @@ impl DeviceRegistry {
             generations: BTreeMap::new(),
             removed_through: BTreeMap::new(),
             pending_disks: BTreeMap::new(),
-            storage_requested: 0,
+            last_started: 0,
+            storage_completed_through: 0,
             gpu_sources: Vec::new(),
             gpu_generation: 0,
             gpu_valid_from: 0,
@@ -307,9 +316,12 @@ impl DeviceRegistry {
         let key = device.key.clone();
         let mut changes = Vec::new();
         let accepted = self.upsert(None, generation, device, true, &mut changes);
-        self.handle_losses(generation, &mut changes);
+        self.handle_losses(&mut changes);
         self.link_parents();
-        let id = self.lookup(&key).filter(|_| accepted).cloned();
+        let id = self
+            .lookup(&key)
+            .filter(|_| accepted == Observation::Applied)
+            .cloned();
         (id, changes)
     }
 
@@ -353,7 +365,7 @@ impl DeviceRegistry {
         if !unidentified.is_empty()
             && (!self.unmatched_gpu.is_empty() || !self.generations.contains_key(&Group::Pnp))
         {
-            self.retire_gpu_sources(generation.saturating_add(1));
+            self.retire_gpu_sources();
         }
         if first_pending.is_some() {
             for instance in instances {
@@ -364,7 +376,7 @@ impl DeviceRegistry {
                 self.removed_through.insert(instance, generation);
             }
         }
-        self.handle_losses(generation.saturating_add(1), &mut changes);
+        self.handle_losses(&mut changes);
         changes
     }
     fn link_parents(&mut self) {
@@ -400,16 +412,16 @@ impl DeviceRegistry {
         }
     }
 
-    fn retire_gpu_sources(&mut self, generation: u64) {
-        self.gpu_valid_from = self.gpu_valid_from.max(generation);
-        if self.gpu_generation < self.gpu_valid_from {
-            self.gpu_sources.clear();
-            self.unmatched_gpu.clear();
-            self.gpu_generation = 0;
-        }
+    fn retire_gpu_sources(&mut self) {
+        // Пока перечислялись узлы, уже могли начаться и даже завершиться
+        // новые чтения датчиков. Нужен опрос, запущенный после самой потери.
+        self.gpu_valid_from = self.last_started.saturating_add(1);
+        self.gpu_sources.clear();
+        self.unmatched_gpu.clear();
+        self.gpu_generation = 0;
     }
 
-    fn handle_losses(&mut self, generation: u64, changes: &mut Vec<DeviceChange>) {
+    fn handle_losses(&mut self, changes: &mut Vec<DeviceChange>) {
         let mut removed: BTreeSet<_> = changes
             .iter()
             .filter_map(|change| match change {
@@ -422,11 +434,11 @@ impl DeviceRegistry {
         }
         // Даже при прежнем адресе PCI результат DXGI до отключения не
         // подтверждает другую карту. Изменение состава также может превратить
-        // неоднозначное старое совпадение в ложное «единственное».
-        let mut gpu_removed = self
-            .devices
-            .iter()
-            .any(|d| d.kind == "gpu" && removed.contains(&d.id));
+        // неоднозначное старое совпадение в ложное «единственное». Для
+        // нераспознанного узла исключить такую связь тоже нельзя.
+        let mut gpu_removed = self.devices.iter().any(|d| {
+            matches!(d.kind.as_str(), "gpu" | "other" | "unknown") && removed.contains(&d.id)
+        });
         // Отдельно выбранные функции составного устройства могут не иметь
         // собственных узлов в списке PnP. При потере родителя они тоже недоступны.
         let mut functions = BTreeMap::<DeviceId, Vec<usize>>::new();
@@ -445,19 +457,22 @@ impl DeviceRegistry {
             if let Some(children) = functions.remove(&parent) {
                 for index in children {
                     let child = &mut self.devices[index];
-                    gpu_removed |= child.kind == "gpu";
+                    gpu_removed |= matches!(child.kind.as_str(), "gpu" | "other" | "unknown");
                     mark_removed(child, changes);
                     removed.insert(child.id.clone());
                 }
             }
         }
         if gpu_removed {
-            self.retire_gpu_sources(generation);
+            self.retire_gpu_sources();
         }
     }
 
-    pub(crate) fn request_storage(&mut self, generation: u64) {
-        self.storage_requested = generation;
+    pub(crate) fn begin_poll(&mut self, poll: Poll) {
+        self.last_started = self.last_started.max(poll.generation);
+        if poll.group == Group::Storage {
+            self.storage_completed_through = 0;
+        }
     }
 
     pub(crate) fn needs_storage(&self) -> bool {
@@ -470,7 +485,15 @@ impl DeviceRegistry {
         let Some(binding) = self.keys.get(&row.key) else {
             return false;
         };
+        // Учитываем ответ Storage только при пересечении с данным PnP.
+        // Даже при одинаковом времени Tick между опросами мог вернуться диск.
+        let checked = self.storage_completed_through >= poll.generation
+            && self
+                .generations
+                .get(&Group::Storage)
+                .is_some_and(|last| binding.accepts(*last));
         poll.group == Group::Pnp
+            && !checked
             && binding.accepts(poll.generation)
             && self.devices[binding.index].present == Some(false)
             && row.device.present == Some(true)
@@ -481,10 +504,6 @@ impl DeviceRegistry {
                 .get(&Some(Group::Pnp))
                 .zip(row.witness.as_ref())
                 .is_none_or(|(old, new)| old == new)
-            && !self
-                .generations
-                .get(&Group::Storage)
-                .is_some_and(|last| binding.accepts(*last) && *last >= self.storage_requested)
     }
 
     // Свежий Storage уже применил подтверждённую серию. Если источник не
@@ -502,6 +521,7 @@ impl DeviceRegistry {
             return true;
         }
         self.generations.insert(Group::Storage, generation);
+        self.storage_completed_through = self.last_started;
         if self.pending_disks.is_empty() {
             return true;
         }
@@ -521,7 +541,7 @@ impl DeviceRegistry {
                 pending.pnp,
                 pending.partial,
                 changes,
-            );
+            ) == Observation::Applied;
         }
         self.link_parents();
         complete
@@ -536,7 +556,7 @@ impl DeviceRegistry {
         mut found: FoundDevice,
         partial: bool,
         changes: &mut Vec<DeviceChange>,
-    ) -> bool {
+    ) -> Observation {
         let FoundDevice {
             key,
             mut device,
@@ -545,7 +565,7 @@ impl DeviceRegistry {
             ..
         } = found;
         if key.instance.is_empty() || !fields::DEVICE_KINDS.contains(&device.kind.as_str()) {
-            return false;
+            return Observation::Incomplete;
         }
         if group.is_some()
             && self
@@ -553,7 +573,7 @@ impl DeviceRegistry {
                 .get(&key.instance)
                 .is_some_and(|n| generation <= *n)
         {
-            return false;
+            return Observation::Skipped;
         }
         if device.problem_code == Some(45) {
             device.present = Some(false);
@@ -569,7 +589,7 @@ impl DeviceRegistry {
                 !b.accepts(generation)
             }
         }) {
-            return false;
+            return Observation::Skipped;
         }
         let old = existing.map(|b| &self.devices[b.index]);
         let supplemental =
@@ -596,7 +616,7 @@ impl DeviceRegistry {
             && group.is_some()
             && !(group == Some(Group::Storage) && (witness.is_some() || prior_witness.is_some()))
         {
-            return false;
+            return Observation::Skipped;
         }
         let mut previous_bytes = 0;
         let mut row_fields = BTreeMap::new();
@@ -681,7 +701,7 @@ impl DeviceRegistry {
             }
             if self.devices.len() >= MAX_DEVICES {
                 limit(changes, InventoryLimit::Devices);
-                return false;
+                return Observation::Incomplete;
             }
             device.id = self.allocate();
             self.devices.len()
@@ -717,7 +737,7 @@ impl DeviceRegistry {
             + row_fields.values().map(serialized_bytes).sum::<usize>();
         if self.bytes.saturating_sub(previous_bytes) + bytes > self.budget {
             limit(changes, InventoryLimit::ReportBytes);
-            return false;
+            return Observation::Incomplete;
         }
         self.bytes = self.bytes.saturating_sub(previous_bytes) + bytes;
         let id = device.id.clone();
@@ -731,7 +751,7 @@ impl DeviceRegistry {
             self.devices.push(device);
         } else {
             if device.present == Some(false) {
-                replaced_at = Some(generation.saturating_add(1));
+                replaced_at = Some(self.last_started.max(generation).saturating_add(1));
             }
             if device.present == Some(false) && was_present == Some(true) {
                 changes.push(DeviceChange::Removed(id.clone()));
@@ -761,7 +781,7 @@ impl DeviceRegistry {
                 bytes,
             },
         );
-        true
+        Observation::Applied
     }
 }
 
@@ -844,8 +864,11 @@ pub(crate) fn reconcile_scan(
     {
         return (vec![], false);
     }
+    // Вне Session (combine, reconcile_devices) запрос и ответ передают вместе.
+    current.last_started = current.last_started.max(poll.generation);
     let mut changes = Vec::new();
     let mut complete = state == GroupState::Complete;
+    let mut skipped = false;
     let present: BTreeSet<_> = devices
         .iter()
         .filter(|d| d.device.present == Some(true))
@@ -870,14 +893,16 @@ pub(crate) fn reconcile_scan(
             );
             continue;
         }
-        if !current.upsert(
+        match current.upsert(
             Some(group),
             poll.generation,
             device,
             !complete,
             &mut changes,
         ) {
-            complete = false;
+            Observation::Applied => {}
+            Observation::Skipped => skipped = true,
+            Observation::Incomplete => complete = false,
         }
     }
     if group == Group::Storage {
@@ -885,22 +910,24 @@ pub(crate) fn reconcile_scan(
     } else {
         current.generations.insert(group, poll.generation);
     }
+    // Пропуск устаревшей строки касается только её ключа. Лимит или
+    // неполная выдача всего источника запрещают делать выводы об отсутствии.
     if complete {
         for (key, binding) in &mut current.keys {
             if binding.owner == Some(group) && !seen.contains(key) {
                 if !binding.accepts_removal(poll.generation) {
-                    complete = false;
+                    skipped = true;
                     continue;
                 }
                 current.pending_disks.remove(key);
-                binding.replaced_at = Some(poll.generation.saturating_add(1));
+                binding.replaced_at = Some(current.last_started.saturating_add(1));
                 mark_removed(&mut current.devices[binding.index], &mut changes);
             }
         }
     }
-    current.handle_losses(poll.generation, &mut changes);
+    current.handle_losses(&mut changes);
     current.link_parents();
-    (changes, complete)
+    (changes, complete && !skipped)
 }
 
 fn sanitize_driver(driver: &mut Driver) {

@@ -2037,3 +2037,267 @@ fn an_unplug_before_the_first_pnp_reply_retires_unmatched_gpu_readings() {
         assert!(session.unmatched_gpu_temperatures().is_empty());
     }
 }
+
+#[test]
+fn a_stale_disk_row_does_not_mask_the_loss_of_an_active_camera() {
+    for serial in ["Old", "New"] {
+        for explicit in [true, false] {
+            let mut session = machine();
+            let mut pnp = disk_scan(Group::Pnp, "Old", true);
+            pnp.devices.push(camera("preview"));
+            reply(&mut session, pnp);
+            reply(&mut session, disk_scan(Group::Storage, "Old", true));
+            finish_others(&mut session, Group::Pnp);
+            let id = session
+                .device_id(&DeviceKey::new("preview"))
+                .unwrap()
+                .clone();
+            session
+                .apply(check(
+                    CheckId::CameraPreview,
+                    Some(&id),
+                    CheckStatus::Running,
+                ))
+                .unwrap();
+            refresh(&mut session, [Group::Pnp, Group::Storage]);
+            let storage = session.poll(Group::Storage).unwrap();
+            session
+                .merge_probe(storage, disk_scan(Group::Storage, serial, true), |_| {})
+                .unwrap();
+            let active = session.device_id(&DeviceKey::new(BRIDGE)).unwrap().clone();
+            let mut late = disk_scan(Group::Pnp, "Old", true);
+            if explicit {
+                late.devices[0].device.problem_code = Some(45);
+            } else {
+                late.devices[0].device.present = Some(false);
+            }
+            let mut lost = vec![];
+            session
+                .merge_probe(session.poll(Group::Pnp).unwrap(), late, |id| {
+                    lost.push(id.clone())
+                })
+                .unwrap();
+            let report = session.snapshot(at(100));
+            assert_eq!(lost, [id]);
+            assert_eq!(report.checks[0].status, CheckStatus::Interrupted);
+            assert_eq!(
+                report.checks[0].details.reason,
+                Some(CheckReason::DeviceLost)
+            );
+            assert!(
+                report
+                    .devices
+                    .iter()
+                    .any(|d| d.id == active && d.present == Some(true))
+            );
+            assert_eq!(report.collection.groups[&Group::Pnp], GroupState::Partial);
+            report::validate(&report).unwrap();
+        }
+    }
+}
+
+#[test]
+fn a_storage_result_completed_before_the_return_scan_cannot_determine_the_disk_identity() {
+    for earlier in [
+        GroupState::Complete,
+        GroupState::Denied,
+        GroupState::Partial,
+        GroupState::Error,
+        GroupState::Timeout,
+    ] {
+        for wait_ms in [0, 30_000] {
+            for serial in ["Old", "New"] {
+                let (mut session, old) = replug_disk(true);
+                refresh(&mut session, [Group::Storage]);
+                if earlier == GroupState::Timeout {
+                    session
+                        .apply(Event::GroupFinished {
+                            poll: session.poll(Group::Storage).unwrap(),
+                            state: earlier,
+                        })
+                        .unwrap();
+                } else {
+                    reply(&mut session, ProbeResult::empty(Group::Storage, earlier));
+                }
+                session.apply(Event::Tick(at(wait_ms))).unwrap();
+                refresh(&mut session, [Group::Pnp]);
+                reply(&mut session, disk_scan(Group::Pnp, "Old", true));
+                assert!(session.poll(Group::Storage).is_some());
+                assert_eq!(session.view().devices.len(), 1);
+                assert_eq!(session.view().devices[0].present, Some(false));
+                reply(&mut session, disk_scan(Group::Storage, serial, true));
+                let report = session.snapshot(at(wait_ms + 1));
+                assert_eq!(report.devices.len(), if serial == "Old" { 1 } else { 2 });
+                let current = report.devices.last().unwrap();
+                assert_eq!(current.id == old, serial == "Old");
+                assert_eq!(current.present, Some(true));
+                assert_one_arrival(&report);
+                report::validate(&report).unwrap();
+            }
+        }
+    }
+}
+
+#[test]
+fn gpu_removal_retires_sensor_polls_started_while_pnp_was_running() {
+    for sensors_returned in [true, false] {
+        for same_list in [true, false] {
+            let mut session = machine();
+            let (mut rows, adapters) = gpu_pair(false);
+            let mut gpu = rows.remove(0);
+            reply(&mut session, result(Group::Pnp, vec![gpu.clone()]));
+            reply(&mut session, gpu_probe(adapters[0]));
+            finish_others(&mut session, Group::Pnp);
+            let old = session.view().devices[0].id.clone();
+            refresh(&mut session, [Group::Pnp, Group::Events]);
+            reply(&mut session, result(Group::Events, vec![]));
+            refresh(&mut session, [Group::Sensors]);
+            if sensors_returned {
+                reply(&mut session, gpu_probe(adapters[0]));
+            }
+            gpu.key = DeviceKey::new("gpu-replacement");
+            let list = if same_list { vec![gpu.clone()] } else { vec![] };
+            let mut lost = vec![];
+            session
+                .merge_probe(
+                    session.poll(Group::Pnp).unwrap(),
+                    result(Group::Pnp, list),
+                    |id| lost.push(id.clone()),
+                )
+                .unwrap();
+            assert_eq!(lost, [old]);
+            if !same_list {
+                refresh(&mut session, [Group::Pnp]);
+                reply(&mut session, result(Group::Pnp, vec![gpu]));
+            }
+            let id = session.view().devices[1].id.clone();
+            let assigned = |report: &Report| {
+                report
+                    .inventory
+                    .iter()
+                    .any(|e| e.scope == id.as_str() && e.key == "gpu_temperature_available")
+            };
+            assert!(!assigned(session.view()));
+            if !sensors_returned {
+                reply(&mut session, gpu_probe(adapters[0]));
+            }
+            assert!(!assigned(session.view()));
+            assert!(session.unmatched_gpu_temperatures().is_empty());
+            refresh(&mut session, [Group::Sensors]);
+            session.apply(Event::Tick(at(15_000))).unwrap();
+            assert!(!assigned(session.view()));
+            refresh(&mut session, [Group::Sensors]);
+            reply(&mut session, gpu_probe(adapters[0]));
+            assert!(assigned(session.view()));
+            report::validate(&session.snapshot(at(15_001))).unwrap();
+        }
+    }
+}
+
+#[test]
+fn a_storage_read_in_flight_at_confirmed_loss_cannot_reconnect_the_disk() {
+    for late_serial in [None, Some("Old"), Some("Different")] {
+        for explicit in [false, true] {
+            for pnp_returned in [false, true] {
+                let mut session = finished_disk(true, true);
+                let id = session.device_id(&DeviceKey::new(BRIDGE)).unwrap().clone();
+                refresh(&mut session, [Group::Pnp, Group::Storage]);
+                let old = session.poll(Group::Storage).unwrap();
+                let mut missing = disk_scan(Group::Pnp, "Old", true);
+                if explicit {
+                    missing.devices[0].device.problem_code = Some(45);
+                } else {
+                    missing.devices.clear();
+                }
+                session
+                    .merge_probe(session.poll(Group::Pnp).unwrap(), missing, |lost| {
+                        assert_eq!(&id, lost)
+                    })
+                    .unwrap();
+                let return_disk = |session: &mut Session| {
+                    refresh(session, [Group::Pnp]);
+                    reply(session, disk_scan(Group::Pnp, "Old", true));
+                };
+                if pnp_returned {
+                    return_disk(&mut session);
+                }
+                if let Some(serial) = late_serial {
+                    session
+                        .merge_probe(old, disk_scan(Group::Storage, serial, true), |_| panic!())
+                        .unwrap();
+                } else {
+                    session
+                        .apply(Event::GroupFinished {
+                            poll: old,
+                            state: GroupState::Timeout,
+                        })
+                        .unwrap();
+                }
+                assert_eq!(session.view().devices.len(), 1);
+                assert_eq!(session.view().devices[0].present, Some(false));
+                assert_eq!(
+                    session.view().collection.groups[&Group::Storage],
+                    if pnp_returned {
+                        GroupState::Running
+                    } else if late_serial.is_none() {
+                        GroupState::Timeout
+                    } else {
+                        GroupState::Partial
+                    }
+                );
+                if !pnp_returned {
+                    return_disk(&mut session);
+                }
+                assert!(session.poll(Group::Storage).unwrap().generation > old.generation);
+                reply(&mut session, disk_scan(Group::Storage, "Old", true));
+                assert_eq!(session.view().devices.len(), 1);
+                assert_eq!(session.view().devices[0].id, id);
+                assert_eq!(session.view().devices[0].present, Some(true));
+                assert_one_arrival(session.view());
+            }
+        }
+    }
+}
+
+#[test]
+fn losing_an_unclassified_node_does_not_complete_an_old_gpu_match() {
+    for notified in [true, false] {
+        for sensors_returned in [true, false] {
+            let mut session = machine();
+            let (mut rows, adapters) = gpu_pair(false);
+            let unknown = FoundDevice::new("unknown-source", "unknown", "Неизвестный узел");
+            reply(&mut session, result(Group::Pnp, vec![unknown]));
+            finish_others(&mut session, Group::Pnp);
+            refresh(&mut session, [Group::Pnp, Group::Sensors]);
+            if sensors_returned {
+                reply(&mut session, gpu_probe(adapters[0]));
+                assert_eq!(session.unmatched_gpu_temperatures().len(), 1);
+            }
+            if notified {
+                session
+                    .disconnect_instances([DeviceKey::new("unknown-source")], |_| {})
+                    .unwrap();
+            }
+            session
+                .merge_probe(
+                    session.poll(Group::Pnp).unwrap(),
+                    result(Group::Pnp, vec![]),
+                    |_| {},
+                )
+                .unwrap();
+            if !sensors_returned {
+                reply(&mut session, gpu_probe(adapters[0]));
+            }
+            refresh(&mut session, [Group::Pnp]);
+            reply(&mut session, result(Group::Pnp, vec![rows.remove(0)]));
+            assert!(
+                session
+                    .view()
+                    .inventory
+                    .iter()
+                    .all(|e| e.key != "gpu_temperature_available")
+            );
+            assert!(session.unmatched_gpu_temperatures().is_empty());
+        }
+    }
+}

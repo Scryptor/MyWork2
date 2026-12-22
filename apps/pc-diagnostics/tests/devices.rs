@@ -449,3 +449,30 @@ fn a_new_status_for_an_already_absent_device_updates_it_without_another_removal(
     let events = reconcile_devices(&mut registry, scan(3, GroupState::Complete, vec![node]));
     assert_eq!(events, [DeviceChange::Updated(id)]);
 }
+
+#[test]
+fn skipping_a_stale_node_still_applies_other_omissions_only_for_complete_scans() {
+    for state in [GroupState::Complete, GroupState::Partial] {
+        let mut registry = DeviceRegistry::new(ID);
+        let mut disk = FoundDevice::new("disk", "disk", "Накопитель");
+        let preview = camera("preview");
+        reconcile_devices(
+            &mut registry,
+            scan(1, GroupState::Complete, vec![disk.clone(), preview.clone()]),
+        );
+        let id = registry.lookup(&preview.key).unwrap().clone();
+        let mut storage = scan(9, GroupState::Complete, vec![disk.clone()]);
+        storage.poll.group = Group::Storage;
+        reconcile_devices(&mut registry, storage);
+        disk.device.problem_code = Some(45);
+        let changes = reconcile_devices(&mut registry, scan(8, state, vec![disk]));
+        assert_eq!(registry.devices()[0].present, Some(true));
+        if state == GroupState::Complete {
+            assert_eq!(changes, [DeviceChange::Removed(id)]);
+            assert_eq!(registry.devices()[1].present, Some(false));
+        } else {
+            assert!(changes.is_empty());
+            assert_eq!(registry.devices()[1].present, Some(true));
+        }
+    }
+}
