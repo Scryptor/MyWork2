@@ -7,7 +7,7 @@
       "name": "MIT",
       "identifier": "MIT"
     },
-    "version": "0.2.7"
+    "version": "0.2.8"
   },
   "paths": {
     "/api/v1/about": {
@@ -8646,6 +8646,188 @@
         ]
       }
     },
+    "/api/v1/reports/orders/finance": {
+      "put": {
+        "tags": [
+          "Отчёты"
+        ],
+        "summary": "Сохранить историю правил и резервов только для отчёта по заказам.",
+        "operationId": "save_order_finance",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FinanceChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Сохранённые правила и резервы",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FinanceHistory"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Нужны права на отчёты, кассу и настройку программы"
+          },
+          "409": {
+            "description": "Правила изменены другим сотрудником"
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/reports/orders/finance/preview": {
+      "post": {
+        "tags": [
+          "Отчёты"
+        ],
+        "summary": "Пересчитать отчёт с предложенными правилами без записи в базу.",
+        "operationId": "preview_order_finance",
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "description": "Первый день периода по дате выдачи, включительно; без параметра — без нижней границы.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "Последний день периода по дате выдачи, включительно; без параметра — без верхней границы.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "service_point_id",
+            "in": "query",
+            "description": "Только эта точка обслуживания.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "master_user_id",
+            "in": "query",
+            "description": "Только этот мастер (пользователь).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "device_type",
+            "in": "query",
+            "description": "Только этот тип устройства (без учёта регистра).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "brand",
+            "in": "query",
+            "description": "Только этот бренд (без учёта регистра).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "source",
+            "in": "query",
+            "description": "Только этот источник клиентов (без учёта регистра).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "group_by",
+            "in": "query",
+            "description": "Разрез итогов; по умолчанию по мастерам.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/ReportGroupBy"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FinanceChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Предпросмотр итогов мастерской",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderReport"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Нужны права на отчёты, кассу и настройку программы"
+          },
+          "409": {
+            "description": "Правила изменены другим сотрудником"
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/reports/orders/xlsx": {
       "get": {
         "tags": [
@@ -16757,6 +16939,250 @@
           }
         }
       },
+      "FinanceChange": {
+        "type": "object",
+        "required": [
+          "history"
+        ],
+        "properties": {
+          "confirm_past": {
+            "type": "boolean",
+            "default": false
+          },
+          "history": {
+            "$ref": "#/components/schemas/FinanceHistory"
+          }
+        },
+        "additionalProperties": false
+      },
+      "FinanceCost": {
+        "type": "object",
+        "required": [
+          "category",
+          "amount",
+          "included"
+        ],
+        "properties": {
+          "amount": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "category": {
+            "type": "string"
+          },
+          "included": {
+            "type": "boolean"
+          }
+        }
+      },
+      "FinanceHistory": {
+        "type": "object",
+        "required": [
+          "version",
+          "rules",
+          "reserves"
+        ],
+        "properties": {
+          "reserves": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FinanceReserve"
+            }
+          },
+          "rules": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FinanceRule"
+            }
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "additionalProperties": false
+      },
+      "FinanceMode": {
+        "type": "string",
+        "enum": [
+          "orders",
+          "shares"
+        ]
+      },
+      "FinanceParticipant": {
+        "type": "object",
+        "description": "Имя сохраняется вместе с долей и не зависит от переименования сотрудника.",
+        "required": [
+          "name",
+          "bps"
+        ],
+        "properties": {
+          "bps": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Сотые доли процента, 4000 соответствует 40 %.",
+            "maximum": 10000,
+            "minimum": 0
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "FinancePayout": {
+        "type": "object",
+        "required": [
+          "name",
+          "bps",
+          "amount"
+        ],
+        "properties": {
+          "amount": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "bps": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "В режиме «По заказам» ставка может меняться внутри периода.",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "FinancePeriod": {
+        "type": "object",
+        "description": "Суммы одного отрезка действия правила внутри выбранного периода.",
+        "required": [
+          "from",
+          "to",
+          "mode",
+          "profit",
+          "costs",
+          "reserves",
+          "expenses",
+          "after_expenses",
+          "payouts",
+          "paid",
+          "workshop"
+        ],
+        "properties": {
+          "after_expenses": {
+            "$ref": "#/components/schemas/Money",
+            "description": "Прибыль после выбранных расходов и резервов, до начислений."
+          },
+          "costs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FinanceCost"
+            }
+          },
+          "expenses": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "from": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/FinanceMode"
+          },
+          "paid": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "payouts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FinancePayout"
+            }
+          },
+          "profit": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "reserves": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FinanceReserve"
+            }
+          },
+          "to": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "workshop": {
+            "$ref": "#/components/schemas/Money"
+          }
+        }
+      },
+      "FinanceReserve": {
+        "type": "object",
+        "required": [
+          "day",
+          "point_id",
+          "name",
+          "amount"
+        ],
+        "properties": {
+          "amount": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "day": {
+            "type": "string",
+            "format": "date"
+          },
+          "name": {
+            "type": "string"
+          },
+          "point_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "0 — общая касса без точки."
+          }
+        },
+        "additionalProperties": false
+      },
+      "FinanceRule": {
+        "type": "object",
+        "required": [
+          "start",
+          "mode",
+          "categories",
+          "participants"
+        ],
+        "properties": {
+          "categories": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "mode": {
+            "$ref": "#/components/schemas/FinanceMode"
+          },
+          "participants": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FinanceParticipant"
+            }
+          },
+          "start": {
+            "type": "string",
+            "format": "date",
+            "description": "День начала включительно, по календарю мастерской."
+          }
+        },
+        "additionalProperties": false
+      },
       "FirmLink": {
         "type": "object",
         "description": "Ссылка фирмы. Тот же тип — во входе и в выходе.",
@@ -19258,6 +19684,52 @@
           }
         }
       },
+      "OrderFinance": {
+        "type": "object",
+        "required": [
+          "periods",
+          "expenses",
+          "paid",
+          "workshop",
+          "categories",
+          "history"
+        ],
+        "properties": {
+          "categories": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Доступные названия для редактора. Архивные сохраняются в отчётах за прежние периоды."
+          },
+          "expenses": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "history": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/FinanceHistory",
+                "description": "Полная история настроек доступна только редактору."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "paid": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "periods": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FinancePeriod"
+            }
+          },
+          "workshop": {
+            "$ref": "#/components/schemas/Money"
+          }
+        }
+      },
       "OrderListDetails": {
         "type": "object",
         "description": "Дополнительные колонки списка заказов. Суммы в копейках, даты местные.",
@@ -20154,9 +20626,21 @@
           "step",
           "timeline",
           "master_percent",
-          "master_percents"
+          "master_percents",
+          "finance"
         ],
         "properties": {
+          "finance": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/OrderFinance",
+                "description": "По всей мастерской или точке, только с правом просмотра кассы."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "groups": {
             "type": "array",
             "items": {
@@ -20720,6 +21204,7 @@
           "costs",
           "profit",
           "master_percent",
+          "workshop",
           "master_pay"
         ],
         "properties": {
@@ -20810,6 +21295,10 @@
           "work_done": {
             "type": "string",
             "description": "Выполненные работы."
+          },
+          "workshop": {
+            "$ref": "#/components/schemas/Money",
+            "description": "Остаток по заказу после начисления мастеру."
           }
         }
       },
@@ -20954,7 +21443,8 @@
           "discounts",
           "costs",
           "profit",
-          "master_pay"
+          "master_pay",
+          "workshop"
         ],
         "properties": {
           "buyout": {
@@ -21031,6 +21521,10 @@
             "format": "int64",
             "description": "Из них закрыто без ремонта.",
             "minimum": 0
+          },
+          "workshop": {
+            "$ref": "#/components/schemas/Money",
+            "description": "Остаток по заказам после начислений, до общих расходов."
           }
         }
       },
@@ -21166,7 +21660,8 @@
           "auth_required",
           "has_users",
           "setup_required",
-          "server_time"
+          "server_time",
+          "stock_entry_purchase"
         ],
         "properties": {
           "api_version": {
@@ -21202,6 +21697,9 @@
           "stock_catalog": {
             "type": "boolean",
             "description": "Доступны справочник поставщиков, импорт, создание копий и серий позиций."
+          },
+          "stock_entry_purchase": {
+            "type": "boolean"
           },
           "stock_operations": {
             "type": "boolean",
@@ -22034,11 +22532,31 @@
             "$ref": "#/components/schemas/StockOfferRef",
             "description": "Пропуск — создать без связи с предложением."
           },
+          "purchase": {
+            "$ref": "#/components/schemas/StockEntryPurchase"
+          },
           "request_key": {
             "type": "string",
             "maxLength": 64,
             "minLength": 1,
             "pattern": "^[A-Za-z0-9-]+$"
+          }
+        },
+        "additionalProperties": false
+      },
+      "StockEntryPurchase": {
+        "type": "object",
+        "description": "Оплата начального остатка. Количество, цена и точка берутся из новой позиции.",
+        "required": [
+          "payment",
+          "note"
+        ],
+        "properties": {
+          "note": {
+            "type": "string"
+          },
+          "payment": {
+            "$ref": "#/components/schemas/StockPayment"
           }
         },
         "additionalProperties": false

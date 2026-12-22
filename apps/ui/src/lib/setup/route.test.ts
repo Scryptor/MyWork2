@@ -12,6 +12,7 @@ const info = (over: Partial<ServerInfo> = {}): ServerInfo => ({
 	cash_ledger: true,
 	stock_operations: true,
 	stock_catalog: true,
+	stock_entry_purchase: true,
 	auth_required: false,
 	has_users: false,
 	setup_required: false,

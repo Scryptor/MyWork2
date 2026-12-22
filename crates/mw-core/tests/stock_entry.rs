@@ -24,6 +24,7 @@ fn entry(key: &str) -> StockEntryCommand {
             ..Default::default()
         },
         offer: None,
+        purchase: None,
         request_key: key.into(),
         acknowledged_import_id: None,
     }
@@ -35,6 +36,8 @@ fn entry_rejects_null_or_unknown_input() {
     let decode = serde_json::from_value::<StockEntryCommand>;
     assert_eq!(decode(body.clone()).unwrap(), entry("one"));
     for (field, value) in [
+        ("purchase", json!(null)),
+        ("purchase", json!({"note": "без оплаты"})),
         ("offer", json!(null)),
         ("offer", json!({"id":3})),
         ("offer", json!({"id":3,"version":1,"hidden":false})),
@@ -125,6 +128,11 @@ async fn entry_once() -> Result<(), CoreError> {
         assert_eq!(stock_item::Entity::find().count(c.db()).await?, 1);
         assert_eq!(stock_entry_request::Entity::find().count(c.db()).await?, 1);
         assert_eq!(count_audit(c, "stock.created").await, 1);
+        assert_eq!(c.cash_book(&admin(), &Default::default()).await?.total, 0);
+        assert_eq!(
+            c.stock_report(&admin(), &Default::default()).await?.total,
+            0
+        );
         assert!(
             !audit_json(c, "stock.created")
                 .await
@@ -322,6 +330,98 @@ async fn entry_rejects_unportable_text_without_consuming_the_key() -> Result<(),
         assert_eq!(stock_entry_request::Entity::find().count(c.db()).await?, 0);
         assert!(!changes.has_changed().unwrap());
         c.create_stock_entry(&actor, entry("portable")).await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn entry_purchase_records_one_payment_at_the_rack_point() -> Result<(), CoreError> {
+    use mw_domain::{
+        money::Money,
+        payment::PaymentMethod,
+        permission::Permission::{CashManage, CashView},
+    };
+    for t in cores().await {
+        let c = &t.core;
+        let a = &admin();
+        let point = c.create_service_point(a, "Центр").await?.id;
+        let rack = c
+            .create_stock_rack(
+                a,
+                NewStockRack {
+                    code: "A".into(),
+                    shelves: 1,
+                    cells_per_shelf: 2,
+                    service_point_id: Some(point),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        let creator = actor_with(&[StockCreate, StockView, CashView, CashManage]);
+        let offer = catalog::offer(c, "Поставка", None, false).await?;
+        let mut body = json!({
+            "request_key":"paid-once",
+            "offer":{"id":offer.id,"version":offer.version},
+            "item":{"name":"Разъём","price":15001,"quantity":2,"note":"Склад",
+                    "place":{"rack_id":rack.id,"shelf":1,"cell":1}},
+            "purchase":{"payment":{"amount":29000,"method":"card"},"note":"  Партия  "}
+        });
+        let decode = serde_json::from_value::<StockEntryCommand>;
+        let command = decode(body.clone()).unwrap();
+        for permissions in [
+            [StockCreate, StockView, CashView],
+            [StockCreate, StockView, CashManage],
+        ] {
+            assert!(matches!(
+                c.create_stock_entry(&actor_with(&permissions), command.clone())
+                    .await,
+                Err(CoreError::Forbidden(_))
+            ));
+        }
+        let (first, second) = tokio::join!(
+            c.create_stock_entry(&creator, command.clone()),
+            c.create_stock_entry(&creator, command.clone())
+        );
+        let saved = first?;
+        assert_eq!(saved, second?);
+        let item = c.get_stock_item(a, saved.id).await?;
+        assert_eq!(
+            (item.quantity, item.places[0].quantity, item.unplaced),
+            (2, 2, 0)
+        );
+        assert_eq!(item.note, "Склад");
+        assert_eq!(item.price, Money::from_kopecks(15001));
+        let cash = c.cash_book(a, &Default::default()).await?;
+        assert_eq!(cash.total, 1);
+        let line = &cash.items[0];
+        assert_eq!(line.point_id, point);
+        assert_eq!(line.amount, Money::from_kopecks(-29000));
+        assert_eq!(line.method, Some(PaymentMethod::Card));
+        assert_eq!(line.category, "Закупка запчастей");
+        assert!(!line.can_reverse);
+        assert!(line.note.contains("Партия"));
+        let report = c.stock_report(a, &Default::default()).await?;
+        assert_eq!(report.total, 1);
+        let row = &report.items[0];
+        assert_eq!(row.point_id, point);
+        assert_eq!(row.note, "Партия");
+        assert_eq!(row.unit_price, item.price);
+        assert_eq!(row.delta, 2);
+        assert_eq!(report.totals.purchases, Some(Money::from_kopecks(29000)));
+        assert_eq!(count_audit(c, "stock.offer_linked").await, 1);
+        assert_eq!(count_audit(c, "stock.operation").await, 1);
+        assert_eq!(count_audit(c, "cash.recorded").await, 1);
+        body["purchase"]["payment"]["amount"] = json!(30002);
+        assert_validation(
+            c.create_stock_entry(&creator, decode(body.clone()).unwrap())
+                .await,
+            &[("request_key", "duplicate")],
+        );
+        body.as_object_mut().unwrap().remove("purchase");
+        assert_validation(
+            c.create_stock_entry(&creator, decode(body).unwrap()).await,
+            &[("request_key", "duplicate")],
+        );
     }
     Ok(())
 }

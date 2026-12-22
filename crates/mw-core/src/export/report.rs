@@ -1,13 +1,11 @@
 //! Excel-файл отчёта по заказам: листы «Итоги», разрез и «Заказы».
 
-use mw_db::entity::{service_point, user};
 use mw_domain::money::Money;
 use mw_domain::permission::Permission;
-use sea_orm::EntityTrait;
 
 use super::xlsx::{Cell, Column, Sheet, workbook};
 use super::{EXPORT_ROWS_MAX, ExportFile, XLSX_CONTENT_TYPE, ensure_rows, period_label};
-use crate::reports::orders::{ReportOrderRow, groups};
+use crate::reports::orders::{ReportOrderRow, ReportRows, groups};
 use crate::reports::point_title;
 use crate::{Actor, Core, CoreError, OrderReport, ReportFilter, ReportGroupBy, ReportTotals};
 
@@ -47,10 +45,104 @@ fn totals_cells(t: &ReportTotals) -> Vec<Cell> {
         Cell::Money(t.master_pay),
         Cell::Money(t.waiver),
         Cell::Money(t.buyout),
+        Cell::Money(t.workshop),
     ]
 }
 
-fn summary_sheet(filter: &ReportFilter, report: &OrderReport, labels: &FilterLabels) -> Sheet {
+fn format_share(bps: u16) -> String {
+    let fraction = format!("{:02}", bps % 100);
+    let decimal = fraction.trim_end_matches('0');
+    let percent = bps / 100;
+    if decimal.is_empty() {
+        format!("{percent} %")
+    } else {
+        format!("{percent},{decimal} %")
+    }
+}
+
+fn finance_rows(
+    rows: &mut Vec<Vec<Cell>>,
+    finance: &crate::OrderFinance,
+    all_points: bool,
+    data: &ReportRows,
+) {
+    let money =
+        |label: &str, amount: Money| vec![Cell::Text(label.to_owned()), Cell::Money(amount)];
+    let text = |label: &str, value: String| vec![Cell::Text(label.to_owned()), Cell::Text(value)];
+    for p in &finance.periods {
+        let dates = period_label(p.from, p.to).unwrap_or_else(|| "За всё время".into());
+        let mode = match p.mode {
+            crate::FinanceMode::Orders => "По заказам",
+            crate::FinanceMode::Shares => "По долям",
+        };
+        rows.push(text(&format!("Расчёт · {dates}"), mode.into()));
+        rows.push(money("Прибыль по заказам", p.profit));
+        for expense in p.costs.iter().filter(|c| c.included) {
+            rows.push(money(
+                &format!("Расход · {}", expense.category),
+                expense.amount,
+            ));
+        }
+        for r in &p.reserves {
+            let mut label = format!("Резерв · {} · {}", super::dmy(r.day), r.name);
+            if all_points {
+                let point = match r.point_id {
+                    0 => "Общая касса".to_owned(),
+                    id => data
+                        .point_label(id)
+                        .unwrap_or_else(|| format!("Точка № {id}")),
+                };
+                label.push_str(" · ");
+                label.push_str(&point);
+            }
+            rows.push(money(&label, r.amount));
+        }
+        if p.mode == crate::FinanceMode::Shares {
+            rows.push(money("К распределению", p.after_expenses.max(Money::ZERO)));
+        }
+        for payout in &p.payouts {
+            let name = match payout.bps {
+                Some(bps) => format!("{} · {}", payout.name, format_share(bps)),
+                None => format!("{} · разные ставки", payout.name),
+            };
+            rows.push(money(&name, payout.amount));
+        }
+        if finance.periods.len() > 1 {
+            rows.push(money("Начислено за часть периода", p.paid));
+            rows.push(money("Остаток за часть периода", p.workshop));
+        }
+    }
+    rows.push(money("Общие расходы и резервы", finance.expenses));
+    rows.push(money("Начислено по расчёту", finance.paid));
+    rows.push(money("Остаётся мастерской", finance.workshop));
+}
+
+fn has_shares(report: &OrderReport) -> bool {
+    report.finance.as_ref().is_some_and(|f| {
+        f.periods
+            .iter()
+            .any(|p| p.mode == crate::FinanceMode::Shares)
+    })
+}
+
+fn master_heading(shares: bool) -> &'static str {
+    if shares {
+        "Справочно · оплата по заказам"
+    } else {
+        "Оплата мастеру"
+    }
+}
+
+fn workshop_heading(shares: bool) -> &'static str {
+    if shares {
+        "Справочно · мастерской по заказам до общих расходов"
+    } else {
+        "Мастерской до общих расходов"
+    }
+}
+
+fn summary_sheet(filter: &ReportFilter, report: &OrderReport, data: &ReportRows) -> Sheet {
+    let labels = data.filter_labels(filter);
     let text = |s: &str| Cell::Text(s.to_owned());
     let t = &report.totals;
     let mut rows = vec![vec![
@@ -78,7 +170,15 @@ fn summary_sheet(filter: &ReportFilter, report: &OrderReport, labels: &FilterLab
         money("Согласовано к выплате за выкуп", t.buyout),
         money("Затраты", t.costs),
         money("Прибыль", t.profit),
-        money("Оплата мастерам", t.master_pay),
+        money(
+            if has_shares(report) {
+                "Справочно · оплата по заказам"
+            } else {
+                "Оплата мастерам"
+            },
+            t.master_pay,
+        ),
+        money(workshop_heading(has_shares(report)), t.workshop),
         vec![
             text("Повтор неисправности без проверки гарантии"),
             count(t.repeat_defects),
@@ -104,6 +204,9 @@ fn summary_sheet(filter: &ReportFilter, report: &OrderReport, labels: &FilterLab
             },
         ],
     ]);
+    if let Some(finance) = &report.finance {
+        finance_rows(&mut rows, finance, filter.service_point_id.is_none(), data);
+    }
     Sheet {
         name: "Итоги".into(),
         columns: vec![Column::new("Показатель"), Column::new("Значение")],
@@ -134,9 +237,10 @@ fn group_sheet(by: ReportGroupBy, report: &OrderReport) -> Sheet {
             "Выручка",
             "Затраты",
             "Прибыль",
-            "Оплата мастеру",
+            master_heading(has_shares(report)),
             "Уступки",
             "Согласовано к выплате за выкуп",
+            workshop_heading(has_shares(report)),
         ]
         .map(Column::new)
         .into(),
@@ -149,7 +253,7 @@ fn group_sheet(by: ReportGroupBy, report: &OrderReport) -> Sheet {
     }
 }
 
-fn orders_sheet(rows: &[ReportOrderRow]) -> Sheet {
+fn orders_sheet(rows: &[ReportOrderRow], shares: bool) -> Sheet {
     let text = |s: &str| Cell::Text(s.to_owned());
     Sheet {
         name: "Заказы".into(),
@@ -173,7 +277,7 @@ fn orders_sheet(rows: &[ReportOrderRow]) -> Sheet {
             "За срочность",
             "Затраты",
             "Прибыль",
-            "Оплата мастеру",
+            master_heading(shares),
             "Без ремонта",
             "Уступка",
             "Согласовано к выплате за выкуп",
@@ -181,6 +285,7 @@ fn orders_sheet(rows: &[ReportOrderRow]) -> Sheet {
             "Исходный заказ",
             "Обращение",
             "Процент мастера",
+            workshop_heading(shares),
         ]
         .map(Column::new)
         .into(),
@@ -228,6 +333,7 @@ fn orders_sheet(rows: &[ReportOrderRow]) -> Sheet {
                     },
                     r.master_percent
                         .map_or(Cell::Empty, |p| Cell::Text(format!("{p} %"))),
+                    Cell::Money(r.workshop),
                 ]
             })
             .collect(),
@@ -235,39 +341,31 @@ fn orders_sheet(rows: &[ReportOrderRow]) -> Sheet {
     }
 }
 
-impl Core {
+impl ReportRows {
     /// Подписи фильтров: как у групп (самое частое написание, «(в архиве)»); если заказов нет —
     /// название из справочника или то, что передано.
-    async fn report_filter_labels(
-        &self,
-        filter: &ReportFilter,
-        rows: &[ReportOrderRow],
-    ) -> Result<FilterLabels, CoreError> {
+    fn filter_labels(&self, filter: &ReportFilter) -> FilterLabels {
         // Фильтр оставил в отчёте одну группу этого разреза.
         let from_rows = |by: ReportGroupBy| {
-            groups(by, rows)
+            groups(by, &self.rows)
                 .ok()
                 .and_then(|g| g.into_iter().next())
                 .map(|g| g.label)
         };
         let mut labels = FilterLabels::default();
         if let Some(id) = filter.service_point_id {
-            labels.service_point = Some(match from_rows(ReportGroupBy::ServicePoint) {
-                Some(label) => label,
-                None => service_point::Entity::find_by_id(id)
-                    .one(&self.db)
-                    .await?
-                    .map_or_else(|| id.to_string(), |p| point_title(&p.name, p.archived)),
-            });
+            labels.service_point = Some(
+                from_rows(ReportGroupBy::ServicePoint)
+                    .or_else(|| self.point_label(id))
+                    .unwrap_or_else(|| id.to_string()),
+            );
         }
         if let Some(id) = filter.master_user_id {
-            labels.master = Some(match from_rows(ReportGroupBy::Master) {
-                Some(label) => label,
-                None => user::Entity::find_by_id(id)
-                    .one(&self.db)
-                    .await?
-                    .map_or_else(|| id.to_string(), |u| u.display_name),
-            });
+            labels.master = Some(
+                from_rows(ReportGroupBy::Master)
+                    .or_else(|| self.filter_master.clone())
+                    .unwrap_or_else(|| id.to_string()),
+            );
         }
         for (value, by, slot) in [
             (
@@ -282,9 +380,11 @@ impl Core {
                 *slot = Some(from_rows(by).unwrap_or_else(|| raw.to_owned()));
             }
         }
-        Ok(labels)
+        labels
     }
+}
 
+impl Core {
     /// Отчёт по заказам файлом Excel; нужны права «Отчёты» и «Выгрузка» (лист «Заказы» несёт
     /// клиентов и телефоны). Листы: «Итоги», разрез и «Заказы».
     pub async fn order_report_xlsx(
@@ -294,13 +394,14 @@ impl Core {
     ) -> Result<ExportFile, CoreError> {
         actor.require(Permission::ReportsView)?;
         actor.require(Permission::DataExport)?;
-        let (report, rows) = self.report_with_rows(actor, filter, true).await?;
-        ensure_rows(rows.len(), EXPORT_ROWS_MAX)?;
-        let labels = self.report_filter_labels(filter, &rows).await?;
+        let (report, data) = self.report_with_rows(actor, filter, true).await?;
+        ensure_rows(data.rows.len(), EXPORT_ROWS_MAX)?;
+        let summary = summary_sheet(filter, &report, &data);
+        ensure_rows(summary.rows.len(), EXPORT_ROWS_MAX)?;
         let sheets = [
-            summary_sheet(filter, &report, &labels),
+            summary,
             group_sheet(filter.group_by, &report),
-            orders_sheet(&rows),
+            orders_sheet(&data.rows, has_shares(&report)),
         ];
         let currency = self.settings().currency_symbol.clone();
         let bytes = self

@@ -41,7 +41,7 @@ async fn server_info_tells_whether_login_is_needed() {
             r.body,
             json!({ "app": "mw", "version": mw_domain::product_version(), "api_version": 1,
                     "auth_required": false, "has_users": false, "setup_required": true, "vps_id": null,
-                    "server_time": "2026-11-11T09:00:00", "cash_ledger": true, "stock_operations": true, "stock_catalog": true }),
+                    "server_time": "2026-11-11T09:00:00", "cash_ledger": true, "stock_operations": true, "stock_catalog": true, "stock_entry_purchase": true }),
             "{}",
             t.label
         );

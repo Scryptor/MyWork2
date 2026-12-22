@@ -57,6 +57,71 @@ async fn two_issued(t: &TestApi, token: &str, brand: &str) {
     }
 }
 
+#[tokio::test]
+async fn financial_preview_does_not_save_and_edit_requires_settings() {
+    use axum::http::Method;
+    for t in apis(Listen::Network).await {
+        let admin = t.admin_token().await;
+        let reports = t.token_with("reports", &[Permission::ReportsView]).await;
+        let viewer = t
+            .token_with("viewer", &[Permission::ReportsView, Permission::CashView])
+            .await;
+        let data = json!({"history":{"version":0,"rules":[],"reserves":[{"name":"Аренда","amount":15000,"day":"2026-11-11","point_id":0}]}});
+        let path = "/api/v1/reports/orders/finance";
+        let preview = "/api/v1/reports/orders/finance/preview?from=2026-11-11&to=2026-11-11";
+        let report = "/api/v1/reports/orders?from=2026-11-11&to=2026-11-11";
+        for token in [&viewer, &reports] {
+            assert_eq!(
+                t.send(Method::PUT, path, Some(token), Some(data.clone()))
+                    .await
+                    .status,
+                403
+            );
+            assert_eq!(
+                t.send(Method::POST, preview, Some(token), Some(data.clone()))
+                    .await
+                    .status,
+                403
+            );
+        }
+        let r = t
+            .send(Method::POST, preview, Some(&admin), Some(data.clone()))
+            .await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        assert_eq!(r.body["finance"]["workshop"], -15000);
+        assert_eq!(
+            t.get(report, Some(&admin)).await.body["finance"]["workshop"],
+            0
+        );
+        let saved = t
+            .send(Method::PUT, path, Some(&admin), Some(data.clone()))
+            .await;
+        assert_eq!(saved.status, 200, "{}", saved.body);
+        assert_eq!(saved.body["version"], 1);
+        let mut stale = data.clone();
+        stale["history"]["reserves"] = json!([]);
+        assert_eq!(
+            t.send(Method::PUT, path, Some(&admin), Some(stale))
+                .await
+                .status,
+            409
+        );
+        let private = t.get(report, Some(&reports)).await;
+        assert_eq!(private.body.get("finance"), Some(&serde_json::Value::Null));
+        let visible = t.get(report, Some(&viewer)).await;
+        assert_eq!(visible.body["finance"]["workshop"], -15000);
+        assert!(visible.body["finance"]["history"].is_null());
+        let mut unknown = data.clone();
+        unknown["history"]["reserves"][0]["extra"] = json!(true);
+        assert_ne!(
+            t.send(Method::PUT, path, Some(&admin), Some(unknown))
+                .await
+                .status,
+            200
+        );
+    }
+}
+
 /// Раскодирует `filename*=UTF-8''…` из `Content-Disposition`.
 fn decoded_name(header: &str) -> String {
     let encoded = header.split("filename*=UTF-8''").nth(1).unwrap();

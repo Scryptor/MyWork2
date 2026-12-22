@@ -5,7 +5,7 @@ import { ru } from '#lib/i18n/ru.js';
 export interface ToastOptions {
 	message: string;
 	tone?: 'neutral' | 'success' | 'danger';
-	action?: { label: string; run: () => void | Promise<void> };
+	action?: { label: string; multiline?: boolean; run: () => void | Promise<void> };
 	/** Подпись текстовой кнопки вместо крестика. */
 	dismissLabel?: string;
 	/** Milliseconds on screen, 6000 by default. */

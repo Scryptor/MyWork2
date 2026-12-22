@@ -88,6 +88,7 @@ fn entry(key: &str) -> StockEntryCommand {
             ..Default::default()
         },
         offer: None,
+        purchase: None,
         acknowledged_import_id: None,
     }
 }

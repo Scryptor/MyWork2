@@ -6,7 +6,10 @@ import { resetSession } from '#lib/app/session-reset.js';
 import { createEntryWrite } from './entry-write.svelte.js';
 
 const api = vi.hoisted(() => ({ createStockEntry: vi.fn(), createStockItem: vi.fn() }));
-const context = vi.hoisted(() => ({ stockCatalogSupported: true }));
+const context = vi.hoisted(() => ({
+	stockCatalogSupported: true,
+	stockEntryPurchaseSupported: true
+}));
 vi.mock('#lib/api/stock-catalog.js', () => api);
 vi.mock('#lib/api/stock.js', () => api);
 vi.mock('#lib/app/context.svelte.js', () => ({ app: context }));
@@ -37,6 +40,7 @@ function draft(): Omit<StockEntryCommand, 'request_key'> {
 beforeEach(() => {
 	vi.resetAllMocks();
 	context.stockCatalogSupported = true;
+	context.stockEntryPurchaseSupported = true;
 	setToken('session-1', true, 1);
 });
 afterEach(() => clearToken());
@@ -136,4 +140,30 @@ it('отказ в правах на повторе не позволяет от�
 	expect(await write.submit(draft(), true)).toBeUndefined();
 	expect(await write.retry()).toMatchObject({ result: { id: 18 }, again: false });
 	expect(api.createStockEntry.mock.calls[2]![0]).toEqual(api.createStockEntry.mock.calls[0]![0]);
+});
+
+it('при обрыве повторяет точную сумму и прежний ключ закупки', async () => {
+	const write = createEntryWrite();
+	const cmd = draft();
+	cmd.purchase = { payment: { amount: 152000, method: 'transfer' }, note: 'Курьер' };
+	api.createStockEntry
+		.mockRejectedValueOnce(new Error('Связь прервалась'))
+		.mockResolvedValueOnce({ id: 88 });
+	await expect(write.submit(cmd, false)).rejects.toThrow();
+	const sent = structuredClone(api.createStockEntry.mock.calls[0]![0]);
+	cmd.purchase.payment.amount = 550;
+	await write.retry();
+	expect(api.createStockEntry.mock.calls[1]![0]).toEqual(sent);
+});
+
+it('при отсутствии поддержки не создаёт неоплаченную карточку вместо закупки', async () => {
+	context.stockCatalogSupported = false;
+	context.stockEntryPurchaseSupported = false;
+	const write = createEntryWrite();
+	const cmd = draft();
+	cmd.purchase = { payment: { amount: 1500, method: 'cash' }, note: '' };
+	await expect(write.submit(cmd, false)).rejects.toThrow(/Обновите сервер/);
+	expect(write.uncertain).toBe(false);
+	expect(api.createStockItem).not.toHaveBeenCalled();
+	expect(api.createStockEntry).not.toHaveBeenCalled();
 });

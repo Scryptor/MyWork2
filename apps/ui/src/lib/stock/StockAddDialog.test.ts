@@ -20,6 +20,7 @@ const dict = vi.hoisted(() => ({ listDictionary: vi.fn() }));
 vi.mock('#lib/api/catalogs.js', () => dict);
 const context = vi.hoisted(() => ({
 	stockCatalogSupported: false,
+	stockEntryPurchaseSupported: false,
 	can: () => true,
 	point: null as number | null,
 	get activePoints() {
@@ -55,6 +56,7 @@ const option = () =>
 beforeEach(() => {
 	vi.clearAllMocks();
 	context.stockCatalogSupported = false;
+	context.stockEntryPurchaseSupported = false;
 	context.point = null;
 	context.points = [...POINTS, { ...POINTS[0]!, id: 3, name: 'Север' }];
 	dict.listDictionary.mockResolvedValue([]);
@@ -683,3 +685,56 @@ it.each(['Добавить', againLabel, 'Повторить'])(
 		await waitFor(() => expect(screen.getByTestId('created')).toHaveTextContent('18'));
 	}
 );
+
+describe('Оплата первой партии', () => {
+	beforeEach(() => {
+		context.stockCatalogSupported = true;
+		context.stockEntryPurchaseSupported = true;
+		api.createStockEntry.mockResolvedValue({ id: 419 });
+	});
+	const pay = () => screen.getByRole('checkbox', { name: /^Учесть закупку в кассе/ });
+	const paid = () => screen.getByRole('textbox', { name: /Оплачено/ });
+	it('считает сумму, сохраняет исправление и сбрасывает оплату для следующей позиции', async () => {
+		const ui = userEvent.setup();
+		render(Harness, { preferredPoint: 3 });
+		expect(pay()).not.toBeChecked();
+		await fireEvent.input(quantity(), { target: { value: '2' } });
+		await fireEvent.input(screen.getByRole('textbox', { name: 'Цена' }), {
+			target: { value: '150,01' }
+		});
+		await ui.click(pay());
+		expect(paid()).toHaveValue('300,02');
+		await fireEvent.input(paid(), { target: { value: '285' } });
+		expect(screen.getByText(/Себестоимость в заказе/)).toBeVisible();
+		await ui.click(screen.getByRole('radio', { name: 'Карта' }));
+		await ui.type(screen.getByRole('textbox', { name: 'Примечание к закупке' }), 'Партия');
+		await ui.clear(quantity());
+		await ui.type(quantity(), '3');
+		await ui.click(button(againLabel));
+		expect(api.createStockEntry).toHaveBeenCalledWith(
+			expect.objectContaining({
+				item: expect.objectContaining({ service_point_id: 3, quantity: 3, price: 15001, note: '' }),
+				purchase: { payment: { amount: 28500, method: 'card' }, note: 'Партия' }
+			})
+		);
+		expect(await screen.findByText('Добавлена позиция · арт. 419')).toBeVisible();
+		expect(pay()).not.toBeChecked();
+		expect(screen.queryByRole('textbox', { name: /Оплачено/ })).toBeNull();
+	});
+	it('при нулевой оплате блокирует горячую клавишу и позволяет внести остаток без платежа', async () => {
+		const ui = userEvent.setup();
+		render(Harness);
+		await ui.type(quantity(), '2');
+		await ui.click(pay());
+		await ui.keyboard('{Control>}{Enter}{/Control}');
+		expect(api.createStockEntry).not.toHaveBeenCalled();
+		await ui.click(pay());
+		await ui.click(button('Добавить'));
+		expect(api.createStockEntry.mock.calls[0]![0]).not.toHaveProperty('purchase');
+	});
+	it('на старом сервере не предлагает оплату', () => {
+		context.stockEntryPurchaseSupported = false;
+		render(Harness);
+		expect(screen.queryByRole('checkbox', { name: /^Учесть закупку в кассе/ })).toBeNull();
+	});
+});

@@ -6,7 +6,7 @@ pub(crate) use returns::{open_returns, reversible};
 pub use types::*;
 
 use super::{
-    StockItem, balances, display_name, live_item,
+    StockEntryPurchase, StockItem, balances, display_name, live_item,
     places::{invalid, item_with_places, reduced_json, reduced_tail},
 };
 use crate::error::check_version;
@@ -188,6 +188,15 @@ impl Change {
     }
 }
 
+struct OperationRecord {
+    id: i64,
+    item_name: String,
+    now: chrono::NaiveDateTime,
+    note: String,
+    request_key: String,
+    fingerprint: String,
+}
+
 impl Core {
     pub async fn post_stock_operation(
         &self,
@@ -229,13 +238,86 @@ impl Core {
         check_version(super::ENTITY, item.id, item.version, cmd.version)?;
         let change = cmd.operation.prepare(&tx, actor, id).await?;
         let taken = change.apply_stock(&tx, &item).await?;
+        let record = OperationRecord {
+            id,
+            item_name: display_name(&item),
+            now: self.touch_item(&tx, id).await?,
+            note,
+            request_key: cmd.request_key,
+            fingerprint,
+        };
+        self.record_stock_change(&tx, actor, &change, record, &taken)
+            .await?;
+        let after = item_with_places(&tx, id).await?;
+        tx.commit().await?;
+        self.stock_changes.send_replace(());
+        if change.cash != Money::ZERO {
+            self.order_updates.send_replace(());
+        }
+        Ok(after)
+    }
+
+    /// insert_item уже разложил всю партию на одной точке, в том числе в ячейке.
+    /// Повторно зачислять её и увеличивать версию новой карточки не нужно.
+    pub(super) async fn record_entry_purchase(
+        &self,
+        tx: &DatabaseTransaction,
+        actor: &Actor,
+        item: &StockItem,
+        purchase: &StockEntryPurchase,
+        fingerprint: &str,
+    ) -> Result<(), CoreError> {
+        let [balance] = item.balances.as_slice() else {
+            return Err(issue(
+                "quantity",
+                "Укажите количество закупленных запчастей",
+            ));
+        };
+        let change = StockOperation::Purchase {
+            lot: StockLot {
+                point_id: balance.service_point_id.unwrap_or(0),
+                quantity: item.quantity,
+                unit_price: item.price,
+            },
+            payment: purchase.payment,
+        }
+        .prepare(tx, actor, item.id)
+        .await?;
+        let record = OperationRecord {
+            id: item.id,
+            item_name: item.display_name.clone(),
+            now: item.created_at,
+            note: cash::checked_text(&purchase.note, "purchase.note", false)?,
+            // Двоеточие недоступно во внешних ключах складских операций.
+            request_key: format!("entry:{}", item.id),
+            fingerprint: fingerprint.to_owned(),
+        };
+        self.record_stock_change(tx, actor, &change, record, &[])
+            .await
+    }
+
+    async fn record_stock_change(
+        &self,
+        tx: &DatabaseTransaction,
+        actor: &Actor,
+        change: &Change,
+        record: OperationRecord,
+        taken: &[(String, i64)],
+    ) -> Result<(), CoreError> {
+        let OperationRecord {
+            id,
+            item_name,
+            now,
+            note,
+            request_key,
+            fingerprint,
+        } = record;
         let lot = change.lot;
-        let label = balances::point_label(&tx, balances::point(lot.point_id)?).await?;
-        let now = self.touch_item(&tx, id).await?;
+        let label = balances::point_label(tx, balances::point(lot.point_id)?).await?;
         let mut event = op::Model {
             id: 0,
             stock_item_id: id,
-            item_name: display_name(&item),
+            item_name,
             created_at: now,
             point_id: lot.point_id,
             point: label.clone(),
@@ -251,18 +333,18 @@ impl Core {
             user_id: actor.user_id(),
             employee: actor.name().into(),
             note,
-            request_key: cmd.request_key,
+            request_key,
             request_data: fingerprint,
         };
         if let Some(method) = change.method {
-            event.cash_entry_id = Some(self.record_stock_cash(&tx, actor, &event, method).await?);
+            event.cash_entry_id = Some(self.record_stock_cash(tx, actor, &event, method).await?);
         }
         if let Some(cash_id) = change.reverse_cash {
-            event.cash_entry_id = Some(self.reverse_stock_cash(&tx, actor, &event, cash_id).await?);
+            event.cash_entry_id = Some(self.reverse_stock_cash(tx, actor, &event, cash_id).await?);
         }
         let mut row = op::ActiveModel::from(event).reset_all();
         row.id = NotSet;
-        let operation_id = op::Entity::insert(row).exec(&tx).await?.last_insert_id;
+        let operation_id = op::Entity::insert(row).exec(tx).await?.last_insert_id;
         let mut summary = format!(
             "{} · «{label}» · {} шт.",
             change.kind.label_ru(),
@@ -272,17 +354,17 @@ impl Core {
             summary = format!("Отмена №{id} · {summary}");
         }
         if !taken.is_empty() {
-            summary.push_str(&reduced_tail(&taken));
+            summary.push_str(&reduced_tail(taken));
         }
         let details = json!({
             "operation_id":operation_id,
             "point_id":lot.point_id,
             "quantity":lot.quantity,
             "delta":change.delta,
-            "places_reduced":reduced_json(&taken)
+            "places_reduced":reduced_json(taken)
         });
         write_audit(
-            &tx,
+            tx,
             now,
             actor,
             NewAuditEntry {
@@ -294,13 +376,6 @@ impl Core {
                 details: Some(details),
             },
         )
-        .await?;
-        let after = item_with_places(&tx, id).await?;
-        tx.commit().await?;
-        self.stock_changes.send_replace(());
-        if change.cash != Money::ZERO {
-            self.order_updates.send_replace(());
-        }
-        Ok(after)
+        .await
     }
 }

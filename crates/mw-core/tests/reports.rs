@@ -180,6 +180,8 @@ async fn master_rates_at_issue() -> Result<(), CoreError> {
         assert_eq!(details.totals, totals);
         assert_eq!(details.rows[0].master_percent, Some(40));
         assert_eq!(details.rows[0].master_pay, rub(400));
+        assert_eq!(details.rows[0].workshop, rub(600));
+        assert_eq!(details.totals.workshop, rub(1150));
         assert_eq!(details.rows[1].master_percent, Some(45));
         assert_eq!(details.rows[1].master_pay, rub(450));
 
@@ -465,12 +467,19 @@ async fn report_sums_issued_orders() -> Result<(), CoreError> {
                 costs: rub(300),
                 profit: rub(1100),
                 master_pay: rub(300),
+                workshop: rub(800),
                 ..Default::default()
             },
             "{}",
             t.label
         );
         assert_eq!(report.master_percent, 50);
+        for group in &report.groups {
+            assert_eq!(
+                group.totals.profit.checked_sub(group.totals.master_pay),
+                Some(group.totals.workshop)
+            );
+        }
         assert_eq!(
             report.groups.iter().map(|g| g.totals.orders).sum::<u64>(),
             2

@@ -43,6 +43,10 @@ pub struct ServerInfo {
     pub setup_required: bool,
     /// Текущее время предприятия (местное, без смещения), как все даты API.
     pub server_time: String,
+    // При создании позиции можно оплатить первую партию в той же команде.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub stock_entry_purchase: bool,
 }
 
 /// Вход в программу.

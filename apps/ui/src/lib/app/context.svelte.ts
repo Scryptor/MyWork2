@@ -82,6 +82,13 @@ class AppContext {
 	get stockOperationsSupported(): boolean {
 		return this.cashSupported && this.#data?.server?.stock_operations === true;
 	}
+	get stockEntryPurchaseSupported(): boolean {
+		return (
+			this.stockCatalogSupported &&
+			this.stockOperationsSupported &&
+			this.#data?.server?.stock_entry_purchase === true
+		);
+	}
 	get me(): CurrentUser {
 		return this.#get().me;
 	}

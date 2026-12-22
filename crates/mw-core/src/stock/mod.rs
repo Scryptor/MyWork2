@@ -9,7 +9,7 @@ mod compatibility;
 pub use balances::{StockBalance, StockBalanceUpdate, StockPointAssignment, StockTransfer};
 mod distribution;
 mod entry;
-pub use entry::{StockEntryCommand, StockEntryResult, StockOfferRef};
+pub use entry::{StockEntryCommand, StockEntryPurchase, StockEntryResult, StockOfferRef};
 mod items;
 mod load;
 pub(crate) mod operations;

@@ -300,7 +300,7 @@
 			<p class="meta num">
 				{#if editor}<OrderDates {editor} {issued} />{/if}
 				{#if pointName}<span aria-hidden="true">·</span><span>{pointName}</span>{/if}
-				{#if editor}<SaveIndicator {editor} />{/if}
+				{#if editor}<span class="save-state"><SaveIndicator {editor} /></span>{/if}
 			</p>
 			{#if !display.phone}{@render statusPicker()}{/if}
 			{#if orderActions.canAcceptWarranty && orderPanel.id === order.id}
@@ -471,6 +471,15 @@
 		margin: 0;
 		color: var(--text-3);
 		font-size: var(--text-sm);
+	}
+	/* При смене «Сохраняю…» на «✓ Сохранено» поля под шапкой остаются на месте. */
+	.save-state {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-1-5);
+		min-inline-size: 8em;
+		min-block-size: 1lh;
 	}
 	.content {
 		display: flex;

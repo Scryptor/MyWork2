@@ -2,7 +2,7 @@
 //! Проверка прежнего результата и запись нового идут под одной блокировкой.
 use chrono::NaiveDateTime;
 use mw_db::entity::{stock_entry_request as request, stock_offer};
-use mw_domain::permission::Permission::{StockCreate, StockView};
+use mw_domain::permission::Permission::{CashManage, CashView, StockCreate, StockView};
 use mw_domain::validation::FieldError;
 use sea_orm::{ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter, SelectExt, Set};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 use ts_rs::TS;
 use utoipa::ToSchema;
 
-use super::{NewStockItem, StockItemRef, StockOfferLink, items::insert_item};
+use super::{NewStockItem, StockItemRef, StockOfferLink, StockPayment, items::insert_item};
 use crate::{Actor, Core, CoreError, attachments::valid_key, import::legacy_stock_state_in};
 
 /// Версия предложения, выбранного при создании позиции.
@@ -19,6 +19,14 @@ use crate::{Actor, Core, CoreError, attachments::valid_key, import::legacy_stock
 pub struct StockOfferRef {
     pub id: i64,
     pub version: i64,
+}
+
+/// Оплата начального остатка. Количество, цена и точка берутся из новой позиции.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StockEntryPurchase {
+    pub payment: StockPayment,
+    pub note: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, ToSchema)]
@@ -44,6 +52,14 @@ pub struct StockEntryCommand {
     )]
     #[schema(nullable = false)]
     pub acknowledged_import_id: Option<i64>,
+    // Без оплаты создаётся только остаток.
+    #[serde(
+        default,
+        deserialize_with = "crate::patch::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(nullable = false)]
+    pub purchase: Option<StockEntryPurchase>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS, ToSchema)]
@@ -179,23 +195,31 @@ impl Core {
         actor: &Actor,
         cmd: StockEntryCommand,
     ) -> Result<StockEntryResult, CoreError> {
+        let authorize = |actor: &Actor| -> Result<(), CoreError> {
+            actor.require(StockView)?;
+            actor.require(StockCreate)?;
+            if cmd.purchase.is_some() {
+                actor.require(CashView)?;
+                actor.require(CashManage)?;
+            }
+            Ok(())
+        };
+        authorize(actor)?;
+        let (tx, actor) = self.begin_write_as(actor).await?;
+        authorize(&actor)?;
         let StockEntryCommand {
             item,
+            purchase,
             offer,
             request_key,
             acknowledged_import_id,
         } = cmd;
-        actor.require(StockView)?;
-        actor.require(StockCreate)?;
-        let (tx, actor) = self.begin_write_as(actor).await?;
-        actor.require(StockView)?;
-        actor.require(StockCreate)?;
-        let request = Request::new(
-            &actor,
-            request_key,
-            "entry",
-            (&item, offer, acknowledged_import_id),
-        )?;
+        let fields = (&item, offer, acknowledged_import_id);
+        // Старые запросы без оплаты должны повторяться и после обновления сервера.
+        let request = match &purchase {
+            Some(paid) => Request::new(&actor, request_key, "entry", (fields, paid))?,
+            None => Request::new(&actor, request_key, "entry", fields)?,
+        };
         if let Some(result) = request.previous(&tx).await? {
             tx.commit().await?;
             return Ok(result);
@@ -240,10 +264,17 @@ impl Core {
             )
             .await?;
         }
+        if let Some(paid) = &purchase {
+            self.record_entry_purchase(&tx, &actor, &item, paid, &request.fingerprint)
+                .await?;
+        }
         let result = StockEntryResult { id: item.id };
         request.save(&tx, now, &result).await?;
         tx.commit().await?;
         self.stock_changes.send_replace(());
+        if purchase.is_some() {
+            self.order_updates.send_replace(());
+        }
         Ok(result)
     }
 }

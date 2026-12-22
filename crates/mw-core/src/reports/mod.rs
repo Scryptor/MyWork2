@@ -1,6 +1,11 @@
 //! Отчёты по заказам и перемещениям.
 
 mod debts;
+mod finance;
+pub use finance::{
+    FinanceChange, FinanceCost, FinanceHistory, FinanceMode, FinanceParticipant, FinancePayout,
+    FinancePeriod, FinanceReserve, FinanceRule, OrderFinance,
+};
 mod handoffs;
 pub(crate) mod moves;
 pub(crate) mod orders;

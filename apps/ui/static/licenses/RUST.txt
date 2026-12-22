@@ -1,4 +1,4 @@
-MyWork 0.2.7 — компоненты Rust
+MyWork 0.2.8 — компоненты Rust
 
 Указаны обычные зависимости программы для компьютера и сервера.
 Для каждого пакета приведены целевые системы, где он входит в дерево
@@ -341,14 +341,14 @@ mio@1.2.4 | MIT | все | все | T281
 moxcms@0.8.1 | BSD-3-Clause OR Apache-2.0 | все | все | T282, T283
 muda@0.20.0 | Apache-2.0 OR MIT | все | — | T046, T285, T286, T287
 mutate_once@0.1.2 | BSD-2-Clause | все | все | T288, T289
-mw-api@0.2.7 | MIT | все | все | LICENSE.txt
-mw-core@0.2.7 | MIT | все | все | LICENSE.txt
-mw-db@0.2.7 | MIT | все | все | LICENSE.txt
-mw-desktop@0.2.7 | MIT | все | — | LICENSE.txt
-mw-docs@0.2.7 | MIT | все | все | LICENSE.txt
-mw-domain@0.2.7 | MIT | все | все | LICENSE.txt
-mw-legacy@0.2.7 | MIT | все | все | LICENSE.txt
-mw-server@0.2.7 | MIT | все | все | LICENSE.txt
+mw-api@0.2.8 | MIT | все | все | LICENSE.txt
+mw-core@0.2.8 | MIT | все | все | LICENSE.txt
+mw-db@0.2.8 | MIT | все | все | LICENSE.txt
+mw-desktop@0.2.8 | MIT | все | — | LICENSE.txt
+mw-docs@0.2.8 | MIT | все | все | LICENSE.txt
+mw-domain@0.2.8 | MIT | все | все | LICENSE.txt
+mw-legacy@0.2.8 | MIT | все | все | LICENSE.txt
+mw-server@0.2.8 | MIT | все | все | LICENSE.txt
 nix@0.31.3 | MIT | M64 MA64 L64 LA64 | M64 MA64 | T291
 nom@7.1.3 | MIT | все | — | T562
 nu-ansi-term@0.50.3 | MIT | все | все | T292

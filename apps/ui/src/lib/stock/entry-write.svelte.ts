@@ -12,6 +12,7 @@ type Attempt = { command: StockEntryCommand; again: boolean };
 export function createEntryWrite() {
 	const sameSession = sessionGuard();
 	const catalog = app.stockCatalogSupported;
+	const purchases = app.stockEntryPurchaseSupported;
 	let disposed = false;
 	let busy = $state(false);
 	let pending = $state.raw<Attempt | null>(null);
@@ -60,6 +61,9 @@ export function createEntryWrite() {
 		dispose,
 		async submit(cmd: Omit<StockEntryCommand, 'request_key'>, again: boolean) {
 			if (busy || pending || !active()) return;
+			// Старый маршрут получает только item и иначе молча потеряет оплату.
+			if (cmd.purchase && (!catalog || !purchases))
+				throw new Error('Обновите сервер для учёта закупки в кассе.');
 			return send({ command: { ...$state.snapshot(cmd), request_key: newDraftKey() }, again });
 		},
 		async retry() {

@@ -56,4 +56,8 @@ profit: Money,
 /**
  * Оплата мастерам.
  */
-master_pay: Money, };
+master_pay: Money, 
+/**
+ * Остаток по заказам после начислений, до общих расходов.
+ */
+workshop: Money, };

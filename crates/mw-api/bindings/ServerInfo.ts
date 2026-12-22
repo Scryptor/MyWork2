@@ -47,4 +47,4 @@ setup_required: boolean,
 /**
  * Текущее время предприятия (местное, без смещения), как все даты API.
  */
-server_time: string, };
+server_time: string, stock_entry_purchase: boolean, };

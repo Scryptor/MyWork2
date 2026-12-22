@@ -403,6 +403,8 @@ fn cash_routes() -> OpenApiRouter<AppState> {
 fn report_routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(reports::order_report))
+        .routes(routes!(reports::preview_order_finance))
+        .routes(routes!(reports::save_order_finance))
         .routes(routes!(reports::handoff_report))
         .routes(routes!(reports::handoff_details))
         .routes(routes!(reports::order_report_details))

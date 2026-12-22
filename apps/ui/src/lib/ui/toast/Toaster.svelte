@@ -77,7 +77,11 @@
 	}}
 >
 	{#each toast.items as t (t.id)}
-		<div class="toast {t.tone ?? 'neutral'}" class:choices={!!t.dismissLabel}>
+		<div
+			class="toast {t.tone ?? 'neutral'}"
+			class:choices={!!t.dismissLabel}
+			class:multiline={t.action?.multiline}
+		>
 			{#if t.tone === 'success'}
 				<span class="icon"><CircleCheck size={16} aria-hidden="true" /></span>
 			{:else if t.tone === 'danger'}
@@ -137,6 +141,19 @@
 		pointer-events: auto;
 		animation: toast-in var(--duration-normal) var(--ease-out);
 	}
+	.multiline {
+		display: grid;
+		grid-template-columns: auto minmax(0, 1fr) auto;
+		max-width: min(28rem, 100%);
+		row-gap: 0;
+	}
+	.multiline .action {
+		grid-column: 2;
+		grid-row: 2;
+		text-align: start;
+		overflow-wrap: anywhere;
+		padding-inline: 0;
+	}
 	.choices {
 		flex-wrap: wrap;
 		max-width: min(28rem, 100%);
@@ -164,6 +181,7 @@
 		flex: none;
 	}
 	.msg {
+		overflow-wrap: anywhere;
 		flex: 1;
 		min-width: 0;
 		padding: var(--space-1) 0;

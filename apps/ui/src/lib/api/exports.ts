@@ -2,6 +2,7 @@ import type { ClientExportQuery } from '$api/ClientExportQuery';
 import type { ContactsFormat } from '$api/ContactsFormat';
 import type { OrderExportQuery } from '$api/OrderExportQuery';
 import { downloadBlob } from '#lib/platform/download.js';
+import { downloadExcel } from '#lib/platform/excel.js';
 import { requestFile } from './client.js';
 import { requestOrderView } from './order-query.js';
 
@@ -15,14 +16,14 @@ const UNNAMED_CONTACTS = { csv: 'contacts.csv', vcard: 'contacts.vcf' } as const
  * same filter and order, no paging.
  */
 export async function downloadOrders(query: OrderExportQuery): Promise<void> {
-	const file = await requestOrderView(query, (q) => requestFile('/exports/orders', { query: q }));
-	downloadBlob(file.filename ?? UNNAMED_ORDERS, file.blob);
+	await downloadExcel(UNNAMED_ORDERS, () =>
+		requestOrderView(query, (q) => requestFile('/exports/orders', { query: q }))
+	);
 }
 
 /** The clients of the list as a file of Excel; the query is the one the list sends (`clientsViewToQuery`). */
 export async function downloadClients(query: ClientExportQuery): Promise<void> {
-	const file = await requestFile('/exports/clients', { query });
-	downloadBlob(file.filename ?? UNNAMED_CLIENTS, file.blob);
+	await downloadExcel(UNNAMED_CLIENTS, () => requestFile('/exports/clients', { query }));
 }
 
 /**

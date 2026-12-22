@@ -101,6 +101,7 @@ describe('resetSession', () => {
 				cash_ledger: true,
 				stock_operations: true,
 				stock_catalog: true,
+				stock_entry_purchase: true,
 				auth_required: true,
 				has_users: true,
 				setup_required: false,

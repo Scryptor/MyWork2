@@ -12,6 +12,8 @@ const COMMANDS: &[&str] = &[
     "restart_app",
     "open_folder",
     "open_work_folder",
+    "watch_excel_export",
+    "open_excel_export",
     "prepare_order_file",
     "finish_order_file",
     "update_status",

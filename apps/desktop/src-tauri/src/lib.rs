@@ -6,12 +6,14 @@
 //! (`mw_server::lock`), закрытие окна останавливает сервер штатно.
 
 mod admin;
+mod excel;
 mod files;
 mod geometry;
 pub mod launch;
 pub mod navigation;
 mod network;
 mod order_file;
+mod previous_run;
 pub mod print;
 mod recovery;
 mod startup;
@@ -22,7 +24,6 @@ mod vps;
 
 pub use admin::create_import_admin;
 use mw_server::LogGuard;
-use mw_server::lock::DataDirLock;
 use navigation::Navigation;
 use std::collections::HashMap;
 use std::io::Write;
@@ -45,19 +46,15 @@ const WINDOW_SIZE: (f64, f64) = (1280.0, 800.0);
 const WINDOW_MIN_SIZE: (f64, f64) = (480.0, 400.0);
 /// Файл сбоев в папке журнала: пишется сразу, без очереди журнала, — успевает и перед аварийным выходом.
 const CRASH_FILE: &str = "crash.txt";
-/// Предел `crash.txt`: сверх него старые записи отбрасываются, остаются новые (повторяющийся сбой не
-/// заполняет диск).
-const CRASH_LIMIT: usize = 1024 * 1024;
-/// Начало записи о сбое в `crash.txt`: по нему файл обрезается целыми записями.
-const CRASH_MARK: &str = "=== ";
 
 /// То, что живёт, пока работает программа; отпускается по порядку в `RunEvent::Exit`.
+#[derive(Default)]
 struct Desktop {
     preparing: AtomicBool,
     preparation: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
     running: Mutex<Option<launch::Running>>,
     file_previews: Mutex<Option<order_file::FilePreviews>>,
-    lock: Mutex<Option<DataDirLock>>,
+    directory: Mutex<Option<startup::Directory>>,
     log: Mutex<Option<LogGuard>>,
 }
 
@@ -130,14 +127,13 @@ pub fn run() {
     let previous = start.as_ref().is_ok_and(startup::Directory::previous);
     let desktop = Desktop {
         preparing: AtomicBool::new(start.is_ok()),
-        preparation: Mutex::new(None),
-        running: Mutex::new(None),
         file_previews: Mutex::new(Some(order_file::FilePreviews::default())),
-        lock: Mutex::new(None),
         log: Mutex::new(if start.is_err() { logging(None) } else { None }),
+        ..Desktop::default()
     };
+    let start = start.map(|directory| directory.hold(&desktop));
     let built = tauri::Builder::default()
-        .register_uri_scheme_protocol(startup::SCHEME, |_, _| startup::page())
+        .register_uri_scheme_protocol(startup::SCHEME, |context, _| startup::page(context))
         .plugin(tauri_plugin_dialog::init())
         .plugin(
             tauri_plugin_updater::Builder::new()
@@ -146,6 +142,7 @@ pub fn run() {
         )
         .manage(std::sync::Arc::new(vps::Controller::default()))
         .manage(updates::Updates::new(previous))
+        .manage(Mutex::new(excel::ExcelExports::default()))
         .invoke_handler(tauri::generate_handler![
             support::support_append,
             support::support_read,
@@ -158,6 +155,8 @@ pub fn run() {
             system::restart_app,
             system::open_folder,
             system::open_work_folder,
+            excel::watch_excel_export,
+            excel::open_excel_export,
             order_file::prepare_order_file,
             order_file::finish_order_file,
             updates::update_status,
@@ -208,7 +207,7 @@ pub fn run() {
         .setup(move |app| {
             let _ = APP.set(app.handle().clone());
             match start {
-                Ok(directory) => startup::begin(app.handle(), directory),
+                Ok(notice) => startup::begin(app.handle(), notice),
                 Err(failure) => failure.show(app.handle()),
             }
             Ok(())
@@ -317,6 +316,13 @@ fn open(
                     return true;
                 };
                 let path = path.unwrap_or(destination);
+                let exports = webview.state::<Mutex<excel::ExcelExports>>();
+                let saved = locked(&exports).finish(&url, success.then_some(path.as_path()));
+                if let Some(channel) = saved
+                    && channel.send(path.display().to_string()).is_ok()
+                {
+                    return true;
+                }
                 let (kind, text) = if success {
                     (
                         MessageDialogKind::Info,
@@ -429,14 +435,17 @@ fn startup_failed(app: &AppHandle, problem: &str, log_dir: Option<&Path>) {
 
 /// Выход (последнее окно закрыто, ⌘Q, `exit`): окно прячется, чтобы не висеть замершим, сервер
 /// останавливается штатно — дожидается начатого (до 30 с, запись импорта — до фиксации) и закрывает базу;
-/// затем отпускается замок и дописывается журнал.
+/// затем дописывается журнал и отпускается замок.
 fn shut_down(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(MAIN_WINDOW)
         && let Err(e) = window.hide()
     {
         tracing::warn!("окно не спрятано: {e}");
     }
-    let desktop = app.state::<Desktop>();
+    stop_desktop(&app.state::<Desktop>());
+}
+
+fn stop_desktop(desktop: &Desktop) {
     let preparation = locked(&desktop.preparation).take();
     if let Some(task) = preparation
         && let Err(e) = tauri::async_runtime::block_on(task)
@@ -451,8 +460,10 @@ fn shut_down(app: &AppHandle) {
             tracing::error!("сервер остановлен с ошибкой: {e}");
         }
     }
-    drop(locked(&desktop.lock).take());
     drop(locked(&desktop.log).take());
+    if let Some(directory) = locked(&desktop.directory).take() {
+        directory.finish();
+    }
 }
 
 /// Сбой (паника): сразу в `crash.txt` (без очереди журнала — успевает и перед аварийным выходом), в журнал
@@ -490,41 +501,17 @@ fn install_crash_report(crash_file: Option<PathBuf>) {
 fn write_crash(path: &Path, info: &std::panic::PanicHookInfo<'_>) {
     let when = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
     let backtrace = std::backtrace::Backtrace::force_capture();
-    let entry = format!("{CRASH_MARK}{when} сбой программы: {info}\n{backtrace}\n\n");
-    let _ = append_crash(path, &entry, CRASH_LIMIT);
+    let entry = format!("=== {when} сбой программы: {info}\n{backtrace}\n\n");
+    let _ = append_crash(path, &entry);
     support::crash(&entry);
 }
 
-/// Дописывает запись в файл сбоев не больше `limit` байт: если не помещается, отбрасываются самые старые
-/// записи целиком (запись больше предела остаётся одна).
-fn append_crash(path: &Path, entry: &str, limit: usize) -> std::io::Result<()> {
-    let old = match std::fs::read(path) {
-        Ok(old) => old,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-        Err(e) => return Err(e),
-    };
-    if old.len() + entry.len() <= limit {
-        let mut file = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path)?;
-        return file.write_all(entry.as_bytes());
-    }
-    // Остаются записи, что помещаются вместе с новой: с первого начала записи в последних `room` байтах.
-    let room = limit.saturating_sub(entry.len());
-    let from = old.len() - room.min(old.len());
-    let starts_entry = |at: usize| {
-        old[at..].starts_with(CRASH_MARK.as_bytes()) && (at == 0 || old[at - 1] == b'\n')
-    };
-    let kept = (from..old.len())
-        .find(|&at| starts_entry(at))
-        .map_or(&[][..], |at| &old[at..]);
-    let mut text = Vec::with_capacity(kept.len() + entry.len());
-    text.extend_from_slice(kept);
-    text.extend_from_slice(entry.as_bytes());
-    // Целиком или никак: временный файл рядом и замена переименованием.
-    let temporary = path.with_extension("txt.tmp");
-    std::fs::write(&temporary, &text).and_then(|()| std::fs::rename(&temporary, path))
+fn append_crash(path: &Path, entry: &str) -> std::io::Result<()> {
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)?
+        .write_all(entry.as_bytes())
 }
 
 fn panic_text(info: &std::panic::PanicHookInfo<'_>) -> String {
@@ -601,36 +588,17 @@ mod tests {
     }
 
     #[test]
-    fn the_crash_file_keeps_the_newest_whole_entries_within_its_limit() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join(CRASH_FILE);
-        let entry = |n: usize| format!("{CRASH_MARK}сбой {n:02}\nстек\n\n");
-        let limit = 5 * entry(0).len();
-        for n in 0..5 {
-            append_crash(&path, &entry(n), limit).unwrap();
-        }
-        let all: String = (0..5).map(entry).collect();
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), all);
-        for n in 5..12 {
-            append_crash(&path, &entry(n), limit).unwrap();
-            let text = std::fs::read_to_string(&path).unwrap();
-            assert!(text.len() <= limit, "{n}: {}", text.len());
-            assert!(text.starts_with(CRASH_MARK), "{n}: {text}");
-            assert!(text.ends_with(&entry(n)), "{n}: {text}");
-        }
-        let newest: String = (7..12).map(entry).collect();
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), newest);
-        // Запись больше предела остаётся одна; временного файла нет.
-        let huge = format!("{CRASH_MARK}{}\n\n", "x".repeat(limit));
-        append_crash(&path, &huge, limit).unwrap();
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), huge);
-        append_crash(&path, &entry(12), limit).unwrap();
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), entry(12));
-        let names: Vec<_> = std::fs::read_dir(dir.path())
-            .unwrap()
-            .map(|e| e.unwrap().file_name())
-            .collect();
-        assert_eq!(names, vec![std::ffi::OsString::from(CRASH_FILE)]);
+    fn previous_run_preserves_the_complete_crash_history_above_one_mib() {
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join(CRASH_FILE);
+        let first = format!("=== первая запись\n{}\n", "x".repeat(1024 * 1024));
+        let next = "=== вторая запись\nстек целиком\n";
+        append_crash(&path, &first).unwrap();
+        append_crash(&path, next).unwrap();
+        let history = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(history.len(), first.len() + next.len());
+        assert!(history.starts_with(&first));
+        assert!(history.ends_with(next));
     }
 
     /// Права окна — только на адресе встроенного сервера.
@@ -663,6 +631,8 @@ mod tests {
                 "allow-restart-app",
                 "allow-open-folder",
                 "allow-open-work-folder",
+                "allow-watch-excel-export",
+                "allow-open-excel-export",
                 "allow-prepare-order-file",
                 "allow-finish-order-file",
                 "allow-update-status",

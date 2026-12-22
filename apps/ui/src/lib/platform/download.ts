@@ -14,7 +14,11 @@ export function downloadText(name: string, text: string): void {
  * desktop program saves it into the downloads folder (`on_download`).
  */
 export function downloadBlob(name: string, blob: Blob): void {
-	const url = URL.createObjectURL(blob);
+	downloadBlobUrl(name, URL.createObjectURL(blob));
+}
+
+/** Ссылка действует ещё минуту после нажатия, чтобы WebKit успел начать загрузку. */
+export function downloadBlobUrl(name: string, url: string): void {
 	const link = document.createElement('a');
 	link.href = url;
 	link.download = name;

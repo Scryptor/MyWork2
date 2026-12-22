@@ -311,6 +311,31 @@ test('edits save by themselves and survive a reload', async ({ page, request }) 
 	);
 });
 
+test('завершение сохранения не сдвигает кнопку скидки под указателем', async ({
+	page,
+	request
+}) => {
+	const o = await createOrder(request, { model: uniq('M'), prepayment: 50_000 });
+	await openPanel(page, o.model, o.id);
+	const panel = panelOf(page, o.id);
+	const price = panel.getByRole('textbox', { name: 'Базовая цена' });
+	const percent = panel.getByRole('button', { name: 'Скидка в процентах' });
+	const gate = Promise.withResolvers<void>();
+	await page.route(patchesOf(o.id), async (route) => {
+		if (isPatch(route)) await gate.promise;
+		await route.continue();
+	});
+	await price.fill('4300');
+	await price.blur();
+	await expect(panel.getByText('Сохраняю…')).toBeVisible();
+	await percent.scrollIntoViewIfNeeded();
+	const before = await percent.boundingBox();
+	gate.resolve();
+	await expect(panel.getByText('✓ Сохранено')).toBeVisible();
+	expect(before).not.toBeNull();
+	expect(await percent.boundingBox()).toEqual(before);
+});
+
 test('стоимость заказа меняется при вводе скидки и срочности, платежи уменьшают только остаток', async ({
 	page,
 	request

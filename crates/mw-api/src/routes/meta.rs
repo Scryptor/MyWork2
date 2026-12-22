@@ -26,6 +26,7 @@ pub(super) async fn server_info(
         cash_ledger: true,
         stock_operations: true,
         stock_catalog: true,
+        stock_entry_purchase: true,
         vps_id: state.config.vps_id.clone(),
         app: "mw".into(),
         version: mw_domain::product_version().into(),

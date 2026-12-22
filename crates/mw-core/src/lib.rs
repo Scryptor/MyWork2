@@ -116,11 +116,13 @@ pub use orders::{
 };
 pub use page::{Page, PageRequest};
 pub use reports::{
-    ClientDebt, DebtOrder, DebtReport, HandoffFilter, HandoffReport, HandoffRow, HandoffSelection,
-    HandoffSide, HandoffSummary, MoveItem, MoveRoute, MovesFilter, MovesReport, OrderReport,
-    OrderReportDetails, OrderReportGroup, ReceiptDay, ReceiptTotals, ReceiptsReport,
-    ReportDetailRow, ReportFilter, ReportGroupBy, ReportPoint, ReportStep, ReportTotals,
-    ReviewOrder, StockReport, StockReportFilter, StockReportRow, StockReportTotals,
+    ClientDebt, DebtOrder, DebtReport, FinanceChange, FinanceCost, FinanceHistory, FinanceMode,
+    FinanceParticipant, FinancePayout, FinancePeriod, FinanceReserve, FinanceRule, HandoffFilter,
+    HandoffReport, HandoffRow, HandoffSelection, HandoffSide, HandoffSummary, MoveItem, MoveRoute,
+    MovesFilter, MovesReport, OrderFinance, OrderReport, OrderReportDetails, OrderReportGroup,
+    ReceiptDay, ReceiptTotals, ReceiptsReport, ReportDetailRow, ReportFilter, ReportGroupBy,
+    ReportPoint, ReportStep, ReportTotals, ReviewOrder, StockReport, StockReportFilter,
+    StockReportRow, StockReportTotals,
 };
 pub use search_index::{ReindexStats, SEARCH_INDEX_COMPATIBLE, SEARCH_INDEX_VERSION};
 pub use service_points::{ServicePoint, ServicePointPatch};
@@ -132,19 +134,19 @@ pub use stock::{
     StockBalance, StockBalanceUpdate, StockCategories, StockCategory, StockCategoryPatch,
     StockCell, StockCellRef, StockCompatibleDevice, StockDistribution, StockDistributionGroup,
     StockDistributionItem, StockDistributionRequest, StockDistributionTarget, StockEntryCommand,
-    StockEntryResult, StockFilter, StockItem, StockItemPatch, StockItemRef, StockListing,
-    StockLoadAction, StockLoadBatch, StockLoadBatchRow, StockLoadCategoryChoice, StockLoadCell,
-    StockLoadChoice, StockLoadExisting, StockLoadField, StockLoadInput, StockLoadIssue,
-    StockLoadItemChoice, StockLoadItemMatch, StockLoadItemMatches, StockLoadOfferChoice,
-    StockLoadOfferMatch, StockLoadOfferMatches, StockLoadOptions, StockLoadPreview,
-    StockLoadResult, StockLoadResultRow, StockLoadReview, StockLoadRow, StockLoadStatus,
-    StockLoadSummary, StockLot, StockMove, StockOffer, StockOfferLink, StockOfferLinkState,
-    StockOfferPage, StockOfferPatch, StockOfferQuery, StockOfferRef, StockOpenReturn,
-    StockOperation, StockOperationCommand, StockOriginalText, StockPayment, StockPlace,
-    StockPointAssignment, StockPut, StockRack, StockRackPatch, StockSort, StockSortField,
-    StockSourceCell, StockSourceCellKind, StockSourceDelimiter, StockSourceEncoding,
-    StockSourceFormat, StockSourceOptions, StockSourceRow, StockSourceTable, StockSummary,
-    StockTransfer,
+    StockEntryPurchase, StockEntryResult, StockFilter, StockItem, StockItemPatch, StockItemRef,
+    StockListing, StockLoadAction, StockLoadBatch, StockLoadBatchRow, StockLoadCategoryChoice,
+    StockLoadCell, StockLoadChoice, StockLoadExisting, StockLoadField, StockLoadInput,
+    StockLoadIssue, StockLoadItemChoice, StockLoadItemMatch, StockLoadItemMatches,
+    StockLoadOfferChoice, StockLoadOfferMatch, StockLoadOfferMatches, StockLoadOptions,
+    StockLoadPreview, StockLoadResult, StockLoadResultRow, StockLoadReview, StockLoadRow,
+    StockLoadStatus, StockLoadSummary, StockLot, StockMove, StockOffer, StockOfferLink,
+    StockOfferLinkState, StockOfferPage, StockOfferPatch, StockOfferQuery, StockOfferRef,
+    StockOpenReturn, StockOperation, StockOperationCommand, StockOriginalText, StockPayment,
+    StockPlace, StockPointAssignment, StockPut, StockRack, StockRackPatch, StockSort,
+    StockSortField, StockSourceCell, StockSourceCellKind, StockSourceDelimiter,
+    StockSourceEncoding, StockSourceFormat, StockSourceOptions, StockSourceRow, StockSourceTable,
+    StockSummary, StockTransfer,
 };
 pub use tac::{TacDevice, TacQuery, TacResult, TacSource};
 pub use usage::CatalogUsage;

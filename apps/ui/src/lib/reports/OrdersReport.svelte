@@ -1,4 +1,7 @@
 <script lang="ts">
+	import type { OrderReportQuery } from '$api/OrderReportQuery';
+	import OrderFinance from './OrderFinance.svelte';
+	import { hasShares } from './finance.js';
 	import type { OrderReport } from '$api/OrderReport';
 	import type { ReportGroupBy } from '$api/ReportGroupBy';
 	import type { ReportTotals } from '$api/ReportTotals';
@@ -11,19 +14,43 @@
 	import SegmentedControl from '#lib/ui/SegmentedControl.svelte';
 
 	let {
-		report,
+		report: saved,
+		query = {},
+		today = '',
+		canCash = false,
+		onclearfilters,
+		oneditstate,
+		onreload,
+		onshares,
 		groupBy,
+		groupChoice,
 		selectedPoint,
 		onpointselect,
 		ongroupchange
 	}: {
 		report: OrderReport;
+		query?: OrderReportQuery;
+		today?: string;
+		canCash?: boolean;
+		onclearfilters?: () => void;
+		oneditstate?: (dirty: boolean, saving: boolean) => void;
+		onreload?: (saved?: OrderReport) => void;
+		onshares?: (shares: boolean) => void;
 		groupBy: ReportGroupBy;
+		groupChoice?: ReportGroupBy;
 		selectedPoint?: number;
 		onpointselect?: (index: number) => void;
 		ongroupchange: (by: ReportGroupBy) => void;
 	} = $props();
 
+	let preview = $state.raw<OrderReport | null>(null);
+	const report = $derived(preview ?? saved);
+	const shares = $derived(hasShares(report.finance));
+	const multiple = $derived((report.finance?.periods.length ?? 0) > 1);
+	const partial = $derived(
+		query.master_user_id !== undefined || query.device_type || query.brand || query.source
+	);
+	$effect(() => onshares?.(shares));
 	const t = ru.reports;
 	const groupColumns: Record<ReportGroupBy, string> = {
 		master: t.master,
@@ -54,7 +81,14 @@
 
 <div class="report">
 	<section class="summary" aria-label={t.issuedOrders}>
-		<h2>{t.issuedOrders}</h2>
+		<div class="intro">
+			<h2>{t.issuedOrders}</h2>
+			<span class="count" role="group" aria-label={t.ordersTile}
+				><strong class="num">{totals.orders}</strong>
+				<span>{t.withoutRepair(totals.without_repair)}</span>
+				<HelpHint title={t.ordersTile} text={t.ordersHint} /></span
+			>
+		</div>
 		<div role="group" aria-label={t.tiles}>
 			<dl class="metrics">
 				{@render metric(
@@ -71,19 +105,43 @@
 					'profit',
 					t.profitHelp
 				)}
-				{@render metric(
-					t.masterPay,
-					formatMoney(totals.master_pay),
-					report.master_percents ? t.masterPayHint(report.master_percents) : '',
-					'master_pay'
-				)}
-				{@render metric(
-					t.ordersTile,
-					String(totals.orders),
-					t.withoutRepair(totals.without_repair),
-					'orders',
-					t.ordersHint
-				)}
+				{#if shares && report.finance}
+					{@render metric(
+						t.finance.expenses,
+						formatMoney(report.finance.expenses),
+						t.finance.expenseHint,
+						'expenses'
+					)}
+					{#if multiple}
+						{@render metric(
+							t.finance.totalPaid,
+							formatMoney(report.finance.paid),
+							t.finance.periods,
+							'paid'
+						)}
+					{:else}
+						{@render metric(
+							t.finance.net,
+							formatMoney(Math.max(0, report.finance.periods[0]!.after_expenses)),
+							t.finance.netHint,
+							'net'
+						)}
+					{/if}
+				{:else}
+					{@render metric(
+						t.masterPay,
+						formatMoney(totals.master_pay),
+						report.master_percents ? t.masterPayHint(report.master_percents) : '',
+						'master_pay'
+					)}
+					{@render metric(
+						t.workshop,
+						formatMoney(totals.workshop ?? totals.profit - totals.master_pay),
+						t.workshopHint,
+						'workshop',
+						t.workshopHelp
+					)}
+				{/if}
 			</dl>
 			{#if totals.waiver || totals.buyout}
 				<dl class="agreements">
@@ -103,6 +161,24 @@
 			{/if}
 		</div>
 	</section>
+
+	{#if saved.finance}
+		<OrderFinance
+			finance={saved.finance}
+			{query}
+			{today}
+			{oneditstate}
+			{onreload}
+			onpreview={(next) => {
+				preview = next;
+			}}
+		/>
+	{:else if canCash && partial}
+		<div class="partial">
+			<span>{t.finance.partial}</span>
+			<button type="button" onclick={onclearfilters}>{t.finance.clear}</button>
+		</div>
+	{/if}
 
 	{#if totals.warranty_cases || totals.repeat_defects}
 		<section class="summary" aria-label="Повторные обращения">
@@ -160,7 +236,7 @@
 				<SegmentedControl
 					label={t.groupBy}
 					options={groupOptions}
-					bind:value={() => groupBy, ongroupchange}
+					bind:value={() => groupChoice ?? groupBy, ongroupchange}
 				/>
 			</div>
 			<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
@@ -174,7 +250,10 @@
 							<th scope="col" class="revenue-cell">{t.columnRevenue}</th>
 							<th scope="col">{t.columnCosts}</th>
 							<th scope="col">{t.columnProfit}</th>
-							<th scope="col">{t.columnMasterPay}</th>
+							{#if !shares}
+								<th scope="col">{t.columnMasterPay}</th>
+								<th scope="col">{t.workshop}</th>
+							{/if}
 							{#if totals.waiver}<th scope="col">{t.waivers}</th>{/if}
 							{#if totals.buyout}<th scope="col">{ru.settlement.payout}</th>{/if}
 						</tr>
@@ -197,7 +276,7 @@
 	label: string,
 	value: string,
 	hint: string,
-	key: keyof ReportTotals,
+	key: keyof ReportTotals | 'expenses' | 'paid' | 'net',
 	help?: string
 )}
 	<div class="metric" role="group" aria-labelledby="{id}-metric-{key}">
@@ -208,7 +287,8 @@
 		<dd
 			class="value num"
 			class:revenue={key === 'revenue'}
-			class:costs={key === 'costs'}
+			class:costs={key === 'costs' || key === 'expenses'}
+			class:workshop={key === 'workshop' || key === 'net'}
 			class:profit={key === 'profit'}
 		>
 			{value}
@@ -233,7 +313,10 @@
 		</td>
 		<td class="costs num">{formatMoney(x.costs)}</td>
 		<td class="profit num">{formatMoney(x.profit)}</td>
-		<td class="num">{formatMoney(x.master_pay)}</td>
+		{#if !shares}
+			<td class="num">{formatMoney(x.master_pay)}</td>
+			<td class="num workshop">{formatMoney(x.workshop ?? x.profit - x.master_pay)}</td>
+		{/if}
 		{#if totals.waiver}<td class="num">{formatMoney(x.waiver)}</td>{/if}
 		{#if totals.buyout}<td class="num">{formatMoney(x.buyout)}</td>{/if}
 	</tr>
@@ -244,6 +327,41 @@
 		display: grid;
 		gap: var(--space-4);
 		min-width: 0;
+	}
+	.intro,
+	.count,
+	.partial {
+		display: flex;
+		align-items: center;
+		gap: var(--space-3);
+		flex-wrap: wrap;
+	}
+	.count,
+	.partial {
+		font-size: var(--text-sm);
+		color: var(--text-2);
+		gap: var(--space-2);
+	}
+	.count strong {
+		font-size: var(--text-lg);
+		color: var(--text);
+		background: var(--surface-3);
+		padding: var(--space-0-5) var(--space-2);
+		border-radius: var(--radius-sm);
+	}
+	.partial button {
+		padding: 0;
+		background: none;
+		color: var(--accent-text);
+		cursor: pointer;
+		border: none;
+		font: inherit;
+	}
+	.partial button:hover {
+		text-decoration: underline;
+	}
+	.workshop {
+		color: var(--accent-text);
 	}
 	.summary {
 		padding: var(--space-3) 0 var(--space-5);
@@ -407,6 +525,10 @@
 	:global([data-width='xs']) .metrics {
 		grid-template-columns: repeat(2, minmax(0, 1fr));
 		row-gap: var(--space-4);
+	}
+	:global([data-width='sm']) .metrics .metric:last-child,
+	:global([data-width='xs']) .metrics .metric:last-child {
+		grid-column: span 2;
 	}
 	:global([data-width='sm']) .metric:nth-child(odd),
 	:global([data-width='xs']) .metric:nth-child(odd) {

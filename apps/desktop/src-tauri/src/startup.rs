@@ -1,5 +1,5 @@
 //! Подготовка базы не должна останавливать обработку событий окна.
-use super::{Desktop, TITLE, launch, locked, recovery, support, vps};
+use super::{Desktop, TITLE, launch, locked, previous_run, recovery, support, vps};
 use mw_server::lock::{self, DataDirLock, LockError};
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
@@ -11,8 +11,19 @@ pub(super) const LABEL: &str = "startup";
 pub(super) const SCHEME: &str = "mw-startup";
 const DELAY: Duration = Duration::from_millis(1500);
 
-pub(super) fn page() -> tauri::http::Response<&'static [u8]> {
-    let mut response = tauri::http::Response::new(include_str!("startup.html").as_bytes());
+pub(super) fn page(
+    context: tauri::UriSchemeContext<'_, tauri::Wry>,
+) -> tauri::http::Response<Vec<u8>> {
+    let html = if context.webview_label() == previous_run::LABEL {
+        context
+            .app_handle()
+            .state::<previous_run::Notice>()
+            .html()
+            .into_bytes()
+    } else {
+        include_bytes!("startup.html").to_vec()
+    };
+    let mut response = tauri::http::Response::new(html);
     response.headers_mut().insert(
         tauri::http::header::CONTENT_TYPE,
         tauri::http::HeaderValue::from_static("text/html; charset=utf-8"),
@@ -65,7 +76,8 @@ pub(super) async fn drive<T>(
 #[derive(Debug)]
 pub(super) struct Directory {
     path: PathBuf,
-    lock: DataDirLock,
+    _lock: DataDirLock,
+    notice: Option<previous_run::Notice>,
 }
 
 #[derive(Debug)]
@@ -83,7 +95,24 @@ impl Directory {
             LockError::Busy { dir, .. } => Failure::Busy(dir),
             error => Failure::Failed(error.to_string(), None),
         })?;
-        Ok(Self { path, lock })
+        let notice = previous_run::start(&path);
+        Ok(Self {
+            path,
+            _lock: lock,
+            notice,
+        })
+    }
+
+    /// Только штатный выход. При падении системы или программы отметка остаётся.
+    pub(super) fn finish(self) {
+        previous_run::finish(&self.path);
+    }
+
+    /// Штатный выход возможен уже в окне предупреждения, до открытия базы.
+    pub(super) fn hold(mut self, desktop: &Desktop) -> Option<previous_run::Notice> {
+        let notice = self.notice.take();
+        *locked(&desktop.directory) = Some(self);
+        notice
     }
 
     pub(super) fn previous(&self) -> bool {
@@ -104,7 +133,8 @@ impl Directory {
             if next == self.path {
                 return Ok(());
             }
-            *self = Self::acquire(Ok(next))?;
+            let next = Self::acquire(Ok(next))?;
+            std::mem::replace(self, next).finish();
         }
     }
 }
@@ -156,10 +186,10 @@ struct MainWindow {
 
 async fn prepare(app: AppHandle, mut directory: Directory) -> Result<MainWindow, Failure> {
     let result = directory.recover().await;
-    let Directory { path: data, lock } = directory;
+    let data = directory.path.clone();
     let log_dir = data.join("logs");
     let desktop = app.state::<Desktop>();
-    *locked(&desktop.lock) = Some(lock);
+    *locked(&desktop.directory) = Some(directory);
     // Даже неудавшийся возврат с VPS должен назвать журнал в своей папке.
     *locked(&desktop.log) = super::logging(Some(&log_dir));
     result?;
@@ -220,7 +250,31 @@ pub(super) fn dismiss(app: &AppHandle) {
     }
 }
 
-pub(super) fn begin(app: &AppHandle, directory: Directory) {
+pub(super) fn begin(app: &AppHandle, notice: Option<previous_run::Notice>) {
+    if let Some(notice) = notice {
+        match notice.show(app) {
+            Ok(window) => {
+                // Кнопка и системный крестик закрывают одно и то же окно. До этого
+                // момента можно забрать файлы даже при повторном сбое открытия базы.
+                let handle = app.clone();
+                window.on_window_event(move |event| {
+                    if matches!(event, tauri::WindowEvent::Destroyed) {
+                        start(&handle);
+                    }
+                });
+                return;
+            }
+            Err(error) => tracing::warn!("не удалось показать журналы прошлого запуска: {error}"),
+        }
+    }
+    start(app);
+}
+
+fn start(app: &AppHandle) {
+    let desktop = app.state::<Desktop>();
+    let Some(directory) = locked(&desktop.directory).take() else {
+        return;
+    };
     let handle = app.clone();
     let task = tauri::async_runtime::spawn(async move {
         // Отдельная задача оставляет таймеру ход даже при синхронном чтении файлов.
@@ -245,7 +299,7 @@ pub(super) fn begin(app: &AppHandle, directory: Directory) {
             handle.exit(1);
         }
     });
-    *locked(&app.state::<Desktop>().preparation) = Some(task);
+    *locked(&desktop.preparation) = Some(task);
 }
 
 #[cfg(test)]
@@ -253,6 +307,48 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use tokio::sync::oneshot;
+
+    #[test]
+    fn previous_run_marks_only_the_owner_and_keeps_the_flag_on_interruption() {
+        let home = tempfile::tempdir().unwrap();
+        let acquire = || Directory::acquire(Ok(home.path().to_owned()));
+        let flag = home.path().join("logs/running.flag");
+        let owner = acquire().unwrap();
+        assert!(owner.notice.is_none());
+        assert!(flag.is_file());
+        std::fs::write(&flag, b"owner").unwrap();
+        assert!(matches!(acquire(), Err(Failure::Busy(_))));
+        assert_eq!(std::fs::read(&flag).unwrap(), b"owner");
+        drop(owner);
+        assert!(flag.is_file());
+    }
+
+    #[test]
+    fn previous_run_quit_while_the_notice_is_open_clears_the_flag() {
+        let home = tempfile::tempdir().unwrap();
+        let data = home.path();
+        previous_run::start(data);
+        let desktop = Desktop::default();
+        let directory = Directory::acquire(Ok(data.to_owned())).unwrap();
+        let notice = directory.hold(&desktop);
+        assert!(notice.is_some());
+        assert!(data.join("logs/running.flag").is_file());
+        crate::stop_desktop(&desktop);
+        assert!(!data.join("logs/running.flag").exists());
+        assert!(locked(&desktop.directory).is_none());
+    }
+
+    #[test]
+    fn previous_run_warns_once_after_interruption_but_not_after_normal_shutdown() {
+        let home = tempfile::tempdir().unwrap();
+        assert!(previous_run::start(home.path()).is_none());
+        let interrupted = Directory::acquire(Ok(home.path().to_owned())).unwrap();
+        assert!(interrupted.notice.is_some());
+        interrupted.finish();
+        assert!(!home.path().join("logs/running.flag").exists());
+        assert!(previous_run::start(home.path()).is_none());
+    }
+
     #[tokio::test]
     async fn slow_preparation_reports_once_and_fast_one_stays_silent() {
         let delay = Duration::from_millis(50);

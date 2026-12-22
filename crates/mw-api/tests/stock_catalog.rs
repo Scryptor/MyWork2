@@ -188,11 +188,72 @@ async fn old_server_does_not_advertise_stock_catalog() {
     for t in apis(Listen::Loopback).await {
         let mut info = t.get("/api/v1/server-info", None).await.body;
         assert_eq!(info["stock_catalog"], true);
+        assert_eq!(info["stock_entry_purchase"], true);
+        info.as_object_mut().unwrap().remove("stock_entry_purchase");
         info.as_object_mut().unwrap().remove("stock_catalog");
         let parsed: mw_api::ServerInfo = serde_json::from_value(info).unwrap();
+        assert!(!parsed.stock_catalog);
+        assert!(!parsed.stock_entry_purchase);
+    }
+}
+
+#[tokio::test]
+async fn entry_purchase_requires_cash_rights_and_is_atomic() {
+    for t in apis(Listen::Network).await {
+        let admin = t.admin_token().await;
+        let auth = Some(admin.as_str());
+        let creator = t.token_with("creator", &[StockView, StockCreate]).await;
+        let entry = json!({
+            "request_key":"paid",
+            "item":{"name":"Плата","quantity":2,"price":15000},
+            "purchase":{"payment":{"amount":28500,"method":"transfer"},"note":"Партия"}
+        });
+        let send = async |body: Value| t.send(Method::POST, ENTRIES, auth, Some(body)).await;
         assert_eq!(
-            serde_json::to_value(parsed).unwrap()["stock_catalog"],
-            false
+            t.send(Method::POST, ENTRIES, Some(&creator), Some(entry.clone()))
+                .await
+                .status,
+            403
+        );
+        for (field, value) in [
+            ("quantity", json!(0)),
+            ("amount", json!(0)),
+            ("amount", json!(-1)),
+            ("amount", json!(100_000_000_000_i64)),
+            ("note", json!("я".repeat(501))),
+        ] {
+            let mut bad = entry.clone();
+            match field {
+                "quantity" => bad["item"][field] = value,
+                "note" => bad["purchase"][field] = value,
+                _ => bad["purchase"]["payment"][field] = value,
+            }
+            assert_eq!(send(bad).await.status, 422, "{field}");
+        }
+        let mut bad = entry.clone();
+        bad["purchase"]["point_id"] = json!(7);
+        assert_eq!(send(bad).await.status, 400);
+        assert_eq!(t.get("/api/v1/stock", auth).await.body["total"], 0);
+        assert_eq!(t.get("/api/v1/cash", auth).await.body["total"], 0);
+        assert_eq!(t.get("/api/v1/reports/stock", auth).await.body["total"], 0);
+
+        let made = command(&t, &admin, ENTRIES, entry.clone()).await;
+        assert_eq!(command(&t, &admin, ENTRIES, entry).await, made);
+        let cash = t.get("/api/v1/cash", auth).await.body;
+        assert_eq!(cash["total"], 1);
+        assert_eq!(cash["items"][0]["amount"], -28500);
+        assert_eq!(cash["items"][0]["method"], "transfer");
+        let report = t.get("/api/v1/reports/stock", auth).await.body;
+        assert_eq!(report["total"], 1);
+        assert_eq!(report["totals"]["received"], 2);
+        let row = &report["items"][0];
+        let path = format!("/api/v1/stock/{}/operations", made["id"]);
+        let reverse = json!({"request_key":"undo","version":row["version"],"note":"Ошибка",
+             "operation":{"kind":"reverse","operation_id":row["id"]}});
+        assert_eq!(command(&t, &admin, &path, reverse).await["quantity"], 0);
+        assert_eq!(
+            t.get("/api/v1/cash", auth).await.body["totals"]["closing"],
+            0
         );
     }
 }

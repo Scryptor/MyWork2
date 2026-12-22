@@ -6,6 +6,7 @@
 	import Info from '@lucide/svelte/icons/info';
 	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
 	import { tick, untrack } from 'svelte';
+	import type { PaymentMethod } from '$api/PaymentMethod';
 	import type { NewStockItem } from '$api/NewStockItem';
 	import type { StockOffer } from '$api/StockOffer';
 	import type { StockCategory } from '$api/StockCategory';
@@ -16,6 +17,7 @@
 	import { submitShortcut } from '#lib/design/hotkeys.svelte.js';
 	import { layers } from '#lib/design/layers.svelte.js';
 	import { display } from '#lib/design/prefs.svelte.js';
+	import { MAX_MONEY_KOPECKS, formatMoney } from '#lib/format/money.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import { sameValue } from '#lib/orders/merge.js';
 	import Button from '#lib/ui/Button.svelte';
@@ -26,6 +28,8 @@
 	import Dialog from '#lib/ui/Dialog.svelte';
 	import MoneyInput from '#lib/ui/MoneyInput.svelte';
 	import QuantityInput from '#lib/ui/QuantityInput.svelte';
+	import SegmentedControl from '#lib/ui/SegmentedControl.svelte';
+	import { paymentMethods } from '#lib/ui/payment-methods.js';
 	import Select from '#lib/ui/Select.svelte';
 	import Textarea from '#lib/ui/Textarea.svelte';
 	import TextInput from '#lib/ui/TextInput.svelte';
@@ -117,6 +121,26 @@
 	let thresholdInvalid = $state(false);
 	let addedId = $state<number | null>(null);
 	const catalog = $derived(app.stockCatalogSupported);
+	const canBuy = $derived(
+		app.stockEntryPurchaseSupported && app.can('cash_view') && app.can('cash_manage')
+	);
+	let paid = $state(false);
+	let paymentMethod = $state<PaymentMethod>('cash');
+	let purchaseNote = $state('');
+	let enteredAmount = $state<number | null>();
+	let amountInvalid = $state(false);
+	const cost = $derived(form.quantity * form.price);
+	// Фактическая сумма может отличаться от расчётной. Правки количества её не затирают.
+	const amount = $derived(
+		enteredAmount !== undefined
+			? enteredAmount
+			: !priceInvalid && !quantityInvalid && cost <= MAX_MONEY_KOPECKS
+				? cost
+				: null
+	);
+	const amountError = $derived(
+		amountInvalid ? undefined : !amount ? 'Укажите сумму оплаты больше нуля' : undefined
+	);
 	const sampleId = $derived(addedId ?? (catalog ? sourceId : undefined));
 	const copying = $derived(addedId === null && sampleId !== undefined);
 	let writer = $state.raw<ReturnType<typeof createEntryWrite>>();
@@ -147,6 +171,9 @@
 	const errors: Record<string, string> = $derived({
 		...serverErrors,
 		...textErrors,
+		...(paid && !quantityInvalid && form.quantity === 0
+			? { quantity: 'Укажите количество закупленных запчастей' }
+			: {}),
 		...(missingPoint ? { service_point_id: 'Выберите действующую точку' } : {})
 	});
 	const pointItems = $derived([
@@ -158,8 +185,17 @@
 	]);
 	const items = (values: string[]) => values.map((value) => ({ value }));
 
+	function setPaid(value: boolean) {
+		paid = value;
+		enteredAmount = undefined;
+		amountInvalid = false;
+		paymentMethod = 'cash';
+		purchaseNote = '';
+	}
+
 	function reset(sample: NewStockItem, selectedPoint: number) {
 		selected = null;
+		setPaid(false);
 		initial = copyStockDraft(sample);
 		form = copyStockDraft(initial);
 		initialPoint = selectedPoint;
@@ -268,6 +304,7 @@
 			(selected ||
 				cellText ||
 				point !== initialPoint ||
+				paid ||
 				priceInvalid ||
 				quantityInvalid ||
 				thresholdInvalid ||
@@ -306,6 +343,7 @@
 			}
 			if (
 				missingPoint ||
+				(paid && (!canBuy || !form.quantity || amountInvalid || !amount)) ||
 				compatibility?.commitPending() === false ||
 				priceInvalid ||
 				quantityInvalid ||
@@ -335,6 +373,14 @@
 									// Сервер сверит, что за время заполнения шкаф не перенесли на другую точку.
 									...(place || point ? { service_point_id: point } : {})
 								},
+								...(paid
+									? {
+											purchase: {
+												payment: { amount: amount ?? 0, method: paymentMethod },
+												note: purchaseNote.trim()
+											}
+										}
+									: {}),
 								...(selected ? { offer: { id: selected.id, version: selected.version } } : {}),
 								...(pending !== null ? { acknowledged_import_id: pending } : {})
 							},
@@ -634,6 +680,63 @@
 					</div>
 				</Callout>
 			{/if}
+			{#if canBuy || paid}
+				<div class="purchase">
+					<Checkbox
+						label="Учесть закупку в кассе"
+						disabled={locked}
+						bind:checked={() => paid, setPaid}
+						hint={paid ? undefined : 'Без галочки изменится только остаток на складе.'}
+					/>
+					{#if paid}
+						{#if !canBuy}
+							<div class="problem" tabindex="-1">
+								<Callout tone="warning"
+									>Оплата недоступна. Проверьте права на кассу и версию сервера.</Callout
+								>
+							</div>
+						{:else}
+							<div class="grid">
+								<MoneyInput
+									label="Оплачено"
+									placeholder="Сумма за партию"
+									required
+									disabled={locked}
+									error={amountError}
+									bind:invalid={amountInvalid}
+									bind:value={() => amount, (v) => (enteredAmount = v)}
+								/>
+								<SegmentedControl
+									label="Способ оплаты"
+									options={paymentMethods}
+									bind:value={paymentMethod}
+									disabled={locked}
+								/>
+							</div>
+							<TextInput
+								label="Примечание к закупке"
+								bind:value={purchaseNote}
+								disabled={locked}
+								maxlength={500}
+								placeholder="Например, поставщик"
+							/>
+							{#if amount && !amountInvalid && !missingPoint}
+								<p class="hint">
+									Касса · {pointName(app.points, point || null)} ·
+									<strong class="num">{formatMoney(-amount)}</strong>
+								</p>
+								{#if !priceInvalid && !quantityInvalid && form.quantity > 0 && amount !== cost}
+									<p class="hint">
+										Себестоимость в заказе берётся из поля «Цена» и составит {formatMoney(
+											form.price
+										)} за штуку.
+									</p>
+								{/if}
+							{/if}
+						{/if}
+					{/if}
+				</div>
+			{/if}
 			{#if racksFailed}
 				<Callout tone="warning"
 					>{t.places.racksFailed}
@@ -759,6 +862,16 @@
 	}
 	.consent {
 		margin-top: var(--space-2);
+	}
+	.purchase {
+		display: grid;
+		gap: var(--space-2);
+		padding: var(--space-3);
+		background: var(--surface-2);
+		border-radius: var(--radius-md);
+	}
+	.purchase .grid {
+		align-items: end;
 	}
 	.grid {
 		display: grid;

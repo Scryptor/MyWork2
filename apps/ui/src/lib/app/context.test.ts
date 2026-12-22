@@ -9,6 +9,7 @@ import { POINT_KEY, app, readCatalogs, type AppData } from './context.svelte.js'
 const SERVER: ServerInfo = {
 	stock_operations: true,
 	stock_catalog: true,
+	stock_entry_purchase: true,
 	cash_ledger: true,
 	vps_id: null,
 	app: 'mw',
@@ -99,6 +100,24 @@ describe('app context', () => {
 		expect(app.stockCatalogSupported).toBe(false);
 		app.reset();
 		expect(app.stockCatalogSupported).toBe(false);
+	});
+
+	it('создание с оплатой требует явной поддержки новой команды, кассы и склада', () => {
+		app.set(data());
+		expect(app.stockEntryPurchaseSupported).toBe(true);
+		for (const field of [
+			'stock_entry_purchase',
+			'stock_catalog',
+			'stock_operations',
+			'cash_ledger'
+		]) {
+			const old = { ...SERVER };
+			Reflect.deleteProperty(old, field);
+			app.set(data({ server: old }));
+			expect(app.stockEntryPurchaseSupported).toBe(false);
+		}
+		app.reset();
+		expect(app.stockEntryPurchaseSupported).toBe(false);
 	});
 
 	it('включает операции с деньгами только на сервере с поддержкой склада и кассы', () => {

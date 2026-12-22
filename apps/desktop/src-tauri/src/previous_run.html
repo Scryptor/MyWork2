@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="color-scheme" content="light dark">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+  <title>MyWork</title>
+  <style>
+    body {
+      margin: 0;
+      background: Canvas;
+      color: CanvasText;
+      font: 14px/1.45 system-ui, sans-serif;
+    }
+    main {
+      display: flex;
+      flex-direction: column;
+      box-sizing: border-box;
+      min-height: 100vh;
+      padding: 22px 26px;
+    }
+    h1 { margin: 0; font-size: 19px; line-height: 1.25; font-weight: 600; }
+    p { margin: 10px 0 0; }
+    ul { list-style: none; margin: 10px 0 0; padding: 0; }
+    li a { display: inline-block; padding: 3px 0; color: LinkText; text-underline-offset: 3px; }
+    small { display: block; opacity: .8; font-size: 13px; margin: 12px 0 18px; }
+    footer { display: flex; gap: 10px; justify-content: flex-end; margin-top: auto; }
+    footer a {
+      padding: 6px 15px;
+      border: 1px solid ButtonBorder;
+      border-radius: 6px;
+      background: ButtonFace;
+      color: ButtonText;
+      font-weight: 500;
+      text-decoration: none;
+    }
+    footer a:hover { outline: 1px solid currentColor; }
+    .primary { background: Highlight; color: HighlightText; border-color: Highlight; }
+    a:focus-visible { outline: 2px solid LinkText; outline-offset: 3px; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Программа была завершена некорректно</h1>
+    <!-- files -->
+    <small>Файлы могут содержать личные данные.</small>
+    <footer>
+      <a href="/folder">Открыть папку</a>
+      <a class="primary" href="/close">Закрыть</a>
+    </footer>
+  </main>
+</body>
+</html>

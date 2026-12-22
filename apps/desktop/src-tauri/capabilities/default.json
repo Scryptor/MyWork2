@@ -21,6 +21,8 @@
 		"allow-restart-app",
 		"allow-open-folder",
 		"allow-open-work-folder",
+		"allow-watch-excel-export",
+		"allow-open-excel-export",
 		"allow-prepare-order-file",
 		"allow-finish-order-file",
 		"allow-update-status",
