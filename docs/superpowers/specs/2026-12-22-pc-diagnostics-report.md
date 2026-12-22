@@ -169,12 +169,12 @@
 | `camera.preview` | `moving_frames`, `width`, `height` и `fps` без кадров. |
 | `audio.left`, `audio.right` | `heard` из `left`, `right`, `both`, `none`, `distortion`, `mono`. |
 | `microphone.level` | `reacts`, `muted`, `peak_percent` без аудио. |
-| `keyboard.keys` | `layout` и множества кодов физических позиций `passed`, `stuck`, `failed`, `untested`. Упорядочить по коду позиции, без порядка и времени нажатий. |
+| `keyboard.keys` | Общая проверка клавиш, `method = manual` и `device = null`. В `details` хранить `layout` и наборы позиций `passed`, `stuck`, `failed`, `untested`. Каждая позиция схемы входит в один набор. Сортировать по коду позиции, без порядка и времени нажатий. |
 | `bluetooth.connection`, `ethernet.link`, `usb.data`, `usb.power`, `usb.video` | `location`, `connected`, `transfer_ok`, `speed_mbps` по применимости. |
 | `display.colors`, `pointer.motion`, `touchpad.gestures`, `power.charge`, `power.wake` | `location` и наборы проверенных и проблемных функций `passed`, `failed`. |
 | `memory.pattern`, `storage.read`, `cpu.compute`, `gpu.compute` | `tested_bytes`, `verified_blocks`, `errors`, `duration_ms`. Не передавать содержимое памяти или диска. |
 
-Для всех проверок разрешить необязательный `details.reason` из `denied`, `absent`, `unsupported`, `timeout`, `device_lost`, `source_unknown`, `error`. Числа для величин и счётчиков конечны и неотрицательны, проценты в пределах 0…100. Ноль сетей допустим только после `scan = complete`. При известном подключении и закрытом уровне сигнала сохранить `connected = true` без выдуманного процента. Нет связи с источником ввода — отметка `unavailable`, без успешной проверки конкретной клавиатуры.
+Для всех проверок разрешить необязательный `details.reason` из `denied`, `absent`, `unsupported`, `timeout`, `device_lost`, `error`. Числа для величин и счётчиков конечны и неотрицательны, проценты в пределах 0…100. Ноль сетей допустим только после `scan = complete`. При известном подключении и закрытом уровне сигнала сохранить `connected = true` без выдуманного процента.
 
 При завершении закрыть выполняемые попытки как `interrupted`, ожидавшие остаются `pending` («Не проверено»). Последняя попытка и последний установленный результат показываются отдельно, если повтор прервали или пропустили. Не скрывать ранее обнаруженный дефект. Для неподтверждённого источника звука и картинки не устанавливать `passed`.
 
