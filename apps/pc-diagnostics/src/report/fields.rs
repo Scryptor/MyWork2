@@ -290,31 +290,65 @@ pub(super) fn inventory(entry: &InventoryEntry, scope: &str) -> Result<(), Repor
 }
 
 fn network_address(text: &str, compact: bool) -> bool {
-    text.parse::<std::net::IpAddr>().is_ok()
+    if text
+        .split(|c: char| !c.is_ascii_digit() && c != '.')
+        .any(|part| part.trim_matches('.').parse::<std::net::Ipv4Addr>().is_ok())
         || text
-            .split(|c: char| !c.is_ascii_hexdigit() && c != '-' && c != ':')
+            .split(|c: char| !c.is_ascii_hexdigit() && !matches!(c, ':' | '.'))
             .any(|part| {
-                let bytes = part.split(['-', ':']);
-                (compact && part.len() == 12 && part.bytes().all(|c| c.is_ascii_hexdigit()))
-                    || (part.len() == 17
-                        && bytes.clone().count() == 6
-                        && bytes.into_iter().all(|b| b.len() == 2))
+                let part = part.trim_matches('.');
+                if part.contains(':') {
+                    return part.parse::<std::net::Ipv6Addr>().is_ok()
+                        || part
+                            .strip_prefix(':')
+                            .is_some_and(|ip| ip.parse::<std::net::Ipv6Addr>().is_ok());
+                }
+                // MAC в записи XXXX.XXXX.XXXX.
+                part.len() == 14 && part.split('.').all(|group| group.len() == 4)
             })
+    {
+        return true;
+    }
+
+    text.split(|c: char| !c.is_ascii_hexdigit() && !matches!(c, '-' | ':'))
+        .any(|part| {
+            // Последний компонент GUID класса устройства тоже состоит из 12 знаков.
+            if part.len() == 36 && uuid::Uuid::try_parse(part).is_ok() {
+                return false;
+            }
+            let mut octets = 0;
+            part.split(['-', ':']).any(|s| {
+                octets = if s.len() == 2 { octets + 1 } else { 0 };
+                octets == 6 || (compact && s.len() == 12)
+            })
+        })
 }
 
-pub(super) fn safe_text(s: &str, limit: usize) -> bool {
+fn plain_text(s: &str, limit: usize) -> bool {
     !s.is_empty()
         && s.chars().count() <= limit
         && !s.chars().any(char::is_control)
         && !s.contains('\\')
         && !s.contains("://")
-        && !network_address(s, false)
+}
+
+pub(super) fn safe_text(s: &str, limit: usize) -> bool {
+    plain_text(s, limit) && !network_address(s, false)
+}
+
+pub(super) fn device_name(s: &str) -> bool {
+    plain_text(s, MAX_NAME_CHARS) && !network_address(s, true)
 }
 
 // Версии пакетов Windows могут состоять из четырёх небольших чисел через точку.
 pub(super) fn version(value: &str) -> bool {
-    !value.contains('/')
-        && (safe_text(value, MAX_NAME_CHARS) || value.parse::<std::net::Ipv4Addr>().is_ok())
+    let numeric = value.strip_prefix(['v', 'V']).unwrap_or(value);
+    plain_text(value, MAX_NAME_CHARS)
+        && !value.contains('/')
+        && (numeric
+            .split('.')
+            .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+            || !network_address(value, false))
 }
 
 pub fn local_id(id: &str) -> bool {

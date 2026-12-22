@@ -99,6 +99,43 @@ fn read_at<const N: usize>(
     Ok(buffer)
 }
 
+// Исходный архив можно передать дальше без переупаковки. В обоих заголовках
+// допускаются только известные метки времени, по одной каждого вида.
+fn timestamps(input: &mut impl Read, length: u64, central: bool) -> Result<(), ReportError> {
+    let mut buffer = [0; (4 + 13) + (4 + 32)];
+    let bytes = buffer.get_mut(..length as usize).ok_or(Entries)?;
+    input.read_exact(bytes).map_err(|_| Archive)?;
+    let mut fields: &[u8] = bytes;
+    let (mut unix, mut ntfs) = (false, false);
+    while !fields.is_empty() {
+        let (header, tail) = fields.split_at_checked(4).ok_or(Archive)?;
+        let (data, rest) = tail
+            .split_at_checked(short(header, 2) as usize)
+            .ok_or(Archive)?;
+        match short(header, 0) {
+            0x5455 => {
+                let flags = *data.first().ok_or(Archive)?;
+                // В каталоге хранится только время изменения, даже если локально указаны все три.
+                let count = if central { flags & 1 } else { flags }.count_ones() as usize;
+                if unix || !(1..=7).contains(&flags) || data.len() != 1 + 4 * count {
+                    return Err(Archive);
+                }
+                unix = true;
+            }
+            0x000a => {
+                // Зарезервированные нули, тег 1, длина 24, три значения FILETIME.
+                if ntfs || data.len() != 32 || data[..8] != [0, 0, 0, 0, 1, 0, 24, 0] {
+                    return Err(Archive);
+                }
+                ntfs = true;
+            }
+            _ => return Err(Entries),
+        }
+        fields = rest;
+    }
+    Ok(())
+}
+
 /// У v1 нет промежутков для других данных. Потоковые писатели могут вынести
 /// CRC и размеры после потока в отдельный дескриптор с сигнатурой или без неё.
 fn layout(input: &mut (impl Read + Seek), directory: u64, end: u64) -> Result<(), ReportError> {
@@ -124,7 +161,9 @@ fn layout(input: &mut (impl Read + Seek), directory: u64, end: u64) -> Result<()
         if raw != name.as_bytes() {
             return Err(Entries);
         }
-        next += 46 + length + short(&header, 30);
+        let extra = short(&header, 30);
+        timestamps(input, extra, true)?;
+        next += 46 + length + extra;
         let start = long(&header, 42);
         let local = read_at::<30>(input, start)?;
         if short(&local, 26) != length {
@@ -134,7 +173,9 @@ fn layout(input: &mut (impl Read + Seek), directory: u64, end: u64) -> Result<()
         if raw != name.as_bytes() {
             return Err(Archive);
         }
-        let data = start + 30 + length + short(&local, 28);
+        let extra = short(&local, 28);
+        timestamps(input, extra, false)?;
+        let data = start + 30 + length + extra;
         let descriptor =
             (short(&header, 8) & 8 != 0).then(|| <[u8; 12]>::try_from(&header[16..28]).unwrap());
         *range = (start, data + long(&header, 20), descriptor);

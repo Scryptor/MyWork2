@@ -3,7 +3,7 @@ use super::{
     MAX_EVENTS, MAX_HISTORY, MAX_ID_CHARS, MAX_SAMPLE_ROWS, MAX_WINDOW_MS, archive, fields,
 };
 use crate::{Device, Driver, Origin, Uuid, model::*};
-use chrono::{Datelike, TimeDelta};
+use chrono::{DateTime, Datelike, TimeDelta, Utc};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::mem::discriminant;
 
@@ -175,6 +175,21 @@ fn collection(report: &Report) -> Result<(), ReportError> {
 }
 
 fn history(report: &Report) -> Result<(), ReportError> {
+    // У события нет монотонной отметки. При переводе часов назад оно могло
+    // произойти и до перевода (до старта + длительность), и после него
+    // (не раньше времени снимка минус длительность).
+    let elapsed = TimeDelta::from_std(std::time::Duration::from_millis(report.elapsed_ms))
+        .unwrap_or(TimeDelta::MAX);
+    let earliest = report
+        .captured_at
+        .checked_sub_signed(elapsed)
+        .unwrap_or(DateTime::<Utc>::MIN_UTC)
+        .min(report.started_at);
+    let latest = report
+        .started_at
+        .checked_add_signed(elapsed)
+        .unwrap_or(DateTime::<Utc>::MAX_UTC)
+        .max(report.captured_at);
     let mut keys = HashSet::new();
     for group in &report.history {
         if group.count == 0 {
@@ -190,10 +205,7 @@ fn history(report: &Report) -> Result<(), ReportError> {
         let delta = report.started_at - group.last_at;
         let inside = match group.period {
             Period::Prior => delta > TimeDelta::zero() && delta <= TimeDelta::days(7),
-            Period::Current => {
-                report.captured_at < report.started_at
-                    || (report.started_at..=report.captured_at).contains(&group.last_at)
-            }
+            Period::Current => (earliest..=latest).contains(&group.last_at),
         };
         if !valid_year(&group.last_at) || !inside {
             return Err(Invalid("history.last_at"));
@@ -235,7 +247,7 @@ fn devices(report: &Report) -> Result<Devices<'_>, ReportError> {
         if !fields::DEVICE_KINDS.contains(&d.kind.as_str()) {
             return Err(Invalid("devices.kind"));
         }
-        if !fields::safe_text(&d.name, MAX_NAME_CHARS) {
+        if !fields::device_name(&d.name) {
             return Err(Invalid("devices.name"));
         }
         if d.origin == Origin::Manual
@@ -419,8 +431,20 @@ fn recording(report: &Report, devices: &Devices<'_>) -> Result<(), ReportError> 
     if end - start > MAX_WINDOW_MS {
         return Err(Limit("run.window"));
     }
-    if run.stopped_at_ms.is_some_and(|t| t < start || t > end) {
-        return Err(Invalid("run.stopped_at_ms"));
+    if let Some(stop) = run.stopped_at_ms {
+        let active_end = run
+            .phases
+            .iter()
+            .rev()
+            .find(|p| p.phase != PhaseKind::Cooldown)
+            .and_then(|p| p.end_ms);
+        let during_cooldown = run
+            .phases
+            .last()
+            .is_some_and(|p| p.phase == PhaseKind::Cooldown && (p.start_ms..=end).contains(&stop));
+        if active_end != Some(stop) && !during_cooldown {
+            return Err(Invalid("run.stopped_at_ms"));
+        }
     }
     if let Some(profile) = &run.profile {
         profile_fields(profile, report, devices, start)?;
@@ -490,12 +514,16 @@ fn profile_fields(
     if profile.requested.is_empty() || !distinct(&profile.requested) {
         return Err(Invalid("run.profile.requested"));
     }
+    let load = phases.iter().find(|p| p.phase == PhaseKind::Load);
+    let has_load_time = load.is_some_and(|p| p.end_ms.is_some_and(|end| end > p.start_ms));
     if !distinct(&profile.started)
         || profile
             .started
             .iter()
             .any(|w| !profile.requested.contains(w))
-        || (!profile.started.is_empty() && !phases.iter().any(|p| p.phase == PhaseKind::Load))
+        || (!profile.started.is_empty() && load.is_none())
+        || (report.run.state == RunState::Completed
+            && (profile.started.is_empty() || !has_load_time))
     {
         return Err(Invalid("run.profile.started"));
     }

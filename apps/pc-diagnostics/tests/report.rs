@@ -49,6 +49,12 @@ fn invalid(report: &Report, field: &'static str) {
     assert_eq!(encode(report), Err(Error::Invalid(field)));
 }
 
+fn invalid_both_ways(report: &Report, field: &'static str) {
+    invalid(report, field);
+    let raw = serde_json::to_string(report).unwrap();
+    assert_eq!(read_raw(&raw, "").err(), Some(Error::Invalid(field)));
+}
+
 fn roundtrip(report: &Report) -> Report {
     let bytes = encode(report).unwrap();
     assert_eq!(encode(report).unwrap(), bytes);
@@ -279,6 +285,66 @@ fn offsets(bytes: &[u8], index: usize) -> (usize, usize) {
         part.header_start() as usize,
         part.central_header_start() as usize,
     )
+}
+
+// Вторая запись последняя в обеих частях ZIP, смещения локальных заголовков не меняются.
+fn zip_extras(local: &[u8], central: &[u8]) -> Vec<u8> {
+    let mut bytes = package(REPORT.as_bytes(), SAMPLES.as_bytes());
+    let (header, entry) = offsets(&bytes, 1);
+    let end = bytes.len() - 22;
+    for (offset, extra) in [(end + 12, central), (end + 16, local)] {
+        let size = u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap());
+        bytes[offset..offset + 4].copy_from_slice(&(size + extra.len() as u32).to_le_bytes());
+    }
+    for (offset, start, extra) in [
+        (entry + 30, entry + 46 + 14, central),
+        (header + 28, header + 30 + 14, local),
+    ] {
+        bytes[offset..offset + 2].copy_from_slice(&(extra.len() as u16).to_le_bytes());
+        bytes.splice(start..start, extra.iter().copied());
+    }
+    bytes
+}
+
+#[test]
+fn a16_rejects_private_zip_fields_in_either_header() {
+    let opaque = b"\x11\x77\x08\0DEMOssid";
+    for bytes in [
+        zip_extras(opaque, &[]),
+        zip_extras(&[], opaque),
+        zip_extras(opaque, opaque),
+    ] {
+        assert!(bytes.windows(8).any(|s| s == b"DEMOssid"));
+        rejected(&bytes, Error::Entries);
+    }
+}
+
+#[test]
+fn zip_timestamps_have_exact_structure_and_no_extra_payload() {
+    let local = b"UT\x09\0\x03\x10\x20\x30\x40\x50\x60\x70\x40";
+    let central = b"UT\x05\0\x03\x10\x20\x30\x40";
+    let timestamp = zip_extras(local, central);
+    assert_eq!(decode(Cursor::new(timestamp)).unwrap(), example());
+    let mut ntfs = b"\x0a\0\x20\0\0\0\0\0\x01\0\x18\0".to_vec();
+    ntfs.extend([0; 24]);
+    assert_eq!(
+        decode(Cursor::new(zip_extras(&ntfs, &ntfs))).unwrap(),
+        example()
+    );
+    ntfs[8] = 2;
+    for malformed in [
+        b"UT\x09\0\x01DEMOssid".as_slice(),
+        b"UT\x05\0\x81\x10\x20\x30\x40",
+        b"UT\x07\0\x01\x10\x20\x30\x40",
+        b"UT\x05",
+        &ntfs,
+        &[central.as_slice(), central].concat(),
+    ] {
+        rejected(&zip_extras(malformed, &[]), Error::Archive);
+        rejected(&zip_extras(&[], malformed), Error::Archive);
+    }
+    rejected(&zip_extras(local, local), Error::Archive);
+    rejected(&zip_extras(central, central), Error::Archive);
 }
 
 #[test]
@@ -775,6 +841,40 @@ fn grouped_history_and_local_events() {
 }
 
 #[test]
+fn current_history_is_bounded_even_when_the_clock_moves_backwards() {
+    let mut report = example();
+    let start = report.started_at;
+    let ms = chrono::TimeDelta::milliseconds;
+    report.history.push(HistoryEntry {
+        period: Period::Current,
+        kind: HistoryKind::Whea,
+        code: 17,
+        last_at: start + ms(15000),
+        count: 1,
+    });
+    report.captured_at = start + ms(10000);
+    roundtrip(&report);
+    for (capture, lower, upper) in [
+        (10000, -7000, 17000),
+        (-1000, -18000, 17000),
+        (20000, 0, 20000),
+    ] {
+        report.captured_at = start + ms(capture);
+        for offset in [lower, upper] {
+            report.history[0].last_at = start + ms(offset);
+            roundtrip(&report);
+        }
+        for offset in [lower - 1, upper + 1] {
+            report.history[0].last_at = start + ms(offset);
+            invalid_both_ways(&report, "history.last_at");
+        }
+    }
+    report.captured_at = start - ms(1000);
+    report.history[0].last_at = "2099-01-01T00:00:00Z".parse().unwrap();
+    invalid_both_ways(&report, "history.last_at");
+}
+
+#[test]
 fn check_identity_and_result_dictionary() {
     changed(|r| r.checks[0].attempt = 0, "checks.attempt");
     changed(|r| r.checks.push(r.checks[1].clone()), "checks.attempt");
@@ -1052,6 +1152,94 @@ fn run_mode_order_and_stop_reason_are_independent() {
 }
 
 #[test]
+fn revoking_permission_ends_the_active_phase_even_with_cooldown() {
+    let mut report = active_profile();
+    report.elapsed_ms = 17000;
+    report.run.phases[0].start_ms = 15000;
+    report.run.phases[0].end_ms = Some(16100);
+    report.run.state = RunState::Protected;
+    report.run.stop_reason = Some(StopReason::Temperature);
+    report.run.stopped_at_ms = Some(15001);
+    invalid_both_ways(&report, "run.stopped_at_ms");
+    report.run.phases.push(Phase {
+        phase: PhaseKind::Cooldown,
+        start_ms: 16100,
+        end_ms: None,
+    });
+    invalid_both_ways(&report, "run.stopped_at_ms");
+    report.run.phases[0].end_ms = Some(15001);
+    roundtrip(&report);
+    report.run.stopped_at_ms = Some(15900);
+    invalid_both_ways(&report, "run.stopped_at_ms");
+    report.run.stopped_at_ms = Some(16500);
+    report.run.phases[1].end_ms = Some(16500);
+    roundtrip(&report);
+}
+
+#[test]
+fn protection_during_idle_or_monitor_keeps_the_stop_time() {
+    for idle in [true, false] {
+        let mut session = Session::start(ID, at(0), CollectionMode::Full);
+        let mut start = stress(&mut session);
+        let Event::RunStarted { profile, .. } = &mut start else {
+            unreachable!()
+        };
+        if idle {
+            let p = profile.as_mut().unwrap();
+            p.idle_s = 120;
+            p.started.clear();
+            p.threads = 0;
+        } else {
+            *profile = None;
+        }
+        session.apply(start).unwrap();
+        session.apply(Event::Tick(at(500))).unwrap();
+        session.apply(Event::RunStopped(StopReason::Sleep)).unwrap();
+        session.apply(Event::Tick(at(1000))).unwrap();
+        session
+            .apply(Event::SetNote("После остановки".into()))
+            .unwrap();
+        let mut report = roundtrip(&session.snapshot(at(1000)));
+        assert_eq!(report.run.stopped_at_ms, Some(500));
+        if idle {
+            report.run.phases.push(Phase {
+                phase: PhaseKind::Cooldown,
+                start_ms: 600,
+                end_ms: None,
+            });
+            roundtrip(&report);
+        }
+        report.run.phases[0].end_ms = Some(501);
+        invalid_both_ways(&report, "run.stopped_at_ms");
+    }
+}
+
+#[test]
+fn completed_stress_requires_actual_work_and_a_load_interval() {
+    let mut report = active_profile();
+    report.run.state = RunState::Completed;
+    report.run.phases[0].end_ms = Some(1000);
+    roundtrip(&report);
+    let profile = report.run.profile.as_mut().unwrap();
+    profile.idle_s = 120;
+    profile.started.clear();
+    profile.threads = 0;
+    report.run.phases[0].phase = PhaseKind::Idle;
+    invalid_both_ways(&report, "run.profile.started");
+    report.run.phases[0].phase = PhaseKind::Load;
+    invalid_both_ways(&report, "run.profile.started");
+    report
+        .run
+        .profile
+        .as_mut()
+        .unwrap()
+        .started
+        .push(Workload::Cpu);
+    report.run.phases[0].end_ms = Some(0);
+    invalid_both_ways(&report, "run.profile.started");
+}
+
+#[test]
 fn profile_duration_and_control_lines() {
     let mut report = active_profile();
     let change = |f: fn(&mut Profile), name| {
@@ -1255,6 +1443,8 @@ fn dotted_package_versions_are_not_device_addresses() {
     let mut report = example();
     report.devices[2].driver.as_mut().unwrap().version = Some("1.2.3.4".into());
     roundtrip(&report);
+    report.devices[2].driver.as_mut().unwrap().version = Some("v1.2.3.4".into());
+    roundtrip(&report);
     report.inventory.push(InventoryEntry {
         key: "bios_version".into(),
         value: Some(Scalar::Text("2.0.1.9".into())),
@@ -1268,4 +1458,53 @@ fn dotted_package_versions_are_not_device_addresses() {
         |r| r.devices[2].driver.as_mut().unwrap().version = Some("C:/Users/DEMO".into()),
         "devices.driver.version",
     );
+}
+
+#[test]
+fn network_addresses_are_rejected_inside_names_and_identifiers() {
+    for value in [
+        r"USB\DEV_192.0.2.1",
+        r"USB\DEMO-00-11-22-33-44-55",
+        r"USB\DEV_AABBCCDDEEFF-DEMO",
+    ] {
+        let mut report = example();
+        report.devices[0].hardware_ids.push(value.into());
+        invalid_both_ways(&report, "devices.hardware_ids");
+    }
+    for value in [
+        "Demo 192.0.2.1",
+        "Demo [2001:db8::1]",
+        "Demo IP:2001:db8::1",
+        "Demo-00:11:22:33:44:55-ok",
+        "Demo 0011.2233.4455",
+        "Demo AABBCCDDEEFF",
+    ] {
+        let mut report = example();
+        report.devices[0].name = value.into();
+        invalid_both_ways(&report, "devices.name");
+    }
+    for value in ["demo-192.0.2.1", "demo-00-11-22-33-44-55"] {
+        let mut report = example();
+        report.devices[0].id = id(value);
+        invalid_both_ways(&report, "devices.id");
+    }
+    let mut report = example();
+    report.devices[0]
+        .hardware_ids
+        .push(r"PCI\VEN_1234&DEV_5678&SUBSYS_00112233&REV_01".into());
+    report.devices[0].location = Some("pci:1:0:0".into());
+    report.devices[2]
+        .hardware_ids
+        .push(r"USB\VID_1234&PID_5678&REV_0200&MI_01".into());
+    report.devices[2]
+        .compatible_ids
+        .push(r"HID\{0000110B-0000-1000-8000-00805F9B34FB}".into());
+    report.devices[2].driver.as_mut().unwrap().version = Some("10.0.22621.1".into());
+    report.devices[1].kind = "port".into();
+    report.checks[1].id = CheckId::UsbData;
+    report.checks[1].method = Method::Assisted;
+    report.checks[1].status = CheckStatus::Passed;
+    report.checks[1].details.location = Some("Левая сторона, USB-C №1".into());
+    report.checks[1].details.transfer_ok = Some(true);
+    roundtrip(&report);
 }
