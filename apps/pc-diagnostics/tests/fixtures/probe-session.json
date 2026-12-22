@@ -1,0 +1,14 @@
+[
+  {
+    "request": {"version":1,"session":"b7a4decd-6a64-4904-8481-3a4b9f4f3d9b","seq":1,"command":"capabilities"},
+    "response": {"version":1,"session":"b7a4decd-6a64-4904-8481-3a4b9f4f3d9b","seq":1,"command":"capabilities","readings":[]}
+  },
+  {
+    "request": {"version":1,"session":"b7a4decd-6a64-4904-8481-3a4b9f4f3d9b","seq":2,"command":"read"},
+    "response": {"version":1,"session":"b7a4decd-6a64-4904-8481-3a4b9f4f3d9b","seq":2,"command":"read","readings":[{"metric":"cpu_mean_frequency","value":1800,"status":"display_only","sample_id":null,"age_ms":null}]}
+  },
+  {
+    "request": {"version":1,"session":"b7a4decd-6a64-4904-8481-3a4b9f4f3d9b","seq":3,"command":"stop"},
+    "response": {"version":1,"session":"b7a4decd-6a64-4904-8481-3a4b9f4f3d9b","seq":3,"command":"stop","readings":[]}
+  }
+]

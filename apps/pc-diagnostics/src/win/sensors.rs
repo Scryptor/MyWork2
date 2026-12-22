@@ -1,0 +1,115 @@
+//! Канал ProbeHost и независимые источники Windows без повышения прав.
+use super::pipe::Pipe;
+use crate::{DeviceId, Uuid, telemetry::*};
+use std::{
+    os::windows::io::{AsRawHandle, OwnedHandle},
+    time::{Duration, Instant},
+};
+use windows_sys::Win32::{Foundation::WAIT_OBJECT_0, System::Threading::WaitForSingleObject};
+
+/// Подготовка канала не запускает сборщик и не обращается к датчикам.
+pub struct ProbeLaunch {
+    session: Uuid,
+    pipe: Pipe,
+}
+
+impl ProbeLaunch {
+    pub fn new() -> Result<Self, ProbeError> {
+        let session = Uuid::new_v4();
+        Ok(Self {
+            session,
+            pipe: Pipe::new(session)?,
+        })
+    }
+
+    pub fn arguments(&self) -> [String; 2] {
+        [self.session.to_string(), std::process::id().to_string()]
+    }
+
+    /// Вызывающая сторона проверяет пакет и запускает именно проверенный ProbeHost.
+    /// Принимаем исходный дескриптор процесса, не PID из сообщения.
+    pub fn connect(self, process: OwnedHandle) -> Result<ProbeClient, ProbeError> {
+        self.pipe
+            .connect(&process, Instant::now() + Duration::from_secs(8))?;
+        let mut client = ProbeClient {
+            pipe: Some(self.pipe),
+            process,
+            session: self.session,
+            seq: 0,
+            origin: Instant::now(),
+            tracker: SampleTracker::new(self.session),
+        };
+        client.request(Command::Capabilities, None)?;
+        Ok(client)
+    }
+}
+
+pub struct ProbeClient {
+    pipe: Option<Pipe>,
+    process: OwnedHandle,
+    session: Uuid,
+    seq: u64,
+    origin: Instant,
+    tracker: SampleTracker,
+}
+
+impl ProbeClient {
+    /// Окно назначает DeviceId только после того, как установлен конкретный процессор.
+    pub fn for_cpu<'a>(&'a mut self, cpu: &'a DeviceId) -> CpuSource<'a> {
+        CpuSource { client: self, cpu }
+    }
+
+    fn request(
+        &mut self,
+        command: Command,
+        cpu: Option<&DeviceId>,
+    ) -> Result<SampleBatch, ProbeError> {
+        // При любом отказе закрыть канал, чтобы поздний ответ не стал началом следующего.
+        let pipe = self.pipe.take().ok_or(ProbeError::Disconnected)?;
+        let start = Instant::now();
+        let deadline = start + Duration::from_millis(RESPONSE_TIMEOUT_MS);
+        self.seq = self.seq.checked_add(1).ok_or(ProbeError::Invalid)?;
+        let request = encode_command(self.session, self.seq, command)?;
+        let bytes = pipe.exchange(&request, deadline)?;
+        let mut batch = decode_response(&bytes, self.session, self.seq, command, cpu)?;
+        let end = Instant::now();
+        if end > deadline {
+            return Err(ProbeError::Timeout);
+        }
+        // Верхняя оценка включает дробную часть миллисекунды на границе округления.
+        for r in &mut batch.readings {
+            r.age_ms = r.age_ms.map(|age| age.saturating_add(1));
+        }
+        let response = self.tracker.accept(
+            batch,
+            start.duration_since(self.origin).as_millis() as u64,
+            end.duration_since(self.origin).as_millis() as u64,
+        )?;
+        self.pipe = Some(pipe);
+        Ok(response)
+    }
+
+    pub fn stop(mut self) -> Result<(), ProbeError> {
+        self.request(Command::Stop, None)?;
+        self.pipe.take();
+        if unsafe { WaitForSingleObject(self.process.as_raw_handle(), RESPONSE_TIMEOUT_MS as u32) }
+            != WAIT_OBJECT_0
+        {
+            return Err(ProbeError::Timeout);
+        }
+        Ok(())
+    }
+}
+
+pub struct CpuSource<'a> {
+    client: &'a mut ProbeClient,
+    cpu: &'a DeviceId,
+}
+
+impl SensorSource for CpuSource<'_> {
+    fn read(&mut self) -> Result<SampleBatch, ProbeError> {
+        self.client.request(Command::Read, Some(self.cpu))
+    }
+}
+
+pub use super::native::{LiveAdapter, NativeSensors, enumerate_adapters};

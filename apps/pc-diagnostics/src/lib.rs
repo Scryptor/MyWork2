@@ -3,6 +3,9 @@
 pub mod devices;
 pub mod model;
 pub mod session;
+pub mod telemetry;
+#[cfg(windows)]
+pub mod win;
 
 pub use devices::*;
 pub use model::*;

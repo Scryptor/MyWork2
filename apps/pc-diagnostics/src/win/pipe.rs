@@ -1,0 +1,237 @@
+//! Окно владеет единственным экземпляром канала. Проверка PID и сеанса обязательна
+//! и при входе в UAC под другой учётной записью администратора.
+use std::{
+    os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
+    ptr::{null, null_mut},
+    time::Instant,
+};
+use windows::core::PCWSTR;
+use windows_sys::Win32::{
+    Foundation::{
+        ERROR_IO_PENDING, ERROR_PIPE_CONNECTED, GetLastError, HANDLE, INVALID_HANDLE_VALUE,
+        LocalFree, WAIT_TIMEOUT,
+    },
+    Security::{
+        Authorization::{
+            ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
+            SDDL_REVISION_1,
+        },
+        GetTokenInformation, SECURITY_ATTRIBUTES, TOKEN_GROUPS, TOKEN_QUERY, TokenLogonSid,
+    },
+    Storage::FileSystem::{
+        FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED, PIPE_ACCESS_DUPLEX, ReadFile,
+        WriteFile,
+    },
+    System::{
+        IO::{CancelIoEx, GetOverlappedResult, GetOverlappedResultEx, OVERLAPPED},
+        Pipes::{
+            ConnectNamedPipe, CreateNamedPipeW, GetNamedPipeClientProcessId,
+            GetNamedPipeClientSessionId, PIPE_REJECT_REMOTE_CLIENTS,
+        },
+        RemoteDesktop::ProcessIdToSessionId,
+        Threading::{
+            CreateEventW, GetCurrentProcess, GetProcessId, OpenProcessToken, WaitForSingleObject,
+        },
+    },
+};
+
+use crate::{
+    Uuid,
+    telemetry::{MAX_FRAME, ProbeError, check_peer, frame_size},
+};
+
+fn logon_sid() -> Result<String, ProbeError> {
+    // TOKEN_GROUPS с единственным SID входа. Буфер выровнен под указатели.
+    let mut groups = [0usize; 64];
+    let mut written = 0;
+    let mut token = null_mut();
+    let mut text = null_mut();
+    unsafe {
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+            return Err(ProbeError::Peer);
+        }
+        let token = OwnedHandle::from_raw_handle(token);
+        if GetTokenInformation(
+            token.as_raw_handle(),
+            TokenLogonSid,
+            groups.as_mut_ptr().cast(),
+            size_of_val(&groups) as u32,
+            &mut written,
+        ) == 0
+            || written < size_of::<TOKEN_GROUPS>() as u32
+        {
+            return Err(ProbeError::Peer);
+        }
+        let group = &*groups.as_ptr().cast::<TOKEN_GROUPS>();
+        if group.GroupCount != 1 || ConvertSidToStringSidW(group.Groups[0].Sid, &mut text) == 0 {
+            return Err(ProbeError::Peer);
+        }
+        let result = PCWSTR(text).to_string().map_err(|_| ProbeError::Peer);
+        LocalFree(text.cast());
+        result
+    }
+}
+
+pub(super) struct Pipe(OwnedHandle);
+
+impl Pipe {
+    pub fn new(session: Uuid) -> Result<Self, ProbeError> {
+        let path: Vec<u16> = format!(r"\\.\pipe\MyWorkDiagnostics-{}", session.simple())
+            .encode_utf16()
+            .chain([0])
+            .collect();
+        // Один локальный экземпляр. Для смены учётной записи в UAC администратор
+        // также должен быть именно запущенным процессом из того же сеанса Windows.
+        let acl: Vec<u16> = format!("D:P(A;;GRGW;;;{})(A;;GRGW;;;BA)", logon_sid()?)
+            .encode_utf16()
+            .chain([0])
+            .collect();
+        let mut descriptor = null_mut();
+        unsafe {
+            if ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                acl.as_ptr(),
+                SDDL_REVISION_1,
+                &mut descriptor,
+                null_mut(),
+            ) == 0
+            {
+                return Err(ProbeError::Peer);
+            }
+            let attributes = SECURITY_ATTRIBUTES {
+                nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+                lpSecurityDescriptor: descriptor,
+                bInheritHandle: 0,
+            };
+            let handle = CreateNamedPipeW(
+                path.as_ptr(),
+                PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE | FILE_FLAG_OVERLAPPED,
+                PIPE_REJECT_REMOTE_CLIENTS,
+                1,
+                4096,
+                4096,
+                0,
+                &attributes,
+            );
+            LocalFree(descriptor);
+            if handle == INVALID_HANDLE_VALUE {
+                return Err(ProbeError::Unavailable);
+            }
+            Ok(Self(OwnedHandle::from_raw_handle(handle)))
+        }
+    }
+
+    pub fn connect(&self, process: &OwnedHandle, deadline: Instant) -> Result<(), ProbeError> {
+        self.io(Operation::Connect, deadline)?;
+        let mut pid = 0;
+        let mut session = 0;
+        let mut peer_session = 0;
+        unsafe {
+            if GetNamedPipeClientProcessId(self.handle(), &mut pid) == 0
+                || GetNamedPipeClientSessionId(self.handle(), &mut peer_session) == 0
+                || ProcessIdToSessionId(std::process::id(), &mut session) == 0
+            {
+                return Err(ProbeError::Peer);
+            }
+            let child = process.as_raw_handle();
+            check_peer(
+                GetProcessId(child),
+                WaitForSingleObject(child, 0) == WAIT_TIMEOUT,
+                session,
+                pid,
+                peer_session,
+            )
+        }
+    }
+
+    fn handle(&self) -> HANDLE {
+        self.0.as_raw_handle()
+    }
+
+    pub fn exchange(&self, request: &[u8], deadline: Instant) -> Result<Vec<u8>, ProbeError> {
+        if request.is_empty() || request.len() > MAX_FRAME {
+            return Err(ProbeError::Invalid);
+        }
+        let header = (request.len() as u32).to_le_bytes();
+        for mut bytes in [&header[..], request] {
+            while !bytes.is_empty() {
+                let sent = self.io(Operation::Write(bytes), deadline)?;
+                bytes = &bytes[sent..];
+            }
+        }
+        let mut header = [0; 4];
+        self.read_exact(&mut header, deadline)?;
+        let mut body = vec![0; frame_size(header)?];
+        self.read_exact(&mut body, deadline)?;
+        Ok(body)
+    }
+
+    fn read_exact(&self, mut bytes: &mut [u8], deadline: Instant) -> Result<(), ProbeError> {
+        while !bytes.is_empty() {
+            let read = self.io(Operation::Read(bytes), deadline)?;
+            bytes = &mut bytes[read..];
+        }
+        Ok(())
+    }
+
+    fn io(&self, operation: Operation<'_>, deadline: Instant) -> Result<usize, ProbeError> {
+        let remaining = deadline
+            .checked_duration_since(Instant::now())
+            .ok_or(ProbeError::Timeout)?;
+        let wait_ms = remaining.as_nanos().div_ceil(1_000_000) as u32;
+        let pipe = self.handle();
+        let connecting = matches!(operation, Operation::Connect);
+        unsafe {
+            let event = CreateEventW(null(), 1, 0, null());
+            if event.is_null() {
+                return Err(ProbeError::Unavailable);
+            }
+            let event = OwnedHandle::from_raw_handle(event);
+            let mut ov = OVERLAPPED {
+                hEvent: event.as_raw_handle(),
+                ..Default::default()
+            };
+            // Один запрос за раз. Ни буфер, ни OVERLAPPED не освобождаются до
+            // завершения операции (включая подтверждение отмены после тайм-аута).
+            let result = match operation {
+                Operation::Connect => ConnectNamedPipe(pipe, &mut ov),
+                Operation::Read(b) => {
+                    ReadFile(pipe, b.as_mut_ptr(), b.len() as u32, null_mut(), &mut ov)
+                }
+                Operation::Write(b) => {
+                    WriteFile(pipe, b.as_ptr(), b.len() as u32, null_mut(), &mut ov)
+                }
+            };
+            if result == 0 {
+                match GetLastError() {
+                    ERROR_PIPE_CONNECTED if connecting => return Ok(0),
+                    ERROR_IO_PENDING => {}
+                    _ => return Err(ProbeError::Disconnected),
+                }
+            }
+            let mut transferred = 0;
+            if GetOverlappedResultEx(pipe, &ov, &mut transferred, wait_ms, 0) == 0 {
+                let error = GetLastError();
+                CancelIoEx(pipe, &ov);
+                GetOverlappedResult(pipe, &ov, &mut transferred, 1);
+                return Err(if error == WAIT_TIMEOUT {
+                    ProbeError::Timeout
+                } else {
+                    ProbeError::Disconnected
+                });
+            }
+            if Instant::now() > deadline {
+                return Err(ProbeError::Timeout);
+            }
+            if transferred == 0 && !connecting {
+                return Err(ProbeError::Disconnected);
+            }
+            Ok(transferred as usize)
+        }
+    }
+}
+
+enum Operation<'a> {
+    Connect,
+    Read(&'a mut [u8]),
+    Write(&'a [u8]),
+}

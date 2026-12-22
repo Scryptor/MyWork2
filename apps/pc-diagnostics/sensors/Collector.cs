@@ -1,0 +1,129 @@
+using System.Buffers.Binary;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace ProbeHost;
+
+internal sealed record Observation(string Metric, double? Value, string Status, ulong? SampleId = null, ulong? AgeMs = null)
+{
+    internal static Observation Display(string metric, double? value) => value switch
+    {
+        null => new(metric, null, "absent"),
+        double number when double.IsFinite(number) => new(metric, number, "display_only"),
+        _ => new(metric, null, "error")
+    };
+}
+
+internal interface IProbe : IDisposable
+{
+    string Metric { get; }
+    Observation Capture();
+}
+
+internal sealed class Collector(IProbe[] sources) : IDisposable
+{
+    private const int MaxFrame = 256 * 1024;
+    private static readonly JsonSerializerOptions Json = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
+        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
+        AllowDuplicateProperties = false,
+        RespectRequiredConstructorParameters = true,
+        MaxDepth = 6
+    };
+
+    private sealed record Request(uint Version, Guid Session, ulong Seq, string Command);
+    private sealed record Response(uint Version, Guid Session, ulong Seq, string Command, Observation[] Readings);
+
+    internal Observation[] Read(CancellationToken cancellation)
+    {
+        var readings = new List<Observation>(sources.Length);
+        foreach (var source in sources)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            try
+            {
+                readings.Add(source.Capture());
+            }
+            catch (UnauthorizedAccessException)
+            {
+                readings.Add(new(source.Metric, null, "denied"));
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // Не передаём имена, пути и текст ошибок из Windows или библиотеки.
+                readings.Add(new(source.Metric, null, "error"));
+            }
+        }
+        return readings.ToArray();
+    }
+
+    private static Request Parse(byte[] bytes, Guid session, ulong next)
+    {
+        Request? request;
+        try
+        {
+            request = JsonSerializer.Deserialize<Request>(bytes, Json);
+        }
+        catch (JsonException)
+        {
+            throw new InvalidDataException();
+        }
+        if (request is not { Version: 1 } || request.Session != session || request.Seq != next ||
+            (next == 1 ? request.Command != "capabilities" : request.Command is not ("read" or "stop")))
+            throw new InvalidDataException();
+        return request;
+    }
+
+    internal async Task ServeAsync(Stream stream, Guid session, CancellationToken cancellation)
+    {
+        Task<Observation[]>? pending = null;
+        try
+        {
+            var header = new byte[4];
+            ulong next = 1;
+            // Ждём первую команду или EOF без чтения оборудования. После первого байта
+            // срок один на весь кадр, опрос и отправку ответа.
+            while (await stream.ReadAsync(header.AsMemory(0, 1), cancellation) != 0)
+            {
+                using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+                deadline.CancelAfter(TimeSpan.FromSeconds(2));
+                var token = deadline.Token;
+                await stream.ReadExactlyAsync(header.AsMemory(1), token);
+                int size = BinaryPrimitives.ReadInt32LittleEndian(header);
+                if (size is <= 0 or > MaxFrame) throw new InvalidDataException();
+                var input = new byte[size];
+                await stream.ReadExactlyAsync(input, token);
+                var request = Parse(input, session, next);
+                Observation[] readings = [];
+                if (request.Command == "read")
+                {
+                    pending = Task.Run(() => Read(token), token);
+                    readings = await pending.WaitAsync(token);
+                    pending = null;
+                }
+                var response = new Response(1, session, next++, request.Command, readings);
+                var output = JsonSerializer.SerializeToUtf8Bytes(response, Json);
+                if (output.Length > MaxFrame) throw new InvalidDataException();
+                BinaryPrimitives.WriteInt32LittleEndian(header, output.Length);
+                await stream.WriteAsync(header, token);
+                await stream.WriteAsync(output, token);
+                if (request.Command == "stop") return;
+            }
+        }
+        finally
+        {
+            // Отмена не должна вызывать Close одновременно с зависшим драйвером.
+            // Отдельный процесс может выйти, не дожидаясь фонового потока.
+            if (pending is { IsCompleted: false })
+                _ = pending.ContinueWith(_ => Dispose(), TaskScheduler.Default);
+            else
+                Dispose();
+        }
+    }
+
+    public void Dispose()
+    {
+        foreach (var source in sources) source.Dispose();
+    }
+}
