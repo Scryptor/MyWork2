@@ -1,0 +1,668 @@
+use super::{scene::*, *};
+use crate::{CheckId, CollectionMode};
+use CheckId::*;
+
+const TOOLS: [CheckId; 15] = [
+    KeyboardKeys,
+    CameraPreview,
+    AudioLeft,
+    MicrophoneLevel,
+    WifiConnection,
+    DisplayColors,
+    TouchpadGestures,
+    PointerMotion,
+    BluetoothConnection,
+    EthernetLink,
+    UsbData,
+    UsbPower,
+    UsbVideo,
+    PowerCharge,
+    PowerWake,
+];
+
+pub(super) fn tool(id: CheckId) -> (&'static str, Icon) {
+    match id {
+        KeyboardKeys => ("Клавиатура", Icon::Keyboard),
+        CameraPreview => ("Камера", Icon::Camera),
+        AudioLeft | AudioRight => ("Звук", Icon::Sound),
+        MicrophoneLevel => ("Микрофон", Icon::Mic),
+        WifiConnection => ("Wi-Fi", Icon::Wifi),
+        DisplayColors => ("Экран", Icon::Display),
+        TouchpadGestures => ("Тачпад", Icon::Pointer),
+        PointerMotion => ("Мышь", Icon::Pointer),
+        BluetoothConnection => ("Bluetooth", Icon::Bluetooth),
+        EthernetLink => ("Ethernet", Icon::Network),
+        UsbData => ("USB · данные", Icon::Usb),
+        UsbPower => ("USB · питание", Icon::Power),
+        UsbVideo => ("USB · видео", Icon::Display),
+        PowerCharge => ("Зарядка", Icon::Power),
+        PowerWake => ("Сон и выход", Icon::Power),
+        CpuCompute => ("Процессор", Icon::Scan),
+        GpuCompute => ("Видеокарта", Icon::Scan),
+        MemoryPattern => ("Оперативная память", Icon::Scan),
+        StorageRead => ("Чтение диска", Icon::Scan),
+    }
+}
+
+fn tile(s: &mut Scene, r: Rect, item: Option<CheckId>) {
+    let (label, icon) = item.map(tool).unwrap_or(("Все проверки", Icon::Grid));
+    let large = !s.compact && r.h >= 76;
+    let size = if large { 26 } else { 20 };
+    let inset = if r.w > 205 { 18 } else { 11 };
+    s.block(r, CARD, BORDER, 9);
+    s.register(r, item.map(Action::Check).unwrap_or(Action::All), true);
+    s.icon(
+        Rect::new(r.x + inset, r.y + (r.h - size) / 2, size, size),
+        icon,
+        if item.is_none() { AQUA } else { SOFT },
+    );
+    let left = inset + size + 11;
+    s.label(
+        r.part(left, r.w - left - 6),
+        label,
+        if large { 19 } else { 15 },
+        if item.is_none() { AQUA } else { LIGHT },
+        true,
+        Align::Left,
+    );
+}
+
+pub(super) fn home(s: &mut Scene, view: &ViewState) {
+    let b = s.body;
+    let compact = s.compact;
+    if matches!(view.mode, LaunchMode::View(_)) || view.reading {
+        let r = b.inset(12);
+        s.title(
+            r.row(8, 48),
+            if view.reading {
+                "Читаем отчёт…"
+            } else {
+                "Просмотр отчёта"
+            },
+        );
+        s.label(
+            r.row(64, 34),
+            view.error
+                .as_deref()
+                .unwrap_or("Здесь можно открыть файл .mwdiag без опроса этого компьютера."),
+            16,
+            if view.error.is_some() { RED } else { SOFT },
+            false,
+            Align::Left,
+        );
+        s.command(
+            r.row(114, 45).part(0, 240),
+            "Открыть отчёт",
+            Action::Open,
+            if view.reading {
+                Style::Disabled
+            } else {
+                Style::Primary
+            },
+            Some(Icon::Folder),
+        );
+        return;
+    }
+    let heading = if compact { 38 } else { 57 };
+    let hero_y = heading + if compact { 5 } else { 16 };
+    let banner_h = if compact { 55 } else { 77 };
+    let banner_y = b.h - banner_h;
+    let usable = banner_y - hero_y;
+    let hero_h = (usable / 3).clamp(50, 132);
+    s.title(b.row(0, heading), "Диагностика компьютера");
+    s.button(
+        b.row(1, heading - 2).part(b.w - 244, 244),
+        "Восстановить осмотр",
+        Action::Recover,
+        Style::Link,
+    );
+    for (i, (label, hint, icon, action)) in [
+        (
+            "Полный осмотр",
+            "Состав ПК, драйверы и состояние устройств",
+            Icon::Scan,
+            Action::Full,
+        ),
+        (
+            "Открыть отчёт",
+            "Просмотр сохранённого файла .mwdiag",
+            Icon::Folder,
+            Action::Open,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let card = b
+            .row(hero_y, hero_h)
+            .column(i as i32, 2, if compact { 10 } else { 16 });
+        let primary = i == 0;
+        let fg = if primary { INK } else { LIGHT };
+        s.block(
+            card,
+            if primary { TEAL } else { RAISED },
+            if primary { TEAL } else { BORDER },
+            11,
+        );
+        s.register(card, action, true);
+        let side = if compact { 23 } else { 31 };
+        let inset = if compact { 14 } else { 22 };
+        let start = side + inset * 2;
+        let area = card.part(start, card.w - start - 30);
+        s.icon(
+            Rect::new(card.x + inset, card.y + (hero_h - side) / 2, side, side),
+            icon,
+            fg,
+        );
+        s.icon(
+            Rect::new(card.x + card.w - 32, card.y + hero_h / 2 - 9, 18, 18),
+            Icon::Arrow,
+            fg,
+        );
+        let hint_visible = hero_h >= 74 && area.w >= 335;
+        let label_rect = if hint_visible {
+            area.row(hero_h / 2 - 30, 33)
+        } else {
+            area
+        };
+        s.label(
+            label_rect,
+            label,
+            if compact { 19 } else { 23 },
+            fg,
+            true,
+            Align::Left,
+        );
+        if hint_visible {
+            s.label(
+                area.row(hero_h / 2 + 6, 25),
+                hint,
+                15,
+                if primary { INK } else { SOFT },
+                false,
+                Align::Left,
+            );
+        }
+    }
+    let section = if compact { 34 } else { 54 };
+    let tile_y = hero_y + hero_h + section;
+    s.label(
+        b.row(tile_y - section, section),
+        "Проверить отдельно",
+        if compact { 17 } else { 21 },
+        LIGHT,
+        true,
+        Align::Left,
+    );
+    let gap = if compact { 7 } else { 12 };
+    let tile_h = (banner_y - tile_y - gap * 3) / 2;
+    for i in 0..8 {
+        let r = b
+            .row(tile_y + (tile_h + gap) * (i / 4), tile_h)
+            .column(i % 4, 4, gap);
+        tile(
+            s,
+            r,
+            if i == 7 {
+                None
+            } else {
+                Some(TOOLS[i as usize])
+            },
+        );
+    }
+    let banner = b.row(banner_y, banner_h);
+    s.block(banner.row(0, 1), BORDER, BORDER, 0);
+    if let Some(error) = &view.error {
+        s.label(banner, error, 15, RED, false, Align::Left);
+    } else if view.access.limited() {
+        let message = banner.part(0, b.w - 190);
+        s.label(
+            message.row(4, banner_h / 2),
+            view.access.reason(),
+            if compact { 15 } else { 17 },
+            AMBER,
+            true,
+            Align::Left,
+        );
+        s.label(
+            message.row(banner_h / 2, banner_h / 2),
+            "Часть датчиков недоступна. Можно начать осмотр без них.",
+            if compact { 14 } else { 16 },
+            SOFT,
+            false,
+            Align::Left,
+        );
+        s.button(
+            banner.part(b.w - 180, 180).row((banner_h - 38) / 2 + 1, 38),
+            "Повторить запрос",
+            Action::RetryAccess,
+            Style::Normal,
+        );
+    } else {
+        s.label(
+            banner,
+            "Выберите проверку. Заказ и папку можно указать позже.",
+            16,
+            SOFT,
+            false,
+            Align::Left,
+        );
+    }
+}
+
+pub(super) fn all(s: &mut Scene) {
+    let b = s.body;
+    let top = if s.compact { 44 } else { 63 };
+    s.title(b.row(0, top), "Все проверки");
+    s.button(
+        b.row(2, top - 6).part(b.w - 108, 108),
+        "Назад",
+        Action::Back,
+        Style::Link,
+    );
+    let gap = if s.compact { 7 } else { 12 };
+    let h = ((b.h - top - gap * 3) / 4).min(106);
+    for (i, id) in TOOLS.into_iter().enumerate() {
+        let i = i as i32;
+        tile(
+            s,
+            b.row(top + (h + gap) * (i / 4), h).column(i % 4, 4, gap),
+            Some(id),
+        );
+    }
+}
+
+pub(super) fn test(s: &mut Scene, view: &ViewState, id: CheckId) {
+    let b = s.body;
+    let (label, icon) = tool(id);
+    s.title(b.row(0, 44), label);
+    s.button(
+        b.row(4, 36).part(b.w - 184, 184),
+        "Этап и заказ",
+        Action::Settings,
+        Style::Normal,
+    );
+    let area = b.row(51, b.h - 108);
+    s.block(area, CARD, BORDER, 9);
+    let size = if s.compact { 36 } else { 55 };
+    s.icon(
+        Rect::new(area.x + 24, area.y + area.h / 2 - size / 2, size, size),
+        icon,
+        AQUA,
+    );
+    let content = area.part(size + 50, area.w - size - 66);
+    s.label(
+        content.row(content.h / 2 - 33, 29),
+        "Инструмент пока недоступен в этой сборке",
+        if s.compact { 18 } else { 22 },
+        LIGHT,
+        true,
+        Align::Left,
+    );
+    s.label(
+        content.row(content.h / 2, 36),
+        if view.check_note.is_empty() {
+            "Можно оставить замечание и отметить пропуск."
+        } else {
+            &view.check_note
+        },
+        16,
+        SOFT,
+        false,
+        Align::Left,
+    );
+    let row = b.row(b.h - 46, 41);
+    s.button(
+        row.part(0, 222),
+        "Замечание мастера",
+        Action::CheckNote,
+        Style::Normal,
+    );
+    s.button(
+        row.part(row.w - 243, 243),
+        "Пропустить проверку",
+        Action::Skip,
+        Style::Normal,
+    );
+}
+
+pub(super) fn result(s: &mut Scene, view: &ViewState, index: usize) {
+    let Some(report) = view.report() else { return };
+    let Some(check) = report.checks.get(index) else {
+        return;
+    };
+    let b = s.body;
+    let (label, icon) = tool(check.id);
+    s.title(
+        b.row(0, 46),
+        format!("{label}   ·   Попытка {}", check.attempt),
+    );
+    s.button(
+        b.row(5, 36).part(b.w - 158, 158),
+        "Этап и заказ",
+        Action::Settings,
+        Style::Normal,
+    );
+    let box_rect = b.row(55, b.h - 116);
+    s.block(box_rect, CARD, BORDER, 10);
+    s.icon(
+        Rect::new(box_rect.x + 20, box_rect.y + box_rect.h / 2 - 16, 32, 32),
+        icon,
+        AQUA,
+    );
+    let (message, color) = summary::check_status(check.status);
+    let message_rect = box_rect.part(71, box_rect.w - 93);
+    s.label(
+        message_rect.row(box_rect.h / 2 - 34, 34),
+        message,
+        21,
+        color,
+        true,
+        Align::Left,
+    );
+    s.label(
+        message_rect.row(box_rect.h / 2 + 4, 30),
+        if check.note.is_empty() {
+            "Результат добавлен в текущий осмотр."
+        } else {
+            &check.note
+        },
+        16,
+        SOFT,
+        false,
+        Align::Left,
+    );
+    let row = b.row(b.h - 49, 42);
+    s.button(
+        row.column(0, 4, 8),
+        "Повторить",
+        Action::Repeat,
+        Style::Normal,
+    );
+    s.button(
+        row.column(1, 4, 8),
+        "Добавить проверку",
+        Action::All,
+        Style::Selected,
+    );
+    s.button(
+        row.column(2, 4, 8),
+        "Сводка",
+        Action::Tab(Tab::Overview),
+        Style::Normal,
+    );
+    if report.collection.mode == CollectionMode::Selected {
+        s.button(
+            row.column(3, 4, 8),
+            "Полный осмотр",
+            Action::Full,
+            Style::Normal,
+        );
+    } else {
+        s.button(
+            row.column(3, 4, 8),
+            "Замечание",
+            Action::Note,
+            Style::Normal,
+        );
+    }
+}
+
+pub(super) fn stage(stage: Stage) -> &'static str {
+    match stage {
+        Stage::Before => "До ремонта",
+        Stage::After => "После ремонта",
+        Stage::Standalone => "Без привязки",
+    }
+}
+
+pub(super) fn panel(s: &mut Scene, view: &ViewState, panel: Panel) {
+    use Panel::*;
+    let b = s.body;
+    let title = match panel {
+        Settings => "Этап и заказ",
+        Note => "Заметка к осмотру",
+        CheckNote => "Замечание к проверке",
+        Open => "Открыть отчёт",
+        Folder => "Папка для отчётов",
+        Recover => "Восстановить осмотр",
+        Send => "Передача в MyWork",
+        Close => "Закрыть программу?",
+        EndRun => "Остановить нагрузку и завершить осмотр?",
+        Finished => "Осмотр завершён",
+        Cleanup => "Удалить рабочую копию?",
+    };
+    s.title(b.row(0, 42), title);
+    s.button(
+        b.row(2, 36).part(b.w - 125, 125),
+        "Назад",
+        Action::Back,
+        Style::Link,
+    );
+    let body = b.row(47, b.h - 47);
+    let row = body.row(body.h - 45, 40);
+    let height = if s.compact { 36 } else { 44 };
+    let gap = if s.compact { 6 } else { 14 };
+    let tip = |s: &mut Scene, y, text: &str, color| {
+        s.label(
+            body.row(y, 29),
+            text,
+            if s.compact { 15 } else { 17 },
+            color,
+            false,
+            Align::Left,
+        )
+    };
+    let primary = |s: &mut Scene, label: &str| {
+        s.button(
+            row.part(row.w - 224, 224),
+            label,
+            Action::Apply,
+            Style::Primary,
+        )
+    };
+    match panel {
+        Settings => {
+            for (i, value) in [Stage::Before, Stage::After, Stage::Standalone]
+                .into_iter()
+                .enumerate()
+            {
+                s.button(
+                    body.row(0, height).column(i as i32, 3, 8),
+                    stage(value),
+                    Action::Stage(value),
+                    if view.stage == value {
+                        Style::Selected
+                    } else {
+                        Style::Normal
+                    },
+                );
+            }
+            tip(
+                s,
+                height + gap,
+                if view.stage == Stage::After {
+                    "Заказ необязателен. Сравнение с прежним отчётом пока недоступно."
+                } else {
+                    "Если заказа нет, оставьте поле пустым."
+                },
+                SOFT,
+            );
+            let line = body.row(height + 2 * gap + 28, height + 6);
+            for (i, label) in ["Номер заказа", "Штрихкод"].into_iter().enumerate()
+            {
+                s.button(
+                    line.part(i as i32 * 152, 144),
+                    label,
+                    Action::Barcode(i == 1),
+                    if view.barcode == (i == 1) {
+                        Style::Selected
+                    } else {
+                        Style::Normal
+                    },
+                );
+            }
+            s.field(line.part(308, line.w - 308));
+            primary(s, "Применить");
+        }
+        Note | CheckNote => {
+            tip(
+                s,
+                0,
+                "Текст войдёт в отчёт. Не указывайте личные данные и пароли.",
+                AMBER,
+            );
+            s.field(body.row(34, (body.h - 93).min(170)));
+            primary(s, "Применить");
+        }
+        Folder | Open | Recover => {
+            tip(
+                s,
+                0,
+                match panel {
+                    Open => "Выберите файл .mwdiag или введите полный путь.",
+                    Recover => "Выберите папку с рабочими копиями. Проверки не запустятся.",
+                    _ => "Укажите папку. После проверки записи здесь сохранится отчёт.",
+                },
+                SOFT,
+            );
+            let line = body.row(34, height + 9);
+            s.field(line.part(0, line.w - 167));
+            s.button(
+                line.part(line.w - 156, 156),
+                "Обзор…",
+                Action::Browse,
+                if view.picker.is_none() {
+                    Style::Normal
+                } else {
+                    Style::Disabled
+                },
+            );
+            if view.report().is_none() {
+                if let Some(error) = &view.error {
+                    tip(s, 90, error, RED);
+                } else if view.reading {
+                    tip(s, 90, "Идёт чтение…", MUTED);
+                }
+            }
+            primary(
+                s,
+                match panel {
+                    Open => "Открыть",
+                    Recover => "Найти копии",
+                    _ => "Сохранить отчёт",
+                },
+            );
+        }
+        EndRun => {
+            tip(
+                s,
+                0,
+                "Нагрузка ещё идёт. В отчёт войдут результаты до остановки.",
+                AMBER,
+            );
+            primary(s, "Остановить и завершить");
+        }
+        Send | Finished | Close | Cleanup => {
+            let file = view.saved();
+            let text = match panel {
+                Send => {
+                    if view.current_saved() {
+                        "Приём пока недоступен · файл сохранён"
+                    } else {
+                        "Приём пока недоступен. Сохраните отчёт для переноса."
+                    }
+                }
+                Close if view.saving() => {
+                    "Запись ещё идёт. Дождитесь результата или закройте без сохранения."
+                }
+                Close if view.running() => {
+                    "Можно завершить осмотр или сохранить его как прерванный."
+                }
+                Close | Finished if !view.current_saved() => {
+                    "Есть несохранённые результаты. Сохраните отчёт перед закрытием."
+                }
+                Close | Finished => {
+                    "Последняя редакция сохранена. Файл можно перенести на другой компьютер."
+                }
+                _ => {
+                    "Удалится только рабочая копия этого осмотра. Файлы .mwdiag и очередь сохранятся."
+                }
+            };
+            tip(s, 0, text, if view.current_saved() { AQUA } else { AMBER });
+            if let Some(report) = view.report() {
+                tip(
+                    s,
+                    34,
+                    &format!(
+                        "{}   ·   {}   ·   Устройств {}   ·   Проверок {}",
+                        stage(report.stage),
+                        summary::order(report),
+                        report.devices.len(),
+                        report.checks.len()
+                    ),
+                    SOFT,
+                );
+            }
+            if let Some(file) = file {
+                tip(s, 68, &file.path.to_string_lossy(), LIGHT);
+            } else {
+                tip(s, 68, "Нет сохранённой копии", MUTED);
+            }
+            match panel {
+                Send => {
+                    s.button(
+                        row.part(0, 202),
+                        "Выбрать папку",
+                        Action::Folder,
+                        Style::Normal,
+                    );
+                    if view.running() {
+                        s.button(
+                            row.part(214, 190),
+                            "Этап и заказ",
+                            Action::Settings,
+                            Style::Normal,
+                        );
+                    }
+                }
+                Cleanup => primary(s, "Удалить копию"),
+                Close | Finished => {
+                    if !view.current_saved() || view.saving() || view.running() {
+                        s.button(
+                            row.part(0, 250),
+                            "Закрыть без сохранения",
+                            Action::Discard,
+                            Style::Danger,
+                        );
+                    }
+                    if view.can_cleanup() {
+                        s.button(
+                            row.part(0, 250),
+                            "Удалить рабочую копию",
+                            Action::Cleanup,
+                            Style::Normal,
+                        );
+                    }
+                    if panel == Close && !view.saving() && (view.running() || !view.current_saved())
+                    {
+                        s.button(
+                            row.part(row.w - 242, 242),
+                            "Сохранить и закрыть",
+                            Action::Suspend,
+                            Style::Normal,
+                        );
+                    } else if view.current_saved() && !view.saving() {
+                        s.button(
+                            row.part(row.w - 210, 210),
+                            "Закрыть",
+                            Action::Close,
+                            Style::Normal,
+                        );
+                    }
+                }
+                _ => (),
+            }
+        }
+    }
+}

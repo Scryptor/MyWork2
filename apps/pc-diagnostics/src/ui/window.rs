@@ -1,0 +1,718 @@
+//! Поток Win32 единолично меняет модель и дерево рисования. Оконная
+//! процедура не заимствует модель повторно во время вызовов Windows.
+mod dialog;
+mod paint;
+
+use super::*;
+use crate::{
+    DeviceChange,
+    win::{elevation, inventory::WindowsInventory, sensors::ProbeClient},
+};
+use paint::Frame;
+use std::{
+    cell::RefCell,
+    collections::VecDeque,
+    ptr::{null, null_mut},
+    rc::Rc,
+    sync::{Arc, Mutex, mpsc},
+    thread,
+    time::{Instant, SystemTime},
+};
+use windows_sys::{
+    Win32::{
+        Foundation::*,
+        Graphics::Gdi::*,
+        System::LibraryLoader::{
+            GetModuleHandleW, LOAD_LIBRARY_SEARCH_SYSTEM32, SetDefaultDllDirectories,
+        },
+        UI::{
+            Controls::{EM_SETLIMITTEXT, EM_SETSEL},
+            HiDpi::*,
+            Input::KeyboardAndMouse::*,
+            WindowsAndMessaging::*,
+        },
+    },
+    w,
+};
+
+thread_local! {
+    static FRAME:RefCell<Option<Frame>>=const { RefCell::new(None) };
+    static INPUT:RefCell<VecDeque<Input>>=const { RefCell::new(VecDeque::new()) };
+}
+
+enum Input {
+    Size,
+    Timer,
+    Click(i32, i32, bool),
+    Move(i32, i32),
+    Close,
+    Wheel(i16),
+}
+
+fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain([0]).collect()
+}
+fn px(dip: i32, dpi: i32) -> i32 {
+    (dip * dpi + 48) / 96
+}
+fn dpi(hwnd: HWND) -> i32 {
+    unsafe { GetDpiForWindow(hwnd).max(96) as i32 }
+}
+
+fn queue(input: Input) -> LRESULT {
+    INPUT.with_borrow_mut(|q| q.push_back(input));
+    0
+}
+
+unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let x = lp as i16 as i32;
+    let y = (lp >> 16) as i16 as i32;
+    unsafe {
+        match msg {
+            WM_CLOSE => queue(Input::Close),
+            WM_DESTROY => {
+                PostQuitMessage(0);
+                0
+            }
+            WM_PAINT => {
+                paint::paint(hwnd, FRAME.with_borrow(Clone::clone));
+                0
+            }
+            WM_ERASEBKGND => 1,
+            WM_CTLCOLOREDIT => {
+                SetTextColor(wp as HDC, paint::rgb(scene::LIGHT));
+                SetBkColor(wp as HDC, paint::rgb(scene::RAISED));
+                SetDCBrushColor(wp as HDC, paint::rgb(scene::RAISED));
+                GetStockObject(DC_BRUSH) as LRESULT
+            }
+            WM_SIZE => queue(Input::Size),
+            WM_TIMER => queue(Input::Timer),
+            WM_LBUTTONDOWN | WM_LBUTTONUP => queue(Input::Click(x, y, msg == WM_LBUTTONDOWN)),
+            WM_MOUSEMOVE => queue(Input::Move(x, y)),
+            WM_MOUSEWHEEL => queue(Input::Wheel((wp >> 16) as i16)),
+            WM_GETMINMAXINFO => {
+                let d = dpi(hwnd);
+                let mut area = RECT {
+                    left: 0,
+                    top: 0,
+                    right: px(760, d),
+                    bottom: px(360, d),
+                };
+                AdjustWindowRectExForDpi(&mut area, WS_OVERLAPPEDWINDOW, 0, 0, d as u32);
+                (*(lp as *mut MINMAXINFO)).ptMinTrackSize = POINT {
+                    x: area.right - area.left,
+                    y: area.bottom - area.top,
+                };
+                0
+            }
+            WM_DPICHANGED => {
+                let r = *(lp as *const RECT);
+                SetWindowPos(
+                    hwnd,
+                    null_mut(),
+                    r.left,
+                    r.top,
+                    r.right - r.left,
+                    r.bottom - r.top,
+                    SWP_NOACTIVATE | SWP_NOZORDER,
+                );
+                queue(Input::Size)
+            }
+            _ => DefWindowProcW(hwnd, msg, wp, lp),
+        }
+    }
+}
+
+fn create_window() -> Result<HWND, AppError> {
+    unsafe {
+        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let class = WNDCLASSW {
+            style: CS_HREDRAW | CS_VREDRAW,
+            lpfnWndProc: Some(proc),
+            hInstance: GetModuleHandleW(null()),
+            hCursor: LoadCursorW(null_mut(), IDC_ARROW),
+            lpszClassName: w!("MyWorkDiagnostics"),
+            ..Default::default()
+        };
+        if RegisterClassW(&class) == 0 {
+            return Err(AppError::Window);
+        }
+        let mut area = RECT::default();
+        if SystemParametersInfoW(SPI_GETWORKAREA, 0, (&raw mut area).cast(), 0) == 0 {
+            area.right = GetSystemMetrics(SM_CXSCREEN);
+            area.bottom = GetSystemMetrics(SM_CYSCREEN);
+        }
+        let d = GetDpiForSystem().max(96) as i32;
+        let width = (area.right - area.left).min(px(1160, d));
+        let height = (area.bottom - area.top).min(px(792, d));
+        let hwnd = CreateWindowExW(
+            0,
+            class.lpszClassName,
+            w!("MyWork Diagnostics"),
+            WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+            (area.left + area.right - width) / 2,
+            (area.top + area.bottom - height) / 2,
+            width,
+            height,
+            null_mut(),
+            null_mut(),
+            class.hInstance,
+            null(),
+        );
+        if hwnd.is_null() || SetTimer(hwnd, 1, 80, None) == 0 {
+            return Err(AppError::Window);
+        }
+        Ok(hwnd)
+    }
+}
+
+struct Edit {
+    handle: HWND,
+    font: HFONT,
+    panel: Panel,
+    dpi: i32,
+}
+
+impl Edit {
+    fn new(hwnd: HWND, panel: Panel, d: i32) -> Option<Self> {
+        let multiline = matches!(panel, Panel::Note | Panel::CheckNote);
+        let style = if multiline {
+            (ES_MULTILINE | ES_WANTRETURN | ES_AUTOVSCROLL) as u32 | WS_VSCROLL
+        } else {
+            ES_AUTOHSCROLL as u32
+        };
+        unsafe {
+            let handle = CreateWindowExW(
+                0,
+                w!("EDIT"),
+                null(),
+                WS_CHILD | WS_TABSTOP | style,
+                0,
+                0,
+                1,
+                1,
+                hwnd,
+                null_mut(),
+                GetModuleHandleW(null()),
+                null(),
+            );
+            if handle.is_null() {
+                return None;
+            }
+            let font = paint::font(16, false, d);
+            SendMessageW(handle, WM_SETFONT, font as usize, 0);
+            SendMessageW(handle, EM_SETLIMITTEXT, 32767, 0);
+            Some(Self {
+                handle,
+                font,
+                panel,
+                dpi: d,
+            })
+        }
+    }
+
+    fn text(&self) -> String {
+        unsafe {
+            let mut buffer = vec![0u16; GetWindowTextLengthW(self.handle) as usize + 1];
+            let n = GetWindowTextW(self.handle, buffer.as_mut_ptr(), buffer.len() as i32);
+            String::from_utf16_lossy(&buffer[..n as usize])
+        }
+    }
+}
+
+impl Drop for Edit {
+    fn drop(&mut self) {
+        unsafe {
+            DestroyWindow(self.handle);
+            DeleteObject(self.font);
+        }
+    }
+}
+
+enum Reply {
+    Event(UiEvent),
+    Access(Result<ProbeClient, Access>),
+}
+
+struct Window {
+    hwnd: HWND,
+    view: ViewState,
+    scene: Rc<Scene>,
+    started: Instant,
+    dpi: i32,
+    focus: Option<Action>,
+    hover: Option<Action>,
+    down: Option<Action>,
+    edit: Option<Edit>,
+    inventory: Option<WindowsInventory>,
+    client: Option<Arc<Mutex<ProbeClient>>>,
+    tx: mpsc::Sender<Reply>,
+    rx: mpsc::Receiver<Reply>,
+    file_tx: mpsc::Sender<FileOp>,
+    exiting: bool,
+}
+
+fn time(started: Instant) -> Timestamp {
+    Timestamp {
+        utc: SystemTime::now().into(),
+        monotonic_ms: started.elapsed().as_millis() as u64,
+    }
+}
+
+pub(super) fn launch(mode: LaunchMode) -> Result<(), AppError> {
+    if !elevation::user_context() {
+        return Err(AppError::Elevated);
+    }
+    unsafe {
+        SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
+    }
+    let hwnd = create_window()?;
+    let (tx, rx) = mpsc::channel();
+    let (file_tx, file_rx) = mpsc::channel();
+    let replies = tx.clone();
+    let file_worker = thread::Builder::new()
+        .name("mwdiag-files".into())
+        .spawn(move || {
+            let mut files = Files::default();
+            for job in file_rx {
+                if replies.send(Reply::Event(files.execute(job))).is_err() {
+                    break;
+                }
+            }
+            let _ = files.finish();
+        })
+        .map_err(|_| AppError::Worker)?;
+    let started = Instant::now();
+    let view = ViewState::new(mode, time(started));
+    let scene = Rc::new(compose(&view, 760, 360));
+    let mut window = Window {
+        hwnd,
+        view,
+        scene,
+        started,
+        dpi: dpi(hwnd),
+        focus: None,
+        hover: None,
+        down: None,
+        edit: None,
+        inventory: None,
+        client: None,
+        tx,
+        rx,
+        file_tx,
+        exiting: false,
+    };
+    window.layout();
+    unsafe {
+        ShowWindow(hwnd, SW_SHOW);
+    }
+    window.dispatch(UiEvent::Start);
+    window.layout();
+    loop {
+        let mut msg = MSG::default();
+        match unsafe { GetMessageW(&mut msg, null_mut(), 0, 0) } {
+            -1 => return Err(AppError::Window),
+            0 => break,
+            _ => (),
+        }
+        if !(msg.message == WM_KEYDOWN && window.key(msg.wParam as u16, msg.lParam)) {
+            unsafe {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
+        while let Some(input) = INPUT.with_borrow_mut(VecDeque::pop_front) {
+            if !window.exiting {
+                window.input(input);
+            }
+        }
+    }
+    FRAME.with_borrow_mut(|f| *f = None);
+    // В обычном случае последняя запись уже подтверждена. После явного
+    // отказа от сохранения или во время чтения не ждём зависший носитель.
+    drop(window.file_tx);
+    if !window.view.saving() && !window.view.reading {
+        let _ = file_worker.join();
+    }
+    drop(window.inventory);
+    if let Some(client) = window.client.and_then(Arc::into_inner)
+        && let Ok(client) = client.into_inner()
+    {
+        let _ = client.stop();
+    }
+    Ok(())
+}
+
+impl Window {
+    fn effect(&mut self, effect: Effect) {
+        let tx = self.tx.clone();
+        match effect {
+            Effect::RequestAccess => {
+                thread::spawn(move || {
+                    let _ = tx.send(Reply::Access(elevation::request()));
+                });
+            }
+            Effect::Choose(picker) => {
+                thread::spawn(move || {
+                    let _ = tx.send(Reply::Event(UiEvent::Chosen(
+                        picker,
+                        dialog::choose(picker),
+                    )));
+                });
+            }
+            Effect::SuggestFolder => {
+                thread::spawn(move || {
+                    let _ = tx.send(Reply::Event(UiEvent::Suggested(dialog::suggestion())));
+                });
+            }
+            Effect::File(job) => {
+                if self.file_tx.send(job).is_err() {
+                    self.view.error = Some(AppError::Worker.to_string());
+                    self.view.files.pending = 0;
+                    self.view.reading = false;
+                    self.view.close_after_save = false;
+                }
+            }
+            Effect::StartInventory => {
+                if let Some(session) = self.view.session() {
+                    let mut inventory = WindowsInventory::start(session);
+                    if let Some(client) = &self.client {
+                        inventory.set_protected(client.clone());
+                    }
+                    self.view.notifications_missing = inventory.notification_error().is_some();
+                    self.inventory = Some(inventory);
+                }
+            }
+            Effect::Exit => {
+                self.exiting = true;
+                self.edit = None;
+                unsafe {
+                    DestroyWindow(self.hwnd);
+                }
+            }
+            // Поиск мастерской подключается в задаче 12, исполнитель нагрузки в задаче 10.
+            Effect::FindWorkshop | Effect::StopRun => (),
+        }
+    }
+
+    fn dispatch(&mut self, event: UiEvent) {
+        let before = (self.view.page, self.view.panel);
+        for effect in reduce(&mut self.view, event) {
+            self.effect(effect);
+        }
+        if !self.view.running() {
+            self.inventory = None;
+        }
+        if before != (self.view.page, self.view.panel) {
+            self.focus = None;
+            self.hover = None;
+            self.down = None;
+        }
+    }
+
+    fn activate(&mut self, action: Action) {
+        if action == Action::Edit {
+            if let Some(edit) = &self.edit {
+                unsafe {
+                    SetFocus(edit.handle);
+                }
+            }
+            return;
+        }
+        if let Some(edit) = &self.edit {
+            self.view.input = edit.text();
+        }
+        self.dispatch(UiEvent::Tick(time(self.started)));
+        self.dispatch(UiEvent::Action(action));
+        if !self.exiting {
+            self.layout();
+        }
+    }
+
+    fn tick(&mut self) {
+        let now = time(self.started);
+        let mut changed = false;
+        let mut inventory_changed = false;
+        if let Some(edit) = &self.edit {
+            self.view.input = edit.text();
+        }
+        while let Ok(reply) = self.rx.try_recv() {
+            changed = true;
+            match reply {
+                Reply::Event(event) => self.dispatch(event),
+                Reply::Access(Err(access)) => self.dispatch(UiEvent::Access(access)),
+                Reply::Access(Ok(client)) => {
+                    let client = Arc::new(Mutex::new(client));
+                    if let Some(inventory) = &mut self.inventory {
+                        inventory.set_protected(client.clone());
+                        if let Some(session) = self.view.session_mut() {
+                            let _ = session.apply(crate::Event::Refresh(crate::Group::System));
+                        }
+                    }
+                    self.client = Some(client);
+                    self.dispatch(UiEvent::Access(Access::Ready));
+                }
+            }
+            if self.exiting {
+                return;
+            }
+        }
+        if let Some(inventory) = &mut self.inventory
+            && let Some(live) = self.view.session_mut()
+        {
+            let state = live.view().collection.clone();
+            match inventory.update(live, now, |_| {}) {
+                Ok(changes) => {
+                    inventory_changed = state != live.view().collection || !changes.is_empty();
+                    changed |= inventory_changed;
+                    for change in changes {
+                        if let DeviceChange::Limit(limit) = change {
+                            self.view.notice = Some(limit.label().into());
+                        }
+                    }
+                }
+                Err(e) => {
+                    self.view.error = Some(e.to_string());
+                    changed = true;
+                }
+            }
+        }
+        let pending = self.view.saving();
+        if inventory_changed && self.view.running() {
+            let mut effects = vec![];
+            self.view
+                .checkpoint(crate::report::CheckpointTrigger::Change, &mut effects);
+            for effect in effects {
+                self.effect(effect);
+            }
+        }
+        let page = self.view.page;
+        self.dispatch(UiEvent::Tick(now));
+        if !self.exiting && (changed || page != self.view.page || pending != self.view.saving()) {
+            self.layout();
+        }
+    }
+
+    fn layout(&mut self) {
+        self.dpi = dpi(self.hwnd);
+        let mut r = RECT::default();
+        unsafe {
+            GetClientRect(self.hwnd, &mut r);
+        }
+        if r.right <= 0 || r.bottom <= 0 {
+            return;
+        }
+        let scene = self
+            .view
+            .reflow(r.right * 96 / self.dpi, r.bottom * 96 / self.dpi);
+        if self
+            .focus
+            .is_some_and(|action| scene.find(action).is_none())
+        {
+            self.focus = None;
+        }
+        if let (Some(panel), Some(bounds)) = (self.view.panel, scene.edit) {
+            let new = self
+                .edit
+                .as_ref()
+                .is_none_or(|e| e.panel != panel || e.dpi != self.dpi);
+            if new {
+                if let Some(edit) = &self.edit
+                    && edit.panel == panel
+                {
+                    self.view.input = edit.text();
+                }
+                self.edit = Edit::new(self.hwnd, panel, self.dpi);
+            }
+            if let Some(edit) = &self.edit {
+                unsafe {
+                    // EDIT вычисляет прокрутку по ширине в момент выделения.
+                    // При исходной ширине 1 px оставалась видна одна буква пути.
+                    SetWindowPos(
+                        edit.handle,
+                        null_mut(),
+                        px(bounds.x, self.dpi),
+                        px(bounds.y, self.dpi),
+                        px(bounds.w, self.dpi),
+                        px(bounds.h, self.dpi),
+                        SWP_SHOWWINDOW | SWP_NOACTIVATE | SWP_NOZORDER,
+                    );
+                    if edit.text() != self.view.input {
+                        SetWindowTextW(edit.handle, wide(&self.view.input).as_ptr());
+                        SendMessageW(edit.handle, EM_SETSEL, 0, -1);
+                    }
+                    if new {
+                        SetFocus(edit.handle);
+                        self.focus = Some(Action::Edit);
+                    }
+                }
+            }
+        } else if self.edit.take().is_some() {
+            unsafe {
+                SetFocus(self.hwnd);
+            }
+        }
+        self.scene = Rc::new(scene);
+        self.repaint();
+    }
+
+    fn repaint(&self) {
+        FRAME.with_borrow_mut(|f| {
+            *f = Some(Frame {
+                scene: self.scene.clone(),
+                dpi: self.dpi,
+                focus: self.focus,
+                hover: self.hover,
+            })
+        });
+        unsafe {
+            InvalidateRect(self.hwnd, null(), 0);
+        }
+    }
+
+    fn page(&mut self, action: Action) {
+        if self
+            .scene
+            .buttons
+            .iter()
+            .any(|b| b.action == action && b.enabled)
+        {
+            self.activate(action);
+        }
+    }
+
+    fn input(&mut self, input: Input) {
+        match input {
+            Input::Size => {
+                if let Some(edit) = &self.edit {
+                    self.view.input = edit.text();
+                }
+                self.layout();
+            }
+            Input::Timer => self.tick(),
+            Input::Close => self.activate(Action::Close),
+            Input::Move(x, y) => {
+                let action = self.scene.hit(x * 96 / self.dpi, y * 96 / self.dpi);
+                if self.hover != action {
+                    self.hover = action;
+                    self.repaint();
+                }
+                unsafe {
+                    SetCursor(LoadCursorW(
+                        null_mut(),
+                        if action.is_some() {
+                            IDC_HAND
+                        } else {
+                            IDC_ARROW
+                        },
+                    ));
+                }
+            }
+            Input::Click(x, y, down) => {
+                let action = self.scene.hit(x * 96 / self.dpi, y * 96 / self.dpi);
+                if down {
+                    self.down = action;
+                    self.focus = None;
+                    unsafe {
+                        SetFocus(self.hwnd);
+                        SetCapture(self.hwnd);
+                    }
+                    self.repaint();
+                } else {
+                    unsafe {
+                        ReleaseCapture();
+                    }
+                    if let Some(clicked) = self.down.take()
+                        && Some(clicked) == action
+                    {
+                        self.activate(clicked);
+                    }
+                }
+            }
+            Input::Wheel(delta) => {
+                self.page(if delta > 0 {
+                    Action::PreviousPage
+                } else {
+                    Action::NextPage
+                });
+            }
+        }
+    }
+
+    fn key(&mut self, key: u16, lp: LPARAM) -> bool {
+        if self.view.test_owns_keys() {
+            return true;
+        }
+        let editing = self
+            .edit
+            .as_ref()
+            .is_some_and(|e| e.handle == unsafe { GetFocus() });
+        let ctrl = unsafe { GetKeyState(VK_CONTROL.into()) } < 0;
+        if key == VK_TAB {
+            let order: Vec<_> = self
+                .scene
+                .buttons
+                .iter()
+                .filter(|b| b.enabled)
+                .map(|b| b.action)
+                .collect();
+            if order.is_empty() {
+                return true;
+            }
+            let pos = self.focus.and_then(|a| order.iter().position(|&b| a == b));
+            let reverse = unsafe { GetKeyState(VK_SHIFT.into()) } < 0;
+            let index = if reverse {
+                (pos.unwrap_or(0) + order.len() - 1) % order.len()
+            } else {
+                pos.map_or(0, |i| (i + 1) % order.len())
+            };
+            self.focus = Some(order[index]);
+            if self.focus == Some(Action::Edit) {
+                self.activate(Action::Edit);
+            } else {
+                unsafe {
+                    SetFocus(self.hwnd);
+                }
+            }
+            self.repaint();
+            return true;
+        }
+        if key == VK_ESCAPE {
+            if self.view.panel.is_some() || self.scene.find(Action::Back).is_some() {
+                self.activate(Action::Back);
+            }
+            return true;
+        }
+        if editing {
+            if ctrl && key == VK_A {
+                unsafe {
+                    SendMessageW(GetFocus(), EM_SETSEL, 0, -1);
+                }
+                return true;
+            }
+            if key == VK_RETURN
+                && (ctrl || !matches!(self.view.panel, Some(Panel::Note | Panel::CheckNote)))
+            {
+                self.activate(Action::Apply);
+                return true;
+            }
+            return false;
+        }
+        match key {
+            VK_SPACE | VK_RETURN => {
+                if lp & (1 << 30) == 0
+                    && let Some(action) = self.focus
+                {
+                    self.page(action);
+                }
+            }
+            VK_NEXT | VK_DOWN => self.page(Action::NextPage),
+            VK_PRIOR | VK_UP => self.page(Action::PreviousPage),
+            VK_HOME => self.page(Action::FirstPage),
+            VK_END => self.page(Action::LastPage),
+            VK_S if ctrl => self.page(Action::Save),
+            _ => return false,
+        }
+        true
+    }
+}

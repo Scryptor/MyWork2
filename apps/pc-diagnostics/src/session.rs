@@ -485,17 +485,21 @@ impl Session {
         Ok(delta)
     }
 
+    /// Редактирование с последующей отменой не меняет время и номер снимка.
+    pub fn has_changes(&self) -> bool {
+        self.dirty
+            || self
+                .frozen_inputs
+                .as_ref()
+                .is_none_or(|(order, stage, note)| {
+                    *order != self.report.order
+                        || *stage != self.report.stage
+                        || *note != self.report.note
+                })
+    }
+
     fn freeze(&mut self) -> Arc<Report> {
-        // Редактирование с последующей отменой не меняет время и номер снимка.
-        let changed = self
-            .frozen_inputs
-            .as_ref()
-            .is_none_or(|(order, stage, note)| {
-                *order != self.report.order
-                    || *stage != self.report.stage
-                    || *note != self.report.note
-            });
-        if self.dirty || changed {
+        if self.has_changes() {
             let elapsed_ms = self.elapsed_ms();
             let report = Arc::make_mut(&mut self.report);
             report.revision += 1;

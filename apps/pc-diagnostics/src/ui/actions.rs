@@ -1,0 +1,659 @@
+use super::*;
+use crate::{
+    CheckDetails, CheckStatus, CollectionMode, Event, Group, InterruptReason, Layout, Method,
+    Order, Outcome, RunState, StopReason, Uuid,
+    report::{
+        CheckpointStatus, CheckpointTrigger, SaveError,
+        fields::{check_device, layout_ids},
+    },
+};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Picker {
+    Open,
+    Folder,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Action {
+    Full,
+    Open,
+    Recover,
+    Restore(usize),
+    ReadLatest(usize),
+    RetryAccess,
+    All,
+    Check(CheckId),
+    Skip,
+    Repeat,
+    Finish,
+    Refresh,
+    Stop,
+    Tab(Tab),
+    Detail(Detail),
+    FirstPage,
+    PreviousPage,
+    NextPage,
+    LastPage,
+    Folder,
+    Browse,
+    Settings,
+    Stage(Stage),
+    Barcode(bool),
+    Note,
+    CheckNote,
+    Apply,
+    Back,
+    Save,
+    Send,
+    Cleanup,
+    Close,
+    Suspend,
+    Discard,
+    New,
+    Edit,
+}
+
+pub enum UiEvent {
+    Start,
+    Action(Action),
+    Tick(Timestamp),
+    Access(Access),
+    Chosen(Picker, Option<PathBuf>),
+    Suggested(Option<PathBuf>),
+    Opened(Result<Opened, String>),
+    Recovered(PathBuf, Result<Vec<Recovery>, SaveError>),
+    Saved(Result<SavedRevision, SaveError>),
+    Checkpoint(Result<CheckpointStatus, SaveError>),
+    Cleaned(Result<(), SaveError>),
+    Released(Result<(), SaveError>),
+    Error(String),
+}
+
+pub enum Effect {
+    RequestAccess,
+    StartInventory,
+    FindWorkshop,
+    SuggestFolder,
+    Choose(Picker),
+    File(FileOp),
+    StopRun,
+    Exit,
+}
+
+/// Один проход меняет только модель окна. Запросы к ОС выполняются после него.
+pub fn reduce(view: &mut ViewState, event: UiEvent) -> Vec<Effect> {
+    let mut effects = vec![];
+    if let Err(message) = view.event(event, &mut effects) {
+        view.error = Some(message);
+        view.close_after_save = false;
+    }
+    view.milestones(&mut effects);
+    if view.close_after_save && !view.saving() && view.current_saved() {
+        view.close_after_save = false;
+        effects.push(Effect::Exit);
+    }
+    effects
+}
+
+impl ViewState {
+    fn event(&mut self, event: UiEvent, effects: &mut Vec<Effect>) -> Result<(), String> {
+        match event {
+            UiEvent::Start if !self.started => {
+                self.started = true;
+                match self.mode.clone() {
+                    LaunchMode::Inspect => self.request(effects),
+                    LaunchMode::View(Some(path)) => self.read(path, effects),
+                    LaunchMode::View(None) => self.open(effects),
+                }
+            }
+            UiEvent::Action(action) => self.action(action, effects)?,
+            UiEvent::Access(access) if self.access == Access::Requesting => self.access = access,
+            UiEvent::Tick(now) => {
+                self.now = now;
+                if self.running() {
+                    self.apply(Event::Tick(now))?;
+                    if let Some(i) = self.active_check
+                        && self
+                            .report()
+                            .is_some_and(|r| !r.checks[i].status.unfinished())
+                    {
+                        self.check_finished(i, effects);
+                    }
+                    self.checkpoint(CheckpointTrigger::Tick, effects);
+                }
+            }
+            UiEvent::Chosen(picker, path) if self.picker == Some(picker) => {
+                self.picker = None;
+                if let Some(path) = path {
+                    match (picker, self.panel) {
+                        (Picker::Open, Some(Panel::Open)) => self.read(path, effects),
+                        (Picker::Folder, Some(Panel::Folder | Panel::Recover)) => {
+                            self.input = path.to_string_lossy().into();
+                        }
+                        _ => (),
+                    }
+                }
+            }
+            UiEvent::Suggested(path) => {
+                if self.panel == Some(Panel::Folder)
+                    && self.input.is_empty()
+                    && let Some(suggested) = &path
+                {
+                    self.input = suggested.to_string_lossy().into();
+                }
+                self.suggestion = path;
+            }
+            UiEvent::Opened(result) => {
+                self.reading = false;
+                if self.live.is_none() {
+                    self.panel = None;
+                    self.install(result?);
+                    self.recovery.clear();
+                    self.recovered_id = None;
+                }
+            }
+            UiEvent::Recovered(dir, result) => {
+                self.reading = false;
+                let rows = result.map_err(|e| e.to_string())?;
+                if rows.is_empty() {
+                    return Err("В этой папке нет отчётов и рабочих копий.".into());
+                }
+                self.recovery = rows;
+                self.recovery_folder = Some(dir);
+                self.go(Page::Recovery);
+            }
+            UiEvent::Saved(result) => {
+                self.files.pending -= 1;
+                self.files.saved = Some(result.map_err(|e| e.to_string())?);
+                self.files.saved_at = Some(self.now.utc);
+                self.notice = None;
+            }
+            UiEvent::Checkpoint(result) => {
+                if let Err(e) = self.files.confirmed(result) {
+                    self.checkpoint(CheckpointTrigger::Change, effects);
+                    return Err(format!("Рабочая копия не обновлена. {e}"));
+                }
+            }
+            UiEvent::Cleaned(result) => {
+                self.files.pending -= 1;
+                result.map_err(|e| e.to_string())?;
+                self.files.cleaned = true;
+                self.files.point_ms = None;
+                self.notice = Some("Рабочая копия удалена. Файлы отчётов сохранены.".into());
+            }
+            UiEvent::Released(result) => result.map_err(|e| e.to_string())?,
+            UiEvent::Error(message) => return Err(message),
+            _ => (),
+        }
+        Ok(())
+    }
+
+    fn install(&mut self, opened: Opened) {
+        self.files = Default::default();
+        self.files.saved = opened.file.clone();
+        self.opened = Some(opened);
+        self.error = None;
+        self.notice = None;
+        self.go(Page::Summary(super::Tab::Overview));
+    }
+
+    fn request(&mut self, effects: &mut Vec<Effect>) {
+        self.access = Access::Requesting;
+        effects.push(Effect::RequestAccess);
+    }
+
+    fn choose(&mut self, picker: Picker, effects: &mut Vec<Effect>) {
+        if self.picker.is_none() {
+            self.picker = Some(picker);
+            effects.push(Effect::Choose(picker));
+        }
+    }
+
+    fn open(&mut self, effects: &mut Vec<Effect>) {
+        self.panel = Some(Panel::Open);
+        self.input.clear();
+        self.choose(Picker::Open, effects);
+    }
+
+    fn read(&mut self, path: PathBuf, effects: &mut Vec<Effect>) {
+        self.reading = true;
+        self.panel = None;
+        effects.push(Effect::File(FileOp::Read(path)));
+    }
+
+    fn apply(&mut self, event: Event) -> Result<(), String> {
+        self.live
+            .as_mut()
+            .ok_or("Нет открытого осмотра")?
+            .apply(event)
+            .map_err(|e| e.to_string())
+    }
+
+    fn start_check(&mut self, id: CheckId) -> Result<(), String> {
+        let session = self.live.get_or_insert_with(|| {
+            Session::start(Uuid::new_v4(), self.now, CollectionMode::Selected)
+        });
+        let report = session.view();
+        let device = match self.page {
+            Page::Detail(Detail::Device(i)) => report
+                .devices
+                .get(i)
+                .filter(|d| check_device(id, &d.kind))
+                .map(|d| d.id.clone()),
+            Page::Detail(Detail::Check(i)) | Page::Result(i) => report
+                .checks
+                .get(i)
+                .filter(|c| c.id == id)
+                .and_then(|c| c.device.clone()),
+            _ => None,
+        };
+        if let Some(device) = &device
+            && !report
+                .devices
+                .iter()
+                .any(|d| d.id == *device && d.present != Some(false))
+        {
+            return Err("Устройство отключено. Выберите доступное устройство.".into());
+        }
+        let details = if id == CheckId::KeyboardKeys {
+            CheckDetails {
+                layout: Some(Layout::Full104),
+                passed: Some(vec![]),
+                stuck: Some(vec![]),
+                failed: Some(vec![]),
+                untested: Some(layout_ids(Layout::Full104).map(str::to_owned).collect()),
+                excluded: Some(vec![]),
+                extra: Some(vec![]),
+                unknown_seen: Some(false),
+                ..Default::default()
+            }
+        } else {
+            CheckDetails::default()
+        };
+        session
+            .apply(Event::RecordCheck {
+                id,
+                method: Method::Manual,
+                device,
+                outcome: Outcome {
+                    status: CheckStatus::Running,
+                    details,
+                    note: String::new(),
+                },
+            })
+            .map_err(|e| e.to_string())?;
+        // Сеанс только дополняет список. Последней может оказаться фоновая проверка.
+        self.active_check = Some(session.view().checks.len() - 1);
+        self.check_note.clear();
+        self.go(Page::Test(id));
+        Ok(())
+    }
+
+    fn update_check(
+        &mut self,
+        status: CheckStatus,
+        effects: &mut Vec<Effect>,
+    ) -> Result<(), String> {
+        let Some(index) = self.active_check else {
+            return Ok(());
+        };
+        let check = &self.report().unwrap().checks[index];
+        let event = Event::UpdateCheck {
+            id: check.id,
+            device: check.device.clone(),
+            attempt: check.attempt,
+            outcome: Outcome {
+                status,
+                details: check.details.clone(),
+                note: self.check_note.clone(),
+            },
+        };
+        self.apply(event)?;
+        if status != CheckStatus::Running {
+            self.check_finished(index, effects);
+        }
+        Ok(())
+    }
+
+    fn check_finished(&mut self, index: usize, effects: &mut Vec<Effect>) {
+        self.active_check = None;
+        self.page = Page::Result(index);
+        self.page_number = 0;
+        if self.panel == Some(Panel::CheckNote) {
+            self.panel = Some(Panel::Note);
+            self.input = format!("{}\r\n{}", self.report().unwrap().note, self.input);
+            self.notice = Some("Проверка уже окончена. Замечание можно добавить к осмотру.".into());
+        }
+        self.checkpoint(CheckpointTrigger::CheckFinished, effects);
+    }
+
+    fn stop(&mut self, effects: &mut Vec<Effect>) -> Result<(), String> {
+        if self.running() && self.report().unwrap().run.state == RunState::Running {
+            effects.push(Effect::StopRun);
+            self.apply(Event::RunStopped(StopReason::Manual))?;
+        }
+        Ok(())
+    }
+
+    fn finish(&mut self, effects: &mut Vec<Effect>) -> Result<(), String> {
+        self.stop(effects)?;
+        self.apply(Event::Complete)?;
+        self.active_check = None;
+        self.go(Page::Summary(super::Tab::Overview));
+        self.panel = Some(Panel::Finished);
+        Ok(())
+    }
+
+    fn folder(&mut self, effects: &mut Vec<Effect>) {
+        if self.files.folder.is_none()
+            && self.suggestion.is_none()
+            && self
+                .live
+                .as_ref()
+                .is_some_and(|s| s.view().collection.mode == CollectionMode::Selected)
+        {
+            effects.push(Effect::SuggestFolder);
+        }
+        self.panel = Some(Panel::Folder);
+        self.input = self
+            .files
+            .folder
+            .as_ref()
+            .or(self.suggestion.as_ref())
+            .map(|p| p.to_string_lossy().into())
+            .unwrap_or_default();
+    }
+
+    fn back(&mut self) {
+        if self.panel.take().is_some() {
+            self.close_after_save = false;
+            return;
+        }
+        match self.page {
+            Page::Detail(_) => (self.page, self.page_number) = self.previous,
+            Page::Test(_) => (),
+            _ if self.report().is_some() => self.go(Page::Summary(super::Tab::Overview)),
+            _ => self.go(Page::Start),
+        }
+    }
+
+    fn action(&mut self, action: Action, effects: &mut Vec<Effect>) -> Result<(), String> {
+        use Action::*;
+        if self.reading && !matches!(action, Close | Back | Stop | Discard) {
+            return Ok(());
+        }
+        let inspect = self.mode == LaunchMode::Inspect && self.opened.is_none() && !self.reading;
+        let idle = !self.reading && !self.saving();
+        let available = inspect
+            && (self.live.is_none() || self.running())
+            && !matches!(self.page, Page::Test(_));
+        if !matches!(
+            action,
+            Close | Stop | FirstPage | PreviousPage | NextPage | LastPage
+        ) {
+            self.error = None;
+            self.notice = None;
+        }
+        if action == Close {
+            self.stop(effects)?;
+        }
+        if matches!(action, Save | Send | Finish | Close)
+            && matches!(
+                self.panel,
+                Some(Panel::Settings | Panel::Note | Panel::CheckNote)
+            )
+        {
+            self.commit_panel(effects)?;
+        }
+        if action == Save && self.panel == Some(Panel::Folder) {
+            return self.commit_panel(effects);
+        }
+        match action {
+            RetryAccess if inspect && self.access.limited() => self.request(effects),
+            Open if self.live.is_none() && idle => self.open(effects),
+            Recover if self.live.is_none() && idle => {
+                self.panel = Some(Panel::Recover);
+                self.input.clear();
+            }
+            Restore(i) if self.page == Page::Recovery && idle => {
+                if let Some(row) = self.recovery.get(i)
+                    && let Some(point) = &row.working
+                {
+                    self.recovered_id = Some(row.report_id);
+                    self.install(Opened {
+                        report: point.report.clone(),
+                        file: None,
+                    });
+                    self.recovery.clear();
+                }
+            }
+            ReadLatest(i) if self.page == Page::Recovery && idle => {
+                if let Some(file) = self.recovery.get(i).and_then(|row| row.latest.as_ref()) {
+                    self.read(file.path.clone(), effects);
+                }
+            }
+            Full if available
+                && self
+                    .report()
+                    .is_none_or(|r| r.collection.mode == CollectionMode::Selected) =>
+            {
+                if self.live.is_some() {
+                    self.apply(Event::BeginFullInspection)?;
+                } else {
+                    self.live = Some(Session::start(
+                        Uuid::new_v4(),
+                        self.now,
+                        CollectionMode::Full,
+                    ));
+                }
+                self.go(Page::Summary(super::Tab::Overview));
+                effects.extend([
+                    Effect::StartInventory,
+                    Effect::FindWorkshop,
+                    Effect::SuggestFolder,
+                ]);
+            }
+            Check(id) if available => self.start_check(id)?,
+            Repeat if available => {
+                if let Page::Result(index) = self.page
+                    && let Some(row) = self.report().and_then(|r| r.checks.get(index))
+                {
+                    self.start_check(row.id)?;
+                }
+            }
+            Skip if matches!(self.page, Page::Test(_)) => {
+                self.update_check(CheckStatus::Skipped, effects)?
+            }
+            All if available => self.go(Page::All),
+            Refresh
+                if self.running()
+                    && self.report().unwrap().collection.mode == CollectionMode::Full =>
+            {
+                for group in Group::ALL {
+                    self.apply(Event::Refresh(group))?;
+                }
+                self.checkpoint(CheckpointTrigger::Change, effects);
+            }
+            Tab(tab) if self.report().is_some() && !matches!(self.page, Page::Test(_)) => {
+                self.go(Page::Summary(tab))
+            }
+            Detail(detail) if self.report().is_some() => {
+                self.previous = (self.page, self.page_number);
+                self.go(Page::Detail(detail));
+            }
+            FirstPage => self.page_number = 0,
+            PreviousPage => self.page_number = self.page_number.saturating_sub(1),
+            NextPage => self.page_number = self.page_number.saturating_add(1),
+            LastPage => self.page_number = usize::MAX,
+            Stop => self.stop(effects)?,
+            Settings if self.running() => {
+                let report = self.report().unwrap();
+                let (stage, barcode, input) = (
+                    report.stage,
+                    matches!(report.order, Some(Order::Barcode(_))),
+                    match &report.order {
+                        Some(Order::Barcode(s) | Order::Number(s)) => s.clone(),
+                        None => String::new(),
+                    },
+                );
+                self.stage = stage;
+                self.barcode = barcode;
+                self.input = input;
+                self.panel = Some(Panel::Settings);
+            }
+            Stage(stage) if self.panel == Some(Panel::Settings) => self.stage = stage,
+            Barcode(barcode) if self.panel == Some(Panel::Settings) => self.barcode = barcode,
+            Note if self.running() => {
+                self.input = self.report().unwrap().note.clone();
+                self.panel = Some(Panel::Note);
+            }
+            CheckNote if matches!(self.page, Page::Test(_)) => {
+                self.input = self.check_note.clone();
+                self.panel = Some(Panel::CheckNote);
+            }
+            Folder if self.report().is_some() => self.folder(effects),
+            Browse => match self.panel {
+                Some(Panel::Open) => self.choose(Picker::Open, effects),
+                Some(Panel::Folder | Panel::Recover) => self.choose(Picker::Folder, effects),
+                _ => (),
+            },
+            Apply => self.commit_panel(effects)?,
+            Back => self.back(),
+            Save if self.report().is_some() => {
+                if self.files.folder.is_some() {
+                    self.save(effects)
+                } else {
+                    self.folder(effects)
+                }
+            }
+            Send if self.report().is_some() => self.panel = Some(Panel::Send),
+            Finish if self.running() && self.report().unwrap().run.state == RunState::Running => {
+                self.panel = Some(Panel::EndRun)
+            }
+            Finish if self.running() => self.finish(effects)?,
+            Close => {
+                if self.running()
+                    || self.saving()
+                    || self.report().is_some() && !self.current_saved()
+                {
+                    self.panel = Some(Panel::Close);
+                } else {
+                    effects.push(Effect::Exit);
+                }
+            }
+            Suspend if self.panel == Some(Panel::Close) => {
+                self.close_after_save = true;
+                if self.files.folder.is_none() {
+                    self.folder(effects);
+                } else {
+                    self.interrupt_and_save(effects)?;
+                }
+            }
+            Discard if matches!(self.panel, Some(Panel::Close | Panel::Finished)) => {
+                effects.push(Effect::Exit)
+            }
+            Cleanup if self.can_cleanup() => self.panel = Some(Panel::Cleanup),
+            New if idle && !self.running() && (self.report().is_none() || self.current_saved()) => {
+                let access = self.access;
+                *self = Self::new(self.mode.clone(), self.now);
+                self.started = true;
+                self.access = access;
+                effects.push(Effect::File(FileOp::Release));
+            }
+            _ => (),
+        }
+        Ok(())
+    }
+
+    fn interrupt_and_save(&mut self, effects: &mut Vec<Effect>) -> Result<(), String> {
+        if self.running() {
+            self.apply(Event::Interrupt(InterruptReason::Manual))?;
+            self.active_check = None;
+        }
+        self.go(Page::Summary(super::Tab::Overview));
+        self.panel = Some(Panel::Close);
+        self.save(effects);
+        Ok(())
+    }
+
+    pub(super) fn can_cleanup(&self) -> bool {
+        !self.running()
+            && !self.saving()
+            && self.current_saved()
+            && !self.files.cleaned
+            && (self.recovered_id.is_some() || self.files.point_ms.is_some())
+    }
+
+    fn commit_panel(&mut self, effects: &mut Vec<Effect>) -> Result<(), String> {
+        match self.panel {
+            Some(Panel::EndRun) => self.finish(effects)?,
+            Some(Panel::Folder | Panel::Recover | Panel::Open) => {
+                let path = PathBuf::from(&self.input);
+                if !path.is_absolute() {
+                    return Err("Выберите путь или введите его полностью.".into());
+                }
+                if self.saving() || self.reading {
+                    return Err("Дождитесь окончания операции с файлом.".into());
+                }
+                match self.panel {
+                    Some(Panel::Open) => self.read(path, effects),
+                    Some(Panel::Recover) => {
+                        self.reading = true;
+                        effects.push(Effect::File(FileOp::Recover(path)));
+                    }
+                    _ => {
+                        self.files.select(&path);
+                        self.panel = None;
+                        if self.close_after_save {
+                            self.interrupt_and_save(effects)?;
+                        } else {
+                            self.save(effects);
+                        }
+                    }
+                }
+            }
+            Some(Panel::Settings) => {
+                let order = (!self.input.is_empty()).then(|| {
+                    if self.barcode {
+                        Order::Barcode(self.input.clone())
+                    } else {
+                        Order::Number(self.input.clone())
+                    }
+                });
+                self.apply(Event::SetOrder(order))?;
+                self.apply(Event::SetStage(self.stage))?;
+                self.panel = None;
+                self.checkpoint(CheckpointTrigger::Change, effects);
+            }
+            Some(Panel::Note) => {
+                self.apply(Event::SetNote(self.input.clone()))?;
+                self.panel = None;
+                self.checkpoint(CheckpointTrigger::Change, effects);
+            }
+            Some(Panel::CheckNote) => {
+                self.check_note = self.input.clone();
+                self.update_check(CheckStatus::Running, effects)?;
+                self.panel = None;
+            }
+            Some(Panel::Cleanup) if self.can_cleanup() => {
+                let (id, folder) = if let Some(id) = self.recovered_id {
+                    (id, self.recovery_folder.clone())
+                } else {
+                    (self.report().unwrap().report_id, self.files.folder.clone())
+                };
+                if let Some(folder) = folder {
+                    self.files.pending += 1;
+                    effects.push(Effect::File(FileOp::Cleanup(
+                        folder,
+                        id,
+                        self.saved().unwrap().clone(),
+                    )));
+                    self.panel = None;
+                }
+            }
+            _ => (),
+        }
+        Ok(())
+    }
+}

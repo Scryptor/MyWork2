@@ -1,0 +1,230 @@
+//! Единственный фоновый владелец Store. Очередь команд и счётчик ожидающих
+//! результатов у окна ограничены. Запись завершается до освобождения блокировки.
+use super::{Effect, Opened, UiEvent, ViewState};
+use crate::{
+    Report, State, Uuid,
+    report::{
+        self, CheckpointDelta, CheckpointSchedule, CheckpointStatus, CheckpointTrigger, SaveError,
+        SavedRevision, Store,
+    },
+};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
+// Сеанс выпускает по одному снимку при сборе сведений, остановке и завершении.
+// Даже когда очередь заполнена ручными запросами, оставляем место этим трём
+// снимкам и соответствующим рабочим копиям.
+const MANUAL_LIMIT: usize = 8;
+const WITH_MILESTONES: usize = MANUAL_LIMIT + 3 * 2;
+
+pub enum SaveSource {
+    Snapshot(Arc<Report>),
+    Original(SavedRevision),
+}
+
+pub enum FileOp {
+    Read(PathBuf),
+    Recover(PathBuf),
+    Save(PathBuf, SaveSource),
+    Checkpoint(PathBuf, Box<CheckpointDelta>),
+    Cleanup(PathBuf, Uuid, SavedRevision),
+    Release,
+}
+
+#[derive(Default)]
+pub struct Files {
+    store: Option<(PathBuf, Store)>,
+}
+
+impl Files {
+    fn store(&mut self, dir: PathBuf) -> Result<&Store, SaveError> {
+        if self.store.as_ref().is_none_or(|(path, _)| path != &dir) {
+            if !dir.try_exists()? {
+                std::fs::create_dir(&dir)?;
+            }
+            let store = Store::new(&dir)?;
+            self.finish()?;
+            self.store = Some((dir, store));
+        }
+        Ok(&self.store.as_ref().unwrap().1)
+    }
+
+    pub fn finish(&mut self) -> Result<(), SaveError> {
+        if let Some((_, store)) = self.store.take() {
+            store.finish()?;
+        }
+        Ok(())
+    }
+
+    fn save(&mut self, dir: PathBuf, source: SaveSource) -> Result<SavedRevision, SaveError> {
+        let store = self.store(dir)?;
+        match source {
+            SaveSource::Snapshot(r) => store.submit(r)?,
+            SaveSource::Original(file) => store.submit_copy(file)?,
+        }
+        .recv()
+        .map_err(|_| SaveError::Closed)?
+    }
+
+    fn checkpoint(
+        &mut self,
+        dir: PathBuf,
+        point: CheckpointDelta,
+    ) -> Result<CheckpointStatus, SaveError> {
+        self.store(dir)?
+            .submit_checkpoint(point)?
+            .recv()
+            .map_err(|_| SaveError::Closed)?
+    }
+
+    /// Вызывать только в выделенном потоке ввода-вывода.
+    pub fn execute(&mut self, job: FileOp) -> UiEvent {
+        match job {
+            FileOp::Read(path) => UiEvent::Opened(
+                SavedRevision::open_report(&path)
+                    .map(|(file, report)| Opened {
+                        file: Some(file),
+                        report: Arc::new(report),
+                    })
+                    .map_err(|e| e.to_string()),
+            ),
+            FileOp::Recover(dir) => {
+                let result = self.finish().and_then(|_| report::recover(&dir));
+                UiEvent::Recovered(dir, result)
+            }
+            FileOp::Save(dir, source) => UiEvent::Saved(self.save(dir, source)),
+            FileOp::Checkpoint(dir, point) => UiEvent::Checkpoint(self.checkpoint(dir, *point)),
+            FileOp::Cleanup(dir, id, saved) => UiEvent::Cleaned(
+                self.finish()
+                    .and_then(|_| report::cleanup_working_copy(&dir, id, &saved)),
+            ),
+            FileOp::Release => UiEvent::Released(self.finish()),
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct SaveState {
+    pub folder: Option<PathBuf>,
+    pub saved: Option<SavedRevision>,
+    pub saved_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub pending: usize,
+    pub point_ms: Option<u64>,
+    pub cleaned: bool,
+    submitted: usize,
+    confirmed: usize,
+    schedule: CheckpointSchedule,
+}
+
+impl SaveState {
+    pub(super) fn select(&mut self, folder: &Path) {
+        if self.folder.as_deref() != Some(folder) {
+            self.submitted = 0;
+            self.confirmed = 0;
+            self.point_ms = None;
+            self.schedule = CheckpointSchedule::default();
+            self.folder = Some(folder.into());
+        }
+    }
+
+    pub(super) fn confirmed(
+        &mut self,
+        result: Result<CheckpointStatus, SaveError>,
+    ) -> Result<(), SaveError> {
+        self.pending -= 1;
+        match result {
+            Ok(CheckpointStatus::Stored { rows, elapsed_ms }) => {
+                self.confirmed = rows;
+                self.submitted = self.submitted.max(rows);
+                self.point_ms = Some(elapsed_ms);
+                self.cleaned = false;
+            }
+            Ok(CheckpointStatus::Coalesced) => (),
+            Err(e) => {
+                self.submitted = self.confirmed;
+                return Err(e);
+            }
+        }
+        Ok(())
+    }
+}
+
+impl ViewState {
+    pub(super) fn checkpoint(&mut self, trigger: CheckpointTrigger, effects: &mut Vec<Effect>) {
+        let (Some(folder), Some(live)) = (&self.files.folder, &self.live) else {
+            return;
+        };
+        if !self.files.schedule.due(live.elapsed_ms(), trigger) {
+            return;
+        }
+        let limit = if trigger == CheckpointTrigger::PhaseChanged {
+            WITH_MILESTONES
+        } else {
+            MANUAL_LIMIT
+        };
+        if self.files.pending >= limit {
+            self.files
+                .schedule
+                .due(live.elapsed_ms(), CheckpointTrigger::Change);
+            self.error = Some(SaveError::QueueFull.to_string());
+            return;
+        }
+        match live.checkpoint(self.files.submitted) {
+            Ok(delta) => {
+                self.files.submitted = live.view().samples.len();
+                self.files.pending += 1;
+                effects.push(Effect::File(FileOp::Checkpoint(
+                    folder.clone(),
+                    Box::new(delta),
+                )));
+            }
+            Err(e) => self.error = Some(e.to_string()),
+        }
+    }
+
+    fn export(&mut self, source: SaveSource, limit: usize, effects: &mut Vec<Effect>) {
+        let Some(folder) = self.files.folder.as_ref() else {
+            return;
+        };
+        if self.files.pending >= limit {
+            self.error = Some(SaveError::QueueFull.to_string());
+            return;
+        }
+        self.files.pending += 1;
+        effects.push(Effect::File(FileOp::Save(folder.clone(), source)));
+    }
+
+    pub(super) fn milestones(&mut self, effects: &mut Vec<Effect>) {
+        while let Some((_kind, snapshot)) =
+            self.live.as_mut().and_then(crate::Session::take_milestone)
+        {
+            if self.files.folder.is_some() {
+                self.export(SaveSource::Snapshot(snapshot), WITH_MILESTONES, effects);
+                self.checkpoint(CheckpointTrigger::PhaseChanged, effects);
+            }
+        }
+    }
+
+    pub(super) fn save(&mut self, effects: &mut Vec<Effect>) {
+        let source = if let Some(live) = &mut self.live {
+            SaveSource::Snapshot(live.snapshot(self.now))
+        } else if let Some(opened) = &self.opened {
+            match &opened.file {
+                Some(file) => SaveSource::Original(file.clone()),
+                None => SaveSource::Snapshot(opened.report.clone()),
+            }
+        } else {
+            return;
+        };
+        self.export(source, MANUAL_LIMIT, effects);
+        if self
+            .live
+            .as_ref()
+            .is_some_and(|s| s.view().state == State::Running && self.files.point_ms.is_none())
+        {
+            self.checkpoint(CheckpointTrigger::CheckFinished, effects);
+        }
+    }
+}

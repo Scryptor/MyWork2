@@ -37,6 +37,7 @@ impl ProbeLaunch {
         let mut client = ProbeClient {
             pipe: Some(self.pipe),
             process,
+            package: Vec::new(),
             session: self.session,
             seq: 0,
             origin: Instant::now(),
@@ -50,6 +51,7 @@ impl ProbeLaunch {
 pub struct ProbeClient {
     pipe: Option<Pipe>,
     process: OwnedHandle,
+    package: Vec<std::fs::File>,
     session: Uuid,
     seq: u64,
     origin: Instant,
@@ -57,6 +59,11 @@ pub struct ProbeClient {
 }
 
 impl ProbeClient {
+    /// Блокировки остаются у канала до его закрытия, включая ленивую загрузку DLL.
+    pub(super) fn hold_package(&mut self, files: Vec<std::fs::File>) {
+        self.package = files;
+    }
+
     /// Окно назначает DeviceId только после того, как установлен конкретный процессор.
     pub fn for_cpu<'a>(&'a mut self, cpu: &'a DeviceId) -> CpuSource<'a> {
         CpuSource { client: self, cpu }

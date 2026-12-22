@@ -1,3 +1,4 @@
+pub(crate) mod elevation;
 mod events;
 pub mod inventory;
 mod native;
