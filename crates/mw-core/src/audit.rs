@@ -161,6 +161,11 @@ impl Core {
         }
         validate_page(limit, offset)?;
         let mut select = audit_log::Entity::find();
+        // Причину переноса отчёта видят те же сотрудники, что и саму диагностику.
+        if !actor.permissions().contains(Permission::OrdersEdit) {
+            select =
+                select.filter(Expr::col(audit_log::Column::Action).not_like("order.diagnostic%"));
+        }
         if let Some(id) = filter.order_id {
             select = select.filter(audit_log::Column::OrderId.eq(id));
         }

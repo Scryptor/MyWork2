@@ -1564,3 +1564,71 @@ async fn explorer_files_do_not_damage_a_copy() -> Result<(), CoreError> {
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn accepted_diagnostics_survive_restore_with_original_and_history() -> Result<(), CoreError> {
+    use mw_core::{DiagnosticDecision, DiagnosticFilter};
+    use mw_db::entity::diagnostic;
+    for env in envs().await {
+        if !env.sqlite() {
+            refusal(&env).await;
+            continue;
+        }
+        let (core, db) = env.open().await;
+        let a = admin();
+        let order = core.create_order(&a, sample_new_order()).await?;
+        let original =
+            include_bytes!("../../../apps/pc-diagnostics/tests/fixtures/v1/03-keyboard.mwdiag")
+                .to_vec();
+        let item = core
+            .import_diagnostic(&a, Some(order.id), original.clone())
+            .await?;
+        let accepted = core
+            .decide_diagnostic(
+                &a,
+                item.id,
+                DiagnosticDecision::Accept {
+                    version: item.version,
+                    order_id: order.id,
+                    order_version: order.version,
+                    reviewed: vec![],
+                    note: "Отклик есть".into(),
+                },
+            )
+            .await?;
+        let backup = core.create_backup(&a, BackupKind::Manual).await?;
+        diagnostic::Entity::delete_many().exec(&db).await?;
+        core.request_restore(&a, &backup.name).await?;
+        close(core, db).await;
+        assert!(apply_pending_restore(&env.data).await.unwrap().unwrap().ok);
+        let (core, db) = env.open().await;
+        let list = core
+            .diagnostics(
+                &a,
+                DiagnosticFilter {
+                    order_id: Some(order.id),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        assert_eq!(list.items[0].receipt, accepted);
+        assert_eq!(core.diagnostic_original(&a, item.id).await?, original);
+        assert_eq!(
+            core.list_audit(
+                &a,
+                &mw_core::AuditFilter {
+                    order_id: Some(order.id),
+                    action_prefix: Some("order.diagnostic".into()),
+                    ..Default::default()
+                },
+                10,
+                0
+            )
+            .await?
+            .total,
+            1
+        );
+        close(core, db).await;
+    }
+    Ok(())
+}

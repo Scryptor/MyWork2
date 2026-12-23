@@ -202,3 +202,95 @@ impl TryFrom<diagnostic::Model> for DiagnosticReceipt {
         })
     }
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DiagnosticFilter {
+    pub order_id: Option<i64>,
+    pub limit: u64,
+    pub offset: u64,
+}
+
+impl Default for DiagnosticFilter {
+    fn default() -> Self {
+        Self {
+            order_id: None,
+            limit: 50,
+            offset: 0,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, ToSchema)]
+pub struct DiagnosticEntry {
+    pub receipt: DiagnosticReceipt,
+    /// Однозначное совпадение среди живых заказов.
+    #[schema(required = true)]
+    pub suggested_order_id: Option<i64>,
+    pub latest_revision: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, ToSchema)]
+pub struct DiagnosticPage {
+    pub items: Vec<DiagnosticEntry>,
+    pub total: u64,
+    /// Для карточки отдельно показываем входящие, подходящие по номеру или штрихкоду.
+    pub waiting: Vec<DiagnosticEntry>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, ToSchema)]
+pub struct DiagnosticCandidate {
+    pub id: i64,
+    pub version: i64,
+    pub device_type: String,
+    pub brand: String,
+    pub model: String,
+    pub serial: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DiagnosticWarning {
+    DifferentOrder,
+    AmbiguousBarcode,
+    ModelMismatch,
+    SerialMismatch,
+    OlderRevision,
+    OtherRevisionOrder,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, ToSchema)]
+pub struct DiagnosticTarget {
+    pub receipt: DiagnosticReceipt,
+    pub matches: Vec<DiagnosticCandidate>,
+    pub more_matches: bool,
+    #[schema(required = true)]
+    pub selected: Option<DiagnosticCandidate>,
+    #[schema(required = true)]
+    pub current_order: Option<DiagnosticCandidate>,
+    pub warnings: Vec<DiagnosticWarning>,
+    pub latest_revision: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, ToSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum DiagnosticDecision {
+    Accept {
+        version: i64,
+        order_id: i64,
+        order_version: i64,
+        reviewed: Vec<DiagnosticWarning>,
+        note: String,
+    },
+    Reject {
+        version: i64,
+    },
+    Move {
+        version: i64,
+        from_order_id: i64,
+        from_order_version: i64,
+        order_id: i64,
+        order_version: i64,
+        reviewed: Vec<DiagnosticWarning>,
+        reason: String,
+    },
+}
