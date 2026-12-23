@@ -1,0 +1,322 @@
+//! Исходник хранится неизменным, реквизиты привязки и решений находятся снаружи.
+use super::{
+    Core, CoreError, DiagnosticOrder, DiagnosticSource, DiagnosticSummary, MAX_DIAGNOSTIC_BYTES,
+    damaged, invalid, not_found,
+};
+use crate::orders::live_order;
+use chrono::Duration;
+use mw_db::entity::{diagnostic as d, diagnostic_chunk as part};
+use mw_domain::barcode::normalize_scanned;
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, QueryFilter,
+    QueryOrder, QuerySelect, Set,
+};
+use sha2::{Digest, Sha256};
+use std::io::Cursor;
+
+pub(super) const TTL: Duration = Duration::days(14);
+const KEEP_REJECTION: Duration = Duration::days(90);
+const CHUNK: usize = 256 * 1024;
+const MAX_PENDING: usize = 100;
+const QUOTA: i64 = 512 * 1024 * 1024;
+
+pub(super) struct Incoming {
+    pub report_id: String,
+    pub revision: i64,
+    pub sha256: String,
+    pub summary: DiagnosticSummary,
+    bytes: Vec<u8>,
+}
+
+pub(super) enum Origin {
+    File(Option<i64>),
+}
+
+fn digest(bytes: &[u8]) -> String {
+    hex::encode(Sha256::digest(bytes))
+}
+
+pub(super) async fn check_file(core: &Core, bytes: Vec<u8>) -> Result<Incoming, CoreError> {
+    if bytes.len() > MAX_DIAGNOSTIC_BYTES {
+        return Err(invalid(
+            "report",
+            "too_large",
+            "Размер отчёта превышает 64 МиБ",
+        ));
+    }
+    let clock = core.clone();
+    core.diagnostic_gate
+        .run(move || {
+            let report = pcd::report::decode(Cursor::new(&bytes)).map_err(|e| {
+                let code = match e {
+                    pcd::report::ReportError::UnknownVersion(_) => "unsupported",
+                    pcd::report::ReportError::Limit(_) => "too_large",
+                    _ => "invalid",
+                };
+                invalid("report", code, e.to_string())
+            })?;
+            let summary = DiagnosticSummary::from_report(&clock, &report)?;
+            Ok(Incoming {
+                report_id: report.report_id.to_string(),
+                revision: report.revision.into(),
+                sha256: digest(&bytes),
+                summary,
+                bytes,
+            })
+        })
+        .await?
+}
+
+pub(super) async fn visible(
+    core: &Core,
+    db: &impl ConnectionTrait,
+    id: i64,
+) -> Result<d::Model, CoreError> {
+    let row = d::Entity::find_by_id(id)
+        .one(db)
+        .await?
+        .ok_or_else(|| not_found(id))?;
+    match (row.state.as_str(), row.order_id) {
+        ("pending", None) if row.received_utc > (core.now_utc() - TTL).naive_utc() => {}
+        ("accepted", Some(order_id)) => {
+            live_order(db, order_id).await?;
+        }
+        _ => return Err(not_found(id)),
+    }
+    Ok(row)
+}
+
+pub(super) async fn read(db: &impl ConnectionTrait, row: &d::Model) -> Result<Vec<u8>, CoreError> {
+    let size = usize::try_from(row.size).map_err(|_| damaged())?;
+    if !(1..=MAX_DIAGNOSTIC_BYTES).contains(&size) {
+        return Err(damaged());
+    }
+    let mut body = Vec::with_capacity(size);
+    let mut next = 0;
+    loop {
+        let chunks = part::Entity::find()
+            .filter(part::Column::DiagnosticId.eq(row.id))
+            .filter(part::Column::Part.gte(next))
+            .order_by_asc(part::Column::Part)
+            .limit(8)
+            .all(db)
+            .await?;
+        let last = chunks.len() < 8;
+        for chunk in chunks {
+            if chunk.part != next || chunk.bytes.len() != CHUNK.min(size - body.len()) {
+                return Err(damaged());
+            }
+            body.extend(chunk.bytes);
+            next += 1;
+        }
+        if last {
+            break;
+        }
+    }
+    if body.len() != size {
+        return Err(damaged());
+    }
+    Ok(body)
+}
+
+pub(super) async fn verified(
+    core: &Core,
+    body: Vec<u8>,
+    expected: String,
+) -> Result<Vec<u8>, CoreError> {
+    core.diagnostic_gate
+        .run(move || {
+            if digest(&body) == expected {
+                Ok(body)
+            } else {
+                Err(damaged())
+            }
+        })
+        .await?
+}
+
+pub(super) fn target_hash(
+    receipt: &str,
+    target: Option<&DiagnosticOrder>,
+) -> Result<String, CoreError> {
+    let data = serde_json::to_vec(&(receipt, target)).map_err(|_| damaged())?;
+    Ok(digest(&data))
+}
+
+async fn capacity(
+    db: &impl ConnectionTrait,
+    size: i64,
+    source: DiagnosticSource,
+) -> Result<(), CoreError> {
+    let sizes = d::Entity::find()
+        .select_only()
+        .column(d::Column::Size)
+        .filter(d::Column::State.eq("pending"))
+        .limit(MAX_PENDING as u64)
+        .into_tuple::<i64>()
+        .all(db)
+        .await?;
+    let (slots, bytes) = match source {
+        DiagnosticSource::File => (MAX_PENDING, QUOTA),
+        DiagnosticSource::Lan => (MAX_PENDING - 10, QUOTA - MAX_DIAGNOSTIC_BYTES as i64),
+    };
+    if sizes.len() >= slots || sizes.iter().sum::<i64>() + size > bytes {
+        return Err(invalid(
+            "report",
+            "no_room",
+            "Входящие заполнены. Разберите полученные отчёты и повторите попытку",
+        ));
+    }
+    Ok(())
+}
+
+pub(super) async fn save(
+    core: &Core,
+    incoming: Incoming,
+    origin: Origin,
+) -> Result<d::Model, CoreError> {
+    let Incoming {
+        report_id,
+        revision,
+        sha256,
+        summary,
+        bytes,
+    } = incoming;
+    let size = bytes.len() as i64;
+    let tx = core.begin_write().await?;
+    prune(core, &tx).await?;
+    let (source, card) = match origin {
+        Origin::File(id) => (
+            DiagnosticSource::File,
+            match id {
+                Some(id) => Some(live_order(&tx, id).await?),
+                None => None,
+            },
+        ),
+    };
+    let number = card.as_ref().map(|o| DiagnosticOrder::Number { id: o.id });
+    let target = match (card.as_ref(), summary.order.as_ref()) {
+        // Импорт в карточку, открытую по тому же коду, сохраняет предложение
+        // из архива. Неоднозначные старые коды всё равно требуют сверки.
+        (Some(c), Some(DiagnosticOrder::Barcode { value }))
+            if c.barcode == normalize_scanned(value) =>
+        {
+            summary.order.as_ref()
+        }
+        _ => number.as_ref().or(summary.order.as_ref()),
+    };
+    if let Some(old) = d::Entity::find()
+        .filter(d::Column::ReportId.eq(&report_id))
+        .filter(d::Column::Revision.eq(revision))
+        .one(&tx)
+        .await?
+    {
+        if old.sha256 != sha256 {
+            return Err(invalid(
+                "report",
+                "content_conflict",
+                "У этой редакции уже есть другое содержимое. Сверьте исходный файл",
+            ));
+        }
+        let lookup_only = source == DiagnosticSource::File && card.is_none();
+        let same_card = card.as_ref().is_some_and(|c| old.order_id == Some(c.id));
+        if !lookup_only && !same_card && old.target_hash != target_hash(&old.receipt, target)? {
+            return Err(invalid(
+                "order_id",
+                "order_conflict",
+                "Эта редакция уже поступила для другого заказа. Откройте её в MyWork для сверки",
+            ));
+        }
+        if source == DiagnosticSource::File
+            && let Some(id) = old.order_id
+        {
+            live_order(&tx, id).await?;
+        }
+        tx.commit().await?;
+        return Ok(old);
+    }
+
+    capacity(&tx, size, source).await?;
+    let receipt = uuid::Uuid::new_v4().to_string();
+    let row = d::ActiveModel {
+        target_hash: Set(target_hash(&receipt, target)?),
+        receipt: Set(receipt),
+        report_id: Set(report_id),
+        revision: Set(revision),
+        sha256: Set(sha256),
+        source: Set(source.code().to_owned()),
+        state: Set("pending".to_owned()),
+        size: Set(size),
+        summary: Set(Some(
+            serde_json::to_string(&summary).map_err(|_| damaged())?,
+        )),
+        target: Set(target
+            .map(serde_json::to_string)
+            .transpose()
+            .map_err(|_| damaged())?),
+        received_at: Set(core.now()),
+        received_utc: Set(core.now_utc().naive_utc()),
+        ..Default::default()
+    }
+    .insert(&tx)
+    .await?;
+    for (n, chunk) in bytes.chunks(CHUNK).enumerate() {
+        part::Entity::insert(part::ActiveModel {
+            diagnostic_id: Set(row.id),
+            part: Set(n as i32),
+            bytes: Set(chunk.to_vec()),
+        })
+        .exec_without_returning(&tx)
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(row)
+}
+
+pub(super) async fn reject(
+    core: &Core,
+    tx: &DatabaseTransaction,
+    id: i64,
+    version: i64,
+) -> Result<d::Model, CoreError> {
+    part::Entity::delete_many()
+        .filter(part::Column::DiagnosticId.eq(id))
+        .exec(tx)
+        .await?;
+    d::ActiveModel {
+        id: Set(id),
+        state: Set("rejected".to_owned()),
+        size: Set(0),
+        summary: Set(None),
+        target: Set(None),
+        note: Set(None),
+        decided_at: Set(Some(core.now())),
+        decided_utc: Set(Some(core.now_utc().naive_utc())),
+        version: Set(version + 1),
+        ..Default::default()
+    }
+    .update(tx)
+    .await
+    .map_err(Into::into)
+}
+
+pub(super) async fn prune(core: &Core, tx: &DatabaseTransaction) -> Result<u64, CoreError> {
+    let now = core.now_utc();
+    let expired = d::Entity::find()
+        .select_only()
+        .columns([d::Column::Id, d::Column::Version])
+        .filter(d::Column::State.eq("pending"))
+        .filter(d::Column::ReceivedUtc.lte((now - TTL).naive_utc()))
+        .into_tuple::<(i64, i64)>()
+        .all(tx)
+        .await?;
+    for &(id, version) in &expired {
+        reject(core, tx, id, version).await?;
+    }
+    let removed = d::Entity::delete_many()
+        .filter(d::Column::State.eq("rejected"))
+        .filter(d::Column::DecidedUtc.lte((now - KEEP_REJECTION).naive_utc()))
+        .exec(tx)
+        .await?;
+    Ok(expired.len() as u64 + removed.rows_affected)
+}

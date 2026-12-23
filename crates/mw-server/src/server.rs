@@ -458,7 +458,7 @@ const DRAFT_TTL_HOURS: i64 = 24;
 /// Как часто убирать просроченные черновики.
 const DRAFT_CLEANUP_EVERY: std::time::Duration = std::time::Duration::from_secs(3600);
 
-/// Фоновая уборка черновиков: сразу при запуске, затем раз в час; ошибки идут в лог.
+/// Уборка черновиков и непринятых осмотров при запуске и затем раз в час.
 pub(crate) fn spawn_draft_cleanup(core: Core) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(DRAFT_CLEANUP_EVERY);
@@ -471,6 +471,11 @@ pub(crate) fn spawn_draft_cleanup(core: Core) -> tokio::task::JoinHandle<()> {
                 Ok(0) => {}
                 Ok(n) => tracing::info!("убраны просроченные вложения черновиков: {n}"),
                 Err(e) => tracing::warn!("не удалось убрать просроченные черновики: {e}"),
+            }
+            match core.prune_diagnostics().await {
+                Ok(0) => {}
+                Ok(n) => tracing::info!("очищены просроченные отчёты диагностики: {n}"),
+                Err(_) => tracing::warn!("не удалось очистить просроченные отчёты диагностики"),
             }
         }
     })
@@ -542,6 +547,50 @@ pub async fn shutdown_signal() {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[tokio::test]
+    async fn maintenance_expires_diagnostics_without_another_submission() {
+        use chrono::TimeZone;
+        use mw_core::{Actor, FixedClock};
+        use mw_db::entity::diagnostic;
+        use sea_orm::EntityTrait;
+        for (_, db) in mw_db::testing::all_backends().await {
+            let clock = Arc::new(FixedClock::new(
+                chrono::Utc
+                    .with_ymd_and_hms(2026, 12, 23, 10, 0, 0)
+                    .unwrap(),
+            ));
+            let c = Core::open(db, clock.clone(), "UTC").await.unwrap();
+            let bytes =
+                include_bytes!("../../../apps/pc-diagnostics/tests/fixtures/v1/03-keyboard.mwdiag")
+                    .to_vec();
+            let id = c
+                .import_diagnostic(&Actor::unrestricted("Мастер"), None, bytes)
+                .await
+                .unwrap()
+                .id;
+            clock.advance(chrono::Duration::days(14));
+            let task = spawn_draft_cleanup(c.clone());
+            let res = tokio::time::timeout(Duration::from_secs(3), async {
+                loop {
+                    if diagnostic::Entity::find_by_id(id)
+                        .one(c.db())
+                        .await
+                        .unwrap()
+                        .unwrap()
+                        .state
+                        == "rejected"
+                    {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await;
+            task.abort();
+            assert!(res.is_ok());
+        }
+    }
 
     #[tokio::test(flavor = "multi_thread")]
     async fn the_auto_backup_loop_makes_a_copy_and_stops_on_abort() {

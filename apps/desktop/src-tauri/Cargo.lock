@@ -4741,6 +4741,7 @@ dependencies = [
  "mw-db",
  "mw-docs",
  "mw-domain",
+ "mw-pc-diagnostics",
  "percent-encoding",
  "quick-xml 0.42.0",
  "rust_xlsxwriter",
@@ -4883,6 +4884,24 @@ dependencies = [
  "tracing",
  "ts-rs",
  "utoipa",
+]
+
+[[package]]
+name = "mw-pc-diagnostics"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "flate2",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
+ "thiserror 2.0.21",
+ "uuid",
+ "windows",
+ "windows-core",
+ "windows-sys 0.61.2",
+ "zip",
 ]
 
 [[package]]

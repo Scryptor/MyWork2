@@ -45,6 +45,9 @@ pub struct Core {
     pub(crate) hash_gate: BlockingGate,
     /// Общая очередь загрузок и построения миниатюр.
     pub(crate) photo_gate: BlockingGate,
+    /// Распаковка и сравнение отчётов с ограниченной параллельностью.
+    pub(crate) diagnostic_gate: BlockingGate,
+    pub(crate) diagnostic_reads: Arc<tokio::sync::Semaphore>,
     /// Рендер документов Typst: каждый занимает ЦП и десятки МиБ памяти.
     pub(crate) render_gate: BlockingGate,
     /// Построение файлов выгрузки (Excel): каждое держит в памяти всю книгу.
@@ -97,6 +100,8 @@ impl Core {
             db,
             restart_check: None,
             clock,
+            diagnostic_gate: BlockingGate::new(2, "сбой чтения отчёта диагностики"),
+            diagnostic_reads: Arc::new(tokio::sync::Semaphore::new(2)),
             settings: Arc::new(RwLock::new(loaded)),
             photo_gate: BlockingGate::new(
                 crate::attachments::MAX_CONCURRENT_PHOTOS,

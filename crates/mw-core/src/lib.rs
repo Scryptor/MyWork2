@@ -49,6 +49,7 @@ pub use assignments::{
     Assignment, AssignmentFilter, AssignmentMark, AssignmentNotice, AssignmentNoticeUpdate,
     AssignmentPeriod, AssignmentPerson, AssignmentScope, AssignmentStep, NewAssignment,
 };
+pub use attachments::diagnostics::*;
 pub use attachments::{Attachment, AttachmentFile, AttachmentKind, AttachmentVariant, FirmLogo};
 pub use audit::{AuditEntry, AuditFilter};
 pub use auth::{
