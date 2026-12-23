@@ -507,6 +507,77 @@ fn fills_require_manual_assessment_and_leave_on_escape_or_blur() {
 }
 
 #[test]
+fn partial_manual_retries_preserve_only_the_features_still_in_doubt() {
+    for (id, failed, other, label) in [
+        (CheckId::DisplayColors, "pixels", "white", "Пиксели"),
+        (CheckId::TouchpadGestures, "tap", "drag", "Касание"),
+        (CheckId::PointerMotion, "right", "left", "Правая кнопка"),
+        (CheckId::PowerCharge, "charging", "ac", "Зарядка"),
+        (CheckId::PowerWake, "wake", "sleep", "Пробуждение"),
+    ] {
+        let mut v = start(id);
+        for (i, (feature, ok)) in [(failed, false), (other, true), (failed, true)]
+            .into_iter()
+            .enumerate()
+        {
+            if i > 0 {
+                act(&mut v, Action::Repeat);
+            }
+            tool(&mut v, ManualAction::Feature(feature, Some(ok)));
+            tool(&mut v, ManualAction::Done);
+            assert_eq!(v.page, Page::Result(i));
+            let r = saved(&mut v);
+            let mut reader = ViewState::new(LaunchMode::View(None), at(0));
+            reduce(
+                &mut reader,
+                UiEvent::Opened(Ok(Opened {
+                    report: r.into(),
+                    file: None,
+                })),
+            );
+            let scene = reader.reflow(760, 360);
+            let overview = scene.text();
+            assert!(
+                scene.find(Action::Detail(Detail::Check(i))).is_some(),
+                "{overview}"
+            );
+            assert_eq!(overview.contains("Не перепроверено"), i == 1, "{overview}");
+            if i == 1 {
+                assert!(
+                    overview.contains(label) && overview.contains("Сбой"),
+                    "{overview}"
+                );
+                assert!(scene.find(Action::Detail(Detail::Check(0))).is_some());
+            }
+        }
+    }
+}
+
+#[test]
+fn automatically_named_manual_positions_do_not_repeat_the_title() {
+    for (id, name) in [
+        (CheckId::DisplayColors, "Экран"),
+        (CheckId::TouchpadGestures, "Тачпад"),
+        (CheckId::PointerMotion, "Мышь"),
+    ] {
+        let mut v = start(id);
+        tool(
+            &mut v,
+            ManualAction::Feature(report::fields::manual_features(id)[0], Some(true)),
+        );
+        tool(&mut v, ManualAction::Done);
+        act(&mut v, Action::Tab(Tab::Checks));
+        let text = v.reflow(760, 360).text();
+        assert_eq!(text.matches(name).count(), 1, "{text}");
+        assert!(text.contains("№1") && text.contains("Попытка 1"), "{text}");
+        assert_eq!(
+            v.report().unwrap().checks[0].details.location.as_deref(),
+            Some(name)
+        );
+    }
+}
+
+#[test]
 fn every_manual_feature_can_be_recorded_changed_and_cleared() {
     for id in [
         CheckId::DisplayColors,

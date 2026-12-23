@@ -9,10 +9,11 @@ type CheckKey<'a> = (
     Option<&'a str>,
 );
 
-struct Attempts<'a> {
-    latest: usize,
-    confirmed: Option<usize>,
-    positions: BTreeMap<&'a str, (usize, PositionStatus)>,
+pub(crate) struct Attempts<'a> {
+    pub(crate) latest: usize,
+    pub(crate) confirmed: Option<usize>,
+    pub(crate) previous_confirmed: Option<usize>,
+    pub(crate) positions: BTreeMap<&'a str, (usize, PositionStatus)>,
 }
 
 impl<'a> Attempts<'a> {
@@ -36,7 +37,12 @@ impl<'a> Attempts<'a> {
                 .confirmed
                 .is_none_or(|j| r.checks[j].attempt < c.attempt)
             {
-                self.confirmed = Some(i);
+                self.previous_confirmed = self.confirmed.replace(i);
+            } else if self
+                .previous_confirmed
+                .is_none_or(|j| r.checks[j].attempt < c.attempt)
+            {
+                self.previous_confirmed = Some(i);
             }
         } else if c.status != CheckStatus::Observed {
             return;
@@ -87,7 +93,7 @@ impl<'a> Attempts<'a> {
     }
 }
 
-fn attempts(r: &Report) -> HashMap<CheckKey<'_>, Attempts<'_>> {
+pub(crate) fn attempts(r: &Report) -> HashMap<CheckKey<'_>, Attempts<'_>> {
     let mut results = HashMap::new();
     for (i, c) in r.checks.iter().enumerate() {
         let key = (
@@ -100,6 +106,7 @@ fn attempts(r: &Report) -> HashMap<CheckKey<'_>, Attempts<'_>> {
             .or_insert_with(|| Attempts {
                 latest: i,
                 confirmed: None,
+                previous_confirmed: None,
                 positions: BTreeMap::new(),
             })
             .record(r, i);

@@ -585,6 +585,55 @@ fn the_profile_keeps_exact_targets_across_reordering_and_does_not_run_on_preview
 }
 
 #[test]
+fn legend_and_picker_distinguish_thermal_channels_on_one_device_even_after_selection() {
+    for (second, third, names) in [
+        (
+            Metric::TdieTemperature,
+            Metric::WmiTdieTemperature,
+            ["1. Пример · Package", "2. LHM · Tdie", "3. WMI · Tdie"],
+        ),
+        (
+            Metric::PackageTemperature,
+            Metric::PackageTemperature,
+            [
+                "1. Пример · Package",
+                "2. LHM · Package",
+                "3. LHM · Package",
+            ],
+        ),
+    ] {
+        let mut v = ViewState::new(LaunchMode::View(None), at(0));
+        let mut file = opened();
+        let r = Arc::make_mut(&mut file.report);
+        for (i, metric) in [second, third].into_iter().enumerate() {
+            let mut channel = metric.channel(&r.devices[0].id);
+            channel.id = format!("cpu_extra_{i}");
+            r.channels.push(channel);
+            for sample in &mut r.samples {
+                sample.values.push(Some(40. + i as f64));
+            }
+        }
+        report::validate(r).unwrap();
+        reduce(&mut v, UiEvent::Opened(Ok(file)));
+        act(&mut v, Action::Charts);
+        for selected in [0, 2] {
+            act(&mut v, Action::Chart(ChartAction::Select(selected)));
+            let text = show(&mut v, 760, 360).text();
+            for name in names {
+                let channel = name.split_once(" · ").unwrap().0;
+                assert!(text.contains(&format!("{channel} · №1")), "{text}");
+                assert!(text.lines().any(|line| line == name), "{text}");
+            }
+            let first = text.find(names[selected]).unwrap();
+            assert!(
+                names.iter().all(|n| text.find(n).unwrap() >= first),
+                "{text}"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_throttle_duration_requires_confirmed_cause_and_a_matching_end() {
     for confirmed in [false, true] {
         let mut v = ViewState::new(LaunchMode::View(None), at(0));

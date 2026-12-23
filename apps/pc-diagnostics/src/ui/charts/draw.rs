@@ -242,9 +242,12 @@ pub(in crate::ui) fn draw(s: &mut Scene, v: &ViewState) {
         );
         let selected = charts.index.min(r.channels.len().saturating_sub(1));
         for (i, area) in pages(s, v, aside, r.channels.len()) {
-            let Some((metric, name)) = description(r, i) else {
+            let Some((metric, mut name)) = description(r, i) else {
                 continue;
             };
+            if let Some(tag) = channel_tag(r, i) {
+                name = format!("{tag} · {name}");
+            }
             let latest = r
                 .samples
                 .last()
@@ -272,6 +275,33 @@ pub(in crate::ui) fn description(r: &Report, i: usize) -> Option<(Metric, String
         .find(|(_, d)| d.id == channel.device)?;
     let metric = report::fields::channel_metric(channel, &d.kind)?;
     Some((metric, format!("№{} · {}", n + 1, d.name)))
+}
+
+fn same_scale(a: &Channel, b: &Channel) -> bool {
+    a.unit == b.unit && (a.unit == Unit::DegC || a.metric == b.metric)
+}
+
+// Номер из отчёта сохраняется при выборе соседней линии. Он различает
+// даже каналы с одной метрикой и источником на одном устройстве.
+fn channel_tag(r: &Report, i: usize) -> Option<String> {
+    let c = &r.channels[i];
+    if !r
+        .channels
+        .iter()
+        .enumerate()
+        .any(|(j, other)| i != j && c.device == other.device && same_scale(c, other))
+    {
+        return None;
+    }
+    let origin = match c.source.as_str() {
+        "demo" => "Пример",
+        "lhm_0_9_6" => "LHM",
+        "lhm_wmi" => "WMI",
+        "d3dkmt" => "D3DKMT",
+        "pdh" => "WDDM",
+        key => source(key),
+    };
+    Some(format!("{}. {origin}", i + 1))
 }
 
 pub(in crate::ui) fn pages(
@@ -785,18 +815,31 @@ pub(in crate::ui) fn number(v: f64, u: Unit) -> String {
     } else {
         v
     };
+    let precision = match u {
+        Unit::Rpm | Unit::Mhz => 0,
+        Unit::Volts => 3,
+        Unit::Bytes => 2,
+        _ => 1,
+    };
+    if n.is_finite() && n.abs() >= 1e7 {
+        return format!("{n:.2e}").replace('.', ",");
+    }
+    decimal(n, precision)
+}
+
+pub(in crate::ui) fn decimal(n: f64, precision: usize) -> String {
     let text = if !n.is_finite() {
         "—".to_string()
-    } else if n.abs() >= 1e7 || n != 0. && n.abs() < 0.001 {
+    } else if n != 0. && n.abs() < 0.001 {
         format!("{n:.2e}")
-    } else if matches!(u, Unit::Rpm | Unit::Mhz) {
-        format!("{n:.0}")
-    } else if u == Unit::Volts {
-        format!("{n:.3}")
-    } else if u == Unit::Bytes {
-        format!("{n:.2}")
     } else {
-        format!("{n:.1}")
+        let fixed = format!("{n:.precision$}");
+        // Ни одна ненулевая точка не должна выглядеть как измеренный ноль.
+        if n != 0. && !fixed.bytes().any(|b| (b'1'..=b'9').contains(&b)) {
+            format!("{n:.5}").trim_end_matches('0').into()
+        } else {
+            fixed
+        }
     };
     text.replace('.', ",")
 }
@@ -813,7 +856,7 @@ fn plot(s: &mut Scene, area: Rect, r: &Report, index: usize, start: u64, end: u6
     let u = channel.unit;
     let mut lines = vec![(index, series_between(&r.samples, index, start, end))];
     for (i, other) in r.channels.iter().enumerate() {
-        if i != index && other.unit == u && (u == Unit::DegC || other.metric == channel.metric) {
+        if i != index && same_scale(channel, other) {
             let line = series_between(&r.samples, i, start, end);
             if line.valid > 0 {
                 lines.push((i, line));
@@ -863,7 +906,19 @@ fn plot(s: &mut Scene, area: Rect, r: &Report, index: usize, start: u64, end: u6
             CURVES[n],
             1,
         );
-        let label = description(r, *i).map(|(_, d)| d).unwrap_or_default();
+        let label = description(r, *i)
+            .map(|(metric, name)| {
+                let Some(tag) = channel_tag(r, *i) else {
+                    return name;
+                };
+                let short = metric
+                    .label()
+                    .strip_prefix("Температура CPU ")
+                    .or_else(|| metric.label().strip_prefix("Температура "))
+                    .unwrap_or(&name);
+                format!("{tag} · {short}")
+            })
+            .unwrap_or_default();
         s.label(
             col.part(18, col.w - 18),
             label,
@@ -1085,8 +1140,7 @@ fn intervals(r: &Report, channel: &Channel, start: u64, end: u64) -> Vec<Interva
         .events
         .iter()
         .filter(|e| {
-            (start..=end).contains(&e.at_ms)
-                && matches!(e.kind.as_str(), "throttle_start" | "throttle_end")
+            matches!(e.kind.as_str(), "throttle_start" | "throttle_end")
                 && e.target
                     .as_deref()
                     .is_some_and(|t| t == channel.id || t == channel.device.as_str())
@@ -1120,6 +1174,17 @@ fn intervals(r: &Report, channel: &Channel, start: u64, end: u64) -> Vec<Interva
             found[i].end = Some(event.at_ms);
         }
     }
+    // Ограничение могло начаться ещё во время наблюдения. Сначала
+    // сопоставляем события, затем обрезаем только подтверждённые отрезки.
+    found.retain_mut(|limit| {
+        if let Some(finish) = limit.end {
+            limit.start = limit.start.max(start);
+            limit.end = Some(finish.min(end));
+            limit.start <= finish.min(end)
+        } else {
+            (start..=end).contains(&limit.start)
+        }
+    });
     found
 }
 
@@ -1164,6 +1229,24 @@ fn annotation(limits: &[Interval], start: u64) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn small_measurements_keep_their_sign_and_real_zeros_keep_the_unit_precision() {
+        for (u, n, expected) in [
+            (Unit::DegC, -0.02, "-0,02"),
+            (Unit::DegC, 0.001, "0,001"),
+            (Unit::Rpm, 0.5, "0,5"),
+            (Unit::Mhz, 0., "0"),
+            (Unit::Percent, 0., "0,0"),
+            (Unit::Bytes, 0., "0,00"),
+            (Unit::Volts, 0., "0,000"),
+            (Unit::Volts, 0.0007, "7,00e-4"),
+            (Unit::Bytes, 1., "9,31e-10"),
+            (Unit::DegC, 54.847, "54,8"),
+        ] {
+            assert_eq!(number(n, u), expected, "{n:?} {u:?}");
+        }
+    }
+
     #[test]
     fn neighbouring_scale_labels_do_not_collapse_to_the_same_text() {
         for (u, min, max) in [

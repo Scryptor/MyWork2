@@ -166,6 +166,7 @@ pub struct Comparison {
 mod checks;
 mod nodes;
 mod profile;
+pub(crate) use checks::attempts;
 pub use profile::{aligned_series, interval};
 
 type Pairs<'a> = std::collections::HashMap<&'a DeviceId, &'a DeviceId>;

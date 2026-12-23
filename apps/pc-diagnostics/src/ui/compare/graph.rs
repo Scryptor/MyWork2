@@ -10,7 +10,9 @@ use crate::{
     load::Series,
     report::compare::{Coverage, MetricPair, aligned_series, interval},
     ui::{
-        charts::draw::{bounds, clock, description, number, phase, source, throttle, unit},
+        charts::draw::{
+            bounds, clock, decimal, description, number, phase, source, throttle, unit,
+        },
         scene::*,
     },
 };
@@ -66,7 +68,16 @@ fn reading(r: &Report, i: Option<usize>, stats: Option<Coverage>) -> String {
         format!("Минимум {}", measurement(stats.min)),
         format!(
             "Среднее {}",
-            stats.mean.map_or_else(|| "—".into(), |n| value(n, c.unit))
+            stats.mean.map_or_else(
+                || "—".into(),
+                |n| {
+                    if c.unit == Unit::Bytes {
+                        format!("{} байт", decimal(n, 1).trim_end_matches(",0"))
+                    } else {
+                        value(n, c.unit)
+                    }
+                }
+            )
         ),
         format!("Пик {}", measurement(stats.max)),
         format!("Период {}", precise_time(stats.duration_ms)),

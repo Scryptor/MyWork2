@@ -4,7 +4,11 @@ use super::{scene::*, *};
 use crate::{
     Check, CheckId, CheckStatus, CollectionMode, Device, DeviceFinding, Driver, Group, GroupState,
     HistoryKind, InventoryEntry, Method, MissingReason, Order, Period, RunState, Scalar, Signature,
-    StopReason, classify_device, report::fields,
+    StopReason, classify_device,
+    report::{
+        compare::{PositionStatus, attempts},
+        fields,
+    },
 };
 use std::collections::HashMap;
 
@@ -196,6 +200,7 @@ fn named_attempt(c: &Check, device: Option<(usize, &Device)>, name: &str) -> Str
         .location
         .as_ref()
         .or_else(|| device.and_then(|(_, d)| d.location.as_ref()))
+        && !(place == name && device.is_some_and(|(_, d)| d.origin == crate::Origin::Manual))
     {
         title.push_str(&format!(" · {place}"));
     }
@@ -221,36 +226,64 @@ fn overview(view: &ViewState, r: &Report) -> Vec<Row> {
     if r.run.state == RunState::Protected || r.run.state == RunState::Interrupted {
         rows.push(Row::new("Прогон", run(r), AMBER).link(Action::Tab(Tab::File)));
     }
-    let mut seen = std::collections::HashSet::new();
     let devices = devices(r);
     let mut other_checks = vec![];
-    for (index, c) in r.checks.iter().enumerate().rev() {
-        if !seen.insert((std::mem::discriminant(&c.id), &c.device)) {
-            continue;
-        }
+    let mut groups: Vec<_> = attempts(r).into_values().collect();
+    groups.sort_unstable_by_key(|group| std::cmp::Reverse(group.latest));
+    for group in groups {
+        let index = group.latest;
+        let c = &r.checks[index];
         let mut row = check_row(c, index, &devices);
-        let confirmed = r.last_confirmed(c.id, c.device.as_ref());
-        if let Some(previous) = confirmed.filter(|old| old.attempt != c.attempt) {
+        // Частичный повтор относится только к проверенным в нём позициям.
+        // Индексы остаются исходными, включая файлы с переставленными попытками.
+        let mut unresolved = group
+            .positions
+            .into_iter()
+            .filter(|(_, (i, state))| *i != index && state.defect())
+            .peekable();
+        if unresolved.peek().is_some() && row.color != RED {
+            row.color = AMBER;
+        }
+        if let Some(i) = group.confirmed.filter(|&i| i != index) {
+            let previous = &r.checks[i];
             row.value
                 .push_str(&format!(" · Ранее «{}»", check_status(previous.status).0));
             if previous.status == CheckStatus::Failed {
                 row.color = RED;
             }
-        } else if matches!(c.status, CheckStatus::Failed | CheckStatus::Passed)
-            && r.checks[..index]
-                .iter()
-                .rev()
-                .find(|old| {
-                    old.id == c.id
-                        && old.device == c.device
-                        && matches!(old.status, CheckStatus::Failed | CheckStatus::Passed)
-                })
-                .is_some_and(|old| old.status != c.status)
+        } else if c.status == CheckStatus::Passed && unresolved.peek().is_some() {
+            row.value.push_str(" · Не всё перепроверено");
+        } else if group
+            .previous_confirmed
+            .is_some_and(|i| r.checks[i].status != c.status)
         {
             row.value.push_str(" · Результат изменился");
         }
         if row.color == RED || row.color == AMBER {
             rows.push(row);
+            for (id, (i, state)) in unresolved {
+                let old = &r.checks[i];
+                let (name, status) = if c.id == CheckId::KeyboardKeys {
+                    (
+                        key_name(id),
+                        if state == PositionStatus::Stuck {
+                            "Залипает"
+                        } else {
+                            "Нет отклика"
+                        },
+                    )
+                } else {
+                    (ports::feature_name(id), "Сбой")
+                };
+                rows.push(
+                    Row::new(
+                        named_attempt(old, target(r, old), name),
+                        format!("{status} · Не перепроверено"),
+                        RED,
+                    )
+                    .link(Action::Detail(Detail::Check(i))),
+                );
+            }
         } else {
             other_checks.push(row);
         }
@@ -787,8 +820,13 @@ fn property(rows: &mut Vec<Row>, r: &Report, e: &InventoryEntry) {
     }
 }
 
+fn key_name(id: &str) -> &'static str {
+    crate::checks::key_catalog::position(id)
+        .map_or("Неизвестная клавиша", |p| p.label)
+}
+
 fn keyboard_details(rows: &mut Vec<Row>, d: &crate::CheckDetails) {
-    use crate::{ExtraKeyResult as Extra, checks::key_catalog::position};
+    use crate::ExtraKeyResult as Extra;
     let Some(layout) = d.layout else {
         return;
     };
@@ -804,7 +842,6 @@ fn keyboard_details(rows: &mut Vec<Row>, d: &crate::CheckDetails) {
     if d.unknown_seen == Some(true) {
         rows.push(Row::new("Неизвестная клавиша", "Сигнал получен", AMBER));
     }
-    let name = |id: &str| position(id).map_or("Неизвестная клавиша", |p| p.label);
     for extra in d.extra.iter().flatten() {
         let (result, color) = match extra.result {
             Extra::Observed => ("Сигнал получен", AMBER),
@@ -812,7 +849,11 @@ fn keyboard_details(rows: &mut Vec<Row>, d: &crate::CheckDetails) {
             Extra::Stuck => ("Залипает", RED),
             Extra::Failed => ("Нет отклика", RED),
         };
-        rows.push(Row::new(name(&extra.id), format!("Доп. · {result}"), color));
+        rows.push(Row::new(
+            key_name(&extra.id),
+            format!("Доп. · {result}"),
+            color,
+        ));
     }
     for (ids, status, color) in [
         (&d.stuck, "Залипает", RED),
@@ -822,7 +863,7 @@ fn keyboard_details(rows: &mut Vec<Row>, d: &crate::CheckDetails) {
         (&d.untested, "Не проверена", MUTED),
     ] {
         for id in ids.iter().flatten() {
-            rows.push(Row::new(name(id), status, color));
+            rows.push(Row::new(key_name(id), status, color));
         }
     }
 }

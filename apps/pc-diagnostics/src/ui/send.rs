@@ -229,8 +229,12 @@ impl SendState {
                 MUTED,
             ));
         }
+        // Постановка другой редакции не устраняет прежнюю ошибку.
+        let failed = entry.filter(|row| matches!(row.status, Status::Failed(..)));
         if entry.is_some_and(|row| self.busy(row))
-            || self.jobs.iter().any(|job| job.entry.is_none())
+            || self.jobs.iter().any(|job| {
+                job.entry.is_none() && failed.is_none_or(|row| row.status.file() == &job.snapshot)
+            })
         {
             return Some(("Проверяем файл и очередь…".into(), MUTED));
         }
@@ -584,20 +588,21 @@ impl ViewState {
         else {
             return;
         };
+        let operation = match &row.status {
+            Status::Only(_) => Operation::Inspect,
+            Status::Waiting(item) => Operation::Verify(item.clone()),
+            Status::Failed(job, _) => match job.operation {
+                // Повтор постановки требует команды мастера даже при занятой очереди.
+                Operation::Prepare(..) => return,
+                _ => job.operation.clone(),
+            },
+        };
         if self.delivery.busy(row) || !self.files.manual_slot_available() {
             // До смены страницы ответ уже мог быть готов. Пока он в пути,
             // любое число повторных открытий требует ещё одного чтения.
             self.delivery.deferred_check = Some(id);
             return;
         }
-        let operation = match &row.status {
-            Status::Only(_) => Operation::Inspect,
-            Status::Waiting(item) => Operation::Verify(item.clone()),
-            Status::Failed(job, _) => match job.operation {
-                Operation::Prepare(..) => return,
-                _ => job.operation.clone(),
-            },
-        };
         self.queue_job(row.status.file().clone(), operation, Some(row.id), effects);
     }
 

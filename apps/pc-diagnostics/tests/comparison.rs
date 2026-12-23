@@ -1230,6 +1230,85 @@ mod window {
     }
 
     #[test]
+    fn overview_links_partial_success_and_each_unchecked_failure_in_either_file_order() {
+        let failed = keyboard_attempt(Layout::Full104, &[], &["Space"], &["F13"]);
+        let partial = keyboard_attempt(Layout::Compact87, &["Enter"], &[], &[]);
+        let passed = keyboard_attempt(Layout::Compact87, &["Space", "F13"], &[], &[]);
+        for ordered in [true, false] {
+            let (mut r, _) = pair();
+            attempts(&mut r, &[failed.clone(), partial.clone()]);
+            if ordered {
+                r.checks.reverse();
+            }
+            let mut v = opened(&r);
+            let scene = v.reflow(760, 360);
+            let first = scene.text();
+            assert!(
+                first.contains("Попытка 2") && first.contains("Не всё перепроверено"),
+                "{first}"
+            );
+            assert!(first.contains("Не перепроверено"), "{first}");
+            let info = text(&mut v);
+            for expected in ["Попытка 2", "Пробел", "Нет отклика", "F13", "Залипает"]
+            {
+                assert!(info.contains(expected), "{expected} → {info}");
+            }
+            assert_eq!(info.matches("Не перепроверено").count(), 2, "{info}");
+            for (index, c) in r.checks.iter().enumerate() {
+                let action = Action::Detail(Detail::Check(index));
+                assert!(scene.find(action).is_some());
+                assert!(act(&mut v, action).is_empty());
+                let detail = text(&mut v);
+                assert!(
+                    detail.contains(&format!("Попытка {}", c.attempt)),
+                    "{detail}"
+                );
+                act(&mut v, Action::Back);
+            }
+            assert_eq!(v.report(), Some(&r));
+
+            attempts(&mut r, &[failed.clone(), passed.clone()]);
+            if ordered {
+                r.checks.reverse();
+            }
+            let info = text(&mut opened(&r));
+            assert!(
+                info.contains("Попытка 2") && info.contains("Работает · Результат изменился"),
+                "{info}"
+            );
+            assert!(
+                !info.contains("Не перепроверено") && !info.contains("Попытка 1"),
+                "{info}"
+            );
+        }
+    }
+
+    #[test]
+    fn overview_keeps_confirmed_positions_through_interruption_skip_or_observation() {
+        let (mut r, _) = pair();
+        let failed = keyboard_attempt(Layout::Full104, &[], &["Space"], &[]);
+        let partial = keyboard_attempt(Layout::Full104, &["Enter"], &[], &[]);
+        for (status, label) in [
+            (CheckStatus::Interrupted, "Прервано"),
+            (CheckStatus::Skipped, "Пропущено"),
+            (CheckStatus::Observed, "Наблюдение"),
+        ] {
+            let mut retry = keyboard_attempt(Layout::Full104, &["Space"], &[], &[]);
+            retry.status = status;
+            attempts(&mut r, &[failed.clone(), partial.clone(), retry]);
+            let info = text(&mut opened(&r));
+            assert!(
+                info.contains("Попытка 3") && info.contains(&format!("{label} · Ранее «Работает»")),
+                "{info}"
+            );
+            assert!(
+                info.contains("Пробел") && info.contains("Не перепроверено"),
+                "{info}"
+            );
+        }
+    }
+
+    #[test]
     fn an_earlier_failure_stays_visible_after_a_successful_partial_check() {
         let (mut a, mut b) = pair();
         let other = keyboard_attempt(Layout::Compact87, &["Enter"], &[], &[]);
@@ -1288,6 +1367,15 @@ mod window {
             ],
         );
         let mut v = opened(&a);
+        let overview = text(&mut opened(&b));
+        assert!(
+            overview.contains("Пропущено · Ранее «Не работает»"),
+            "{overview}"
+        );
+        assert!(
+            overview.contains("Справа") && overview.contains("Зарядка"),
+            "{overview}"
+        );
         load(&mut v, tempfile::tempdir().unwrap().path(), &b);
         act(&mut v, Action::CompareTab(CompareTab::Checks));
         let info = text(&mut v);
@@ -1454,6 +1542,215 @@ mod window {
             assert!(detail.contains(expected), "{expected} → {detail}");
         }
         assert_eq!(v.report(), Some(&a));
+    }
+
+    #[test]
+    fn small_peaks_and_means_stay_distinct_from_zero_in_charts_and_details() {
+        use telemetry::Metric::*;
+        for (metric, left, right, current, peak, mean, delta) in [
+            (
+                GpuDedicatedUsed,
+                2_097_152.,
+                3_145_728.,
+                "0,00195 ГиБ",
+                "0,00293 ГиБ",
+                "2097152 байт",
+                "+9,766e-4 ГиБ",
+            ),
+            (
+                GpuSharedUsed,
+                0.,
+                0.,
+                "0,00 ГиБ",
+                "0,00 ГиБ",
+                "0 байт",
+                "0 ГиБ",
+            ),
+            (
+                GpuPower,
+                0.02,
+                0.033,
+                "0,02 %",
+                "0,033 %",
+                "0,02 %",
+                "+0,013 п. п.",
+            ),
+            (
+                GpuMemoryFrequency,
+                0.3,
+                0.4,
+                "0,3 МГц",
+                "0,4 МГц",
+                "0,3 МГц",
+                "+0,1 МГц",
+            ),
+            (
+                GpuFan,
+                0.17,
+                0.18,
+                "0,17 об/мин",
+                "0,18 об/мин",
+                "0,17 об/мин",
+                "+0,01 об/мин",
+            ),
+        ] {
+            let (mut a, mut b) = pair();
+            for (r, n) in [(&mut a, left), (&mut b, right)] {
+                add_cards(r, "gpu0", "gpu1");
+                r.channels.push(metric.channel(&id("gpu0")));
+                for sample in &mut r.samples {
+                    sample.values.push(Some(n));
+                }
+                report::validate(r).unwrap();
+            }
+            let mut v = opened(&a);
+            act(&mut v, Action::Charts);
+            act(&mut v, Action::Chart(ChartAction::Select(3)));
+            let graph = v.reflow(760, 360).text();
+            let (value, unit) = current.split_once(' ').unwrap();
+            assert!(
+                graph.contains(current) && graph.contains(&format!(", {unit}")),
+                "{graph}"
+            );
+            for field in ["Мин.", "Среднее", "Пик"] {
+                assert!(graph.contains(&format!("{field} {value}")), "{graph}");
+            }
+
+            act(&mut v, Action::Back);
+            load(&mut v, tempfile::tempdir().unwrap().path(), &b);
+            act(&mut v, Action::LastPage);
+            let graph = v.reflow(760, 360).text();
+            for expected in [
+                format!("Пик {current}"),
+                format!("Пик {peak}"),
+                format!("Разница пиков   {delta}"),
+            ] {
+                assert!(graph.contains(&expected), "{expected} → {graph}");
+            }
+            act(&mut v, Action::CompareDetail(3));
+            let detail = text(&mut v);
+            assert!(detail.contains(&format!("Среднее {mean}")), "{detail}");
+            if metric == GpuDedicatedUsed {
+                for value in [
+                    "Минимум 2097152 байт",
+                    "Пик 3145728 байт",
+                    "Среднее 3145728 байт",
+                ] {
+                    assert!(detail.contains(value), "{detail}");
+                }
+            }
+            assert_eq!(v.report(), Some(&a));
+        }
+    }
+
+    #[test]
+    fn memory_details_round_only_the_fractional_part_of_the_mean_in_bytes() {
+        let (mut a, mut b) = pair();
+        for r in [&mut a, &mut b] {
+            add_cards(r, "gpu0", "gpu1");
+            r.channels
+                .push(telemetry::Metric::GpuSharedUsed.channel(&id("gpu0")));
+            for sample in &mut r.samples {
+                sample.values.push(Some(8_589_934_592.));
+            }
+        }
+        a.samples[2].values[3] = Some(8_589_934_593.);
+        let mut v = opened(&a);
+        load(&mut v, tempfile::tempdir().unwrap().path(), &b);
+        act(&mut v, Action::CompareDetail(3));
+        let detail = text(&mut v);
+        for expected in [
+            "Среднее 8589934592,1 байт",
+            "Среднее 8589934592 байт",
+            "Пик 8589934593 байт",
+        ] {
+            assert!(detail.contains(expected), "{detail}");
+        }
+        assert_eq!(v.report(), Some(&a));
+    }
+
+    #[test]
+    fn comparison_clips_confirmed_throttling_to_the_profile_after_matching_events() {
+        let (mut a, b) = pair();
+        a.run.phases.insert(
+            0,
+            Phase {
+                phase: PhaseKind::Observe,
+                start_ms: 12_000,
+                end_ms: Some(15_000),
+            },
+        );
+        let event = |at_ms, kind: &str, target: &str, cause: Option<&str>| ReportEvent {
+            at_ms,
+            kind: kind.into(),
+            target: Some(target.into()),
+            cause: cause.map(Into::into),
+            code: None,
+            value: None,
+        };
+        let start = event(14_000, "throttle_start", "cpu_temp", Some("power_limit"));
+        let end = event(17_000, "throttle_end", "cpu_temp", Some("power_limit"));
+        let details = |events| {
+            let mut r = a.clone();
+            r.events = events;
+            report::validate(&r).unwrap();
+            let mut v = opened(&r);
+            load(&mut v, tempfile::tempdir().unwrap().path(), &b);
+            act(&mut v, Action::CompareDetail(0));
+            let result = text(&mut v);
+            assert_eq!(v.report(), Some(&r));
+            result
+        };
+        for events in [
+            vec![start.clone(), end.clone()],
+            vec![end.clone(), start.clone()],
+        ] {
+            let text = details(events);
+            assert!(
+                text.contains("Ограничение с 00:00 по мощности") && text.contains("до 00:02"),
+                "{text}"
+            );
+        }
+        let late = ReportEvent {
+            at_ms: 24_000,
+            ..end.clone()
+        };
+        let text = details(vec![start.clone(), late]);
+        assert!(text.contains("до 00:08"), "{text}");
+        for unmatched in [
+            vec![start.clone()],
+            vec![
+                start.clone(),
+                ReportEvent {
+                    at_ms: 14_500,
+                    ..end.clone()
+                },
+            ],
+            vec![
+                start.clone(),
+                event(17_000, "throttle_end", "cpu0", Some("power_limit")),
+            ],
+            vec![
+                start.clone(),
+                event(17_000, "throttle_end", "cpu_temp", Some("thermal")),
+            ],
+            vec![
+                event(14_000, "throttle_start", "cpu_temp", None),
+                event(17_000, "throttle_end", "cpu_temp", None),
+            ],
+        ] {
+            let text = details(unmatched);
+            assert!(!text.contains("Ограничение с"), "{text}");
+        }
+        let second = ReportEvent {
+            at_ms: 16_000,
+            ..start.clone()
+        };
+        let ambiguous = details(vec![start, second, end]);
+        assert!(
+            ambiguous.contains("длительность неизвестна") && !ambiguous.contains("до 00:02"),
+            "{ambiguous}"
+        );
     }
 
     #[test]

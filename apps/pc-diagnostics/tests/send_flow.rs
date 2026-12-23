@@ -529,7 +529,16 @@ fn the_queue_button_retries_the_failed_item_not_a_newer_export() {
     let second = v.saved().unwrap().clone();
     assert_ne!(first.key, second.key);
     act(&mut v, Action::Send);
-    send(&mut v, SendAction::Queue);
+    let saves = (0..8)
+        .flat_map(|_| act(&mut v, Action::Save))
+        .collect::<Vec<_>>();
+    assert_eq!(saves.len(), 8);
+    assert!(send(&mut v, SendAction::Queue).is_empty());
+    let message = compose(&v, 760, 360).text();
+    assert!(message.contains("Файл сохранён · очереди нет"), "{message}");
+    assert!(send(&mut v, SendAction::Retry).is_empty());
+    assert_eq!(run_files(&mut v, &mut files, saves), 0);
+    assert!(!queue::record_path(&first).unwrap().exists());
     let jobs = send(&mut v, SendAction::Retry);
     assert_eq!(run_files(&mut v, &mut files, jobs), 1);
     assert_eq!(PendingSend::open(first.clone()).unwrap().snapshot, first);
@@ -818,8 +827,18 @@ fn a_later_success_does_not_hide_a_failed_send_or_change_its_original_stage() {
     act(&mut v, Action::Stage(Stage::After));
     act(&mut v, Action::Apply);
     send(&mut v, SendAction::Preview);
-    let jobs = send(&mut v, SendAction::Now);
-    run_files(&mut v, &mut files, jobs);
+    let mut jobs = send(&mut v, SendAction::Now).into_iter();
+    let Some(Effect::File(save)) = jobs.next() else {
+        panic!()
+    };
+    let prepare = reduce(&mut v, files.execute(save));
+    assert!(matches!(
+        prepare.as_slice(),
+        [Effect::File(FileOp::Queue(_))]
+    ));
+    let text = compose(&v, 760, 360).text();
+    assert!(text.contains("Файл сохранён · очереди нет"), "{text}");
+    run_files(&mut v, &mut files, jobs.chain(prepare).collect());
     let later = v.saved().unwrap().clone();
     assert_ne!(original.key, later.key);
     assert!(PendingSend::open(later.clone()).is_ok());
