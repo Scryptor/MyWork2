@@ -1,10 +1,11 @@
-//! Обнаружение адресов мастерских и локальная подготовка к отправке.
+//! Поиск мастерских, локальная очередь и подтверждение доставки.
 pub mod discovery;
 pub use discovery::{Workshop, parse_reply};
 pub mod intent;
 pub mod queue;
 pub mod receipts;
 pub mod transport;
+pub mod wire;
 pub use intent::{Consent, Destination, SendRequest, on_milestone};
 pub use queue::{PendingSend, QueueError, prepare};
 pub use receipts::{DeliveryState, Receipt, ReceiptStatus, reconcile};

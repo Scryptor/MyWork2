@@ -1,11 +1,11 @@
 //! Исходник хранится неизменным, реквизиты привязки и решений находятся снаружи.
 use super::{
-    Core, CoreError, DiagnosticOrder, DiagnosticSource, DiagnosticSummary, MAX_DIAGNOSTIC_BYTES,
-    damaged, invalid, not_found,
+    Core, CoreError, DiagnosticOrder, DiagnosticSource, DiagnosticStage, DiagnosticSummary,
+    MAX_DIAGNOSTIC_BYTES, damaged, invalid, not_found,
 };
 use crate::orders::live_order;
 use chrono::Duration;
-use mw_db::entity::{diagnostic as d, diagnostic_chunk as part};
+use mw_db::entity::{diagnostic as d, diagnostic_chunk as part, order};
 use mw_domain::barcode::normalize_scanned;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, QueryFilter,
@@ -15,7 +15,7 @@ use sha2::{Digest, Sha256};
 use std::io::Cursor;
 
 pub(super) const TTL: Duration = Duration::days(14);
-const KEEP_REJECTION: Duration = Duration::days(90);
+pub(super) const KEEP_REJECTION: Duration = Duration::days(90);
 const CHUNK: usize = 256 * 1024;
 const MAX_PENDING: usize = 100;
 const QUOTA: i64 = 512 * 1024 * 1024;
@@ -30,6 +30,7 @@ pub(super) struct Incoming {
 
 pub(super) enum Origin {
     File(Option<i64>),
+    Lan(DiagnosticOrder),
 }
 
 pub(super) fn digest(bytes: &[u8]) -> String {
@@ -138,9 +139,44 @@ pub(super) async fn verified(
 pub(super) fn target_hash(
     receipt: &str,
     target: Option<&DiagnosticOrder>,
+    stage: DiagnosticStage,
 ) -> Result<String, CoreError> {
-    let data = serde_json::to_vec(&(receipt, target)).map_err(|_| damaged())?;
+    // После отказа не остаётся ни номера, ни сводки с этапом. Проверку
+    // полного набора реквизитов квитанции по-прежнему можно выполнить.
+    let data = serde_json::to_vec(&(receipt, target, stage)).map_err(|_| damaged())?;
     Ok(digest(&data))
+}
+
+/// Для импорта из карточки сверяем штрихкод, который ранее указали при
+/// отправке файла без номера. Сетевой путь к таблице заказов не обращается.
+async fn same_card(
+    db: &impl ConnectionTrait,
+    old: &d::Model,
+    card: Option<&order::Model>,
+) -> Result<bool, CoreError> {
+    let Some(card) = card else {
+        return Ok(false);
+    };
+    if let Some(id) = old.order_id {
+        return Ok(card.id == id);
+    }
+    let Some(value) = old.target.as_deref() else {
+        return Ok(false);
+    };
+    let proposal: DiagnosticOrder = serde_json::from_str(value).map_err(|_| damaged())?;
+    if !matches!(proposal, DiagnosticOrder::Barcode { .. }) || !proposal.matches(card) {
+        return Ok(false);
+    }
+    let other = order::Entity::find()
+        .select_only()
+        .column(order::Column::Id)
+        .filter(order::Column::Barcode.eq(&card.barcode))
+        .filter(order::Column::DeletedAt.is_null())
+        .filter(order::Column::Id.ne(card.id))
+        .into_tuple::<i64>()
+        .one(db)
+        .await?;
+    Ok(other.is_none())
 }
 
 async fn capacity(
@@ -185,14 +221,16 @@ pub(super) async fn save(
     let size = bytes.len() as i64;
     let tx = core.begin_write().await?;
     prune(core, &tx).await?;
-    let (source, card) = match origin {
+    let (source, card, network) = match origin {
         Origin::File(id) => (
             DiagnosticSource::File,
             match id {
                 Some(id) => Some(live_order(&tx, id).await?),
                 None => None,
             },
+            None,
         ),
+        Origin::Lan(target) => (DiagnosticSource::Lan, None, Some(target)),
     };
     let number = card.as_ref().map(|o| DiagnosticOrder::Number { id: o.id });
     let target = match (card.as_ref(), summary.order.as_ref()) {
@@ -203,7 +241,10 @@ pub(super) async fn save(
         {
             summary.order.as_ref()
         }
-        _ => number.as_ref().or(summary.order.as_ref()),
+        _ => network
+            .as_ref()
+            .or(number.as_ref())
+            .or(summary.order.as_ref()),
     };
     if let Some(old) = d::Entity::find()
         .filter(d::Column::ReportId.eq(&report_id))
@@ -219,8 +260,10 @@ pub(super) async fn save(
             ));
         }
         let lookup_only = source == DiagnosticSource::File && card.is_none();
-        let same_card = card.as_ref().is_some_and(|c| old.order_id == Some(c.id));
-        if !lookup_only && !same_card && old.target_hash != target_hash(&old.receipt, target)? {
+        if !lookup_only
+            && old.target_hash != target_hash(&old.receipt, target, summary.stage)?
+            && !same_card(&tx, &old, card.as_ref()).await?
+        {
             return Err(invalid(
                 "order_id",
                 "order_conflict",
@@ -239,7 +282,7 @@ pub(super) async fn save(
     capacity(&tx, size, source).await?;
     let receipt = uuid::Uuid::new_v4().to_string();
     let row = d::ActiveModel {
-        target_hash: Set(target_hash(&receipt, target)?),
+        target_hash: Set(target_hash(&receipt, target, summary.stage)?),
         receipt: Set(receipt),
         report_id: Set(report_id),
         revision: Set(revision),

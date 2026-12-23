@@ -4,11 +4,13 @@ mod comparison;
 mod decision;
 mod events;
 mod list;
+mod network;
 mod review;
 mod store;
 mod types;
 mod view;
 mod view_types;
+pub use network::diagnostic_rejection;
 pub use types::*;
 pub use view_types::*;
 
