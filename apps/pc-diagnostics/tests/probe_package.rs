@@ -163,4 +163,15 @@ fn replacing_a_native_image_or_notice_invalidates_the_signed_layout() {
     assert!(!verify(Some(&marker), 5, 3, 4));
     assert!(!verify(Some(&marker), 2, 5, 4));
     assert!(!verify(Some(&marker), 2, 3, 5));
+    // Пересчёт открытого манифеста после подмены любой зависимости
+    // не меняет зафиксированный в окне отпечаток.
+    for index in 0..files.len() {
+        files[index].1 = [9; 32];
+        assert!(
+            !layout_matches(Some(&marker), &files, [2; 32], [3; 32], [4; 32]),
+            "{}",
+            files[index].0
+        );
+        files[index].1 = [1; 32];
+    }
 }

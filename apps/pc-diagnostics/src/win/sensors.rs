@@ -10,9 +10,11 @@ use windows_sys::Win32::{
     System::Threading::{GetExitCodeProcess, WaitForSingleObject},
 };
 
+pub(super) const STARTUP_TIMEOUT: Duration = Duration::from_secs(120);
+
 /// Подготовка канала не запускает сборщик и не обращается к датчикам.
 pub struct ProbeLaunch {
-    session: Uuid,
+    pub(super) session: Uuid,
     pipe: Pipe,
 }
 
@@ -40,7 +42,7 @@ impl ProbeLaunch {
     /// Повторное чтение с USB и сборка защищённой копии предшествуют подключению.
     /// Ожидание идёт вне окна. Срок ответа на команду остаётся прежним.
     pub(super) fn connect_bootstrap(self, process: OwnedHandle) -> Result<ProbeClient, ProbeError> {
-        let deadline = Instant::now() + Duration::from_secs(120);
+        let deadline = Instant::now() + STARTUP_TIMEOUT;
         self.pipe.connect(&process, deadline)?;
         self.pipe.wait_ready(deadline)?;
         self.first_command(process)

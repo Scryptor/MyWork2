@@ -1,10 +1,11 @@
 //! Единственная точка UAC. Съёмный носитель служит только источником
 //! проверенных байтов. Внешние пути и команды не принимаются.
 use super::*;
-use crate::package::BootstrapStart;
+use crate::{package::BootstrapStart, win::sensors::STARTUP_TIMEOUT};
+use std::time::Instant;
 use windows_sys::Win32::{
     Security::{
-        Authorization::{GetSecurityInfo, SE_FILE_OBJECT},
+        Authorization::{GetSecurityInfo, SE_FILE_OBJECT, SE_KERNEL_OBJECT, SE_OBJECT_TYPE},
         EqualSid, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, TOKEN_USER, TokenUser,
     },
     System::{
@@ -12,8 +13,8 @@ use windows_sys::Win32::{
         Pipes::{GetNamedPipeServerProcessId, GetNamedPipeServerSessionId},
         RemoteDesktop::ProcessIdToSessionId,
         Threading::{
-            OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
-            WaitForSingleObject,
+            CreateEventW, OpenEventW, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+            PROCESS_SYNCHRONIZE, WaitForSingleObject,
         },
     },
 };
@@ -21,14 +22,25 @@ use windows_sys::Win32::{
 mod child;
 mod stage;
 
-pub fn start() -> bool {
+pub(super) const CLEANUP_FAILED: u8 = 3;
+
+pub fn start() -> u8 {
     if !SIGNED_BUILD || unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) } == 0 {
-        return false;
+        return 1;
     }
-    run().is_some()
+    run().unwrap_or(1)
 }
 
-fn run() -> Option<()> {
+fn exit_code(result: Option<()>, cleaned: bool) -> u8 {
+    if !cleaned {
+        CLEANUP_FAILED
+    } else {
+        u8::from(result.is_none())
+    }
+}
+
+fn run() -> Option<u8> {
+    let deadline = Instant::now() + STARTUP_TIMEOUT;
     let publisher = option_env!("MWDIAG_PUBLISHER_SHA256")?;
     let expected = option_env!("MWDIAG_PROBE_SHA256")?;
     if !token_elevated(unsafe { GetCurrentProcess() })? {
@@ -66,10 +78,15 @@ fn run() -> Option<()> {
     if !process_matches(&owner, &entry) || token_elevated(raw)? {
         return None;
     }
+    let ready = open_ready(raw, launch.session)?;
     let source = ProbeFiles::open(&probe_dir, leaf, expected)?;
-    let stage = stage::Stage::create(&system, source, leaf, expected)?;
-    let pipe = channel(&owner, launch)?;
-    child::run(&system, &stage, launch, pipe, &owner)
+    let mut stage = stage::Stage::create(&system)?;
+    let result = (|| {
+        stage.populate(source, leaf, expected)?;
+        let pipe = channel(&owner, launch)?;
+        child::run(&system, &stage, launch, pipe, &owner, ready, deadline)
+    })();
+    Some(exit_code(result, stage.finish()))
 }
 
 struct Descriptor(PSECURITY_DESCRIPTOR);
@@ -82,12 +99,12 @@ impl Drop for Descriptor {
 }
 
 impl Descriptor {
-    fn read(handle: HANDLE, info: u32) -> Option<Self> {
+    fn read(handle: HANDLE, object: SE_OBJECT_TYPE, info: u32) -> Option<Self> {
         let mut descriptor = null_mut();
         if unsafe {
             GetSecurityInfo(
                 handle,
-                SE_FILE_OBJECT,
+                object,
                 info,
                 null_mut(),
                 null_mut(),
@@ -117,8 +134,8 @@ impl Descriptor {
 
 /// Идентификатор пользователя берём из токена живого окна. Учётная запись
 /// администратора, подтвердившего UAC, может отличаться от владельца канала.
-fn owns_pipe(owner: HANDLE, pipe: HANDLE) -> Option<()> {
-    let descriptor = Descriptor::read(pipe, OWNER_SECURITY_INFORMATION)?;
+fn owns_object(owner: HANDLE, handle: HANDLE, object: SE_OBJECT_TYPE) -> Option<()> {
+    let descriptor = Descriptor::read(handle, object, OWNER_SECURITY_INFORMATION)?;
     let mut raw = null_mut();
     let mut data = [0usize; 64];
     let mut len = 0;
@@ -141,6 +158,44 @@ fn owns_pipe(owner: HANDLE, pipe: HANDLE) -> Option<()> {
         let user = &*data.as_ptr().cast::<TOKEN_USER>();
         (EqualSid(descriptor.owner()?, user.User.Sid) != 0).then_some(())
     }
+}
+
+fn ready_name(session: uuid::Uuid) -> Vec<u16> {
+    format!(r"Local\MyWorkDiagnostics-ready-{}", session.simple())
+        .encode_utf16()
+        .chain([0])
+        .collect()
+}
+
+// Только исходный дескриптор окна позволяет установить событие. Новый
+// дескриптор загрузчика позволяет лишь ждать и проверять владельца.
+pub(super) fn create_ready(session: uuid::Uuid) -> Option<OwnedHandle> {
+    let user = crate::win::pipe::user_sid().ok()?;
+    let sddl: Vec<_> = format!("O:{user}D:P(A;;0x00120000;;;BA)(A;;0x00120000;;;OW)")
+        .encode_utf16()
+        .chain([0])
+        .collect();
+    let acl = Descriptor::from_sddl(sddl.as_ptr())?;
+    let name = ready_name(session);
+    unsafe {
+        let raw = CreateEventW(&acl.attributes(), 1, 0, name.as_ptr());
+        if raw.is_null() {
+            return None;
+        }
+        let existing = GetLastError() == ERROR_ALREADY_EXISTS;
+        let handle = OwnedHandle::from_raw_handle(raw);
+        (!existing).then_some(handle)
+    }
+}
+
+fn open_ready(owner: HANDLE, session: uuid::Uuid) -> Option<OwnedHandle> {
+    let raw = unsafe { OpenEventW(READ_CONTROL | SYNCHRONIZE, 0, ready_name(session).as_ptr()) };
+    if raw.is_null() {
+        return None;
+    }
+    let handle = unsafe { OwnedHandle::from_raw_handle(raw) };
+    owns_object(owner, raw, SE_KERNEL_OBJECT)?;
+    Some(handle)
 }
 
 fn channel(owner: &OwnedHandle, launch: BootstrapStart) -> Option<OwnedHandle> {
@@ -175,7 +230,7 @@ fn channel(owner: &OwnedHandle, launch: BootstrapStart) -> Option<OwnedHandle> {
             return None;
         }
     }
-    owns_pipe(owner.as_raw_handle(), raw)?;
+    owns_object(owner.as_raw_handle(), raw, SE_FILE_OBJECT)?;
     if unsafe { SetHandleInformation(raw, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT) } == 0 {
         return None;
     }
@@ -195,4 +250,60 @@ pub(super) fn test_environment() -> Vec<u16> {
         42,
     )
     .unwrap()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows_sys::Win32::System::Threading::SetEvent;
+
+    #[test]
+    fn pipe_owner_is_the_window_user_even_with_a_different_default_owner() {
+        let session = uuid::Uuid::new_v4();
+        let _server = crate::win::pipe::Pipe::new(session).unwrap();
+        let name = format!(r"\\.\pipe\MyWorkDiagnostics-{}", session.simple());
+        let client = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(name)
+            .unwrap();
+        let process = unsafe { GetCurrentProcess() };
+        assert!(owns_object(process, client.as_raw_handle(), SE_FILE_OBJECT).is_some());
+    }
+
+    #[test]
+    fn only_a_fresh_noninherited_startup_event_confirms_the_session() {
+        let session = uuid::Uuid::new_v4();
+        let process = unsafe { GetCurrentProcess() };
+        assert!(open_ready(process, session).is_none());
+        let send = create_ready(session).unwrap();
+        assert!(create_ready(session).is_none());
+        let receive = open_ready(process, session).unwrap();
+        unsafe {
+            let mut flags = 0;
+            assert_ne!(GetHandleInformation(send.as_raw_handle(), &mut flags), 0);
+            assert_eq!(flags & HANDLE_FLAG_INHERIT, 0);
+            assert_ne!(GetHandleInformation(receive.as_raw_handle(), &mut flags), 0);
+            assert_eq!(flags & HANDLE_FLAG_INHERIT, 0);
+            assert_eq!(
+                WaitForSingleObject(receive.as_raw_handle(), 0),
+                WAIT_TIMEOUT
+            );
+            assert_ne!(SetEvent(send.as_raw_handle()), 0);
+            assert_eq!(
+                WaitForSingleObject(receive.as_raw_handle(), 0),
+                WAIT_OBJECT_0
+            );
+        }
+    }
+
+    #[test]
+    fn a_residue_overrides_an_otherwise_successful_exit() {
+        assert_eq!(exit_code(Some(()), true), 0);
+        assert_eq!(exit_code(None, true), 1);
+        assert_eq!(exit_code(Some(()), false), CLEANUP_FAILED);
+        assert_eq!(exit_code(None, false), CLEANUP_FAILED);
+        assert_ne!(CLEANUP_FAILED, 0);
+        assert_ne!(CLEANUP_FAILED, 1);
+    }
 }

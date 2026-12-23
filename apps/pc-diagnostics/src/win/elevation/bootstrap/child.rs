@@ -20,7 +20,12 @@ pub(super) fn run(
     launch: BootstrapStart,
     pipe: OwnedHandle,
     owner: &OwnedHandle,
+    ready: OwnedHandle,
+    deadline: Instant,
 ) -> Option<()> {
+    if Instant::now() >= deadline {
+        return None;
+    }
     let job = Job::new().ok()?;
     let job_handle = job.as_raw_handle();
     let pipe_handle = pipe.as_raw_handle();
@@ -101,13 +106,34 @@ pub(super) fn run(
     let thread = unsafe { OwnedHandle::from_raw_handle(info.hThread) };
     let waits = [child.as_raw_handle(), owner.as_raw_handle()];
     let mut joined = 0;
-    let mut code = 1;
     let ok = process_matches(&child, &executable)
         && unsafe {
             IsProcessInJob(waits[0], job_handle, &mut joined) != 0
                 && joined != 0
                 && WaitForSingleObject(waits[1], 0) == WAIT_TIMEOUT
+                && Instant::now() < deadline
                 && ResumeThread(thread.as_raw_handle()) == 1
+        };
+    let remaining = deadline
+        .saturating_duration_since(Instant::now())
+        .as_millis() as u32;
+    supervise(job, waits, ready.as_raw_handle(), remaining, ok)
+}
+
+fn supervise(
+    job: Job,
+    waits: [HANDLE; 2],
+    ready: HANDLE,
+    timeout: u32,
+    started: bool,
+) -> Option<()> {
+    let mut code = 1;
+    let startup = [waits[0], waits[1], ready];
+    // Подтверждение окна приходит после MWR1 и первого ответа. До него
+    // зависшая среда должна быть остановлена даже при работающем окне.
+    let ok = started
+        && unsafe {
+            WaitForMultipleObjects(3, startup.as_ptr(), 0, timeout) == WAIT_OBJECT_0 + 2
                 && WaitForMultipleObjects(2, waits.as_ptr(), 0, INFINITE) == WAIT_OBJECT_0
                 && GetExitCodeProcess(waits[0], &mut code) != 0
                 && code == 0
@@ -124,4 +150,57 @@ pub(super) fn run(
         return None;
     }
     Some(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{process::Command, time::Duration};
+    use windows_sys::Win32::System::JobObjects::AssignProcessToJobObject;
+
+    #[test]
+    fn idle_runtime() {
+        if std::env::var_os("MWDIAG_TEST_IDLE_RUNTIME").is_some() {
+            std::thread::sleep(Duration::from_secs(2));
+        }
+    }
+
+    fn runtime(ready: bool) -> (Option<()>, u32) {
+        let job = Job::new().unwrap();
+        let process = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "win::elevation::bootstrap::child::tests::idle_runtime",
+                "--test-threads=1",
+            ])
+            .env("MWDIAG_TEST_IDLE_RUNTIME", "1")
+            .spawn()
+            .unwrap();
+        let child = process.as_raw_handle();
+        unsafe {
+            assert_ne!(AssignProcessToJobObject(job.as_raw_handle(), child), 0);
+            let owner = GetCurrentProcess();
+            let raw = CreateEventW(null(), 1, i32::from(ready), null());
+            assert!(!raw.is_null());
+            let _event = OwnedHandle::from_raw_handle(raw);
+            let result = supervise(job, [child, owner], raw, 50, true);
+            assert_eq!(WaitForSingleObject(owner, 0), WAIT_TIMEOUT);
+            assert_eq!(WaitForSingleObject(child, 0), WAIT_OBJECT_0);
+            let mut code = 0;
+            assert_ne!(GetExitCodeProcess(child, &mut code), 0);
+            (result, code)
+        }
+    }
+
+    #[test]
+    fn hung_runtime_is_stopped_while_the_window_stays_alive() {
+        let (result, code) = runtime(false);
+        assert!(result.is_none(), "загрузчик пропустил тайм-аут, код {code}");
+        assert_ne!(code, 0);
+    }
+
+    #[test]
+    fn startup_timeout_ends_once_the_window_confirms_readiness() {
+        assert_eq!(runtime(true), (Some(()), 0));
+    }
 }

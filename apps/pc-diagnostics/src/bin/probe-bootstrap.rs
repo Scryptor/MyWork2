@@ -2,8 +2,9 @@
 
 fn main() -> std::process::ExitCode {
     #[cfg(windows)]
-    if pcd::win::start_bootstrap() {
-        return std::process::ExitCode::SUCCESS;
+    {
+        pcd::win::start_bootstrap().into()
     }
+    #[cfg(not(windows))]
     std::process::ExitCode::FAILURE
 }

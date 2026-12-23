@@ -16,7 +16,8 @@ use windows_sys::Win32::{
             ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
             SDDL_REVISION_1,
         },
-        GetTokenInformation, SECURITY_ATTRIBUTES, TOKEN_GROUPS, TOKEN_QUERY, TokenLogonSid,
+        GetTokenInformation, SECURITY_ATTRIBUTES, TOKEN_GROUPS, TOKEN_INFORMATION_CLASS,
+        TOKEN_QUERY, TOKEN_USER, TokenLogonSid, TokenUser,
     },
     Storage::FileSystem::{
         FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED, PIPE_ACCESS_DUPLEX, ReadFile,
@@ -41,9 +42,13 @@ use crate::{
     telemetry::{MAX_FRAME, ProbeError, check_peer, frame_size},
 };
 
-fn logon_sid() -> Result<String, ProbeError> {
-    // TOKEN_GROUPS с единственным SID входа. Буфер выровнен под указатели.
-    let mut groups = [0usize; 64];
+pub(super) fn user_sid() -> Result<String, ProbeError> {
+    // Владелец по умолчанию в TokenOwner может отличаться от TokenUser.
+    token_sid(TokenUser)
+}
+
+fn token_sid(class: TOKEN_INFORMATION_CLASS) -> Result<String, ProbeError> {
+    let mut data = [0usize; 64];
     let mut written = 0;
     let mut token = null_mut();
     let mut text = null_mut();
@@ -54,17 +59,26 @@ fn logon_sid() -> Result<String, ProbeError> {
         let token = OwnedHandle::from_raw_handle(token);
         if GetTokenInformation(
             token.as_raw_handle(),
-            TokenLogonSid,
-            groups.as_mut_ptr().cast(),
-            size_of_val(&groups) as u32,
+            class,
+            data.as_mut_ptr().cast(),
+            size_of_val(&data) as u32,
             &mut written,
         ) == 0
-            || written < size_of::<TOKEN_GROUPS>() as u32
         {
             return Err(ProbeError::Peer);
         }
-        let group = &*groups.as_ptr().cast::<TOKEN_GROUPS>();
-        if group.GroupCount != 1 || ConvertSidToStringSidW(group.Groups[0].Sid, &mut text) == 0 {
+        let sid = if class == TokenUser && written >= size_of::<TOKEN_USER>() as u32 {
+            (*data.as_ptr().cast::<TOKEN_USER>()).User.Sid
+        } else if class == TokenLogonSid && written >= size_of::<TOKEN_GROUPS>() as u32 {
+            let group = &*data.as_ptr().cast::<TOKEN_GROUPS>();
+            if group.GroupCount != 1 {
+                return Err(ProbeError::Peer);
+            }
+            group.Groups[0].Sid
+        } else {
+            return Err(ProbeError::Peer);
+        };
+        if ConvertSidToStringSidW(sid, &mut text) == 0 {
             return Err(ProbeError::Peer);
         }
         let result = PCWSTR(text).to_string().map_err(|_| ProbeError::Peer);
@@ -83,10 +97,14 @@ impl Pipe {
             .collect();
         // Один локальный экземпляр. Для смены учётной записи в UAC администратор
         // также должен быть именно запущенным процессом из того же сеанса Windows.
-        let acl: Vec<u16> = format!("D:P(A;;GRGW;;;{})(A;;GRGW;;;BA)", logon_sid()?)
-            .encode_utf16()
-            .chain([0])
-            .collect();
+        let acl: Vec<u16> = format!(
+            "O:{}D:P(A;;GRGW;;;{})(A;;GRGW;;;BA)",
+            user_sid()?,
+            token_sid(TokenLogonSid)?
+        )
+        .encode_utf16()
+        .chain([0])
+        .collect();
         let mut descriptor = null_mut();
         unsafe {
             if ConvertStringSecurityDescriptorToSecurityDescriptorW(

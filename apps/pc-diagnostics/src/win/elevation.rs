@@ -288,6 +288,15 @@ struct ProbeFiles {
 
 impl ProbeFiles {
     fn open(dir: &Path, leaf: [u8; 32], expected: &str) -> Option<Self> {
+        Self::verify(dir, leaf, expected, signer)
+    }
+
+    fn verify(
+        dir: &Path,
+        leaf: [u8; 32],
+        expected: &str,
+        issuer: impl Fn(&Path, &File) -> Option<[u8; 32]>,
+    ) -> Option<Self> {
         if local_path(dir)? != dir {
             return None;
         }
@@ -313,7 +322,7 @@ impl ProbeFiles {
             if len == 0 || len > 64 * 1024 * 1024 || bytes > 512 * 1024 * 1024 {
                 return None;
             }
-            if name == PROBE && signer(&path, &file)? != leaf {
+            if name == PROBE && issuer(&path, &file)? != leaf {
                 return None;
             }
             file.rewind().ok()?;
@@ -332,17 +341,47 @@ struct VerifiedProbe {
     held: Vec<File>,
 }
 
-fn verify_package() -> Option<VerifiedProbe> {
-    // Только штатная сборка MSVC с полным набором привязок.
-    if !SIGNED_BUILD {
-        return None;
+#[derive(Clone, Copy)]
+struct Pins<'a> {
+    publisher: &'a str,
+    expected: &'a str,
+    bootstrap: &'a str,
+    worker: &'a str,
+    marker: &'a str,
+}
+
+impl Pins<'static> {
+    fn embedded() -> Option<Self> {
+        // Только штатная сборка MSVC с полным набором привязок.
+        if !SIGNED_BUILD {
+            return None;
+        }
+        Some(Self {
+            publisher: option_env!("MWDIAG_PUBLISHER_SHA256")?,
+            expected: option_env!("MWDIAG_PROBE_SHA256")?,
+            bootstrap: option_env!("MWDIAG_BOOTSTRAP_SHA256")?,
+            worker: option_env!("MWDIAG_WORKER_SHA256")?,
+            marker: option_env!("MWDIAG_LAYOUT_SHA256")?,
+        })
     }
-    let publisher = option_env!("MWDIAG_PUBLISHER_SHA256")?;
-    let expected = option_env!("MWDIAG_PROBE_SHA256")?;
-    let bootstrap = option_env!("MWDIAG_BOOTSTRAP_SHA256")?;
-    let worker = option_env!("MWDIAG_WORKER_SHA256")?;
-    let marker = option_env!("MWDIAG_LAYOUT_SHA256")?;
-    let entry = local_path(&std::env::current_exe().ok()?)?;
+}
+
+fn verify_then_launch<T>(
+    entry: &Path,
+    pins: Pins<'_>,
+    issuer: impl Fn(&Path, &File) -> Option<[u8; 32]>,
+    launch: impl FnOnce(VerifiedProbe) -> Result<T, Access>,
+) -> Result<T, Access> {
+    let verified = verify_package(entry, pins, issuer).ok_or(Access::Untrusted)?;
+    launch(verified)
+}
+
+fn verify_package(
+    entry: &Path,
+    pins: Pins<'_>,
+    issuer: impl Fn(&Path, &File) -> Option<[u8; 32]>,
+) -> Option<VerifiedProbe> {
+    let entry = local_path(entry)?;
     if entry.file_name()? != "MyWorkDiagnostics.exe" {
         return None;
     }
@@ -353,8 +392,8 @@ fn verify_package() -> Option<VerifiedProbe> {
     let mut held = directory_chain(&dir)?;
     held.extend(directory_chain(&root.join("notices"))?);
     let ui = locked_file(&entry)?;
-    let leaf = signer(&entry, &ui)?;
-    if !publisher_matches(publisher, leaf) {
+    let leaf = issuer(&entry, &ui)?;
+    if !publisher_matches(pins.publisher, leaf) {
         return None;
     }
     held.push(ui);
@@ -364,21 +403,21 @@ fn verify_package() -> Option<VerifiedProbe> {
         }
         let mut file = locked_file(image)?;
         let hash = file_hash(&mut file)?;
-        if !publisher_matches(pin, hash) || signer(image, &file)? != leaf {
+        if !publisher_matches(pin, hash) || issuer(image, &file)? != leaf {
             return None;
         }
         held.push(file);
         Some(hash)
     };
-    let boot_hash = native(&path, bootstrap)?;
-    let worker_hash = native(&components.join("load-worker.exe"), worker)?;
+    let boot_hash = native(&path, pins.bootstrap)?;
+    let worker_hash = native(&components.join("load-worker.exe"), pins.worker)?;
     let mut notices = locked_file(&root.join("notices").join("THIRD-PARTY.txt"))?;
     if notices.metadata().ok()?.len() > 64 * 1024 * 1024 {
         return None;
     }
-    let probe = ProbeFiles::open(&dir, leaf, expected)?;
+    let probe = ProbeFiles::verify(&dir, leaf, pins.expected, issuer)?;
     if !layout_matches(
-        Some(marker),
+        Some(pins.marker),
         &probe.hashes,
         boot_hash,
         worker_hash,
@@ -410,8 +449,41 @@ pub(crate) fn request() -> Result<ProbeClient, Access> {
         return Err(Access::Unavailable);
     }
     let _sta = Sta::new().ok_or(Access::Unavailable)?;
-    let verified = verify_package().ok_or(Access::Untrusted)?;
+    let pins = Pins::embedded().ok_or(Access::Untrusted)?;
+    let entry = std::env::current_exe().map_err(|_| Access::Untrusted)?;
+    verify_then_launch(&entry, pins, signer, launch_checked)
+}
+
+// Сообщение выводит обычное окно. Загрузчик завершает работу сразу после
+// ограниченных попыток удаления, даже если пользователь уже ушёл.
+fn watch_cleanup(process: &OwnedHandle) -> Result<(), Access> {
+    use windows_sys::Win32::{
+        System::Threading::{GetExitCodeProcess, INFINITE, WaitForSingleObject},
+        UI::WindowsAndMessaging::{MB_ICONWARNING, MB_OK, MessageBoxW},
+    };
+    let process = process.try_clone().map_err(|_| Access::Unavailable)?;
+    std::thread::Builder::new().spawn(move || unsafe {
+        let handle = process.as_raw_handle();
+        let mut code = 0;
+        if WaitForSingleObject(handle, INFINITE) == WAIT_OBJECT_0
+            && GetExitCodeProcess(handle, &mut code) != 0
+            && code == u32::from(bootstrap::CLEANUP_FAILED)
+        {
+            MessageBoxW(
+                null_mut(),
+                w!("Не удалось полностью удалить временную копию сборщика. В папке Windows осталась защищённая папка MyWorkDiagnostics. Обратитесь к администратору."),
+                w!("MyWork Diagnostics"),
+                MB_OK | MB_ICONWARNING,
+            );
+        }
+    }).map_err(|_| Access::Unavailable)?;
+    Ok(())
+}
+
+fn launch_checked(verified: VerifiedProbe) -> Result<ProbeClient, Access> {
+    use windows_sys::Win32::System::Threading::SetEvent;
     let launch = ProbeLaunch::new().map_err(|_| Access::Unavailable)?;
+    let ready = bootstrap::create_ready(launch.session).ok_or(Access::Unavailable)?;
     let arguments: Vec<_> = launch
         .arguments()
         .join(" ")
@@ -446,9 +518,13 @@ pub(crate) fn request() -> Result<ProbeClient, Access> {
     if !process_matches(&process, &verified.path) {
         return Err(Access::Untrusted);
     }
+    watch_cleanup(&process)?;
     let mut client = launch
         .connect_bootstrap(process)
         .map_err(|_| Access::Unavailable)?;
+    if unsafe { SetEvent(ready.as_raw_handle()) } == 0 {
+        return Err(Access::Unavailable);
+    }
     client.hold_package(verified.held);
     Ok(client)
 }
@@ -538,7 +614,9 @@ mod tests {
 
     #[test]
     fn trial_cannot_prepare_an_elevation_even_with_a_writable_directory() {
-        assert!(verify_package().is_none());
+        if !SIGNED_BUILD {
+            assert!(Pins::embedded().is_none());
+        }
         assert!(bootstrap::test_descriptor());
         let scratch = tempfile::tempdir().unwrap();
         assert!(ProbeFiles::open(scratch.path(), [0; 32], &"0".repeat(64)).is_none());
@@ -598,3 +676,6 @@ mod tests {
         assert!(!crate::package::pins_match(None, None, leaf, leaf, [0; 32]));
     }
 }
+
+#[cfg(test)]
+mod signed_tests;
