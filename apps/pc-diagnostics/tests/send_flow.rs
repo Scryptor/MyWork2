@@ -1339,3 +1339,149 @@ fn retry_cannot_duplicate_a_manual_request_for_the_same_recipient_and_revision()
     assert!(!v.saving());
     files.finish().unwrap();
 }
+
+fn queued_history(folder_path: &Path, count: usize) -> (ViewState, Files, Vec<SavedRevision>) {
+    let mut v = selected();
+    let mut files = Files::default();
+    let discovery = v.discovery_token().unwrap();
+    reduce(
+        &mut v,
+        UiEvent::Workshops(discovery, Some(vec![workshop()])),
+    );
+    choose(&mut v);
+    set_order(&mut v, "1050", false);
+    send(&mut v, SendAction::Preview);
+    send(&mut v, SendAction::Auto(Milestone::InspectionCompleted));
+    let jobs = folder(&mut v, folder_path);
+    run_files(&mut v, &mut files, jobs);
+    let mut snapshots = Vec::new();
+    for i in 0..count {
+        v.session_mut()
+            .unwrap()
+            .apply(Event::SetNote(format!("Снимок {i}")))
+            .unwrap();
+        send(&mut v, SendAction::Preview);
+        let jobs = send(&mut v, SendAction::Now);
+        assert_eq!(run_files(&mut v, &mut files, jobs), 1);
+        snapshots.push(v.saved().unwrap().clone());
+    }
+    assert_eq!(
+        v.session().unwrap().consent(),
+        Some(Milestone::InspectionCompleted)
+    );
+    assert!(!v.saving());
+    (v, files, snapshots)
+}
+
+fn browse_without_replies(v: &mut ViewState, count: usize) -> Vec<Effect> {
+    let mut jobs = send(v, SendAction::Queue);
+    for _ in 1..count {
+        jobs.extend(send(v, SendAction::Next));
+    }
+    assert!(
+        jobs.iter()
+            .all(|e| matches!(e, Effect::File(FileOp::Queue(_))))
+    );
+    jobs
+}
+
+#[test]
+fn rapid_page_changes_leave_room_for_the_completed_snapshot_and_exactly_one_request() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut v, mut files, previous) = queued_history(dir.path(), 14);
+    let mut jobs = browse_without_replies(&mut v, previous.len());
+    let reads = jobs.len();
+    let finish = act(&mut v, Action::Finish);
+    assert!(
+        v.error.is_none(),
+        "После {reads} чтений потерян итоговый снимок. {:?}",
+        v.error
+    );
+    assert!(reads <= 8);
+    assert!(matches!(
+        finish.as_slice(),
+        [
+            Effect::File(FileOp::Save(..)),
+            Effect::File(FileOp::Checkpoint(..))
+        ]
+    ));
+    jobs.extend(finish);
+    assert_eq!(run_files(&mut v, &mut files, jobs), reads + 1);
+    let item = PendingSend::open(v.saved().unwrap().clone()).unwrap();
+    assert_eq!(item.target.target_order, Order::Number("1050".into()));
+    assert_eq!(item.target.workshop.address, workshop().address);
+    assert_eq!(item.snapshot.read_report().unwrap().state, State::Completed);
+    assert!(item.snapshot.key.revision > previous.last().unwrap().key.revision);
+    assert!(act(&mut v, Action::Finish).is_empty());
+    assert!(!v.saving());
+    assert!(v.session().unwrap().consent().is_none());
+    files.finish().unwrap();
+}
+
+#[test]
+fn only_the_last_selected_page_is_checked_when_the_manual_queue_clears() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut v, mut files, snapshots) = queued_history(dir.path(), 14);
+    let mut jobs = browse_without_replies(&mut v, snapshots.len());
+    assert_eq!(jobs.len(), 8);
+    assert!(send(&mut v, SendAction::Previous).is_empty());
+    fs::remove_file(&snapshots[1].path).unwrap();
+    let scene = compose(&v, 760, 360);
+    assert!(scene.text().contains("13 из 14"), "{}", scene.text());
+    assert!(!scene.text().contains("Ждёт отправки"), "{}", scene.text());
+    assert!(
+        scene
+            .buttons
+            .iter()
+            .any(|b| b.action == Action::Delivery(SendAction::Retry) && !b.enabled)
+    );
+    assert!(send(&mut v, SendAction::Retry).is_empty());
+    let Some(Effect::File(job)) = jobs.pop() else {
+        panic!()
+    };
+    let next = reduce(&mut v, files.execute(job));
+    assert_eq!(run_files(&mut v, &mut files, next), 1);
+    assert_eq!(run_files(&mut v, &mut files, jobs), 7);
+    let text = compose(&v, 760, 360).text();
+    assert!(
+        text.contains("13 из 14") && text.contains("Сохранённый файл не найден"),
+        "{text}"
+    );
+    assert!(v.discovery_token().is_none());
+    assert!(!v.saving());
+    files.finish().unwrap();
+}
+
+#[test]
+fn pending_manual_exports_delay_a_page_read_and_block_explicit_retries_without_udp() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut v, mut files, snapshots) = queued_history(dir.path(), 1);
+    for inspect in [false, true] {
+        if !inspect {
+            read_page(&mut v, &mut files, SendAction::Queue);
+        }
+        let mut jobs = vec![];
+        for _ in 0..8 {
+            jobs.extend(act(&mut v, Action::Save));
+        }
+        assert_eq!(jobs.len(), 8);
+        assert!(v.error.is_none(), "{:?}", v.error);
+        if inspect {
+            assert!(send(&mut v, SendAction::Queue).is_empty());
+            assert!(!compose(&v, 760, 360).text().contains("Ждёт отправки"));
+        }
+        assert!(send(&mut v, SendAction::Retry).is_empty());
+        assert!(v.discovery_token().is_none());
+        let Some(Effect::File(job)) = jobs.pop() else {
+            panic!()
+        };
+        let next = reduce(&mut v, files.execute(job));
+        assert_eq!(run_files(&mut v, &mut files, next), usize::from(inspect));
+        assert_eq!(run_files(&mut v, &mut files, jobs), 0);
+        assert!(!v.saving());
+        assert_eq!(v.saved(), snapshots.first());
+        assert!(compose(&v, 760, 360).text().contains("Ждёт отправки"));
+        act(&mut v, Action::Back);
+    }
+    files.finish().unwrap();
+}

@@ -137,6 +137,10 @@ pub(super) struct SaveState {
 }
 
 impl SaveState {
+    pub(super) fn manual_slot_available(&self) -> bool {
+        self.pending < MANUAL_LIMIT
+    }
+
     pub(super) fn select(&mut self, folder: &Path) {
         if self.folder.as_deref() != Some(folder) {
             self.proof = WriteProof::Missing;

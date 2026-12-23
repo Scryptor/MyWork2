@@ -117,7 +117,7 @@ pub(super) struct SendState {
     pub jobs: Vec<QueueJob>,
     history: Vec<Entry>,
     latest: u64,
-    revisit: Option<u64>,
+    deferred_check: Option<u64>,
 }
 
 impl SendState {
@@ -190,6 +190,10 @@ impl SendState {
         self.jobs.iter().any(|job| job.entry == Some(entry.id))
     }
 
+    fn request_check(&mut self) {
+        self.deferred_check = self.entry().map(|row| row.id);
+    }
+
     // Не скрываем ошибку раннего снимка после успеха следующего.
     fn primary_index(&self) -> usize {
         self.history
@@ -219,6 +223,12 @@ impl SendState {
 
     fn message(&self, entry: Option<&Entry>) -> Option<(String, scene::Color)> {
         use scene::*;
+        if entry.is_some_and(|row| self.deferred_check == Some(row.id)) {
+            return Some((
+                "Проверим файл после завершения текущих операций.".into(),
+                MUTED,
+            ));
+        }
         if entry.is_some_and(|row| self.busy(row))
             || self.jobs.iter().any(|job| job.entry.is_none())
         {
@@ -273,7 +283,9 @@ impl ViewState {
     }
 
     fn retry_busy(&self, row: &Entry) -> bool {
-        self.delivery.busy(row)
+        !self.files.manual_slot_available()
+            || self.delivery.deferred_check == Some(row.id)
+            || self.delivery.busy(row)
             || row
                 .status
                 .destination()
@@ -484,7 +496,7 @@ impl ViewState {
                         .page
                         .min(self.delivery.history.len().saturating_sub(1));
                     if self.delivery.page != current {
-                        self.check_entry(effects);
+                        self.delivery.request_check();
                     }
                 }
             }
@@ -524,7 +536,7 @@ impl ViewState {
                 {
                     self.delivery.remember(Status::Only(file), true);
                 }
-                self.check_entry(effects);
+                self.delivery.request_check();
             }
             Retry if self.panel == Some(Panel::Queue) => {
                 let Some(row) = self.delivery.entry() else {
@@ -558,17 +570,23 @@ impl ViewState {
         Ok(())
     }
 
-    // Открытие и перелистывание только читают данные. Для известной
-    // записи даже после ошибки сверяемся с первоначальным адресатом.
-    fn check_entry(&mut self, effects: &mut Vec<Effect>) {
-        self.delivery.revisit = None;
-        let Some(row) = self.delivery.entry() else {
+    // После автоматических снимков проверяем только выбранную страницу.
+    // Слот может освободить любой ответ Files, в том числе обычное сохранение.
+    pub(super) fn check_queue_page(&mut self, effects: &mut Vec<Effect>) {
+        let Some(id) = self.delivery.deferred_check.take() else {
             return;
         };
-        if self.delivery.busy(row) {
+        let Some(row) = self
+            .delivery
+            .entry()
+            .filter(|row| row.id == id && self.panel == Some(Panel::Queue))
+        else {
+            return;
+        };
+        if self.delivery.busy(row) || !self.files.manual_slot_available() {
             // До смены страницы ответ уже мог быть готов. Пока он в пути,
             // любое число повторных открытий требует ещё одного чтения.
-            self.delivery.revisit = Some(row.id);
+            self.delivery.deferred_check = Some(id);
             return;
         }
         let operation = match &row.status {
@@ -612,6 +630,7 @@ impl ViewState {
                 .delivery
                 .remember(Status::Only(file), self.panel == Some(Panel::Queue)),
             Dispatch::To(target, stage) => {
+                // Продолжение подтверждённого экспорта использует его же слот.
                 self.queue_job(file, Operation::Prepare(target, stage), None, effects)
             }
         }
@@ -635,12 +654,7 @@ impl ViewState {
         effects.push(Effect::File(FileOp::Queue(Box::new(job))));
     }
 
-    pub(super) fn queue_done(
-        &mut self,
-        token: Uuid,
-        result: Result<PendingSend, QueueError>,
-        effects: &mut Vec<Effect>,
-    ) {
+    pub(super) fn queue_done(&mut self, token: Uuid, result: Result<PendingSend, QueueError>) {
         let Some(index) = self.delivery.jobs.iter().position(|j| j.token == token) else {
             return;
         };
@@ -657,12 +671,6 @@ impl ViewState {
         if let Some(id) = entry {
             if let Some(row) = self.delivery.history.iter_mut().find(|row| row.id == id) {
                 row.status = status;
-            }
-            if self.delivery.revisit == Some(id)
-                && self.panel == Some(Panel::Queue)
-                && self.delivery.entry().is_some_and(|row| row.id == id)
-            {
-                self.check_entry(effects);
             }
         } else {
             self.delivery

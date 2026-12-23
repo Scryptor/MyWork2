@@ -129,6 +129,7 @@ pub fn reduce(view: &mut ViewState, event: UiEvent) -> Vec<Effect> {
     view.sync_instrument();
     view.sync_manual();
     view.milestones(&mut effects);
+    view.check_queue_page(&mut effects);
     if effects.iter().any(|e| matches!(e, Effect::FindWorkshop)) {
         view.delivery.search = Some(Uuid::new_v4());
     }
@@ -146,7 +147,7 @@ impl ViewState {
         }
         match event {
             UiEvent::Workshops(token, rows) => self.workshops(token, rows),
-            UiEvent::QueueDone(token, result) => self.queue_done(token, *result, effects),
+            UiEvent::QueueDone(token, result) => self.queue_done(token, *result),
             UiEvent::Compared(token, reply) => self.compared(token, reply)?,
             UiEvent::DiskList(token, reply) => self.disk_list(token, reply)?,
             UiEvent::DiskFinished(token, reply) => self.disk_finished(token, reply, effects)?,
