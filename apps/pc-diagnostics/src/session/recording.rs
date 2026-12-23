@@ -17,6 +17,73 @@ fn event(at_ms: u64, kind: &str) -> ReportEvent {
 }
 
 impl Session {
+    pub(crate) fn attach_supervisor(&mut self, signals: crate::load::Signals) {
+        self.supervisor = Some(signals);
+    }
+
+    fn profile_end(&self) -> Option<u64> {
+        let run = &self.report.run;
+        let p = run.profile.as_ref()?;
+        let start = run
+            .phases
+            .iter()
+            .find(|p| p.phase != PhaseKind::Observe)?
+            .start_ms;
+        let seconds = u64::from(p.idle_s) + u64::from(p.load_s) + u64::from(p.cooldown_s);
+        Some(start.saturating_add(seconds * 1000))
+    }
+
+    /// Сетка начинается с наблюдения, а профиль может начаться между
+    /// отсчётами. Не публикуем строку, которую пришлось бы потом отозвать.
+    pub(crate) fn recording_through(&self) -> u64 {
+        let mut through = self.elapsed_ms();
+        if let Some(end) = self.profile_end() {
+            through = through.min(end);
+        }
+        if let Some(signals) = &self.supervisor {
+            through = through.min(signals.confirmed_ms());
+        }
+        through
+    }
+
+    /// Вызывается и до опроса устройств, и перед действиями окна.
+    /// Номер редакции и причину остановки назначает один владелец осмотра.
+    pub(crate) fn sync_supervised(&mut self) -> Result<(), SessionError> {
+        let Some(signals) = &self.supervisor else {
+            return Ok(());
+        };
+        if self.report.run.state != RunState::Running {
+            return Ok(());
+        }
+        let now = self.elapsed_ms();
+        let outcome = signals.outcome().filter(|o| o.at_ms <= now);
+        let through = outcome.map_or_else(|| self.recording_through(), |o| o.at_ms);
+        self.sync_profile_clock(through)?;
+        if let Some(outcome) = outcome {
+            if let Some(reason) = outcome.reason {
+                return self.protect_at(through, reason);
+            }
+            if self
+                .report
+                .run
+                .profile
+                .as_ref()
+                .is_none_or(|p| p.started.is_empty())
+            {
+                return self.protect_at(through, StopReason::WorkerLost);
+            }
+            return self.finish_run_at(through);
+        }
+        // Если окно первым перешло границу записи, ограничиваем даже
+        // промежуточный снимок. Исход определит поток надзора.
+        if self.profile_end().is_some_and(|end| now > end)
+            && self.report.run.phases.last().unwrap().end_ms != Some(through)
+        {
+            self.change().run.phases.last_mut().unwrap().end_ms = Some(through);
+        }
+        Ok(())
+    }
+
     /// При переходе от наблюдения меняется профиль, но не ряд и не его
     /// начало. Проверяем актуальность разрешения до изменения отчёта.
     pub fn begin_profile<A>(
@@ -287,7 +354,7 @@ impl Session {
             || row.values.is_empty()
             || row.values.len() != report.channels.len()
             || row.t_ms < start
-            || row.t_ms > self.elapsed_ms()
+            || row.t_ms > self.recording_through()
             || !(row.t_ms - start).is_multiple_of(1000)
             || row.t_ms - start > MAX_WINDOW_MS
             || report.samples.len() >= MAX_SAMPLE_ROWS

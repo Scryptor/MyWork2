@@ -57,7 +57,10 @@ pub enum Action {
 }
 
 pub enum UiEvent {
+    /// Оба перечисления GPU, PnP и DXGI, завершились успешно.
     Readings(ChartFrame),
+    /// Часть источников доступна, отсутствие GPU пока не подтверждено.
+    PartialReadings(ChartFrame),
     Active,
     Pointer(PointerEvent),
     Key(crate::checks::keyboard::KeyEvent),
@@ -112,7 +115,8 @@ impl ViewState {
             self.sync_guard()?;
         }
         match event {
-            UiEvent::Readings(frame) => self.chart_update(frame),
+            UiEvent::Readings(frame) => self.chart_update(frame, true),
+            UiEvent::PartialReadings(frame) => self.chart_update(frame, false),
             UiEvent::Active => self.active = true,
             UiEvent::Pointer(e) => self.pointer_input(e),
             UiEvent::Key(input) => self.key_input(input, effects)?,

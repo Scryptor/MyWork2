@@ -224,15 +224,19 @@ impl Guard {
 struct State {
     revoked: AtomicBool,
     expires: AtomicU64,
+    confirmed: AtomicU64,
     outcome: OnceLock<RunOutcome>,
 }
 
 impl State {
-    fn stop(&self, at_ms: u64, reason: Option<StopReason>) {
+    fn stop(&self, stamp: impl FnOnce() -> u64, reason: Option<StopReason>) {
         // Отзыв для всех целей предшествует публикации, даже при двух
         // одновременных причинах. Повторный запуск требует нового объекта.
         if !self.revoked.swap(true, Ordering::AcqRel) {
-            let _ = self.outcome.set(RunOutcome { at_ms, reason });
+            let _ = self.outcome.set(RunOutcome {
+                at_ms: stamp(),
+                reason,
+            });
         }
     }
 }
@@ -264,6 +268,7 @@ pub struct Signals {
     sender: SyncSender<GuardEvent>,
     identity: Arc<Identity>,
     clock: Arc<dyn Fn() -> u64 + Send + Sync>,
+    end_at: u64,
 }
 
 impl Signals {
@@ -276,12 +281,15 @@ impl Signals {
             return;
         }
         if let Some(reason) = self.identity.reason(&event) {
-            self.state.stop((self.clock)(), Some(reason));
+            self.state
+                .stop(|| (self.clock)().min(self.end_at), Some(reason));
         } else if matches!(event, GuardEvent::Heartbeat(_) | GuardEvent::Measurement(_))
             && self.sender.try_send(event).is_err()
         {
-            self.state
-                .stop((self.clock)(), Some(StopReason::SensorLost));
+            self.state.stop(
+                || (self.clock)().min(self.end_at),
+                Some(StopReason::SensorLost),
+            );
         }
     }
 
@@ -292,6 +300,12 @@ impl Signals {
 
     pub fn outcome(&self) -> Option<RunOutcome> {
         self.state.outcome.get().copied()
+    }
+
+    /// До этого момента надзор уже проверил сроки защиты. Пока нет
+    /// окончательного исхода, окно не может публиковать более поздние строки.
+    pub fn confirmed_ms(&self) -> u64 {
+        self.state.confirmed.load(Ordering::Acquire)
     }
 }
 
@@ -307,13 +321,17 @@ impl Supervisor {
         clock: impl Fn() -> u64 + Send + Sync + 'static,
     ) -> std::io::Result<Self> {
         let mut guard = Guard::new(run);
-        let state = Arc::new(State::default());
+        let state = Arc::new(State {
+            confirmed: AtomicU64::new(run.approved_ms()),
+            ..State::default()
+        });
         let (sender, receiver) = mpsc::sync_channel(256);
         let signals = Signals {
             state: state.clone(),
             sender,
             identity: Arc::new(guard.identity.clone()),
             clock: Arc::new(clock),
+            end_at: guard.end_at,
         };
         let clock = signals.clock.clone();
         std::thread::Builder::new()
@@ -326,11 +344,17 @@ impl Supervisor {
                     let now = clock();
                     match guard.tick(now, event) {
                         Decision::Stop(reason) => {
-                            state.stop(now, Some(reason));
+                            let at = match reason {
+                                StopReason::WindowTimeout | StopReason::SensorLost => {
+                                    guard.first_deadline().0
+                                }
+                                _ => now,
+                            };
+                            state.stop(|| at, Some(reason));
                             break;
                         }
                         Decision::Complete => {
-                            state.stop(guard.end_at, None);
+                            state.stop(|| guard.end_at, None);
                             break;
                         }
                         Decision::Continue(PhaseKind::Load) => {
@@ -344,11 +368,15 @@ impl Supervisor {
                         }
                         Decision::Continue(_) => (),
                     }
+                    if state.revoked.load(Ordering::Acquire) {
+                        break;
+                    }
+                    state.confirmed.store(now, Ordering::Release);
                     event = match receiver.recv_timeout(POLL) {
                         Ok(next) => next,
                         Err(RecvTimeoutError::Timeout) => GuardEvent::Timer,
                         Err(RecvTimeoutError::Disconnected) => {
-                            state.stop(clock(), Some(StopReason::WorkerLost));
+                            state.stop(|| clock().min(guard.end_at), Some(StopReason::WorkerLost));
                             break;
                         }
                     };

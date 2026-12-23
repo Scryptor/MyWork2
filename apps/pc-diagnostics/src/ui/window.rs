@@ -537,6 +537,10 @@ impl Window {
 
     fn tick(&mut self) {
         let now = time(self.started);
+        let before = self
+            .view
+            .report()
+            .map(|r| (r.samples.len(), r.run.state, r.run.phases.len()));
         let mut changed = false;
         let mut inventory_changed = false;
         if let Some(edit) = &self.edit {
@@ -614,13 +618,13 @@ impl Window {
             }
             if let Some(live) = self.view.session_mut() {
                 let _ = live.apply(crate::Event::Tick(now));
-                if let Some(frame) = self
+                if let Some(event) = self
                     .monitor
                     .as_mut()
                     .and_then(|m| m.poll(live, self.client.clone()))
                 {
                     let base = self.view.charts.action_base;
-                    self.dispatch(UiEvent::Readings(frame));
+                    self.dispatch(event);
                     if self.view.charts.action_base != base
                         && self.down == Some(Action::Chart(ChartAction::Record))
                     {
@@ -630,10 +634,6 @@ impl Window {
                 }
             }
         }
-        let before = self
-            .view
-            .report()
-            .map(|r| (r.samples.len(), r.run.state, r.run.phases.len()));
         let page = self.view.page;
         let signal = self.view.signal_active();
         let expired = self.view.charts.expired;

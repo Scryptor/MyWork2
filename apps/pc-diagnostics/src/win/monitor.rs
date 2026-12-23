@@ -3,7 +3,7 @@
 use super::{native, pnp, sensors::ProbeClient};
 use crate::{
     telemetry::*,
-    ui::{ChartFrame, SensorGroup},
+    ui::{ChartFrame, SensorGroup, UiEvent},
     *,
 };
 use std::{
@@ -74,12 +74,16 @@ fn usage(previous: &mut Option<CpuTimes>) -> Observation {
     }
 }
 
-fn graphic_groups(
-    deadline: Instant,
-    session: Uuid,
-    counters: &GraphicsCounters,
-) -> Vec<SensorGroup> {
-    let mut nodes = pnp::display_devices(deadline).unwrap_or_default();
+#[derive(Default)]
+struct GraphicsFrame {
+    groups: Vec<SensorGroup>,
+    complete: bool,
+}
+
+fn graphic_groups(deadline: Instant, session: Uuid, counters: &GraphicsCounters) -> GraphicsFrame {
+    let enumerated = pnp::display_devices(deadline);
+    let mut complete = enumerated.is_ok();
+    let mut nodes = enumerated.unwrap_or_default();
     let devices: Vec<_> = nodes
         .iter_mut()
         .enumerate()
@@ -89,11 +93,14 @@ fn graphic_groups(
             d.device.clone()
         })
         .collect();
-    let adapters = native::enumerate_adapters().unwrap_or_default();
+    let enumerated = native::enumerate_adapters();
+    complete &= enumerated.is_ok();
+    let adapters = enumerated.unwrap_or_default();
     let matches = bind_adapters(&adapters, &devices);
     let mut groups = Vec::new();
     for (i, (a, binding)) in adapters.into_iter().zip(matches).enumerate() {
         if Instant::now() >= deadline {
+            complete = false;
             break;
         }
         let found = nodes
@@ -126,7 +133,7 @@ fn graphic_groups(
             groups.push(item);
         }
     }
-    groups
+    GraphicsFrame { groups, complete }
 }
 
 // Один владелец источника. У каждой попытки свой почтовый ящик.
@@ -181,7 +188,7 @@ struct Request {
     client: Option<Probe>,
 }
 
-fn collect(rx: Receiver<Request>, tx: SyncSender<ChartFrame>) {
+fn collect(rx: Receiver<Request>, tx: SyncSender<(ChartFrame, bool)>) {
     let counters = Task::with_state(super::counters::Query::new, |query, _, ()| {
         query.as_mut().map(|q| q.sample()).unwrap_or_default()
     });
@@ -256,22 +263,26 @@ fn collect(rx: Receiver<Request>, tx: SyncSender<ChartFrame>) {
                 ram.to_vec(),
             ),
         ];
-        groups.extend(result(graphics, deadline).unwrap_or_default());
+        let graphics = result(graphics, deadline).unwrap_or_default();
+        groups.extend(graphics.groups);
         groups.extend(result(storage, deadline).unwrap_or_default());
         if started.elapsed() < Duration::from_secs(1) {
-            let _ = tx.try_send(ChartFrame {
-                report_id,
-                at_ms,
-                power: supply,
-                groups,
-            });
+            let _ = tx.try_send((
+                ChartFrame {
+                    report_id,
+                    at_ms,
+                    power: supply,
+                    groups,
+                },
+                graphics.complete,
+            ));
         }
     }
 }
 
 pub(crate) struct Monitor {
     requests: SyncSender<Request>,
-    results: Receiver<ChartFrame>,
+    results: Receiver<(ChartFrame, bool)>,
     report: Option<Uuid>,
     next: u64,
 }
@@ -291,7 +302,7 @@ impl Monitor {
         })
     }
 
-    pub fn poll(&mut self, session: &Session, client: Option<Probe>) -> Option<ChartFrame> {
+    pub fn poll(&mut self, session: &Session, client: Option<Probe>) -> Option<UiEvent> {
         let now = session.elapsed_ms();
         let report_id = session.view().report_id;
         if self.report != Some(report_id) {
@@ -309,7 +320,14 @@ impl Monitor {
         }
         self.results
             .try_iter()
-            .filter(|f| f.report_id == report_id && now.saturating_sub(f.at_ms) < 1000)
+            .filter(|(f, _)| f.report_id == report_id && now.saturating_sub(f.at_ms) < 1000)
             .last()
+            .map(|(frame, complete)| {
+                if complete {
+                    UiEvent::Readings(frame)
+                } else {
+                    UiEvent::PartialReadings(frame)
+                }
+            })
     }
 }

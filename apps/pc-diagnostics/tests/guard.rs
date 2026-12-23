@@ -473,6 +473,14 @@ fn faster_protection_wins_against_immediate_stop_save_finish_and_close() {
     }
 }
 
+fn wait_for_guard(condition: impl Fn() -> bool) {
+    let until = Instant::now() + Duration::from_secs(2);
+    while !condition() && Instant::now() < until {
+        std::thread::yield_now();
+    }
+    assert!(condition());
+}
+
 #[test]
 fn an_adapter_rebound_to_another_luid_immediately_revokes_the_whole_run() {
     use pcd::ui::*;
@@ -495,6 +503,7 @@ fn an_adapter_rebound_to_another_luid_immediately_revokes_the_whole_run() {
     s.begin_profile(&run, &[]).unwrap();
     let supervisor = Supervisor::start(&run, || 110).unwrap();
     v.connect_supervisor(supervisor.signals());
+    wait_for_guard(|| supervisor.signals().confirmed_ms() == 110);
     let report_id = v.report().unwrap().report_id;
     for (at_ms, luid) in [(100, 2), (110, 8)] {
         let mut group = SensorGroup::new(device.clone(), vec![Metric::GpuTemperature.display(40.)]);
@@ -588,15 +597,24 @@ fn the_window_records_phase_boundaries_and_checkpoints_even_on_late_ticks() {
     caps.evidence[0].channel = caps.samples[0].channel.clone();
     let run = admit(&request, &caps).unwrap();
     s.begin_profile(&run, &[]).unwrap();
-    // Отдельно проверяем время окна. Для его тактов сигналы не подменяют
-    // измерения и не продлевают разрешение в потоке надзора.
-    let supervisor = Supervisor::start(&run, || 0).unwrap();
-    v.connect_supervisor(supervisor.signals());
+    // Надзор продолжает проверять сроки во время задержки перерисовки.
+    let clock = Arc::new(AtomicU64::new(0));
+    let thread = clock.clone();
+    let supervisor = Supervisor::start(&run, move || thread.load(Ordering::Acquire)).unwrap();
+    let tx = supervisor.signals();
+    v.connect_supervisor(tx.clone());
+    let mut time = 0;
     for (tick, bound, phase) in [
         (0, 0, PhaseKind::Idle),
         (1070, 1000, PhaseKind::Load),
         (2090, 2000, PhaseKind::Cooldown),
     ] {
+        while time < tick {
+            time = (time + 200).min(tick);
+            clock.store(time, Ordering::Release);
+            tx.heartbeat();
+            wait_for_guard(|| tx.confirmed_ms() == time);
+        }
         let jobs = reduce(&mut v, UiEvent::Tick(at(tick)));
         let r = v.report().unwrap();
         assert_eq!(r.run.phases.last().unwrap().phase, phase);
@@ -628,4 +646,343 @@ fn the_window_records_phase_boundaries_and_checkpoints_even_on_late_ticks() {
     s.apply(Event::RunFinished).unwrap();
     report::encode(&s.snapshot(at(3050))).unwrap();
     files.finish().unwrap();
+}
+
+mod supervised_recording {
+    use super::*;
+    use pcd::ui::*;
+
+    struct Window {
+        view: ViewState,
+        supervisor: Supervisor,
+        clock: Arc<AtomicU64>,
+        device: FoundDevice,
+        adapter: Adapter,
+    }
+
+    impl Window {
+        fn new(offset: u64, base: u64, seconds: u32) -> Self {
+            let mut view = ViewState::new(LaunchMode::Inspect, at(0));
+            reduce(&mut view, UiEvent::Action(Action::Charts));
+            let (_, mut request, mut caps) = rig();
+            let s = view.session_mut().unwrap();
+            let mut device = FoundDevice::new("gpu:one", "gpu", "Карта");
+            device.device.hardware_ids = caps.devices[0].hardware_ids.clone();
+            device.device.location = caps.devices[0].location.clone();
+            let id = s.register_instance(device.clone()).unwrap();
+            let channel = Metric::GpuTemperature.channel(&id);
+            request.targets[0] = id.clone();
+            request.load_s = seconds;
+            request.cooldown_s = 0;
+            caps.devices[0].id = id;
+            caps.now_ms = base;
+            caps.samples[0].measured_ms = base;
+            caps.samples[0].channel = channel.clone();
+            caps.evidence[0].channel = channel.clone();
+            s.apply(Event::Tick(at(offset))).unwrap();
+            s.apply(Event::RunStarted {
+                power: Power::Ac,
+                channels: vec![channel],
+                profile: None,
+            })
+            .unwrap();
+            s.record_sample(Sample {
+                t_ms: offset,
+                values: vec![Some(55.)],
+            })
+            .unwrap();
+            caps.recording = Recording::from_report(s.view());
+            s.apply(Event::Tick(at(base))).unwrap();
+            let run = admit(&request, &caps).unwrap();
+            s.begin_profile(&run, &[]).unwrap();
+            s.worker_started(Workload::Gpu, 1, 0).unwrap();
+            let clock = Arc::new(AtomicU64::new(base));
+            let thread = clock.clone();
+            let supervisor =
+                Supervisor::start(&run, move || thread.load(Ordering::Acquire)).unwrap();
+            view.connect_supervisor(supervisor.signals());
+            wait_for_guard(|| supervisor.lease().permits(base));
+            Self {
+                view,
+                supervisor,
+                clock,
+                device,
+                adapter: caps.adapters[0],
+            }
+        }
+
+        fn frame(&self, at_ms: u64, selected: bool) -> ChartFrame {
+            let mut item = SensorGroup::new(
+                if selected {
+                    self.device.clone()
+                } else {
+                    FoundDevice::new("gpu:two", "gpu", "Карта")
+                },
+                vec![Metric::GpuTemperature.display(40.)],
+            );
+            item.adapter = Some(if selected {
+                self.adapter
+            } else {
+                Adapter {
+                    luid: 4,
+                    location: PciAddress::new(4, 0, 0),
+                    ..self.adapter
+                }
+            });
+            ChartFrame {
+                report_id: self.view.report().unwrap().report_id,
+                at_ms,
+                power: Power::Ac,
+                groups: vec![item],
+            }
+        }
+
+        fn pulse(&self, now: u64, maximum: u64) {
+            self.clock.store(now, Ordering::Release);
+            self.supervisor.signals().heartbeat();
+            let tx = self.supervisor.signals();
+            wait_for_guard(|| {
+                self.supervisor.lease().expires_ms() == maximum && tx.confirmed_ms() == now
+            });
+        }
+
+        fn assert_result(&mut self, now: u64, reason: Option<StopReason>, end: u64) {
+            let tx = self.supervisor.signals();
+            wait_for_guard(|| tx.outcome().is_some());
+            reduce(&mut self.view, UiEvent::Tick(at(now)));
+            reduce(&mut self.view, UiEvent::Action(Action::Save));
+            assert_eq!(
+                self.view.panel,
+                Some(Panel::Folder),
+                "{:?}",
+                self.view.error
+            );
+            assert!(self.view.error.is_none(), "{:?}", self.view.error);
+            let report = self.view.session_mut().unwrap().snapshot(at(now + 1));
+            assert_eq!(report.run.stop_reason, reason);
+            assert_eq!(report.run.stopped_at_ms, reason.map(|_| end));
+            assert_eq!(report.run.phases.last().unwrap().end_ms, Some(end));
+            assert_eq!(
+                report.run.state,
+                match reason {
+                    None => RunState::Completed,
+                    Some(StopReason::Manual) => RunState::Stopped,
+                    Some(_) => RunState::Protected,
+                }
+            );
+            assert!(report.samples.iter().all(|s| s.t_ms <= end));
+            let encoded = report::encode(&report).unwrap();
+            assert_eq!(
+                *report,
+                report::decode(std::io::Cursor::new(encoded)).unwrap()
+            );
+        }
+    }
+
+    #[test]
+    fn successful_enumeration_with_only_a_neighbour_cancels_the_missing_gpu() {
+        let mut window = Window::new(0, 0, 10);
+        let frame = window.frame(10, false);
+        reduce(&mut window.view, UiEvent::Readings(frame));
+        assert!(window.supervisor.lease().revoked());
+        assert_eq!(
+            window.supervisor.outcome().unwrap().reason,
+            Some(StopReason::DeviceLost)
+        );
+    }
+
+    #[test]
+    fn a_partial_gpu_enumeration_is_not_proof_of_removal_or_fresh_control() {
+        let mut window = Window::new(0, 0, 10);
+        let frame = window.frame(10, false);
+        reduce(&mut window.view, UiEvent::PartialReadings(frame));
+        assert!(window.supervisor.lease().permits(100));
+        let mut frame = window.frame(20, true);
+        frame.groups[0].mapped = false;
+        frame.groups[0].adapter = None;
+        reduce(&mut window.view, UiEvent::PartialReadings(frame));
+        assert!(window.supervisor.lease().permits(100));
+        for now in (400..=2800).step_by(400) {
+            window.pulse(now, (now + 600).min(3001));
+            let frame = window.frame(now, false);
+            reduce(&mut window.view, UiEvent::PartialReadings(frame));
+        }
+        window.clock.store(3001, Ordering::Release);
+        window.supervisor.signals().heartbeat();
+        window.assert_result(3020, Some(StopReason::SensorLost), 3001);
+    }
+
+    #[test]
+    fn a_future_frame_waits_even_when_the_grid_slot_is_confirmed() {
+        let mut window = Window::new(0, 0, 10);
+        for now in [400, 800, 1000] {
+            window.pulse(now, now + 600);
+        }
+        let frame = window.frame(1050, true);
+        reduce(&mut window.view, UiEvent::Readings(frame));
+        reduce(&mut window.view, UiEvent::Tick(at(1070)));
+        assert_eq!(window.view.report().unwrap().samples.len(), 1);
+        window.pulse(1200, 1800);
+        reduce(&mut window.view, UiEvent::Tick(at(1200)));
+        let samples = &window.view.report().unwrap().samples;
+        assert_eq!(samples.len(), 2);
+        assert_eq!(samples[1].values, [Some(40.)]);
+    }
+
+    #[test]
+    fn a_stop_between_the_preliminary_tick_and_save_uses_the_session_clock() {
+        let mut window = Window::new(0, 0, 10);
+        window
+            .view
+            .session_mut()
+            .unwrap()
+            .apply(Event::Tick(at(100)))
+            .unwrap();
+        window.clock.store(110, Ordering::Release);
+        window.supervisor.signals().send(GuardEvent::Sleep);
+        reduce(&mut window.view, UiEvent::Action(Action::Save));
+        assert_eq!(
+            window.view.panel,
+            Some(Panel::Folder),
+            "{:?}",
+            window.view.error
+        );
+        assert_eq!(window.view.report().unwrap().run.stopped_at_ms, Some(110));
+    }
+
+    #[test]
+    fn successful_completion_and_sleep_outrank_the_four_hour_boundary() {
+        for preliminary in [false, true] {
+            for sleep in [false, true] {
+                let offset = 15_001;
+                let end = offset + 14_400_000;
+                let mut window = Window::new(offset, end - 1000, 1);
+                window.pulse(end - 550, end);
+                if sleep {
+                    window.supervisor.signals().send(GuardEvent::Sleep);
+                } else {
+                    window.clock.store(end + 17, Ordering::Release);
+                    window.supervisor.signals().heartbeat();
+                }
+                wait_for_guard(|| window.supervisor.outcome().is_some());
+                if preliminary {
+                    window
+                        .view
+                        .session_mut()
+                        .unwrap()
+                        .apply(Event::Tick(at(end + 170)))
+                        .unwrap();
+                }
+                window.assert_result(
+                    end + 200,
+                    sleep.then_some(StopReason::Sleep),
+                    if sleep { end - 550 } else { end },
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_deadline_tied_with_the_window_survives_a_delayed_final_decision() {
+        let end = 14_400_000;
+        let mut window = Window::new(0, end - 1000, 1);
+        let pending = window.view.session_mut().unwrap().snapshot(at(end + 1));
+        report::encode(&pending).unwrap();
+        window.pulse(end - 600, end);
+        window.clock.store(end + 100, Ordering::Release);
+        window.supervisor.signals().heartbeat();
+        window.assert_result(end + 610, None, end);
+        assert_eq!(pending.run.state, RunState::Running);
+        assert_eq!(pending.run.phases.last().unwrap().end_ms, Some(end - 1000));
+    }
+
+    #[test]
+    fn late_supervisor_preserves_the_expiry_before_the_four_hour_boundary() {
+        let end = 14_400_000;
+        let mut window = Window::new(0, end - 1000, 1);
+        window.clock.store(end + 100, Ordering::Release);
+        window.supervisor.signals().heartbeat();
+        window.assert_result(end + 610, Some(StopReason::WindowTimeout), end - 400);
+    }
+
+    #[test]
+    fn a_tick_before_the_publication_never_places_a_sample_after_the_outcome() {
+        for (seconds, sleep) in [(2, false), (2, true), (10, true)] {
+            let mut window = Window::new(0, 999, seconds);
+            for now in [1400, 1800, 2200, 2600, 2998] {
+                window.pulse(now, (now + 600).min(999 + u64::from(seconds) * 1000));
+            }
+            let frame = window.frame(2950, true);
+            reduce(&mut window.view, UiEvent::Readings(frame));
+            reduce(&mut window.view, UiEvent::Tick(at(3000)));
+            let first = window.view.session_mut().unwrap().snapshot(at(3000));
+            report::encode(&first).unwrap();
+            if sleep {
+                window.supervisor.signals().send(GuardEvent::Sleep);
+            } else {
+                window.clock.store(2999, Ordering::Release);
+                window.supervisor.signals().heartbeat();
+            }
+            window.assert_result(
+                3040,
+                sleep.then_some(StopReason::Sleep),
+                if sleep { 2998 } else { 2999 },
+            );
+            assert!(
+                window
+                    .view
+                    .report()
+                    .unwrap()
+                    .samples
+                    .starts_with(&first.samples)
+            );
+        }
+    }
+
+    #[test]
+    fn pending_terminal_tick_at_four_hours_preserves_the_immutable_prefix() {
+        let end = 14_400_000;
+        let mut window = Window::new(0, end - 1000, 1);
+        window.pulse(end - 550, end);
+        let frame = window.frame(end - 50, true);
+        reduce(&mut window.view, UiEvent::Readings(frame));
+        let s = window.view.session_mut().unwrap();
+        s.apply(Event::Tick(at(end + 200))).unwrap();
+        let pending = s.snapshot(at(end + 200));
+        report::encode(&pending).unwrap();
+        assert_eq!(pending.run.state, RunState::Running);
+        assert!(s.take_milestone().is_none());
+        reduce(&mut window.view, UiEvent::Tick(at(end + 210)));
+        window.supervisor.signals().send(GuardEvent::Sleep);
+        window.assert_result(end + 240, Some(StopReason::Sleep), end - 550);
+        assert!(
+            window
+                .view
+                .report()
+                .unwrap()
+                .samples
+                .starts_with(&pending.samples)
+        );
+    }
+}
+
+#[test]
+fn direct_recording_never_exceeds_the_planned_profile_endpoint() {
+    let (mut session, mut request, caps) = rig();
+    request.load_s = 1;
+    request.cooldown_s = 0;
+    session
+        .begin_profile(&admit(&request, &caps).unwrap(), &[])
+        .unwrap();
+    session.worker_started(Workload::Gpu, 1, 0).unwrap();
+    session.apply(Event::Tick(at(2000))).unwrap();
+    assert!(
+        session
+            .record_sample(Sample {
+                t_ms: 2000,
+                values: vec![Some(55.)]
+            })
+            .is_err()
+    );
+    assert!(session.view().samples.is_empty());
 }

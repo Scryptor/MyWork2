@@ -121,6 +121,7 @@ pub struct Session {
     deferred_refresh: BTreeSet<Group>,
     generation: u64,
     registry: DeviceRegistry,
+    supervisor: Option<crate::load::Signals>,
     milestones: VecDeque<(Milestone, Arc<Report>)>,
     destination: Option<SocketAddr>,
     consent: Option<Milestone>,
@@ -175,6 +176,7 @@ impl Session {
             deferred_refresh: BTreeSet::new(),
             generation: 0,
             registry: DeviceRegistry::new(id),
+            supervisor: None,
             milestones: VecDeque::new(),
             destination: None,
             consent: None,
@@ -511,6 +513,10 @@ impl Session {
         self.clock.monotonic_ms - self.started_ms
     }
 
+    pub(crate) fn timestamp(&self) -> Timestamp {
+        self.clock
+    }
+
     fn change(&mut self) -> &mut Report {
         self.dirty = true;
         Arc::make_mut(&mut self.report)
@@ -544,7 +550,7 @@ impl Session {
             && self.report.revision < i32::MAX as u32
             && now.monotonic_ms >= self.clock.monotonic_ms
         {
-            self.advance(now);
+            let _ = self.advance(now);
         }
         self.freeze()
     }
@@ -603,7 +609,7 @@ impl Session {
                 if now.monotonic_ms < self.clock.monotonic_ms {
                     return Err(SessionError::ClockRegression);
                 }
-                self.advance(now);
+                self.advance(now)?;
             }
             Event::BeginFullInspection => {
                 if self.report.collection.mode == CollectionMode::Selected {
@@ -720,10 +726,14 @@ impl Session {
         Ok(())
     }
 
-    fn advance(&mut self, now: Timestamp) {
+    fn advance(&mut self, now: Timestamp) -> Result<(), SessionError> {
         self.clock = now;
         let elapsed_ms = self.elapsed_ms();
-        self.check_recording_window(elapsed_ms);
+        if self.supervisor.is_some() {
+            self.sync_supervised()?;
+        } else {
+            self.check_recording_window(elapsed_ms);
+        }
         for group in Group::ALL {
             if let Some(poll) = self.poll(group)
                 && elapsed_ms - poll.started_ms >= POLL_TIMEOUT_MS
@@ -735,6 +745,7 @@ impl Session {
                 );
             }
         }
+        Ok(())
     }
 
     // У тайм-аута и закрытия нет ProbeResult. Отложены только строки уже
@@ -965,8 +976,13 @@ impl Session {
         if state == RunState::Completed
             && active.mode == RunMode::Stress
             && (active.profile.as_ref().is_none_or(|p| p.started.is_empty())
-                || !active.phases.iter().any(|phase| {
-                    phase.phase == PhaseKind::Load && phase.end_ms.unwrap_or(at_ms) > phase.start_ms
+                || !active.phases.iter().enumerate().any(|(i, phase)| {
+                    let end = if i + 1 == active.phases.len() {
+                        at_ms
+                    } else {
+                        phase.end_ms.unwrap_or(phase.start_ms)
+                    };
+                    phase.phase == PhaseKind::Load && end > phase.start_ms
                 }))
         {
             return Err(SessionError::InvalidTransition);

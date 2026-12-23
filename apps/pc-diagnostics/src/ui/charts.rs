@@ -124,7 +124,7 @@ impl ChartState {
         positions
     }
 
-    fn update(&mut self, mut frame: ChartFrame, session: &Session) {
+    fn update(&mut self, mut frame: ChartFrame, session: &Session, complete_gpu_list: bool) {
         if self
             .frame
             .as_ref()
@@ -218,13 +218,23 @@ impl ChartState {
         if let Some(signals) = &self.signals {
             signals.send(GuardEvent::Power(frame.power));
             if let Some((id, adapter)) = signals.adapter() {
-                for g in &frame.groups {
+                let mut confirmed = 0;
+                let conflict = frame.groups.iter().any(|g| {
                     let same = session.device_id(&g.device.key) == Some(id);
                     let same_luid = g.adapter.is_some_and(|a| a.luid == adapter.luid);
-                    if (same || same_luid) && (!same || !g.mapped || g.adapter != Some(*adapter)) {
-                        signals.send(GuardEvent::BindingLost(id.clone()));
-                        break;
+                    if !same && !same_luid {
+                        return false;
                     }
+                    if same && g.mapped && g.adapter == Some(*adapter) {
+                        confirmed += 1;
+                        return confirmed > 1;
+                    }
+                    // На неполном опросе различаем явную перепривязку
+                    // и отсутствие сведений из-за сбоя PnP либо DXGI.
+                    complete_gpu_list || (g.mapped && g.adapter.is_some())
+                });
+                if conflict || complete_gpu_list && confirmed != 1 {
+                    signals.send(GuardEvent::BindingLost(id.clone()));
                 }
             }
         }
@@ -256,6 +266,10 @@ impl ChartState {
         let frame = self.frame.as_ref().filter(|frame| {
             self.consumed != Some(frame.at_ms) && frame.at_ms <= now && now - frame.at_ms < 1000
         });
+        let through = session.recording_through();
+        if t_ms > through || frame.is_some_and(|f| f.at_ms > through) {
+            return Ok(false);
+        }
         let mut values = vec![None; session.view().channels.len()];
         let mut statuses = vec![ReadingStatus::Timeout; values.len()];
         // Начало записи и опроса могут сдвинуться друг относительно друга.
@@ -336,9 +350,10 @@ impl ViewState {
 
     /// Канал надзора предоставляет владелец исполнителей. Окно не выдаёт разрешения.
     pub fn connect_supervisor(&mut self, signals: Signals) {
-        if let Some(session) = &self.live
+        if let Some(session) = &mut self.live
             && session.view().run.mode == RunMode::Stress
         {
+            session.attach_supervisor(signals.clone());
             if self.charts.bindings.is_empty() {
                 self.charts
                     .bindings
@@ -368,13 +383,14 @@ impl ViewState {
         self.go(Page::Charts);
     }
 
-    pub(super) fn chart_update(&mut self, frame: ChartFrame) {
+    pub(super) fn chart_update(&mut self, frame: ChartFrame, complete_gpu_list: bool) {
         if self.monitor_requested()
             && self
                 .report()
                 .is_some_and(|r| r.report_id == frame.report_id)
         {
-            self.charts.update(frame, self.live.as_ref().unwrap());
+            self.charts
+                .update(frame, self.live.as_ref().unwrap(), complete_gpu_list);
         }
     }
 
@@ -532,6 +548,7 @@ impl ViewState {
         }
         let at_ms = outcome.map_or_else(|| live.elapsed_ms(), |o| o.at_ms);
         if let Some(delta) = at_ms.checked_sub(live.elapsed_ms()).filter(|n| *n > 0) {
+            self.now = live.timestamp();
             self.now.monotonic_ms = self.now.monotonic_ms.saturating_add(delta);
             self.now.utc = self
                 .now
@@ -543,27 +560,7 @@ impl ViewState {
             live.apply(Event::Tick(self.now))
                 .map_err(|e| e.to_string())?;
         }
-        if live.view().run.mode == RunMode::Stress {
-            live.sync_profile_clock(at_ms).map_err(|e| e.to_string())?;
-        }
-        let Some(outcome) = outcome else {
-            return Ok(());
-        };
-        if let Some(reason) = outcome.reason {
-            live.protect_at(at_ms, reason).map_err(|e| e.to_string())?;
-        } else if live
-            .view()
-            .run
-            .profile
-            .as_ref()
-            .is_some_and(|p| p.started.is_empty())
-        {
-            live.protect_at(at_ms, StopReason::WorkerLost)
-                .map_err(|e| e.to_string())?;
-        } else {
-            live.finish_run_at(at_ms).map_err(|e| e.to_string())?;
-        }
-        Ok(())
+        live.sync_supervised().map_err(|e| e.to_string())
     }
 
     pub(super) fn chart_tick(&mut self, effects: &mut Vec<Effect>) -> Result<(), String> {
