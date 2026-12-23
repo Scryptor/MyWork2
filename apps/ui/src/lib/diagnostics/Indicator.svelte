@@ -43,4 +43,8 @@
 		background: var(--danger);
 		color: var(--on-danger);
 	}
+	:global([data-width='xs']) span {
+		top: 0;
+		right: 0;
+	}
 </style>

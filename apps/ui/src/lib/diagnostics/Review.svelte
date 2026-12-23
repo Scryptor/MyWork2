@@ -9,7 +9,6 @@
 	import { decideDiagnostic, diagnosticView, diagnosticTarget } from '#lib/api/diagnostics.js';
 	import { formatPrecise } from '#lib/format/date.js';
 	import { ru } from '#lib/i18n/ru.js';
-	import { toast } from '#lib/ui/toast/toast.svelte.js';
 	import Button from '#lib/ui/Button.svelte';
 	import Spinner from '#lib/ui/Spinner.svelte';
 	import Callout from '#lib/ui/Callout.svelte';
@@ -143,15 +142,13 @@
 		try {
 			const result = await decideDiagnostic(id, action);
 			if (lifetime.signal.aborted) return;
-			toast.show({
-				tone: 'success',
-				message:
-					result.state === 'rejected'
-						? 'Отчёт отклонён'
-						: action.kind === 'move'
-							? `Отчёт перенесён в заказ № ${result.order_id}`
-							: `Отчёт принят в заказ № ${result.order_id}`
-			});
+			inbox.result(
+				result.state === 'rejected'
+					? 'Отчёт отклонён'
+					: action.kind === 'move'
+						? `Отчёт перенесён в заказ № ${result.order_id}`
+						: `Отчёт принят в заказ № ${result.order_id}`
+			);
 			void inbox.refresh(false);
 			inbox.back();
 		} catch (e) {
@@ -281,8 +278,8 @@
 
 <style>
 	.content {
-		display: grid;
-		grid-template-columns: minmax(0, 1fr);
+		display: flex;
+		flex-direction: column;
 		gap: var(--space-3);
 		padding: var(--space-4);
 		font-size: var(--text-md);

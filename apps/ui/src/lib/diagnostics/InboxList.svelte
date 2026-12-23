@@ -125,8 +125,8 @@
 
 <style>
 	.content {
-		display: grid;
-		grid-template-columns: minmax(0, 1fr);
+		display: flex;
+		flex-direction: column;
 		gap: var(--space-4);
 		font-size: var(--text-md);
 	}

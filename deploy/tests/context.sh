@@ -9,9 +9,16 @@ FROM scratch
 COPY . /
 DOCKER
 tar -tf "$tmp/context.tar" > "$tmp/files"
-for path in Cargo.lock crates/mw-server/src/main.rs crates/mw-legacy/examples/make_fixture.rs apps/ui/src/app.html deploy/start.sh; do
+for path in Cargo.lock crates/mw-server/src/main.rs crates/mw-legacy/examples/make_fixture.rs apps/ui/src/app.html deploy/start.sh \
+    apps/pc-diagnostics/Cargo.toml apps/pc-diagnostics/src/lib.rs apps/pc-diagnostics/src/report/archive.rs \
+    apps/pc-diagnostics/data/keyboard.csv apps/pc-diagnostics/packaging/probe-win-x64.txt; do
     grep -Fxq "$path" "$tmp/files" || { echo "Не попал в сборку файл $path" >&2; exit 1; }
 done
+grep -Fxq 'COPY apps/pc-diagnostics apps/pc-diagnostics' deploy/Dockerfile
+if grep -E '^apps/pc-diagnostics/(probe/|docs/|tests/fixtures/)|\.(mwdiag|exe|dll|zip)$' "$tmp/files"; then
+    echo "В контекст попали материалы автономной диагностики вне зависимостей сервера" >&2
+    exit 1
+fi
 if grep -E '(^|/)(target|node_modules|legacy|\.git|\.env|\.superpowers|\.svelte-kit|\.DS_Store|build|desktop|test-results)(/|$)|\.(db|sqlite|pem|key)$' "$tmp/files"; then
     echo "В контекст сборки попали лишние файлы" >&2
     exit 1

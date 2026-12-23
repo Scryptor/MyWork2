@@ -18,8 +18,8 @@ export function versionProblems(root) {
 	const expected = manifestVersion(read('Cargo.toml'), '[workspace.package]');
 	if (!expected) return ['Cargo.toml: не указана версия в [workspace.package]'];
 	const problems = [];
-	function check(file, actual) {
-		if (actual !== expected) problems.push(file + ': ' + (actual ?? 'нет версии') + ', ожидалось ' + expected);
+	function check(file, actual, wanted = expected) {
+		if (actual !== wanted) problems.push(file + ': ' + (actual ?? 'нет версии') + ', ожидалось ' + wanted);
 	}
 
 	const desktop = 'apps/desktop/src-tauri/';
@@ -32,11 +32,21 @@ export function versionProblems(root) {
 		check(file, lock.version);
 		check(file + ' (корневой пакет)', lock.packages?.['']?.version);
 	}
-	for (const file of ['Cargo.lock', desktop + 'Cargo.lock']) {
+	// Отдельный выпуск диагностики. Её библиотека читает отчёты и на сервере, и в настольной программе.
+	const diagnostics = 'apps/pc-diagnostics/';
+	const diagnosticVersion = manifestVersion(read(diagnostics + 'Cargo.toml'), '[package]');
+	if (!diagnosticVersion) problems.push(diagnostics + 'Cargo.toml: не указана версия в [package]');
+	for (const file of ['Cargo.lock', desktop + 'Cargo.lock', diagnostics + 'Cargo.lock']) {
+		let foundDiagnostics = false;
 		for (const pkg of read(file).split(/^\[\[package\]\]\s*$/m)) {
 			const name = pkg.match(/^name = "(mw-[^"]+)"$/m)?.[1];
-			if (name) check(file + ' (' + name + ')', pkg.match(/^version = "([^"]+)"$/m)?.[1]);
+			if (!name) continue;
+			const diagnostic = name === 'mw-pc-diagnostics';
+			if (diagnostic) foundDiagnostics = true;
+			check(file + ' (' + name + ')', pkg.match(/^version = "([^"]+)"$/m)?.[1],
+				diagnostic ? diagnosticVersion : expected);
 		}
+		if (!foundDiagnostics) problems.push(file + ': нет пакета mw-pc-diagnostics');
 	}
 	for (const name of ['README', 'RUST', 'NPM', 'NOTICES']) {
 		const file = 'apps/ui/static/licenses/' + name + '.txt';

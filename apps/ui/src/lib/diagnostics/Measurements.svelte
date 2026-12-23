@@ -96,8 +96,8 @@
 
 <style>
 	section {
-		display: grid;
-		grid-template-columns: minmax(0, 1fr);
+		display: flex;
+		flex-direction: column;
 		gap: var(--space-3);
 		padding: var(--space-3);
 		border: 1px solid var(--border);

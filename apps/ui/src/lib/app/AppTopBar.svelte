@@ -58,10 +58,14 @@
 </script>
 
 <TopBar title={ru.app.name}>
+	{#snippet besideTitle()}
+		<DiagnosticIndicator />
+	{/snippet}
 	{#snippet search()}
 		<button
 			type="button"
 			class="find"
+			class:compact={display.value.layoutWidth < 280}
 			{...shortcutHint(workspaceKeys.value.find)}
 			onclick={onsearch}
 			aria-label={display.phone ? ru.palette.title : undefined}
@@ -72,7 +76,6 @@
 		</button>
 	{/snippet}
 	{#snippet actions()}
-		<DiagnosticIndicator />
 		{#if display.phone}
 			<IconButton label={ru.scan.open} icon={ScanBarcode} onclick={onscan} />
 		{:else}
@@ -149,6 +152,13 @@
 		text-align: left;
 		text-overflow: ellipsis;
 		white-space: nowrap;
+	}
+	.find.compact {
+		justify-content: center;
+		padding: 0;
+	}
+	.find.compact span {
+		display: none;
 	}
 	@media (pointer: coarse) {
 		.find {

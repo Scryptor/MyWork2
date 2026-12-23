@@ -371,3 +371,16 @@ it('при запрете сервером показа графика боль�
 		update.mockRestore();
 	}
 });
+
+it('сообщение о принятии предыдущего отчёта не перекрывает действия следующей сверки', async () => {
+	await inspect();
+	await userEvent.click(checked());
+	await userEvent.click(button(accept));
+	expect(await screen.findByText('Нет входящих отчётов')).toBeVisible();
+	expect(toast.items.some((t) => t.message === 'Отчёт принят в заказ № 1050')).toBe(true);
+	current = receipt(7);
+	await inbox.refresh(false);
+	inbox.openReport(7);
+	await screen.findByRole('button', { name: accept });
+	expect(toast.items.some((t) => t.message === 'Отчёт принят в заказ № 1050')).toBe(false);
+});

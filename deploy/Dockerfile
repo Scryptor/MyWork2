@@ -10,6 +10,7 @@ FROM rust:1.95.0-bookworm AS server
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates crates
+COPY apps/pc-diagnostics apps/pc-diagnostics
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
     cargo build --locked --release -p mw-server --bin mw-server \

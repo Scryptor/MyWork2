@@ -174,6 +174,10 @@ export const inbox = {
 		return sync;
 	},
 	refresh,
+	result(message: string) {
+		clearNotice();
+		notice = toast.show({ tone: 'success', message });
+	},
 	openReport,
 	close() {
 		view = null;

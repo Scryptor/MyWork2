@@ -42,9 +42,21 @@ export function extent(traces: { points: DiagnosticPoint[]; duration: number }[]
 				high = Math.max(high, value);
 			}
 	}
-	if (!Number.isFinite(low)) return { low: 0, high: 1, duration };
-	const pad = (high - low) * 0.1 || Math.max(Math.abs(high) * 0.05, 1);
-	return { low: low - pad, high: high + pad, duration };
+	if (!Number.isFinite(low)) return { low: 0, high: 1, duration, labels: [1, 0] };
+	// Равномерно округляем лишь деления оси, сохраняя исходные значения
+	// для кривой, курсора и сравнения. Даже на узком экране уместится до 7 делений.
+	const pad = Math.max(
+		(high - low) * 0.03 || Math.max(Math.abs(high) * 0.05, 1),
+		Math.abs(high) * 1e-9,
+		1e-10
+	);
+	const rough = (high - low + 2 * pad) / 5;
+	const scale = 10 ** Math.floor(Math.log10(rough));
+	const step = ([1, 2, 2.5, 5, 10].find((n) => n * scale >= rough) ?? 10) * scale;
+	const first = Math.floor((low - pad) / step);
+	const last = Math.ceil((high + pad) / step);
+	const labels = Array.from({ length: last - first + 1 }, (_, i) => (last - i) * step);
+	return { low: labels.at(-1)!, high: labels[0]!, duration, labels };
 }
 
 /** Для одной экранной колонки оставляем края и оба экстремума в порядке

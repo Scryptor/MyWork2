@@ -60,3 +60,14 @@ it('различает ноль и отсутствие данных, не ск�
 	expect(elapsed(14400500)).toBe('4:00:00,500');
 	expect(elapsed(0)).toBe('00:00');
 });
+
+it('шкала температур охватывает пики и имеет округлённые деления с равным шагом', () => {
+	const axes = extent([{ points: points(38.9, 96, 74), duration: 3000 }]);
+	expect(axes.low).toBeLessThan(38.9);
+	expect(axes.high).toBeGreaterThan(96);
+	expect(Number.isInteger(axes.low) && Number.isInteger(axes.high)).toBe(true);
+	expect(axes.labels[0]).toBe(axes.high);
+	expect(axes.labels.at(-1)).toBe(axes.low);
+	expect(axes.labels.length).toBeLessThanOrEqual(7);
+	expect(axes.labels.every((n, i) => i === 0 || axes.labels[i - 1]! - n === 20)).toBe(true);
+});

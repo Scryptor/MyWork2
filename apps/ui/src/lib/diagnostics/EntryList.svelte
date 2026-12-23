@@ -47,7 +47,7 @@
 								>{/if}
 							{#if r.note}<span class="note">{r.note}</span>{/if}
 						</span>
-						<ChevronRight size={17} aria-hidden="true" />
+						<ChevronRight size={16} aria-hidden="true" />
 					</button>
 				</li>
 			{/each}
@@ -88,8 +88,8 @@
 		background: var(--surface-2);
 	}
 	.body {
-		display: grid;
-		grid-template-columns: minmax(0, 1fr);
+		display: flex;
+		flex-direction: column;
 		gap: var(--space-1);
 		min-width: 0;
 		overflow-wrap: anywhere;

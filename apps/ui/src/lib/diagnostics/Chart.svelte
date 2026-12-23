@@ -32,7 +32,7 @@
 	const y = (value: number) => ((axes.high - value) / (axes.high - axes.low)) * 100;
 	const tickLabel = (n: number) =>
 		Math.abs(n) >= 1000000 ? n.toExponential(1).replace('.', ',') : reading(n, '');
-	const ticks = $derived([axes.high, (axes.high + axes.low) / 2, axes.low]);
+	const ticks = $derived(axes.labels);
 	const curves = $derived.by(() =>
 		traces.map((row) => {
 			const { points, channel } = row.series;
@@ -94,8 +94,9 @@
 						role="img"
 						aria-label="{channel.label}, {channel.unit} · {elapsed(axes.duration)}"
 					>
-						{#each [0, 0.25, 0.5, 0.75, 1] as level (level)}
-							<line x1="0" x2={size} y1={height * level} y2={height * level} />
+						{#each ticks as value, i (value)}
+							{@const position = (height * i) / (ticks.length - 1)}
+							<line x1="0" x2={size} y1={position} y2={position} />
 						{/each}
 						{#each phases as row, index (row.initial)}
 							{#each row.series.phases as phase, n (n)}
@@ -240,8 +241,8 @@
 <style>
 	.chart,
 	.stats section {
-		display: grid;
-		grid-template-columns: minmax(0, 1fr);
+		display: flex;
+		flex-direction: column;
 		gap: var(--space-2);
 		min-width: 0;
 		overflow-wrap: anywhere;
@@ -281,6 +282,8 @@
 		flex-direction: column;
 		justify-content: space-between;
 		align-items: flex-end;
+		line-height: 1;
+		margin-block: -0.5em;
 	}
 	.field {
 		position: relative;

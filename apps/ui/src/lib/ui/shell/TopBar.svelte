@@ -1,11 +1,17 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
+	import { display } from '#lib/design/prefs.svelte.js';
 
-	let { title, search, actions }: { title: string; search?: Snippet; actions?: Snippet } = $props();
+	let {
+		title,
+		besideTitle,
+		search,
+		actions
+	}: { title: string; besideTitle?: Snippet; search?: Snippet; actions?: Snippet } = $props();
 </script>
 
-<header class="topbar">
-	<strong class="title">{title}</strong>
+<header class="topbar" class:compact={display.value.layoutWidth < 320}>
+	<div class="title"><strong>{title}</strong>{@render besideTitle?.()}</div>
 	<div class="search">{@render search?.()}</div>
 	<div class="actions">{@render actions?.()}</div>
 </header>
@@ -26,9 +32,21 @@
 	}
 	.title {
 		justify-self: start;
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		white-space: nowrap;
+	}
+	.title strong {
 		font-size: var(--text-lg);
 		font-weight: 600;
-		white-space: nowrap;
+	}
+	.compact {
+		column-gap: var(--space-1);
+		padding-inline: var(--space-1);
+	}
+	.compact .title:has(> :global(:not(strong))) strong {
+		display: none;
 	}
 	.search {
 		display: flex;
