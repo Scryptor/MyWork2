@@ -4,7 +4,6 @@
 name = "mw-desktop"
 version = "0.2.8"
 edition = "2024"
-license = "MIT"
 rust-version = "1.95"
 publish = false
 
@@ -98,7 +97,7 @@ tokio-tungstenite = "0.29"
 mw-legacy = { path = "../../../crates/mw-legacy", features = ["fixtures"] }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros", "net", "io-util"] }
 
-# `option-ext` (через `tauri → dirs → dirs-sys`) — под MPL-2.0; вместо него своя реализация под MIT (AGENTS.md).
+# Для цепочки `tauri → dirs → dirs-sys` используется своя реализация `option-ext`.
 [patch.crates-io]
 option-ext = { path = "vendor/option-ext" }
 

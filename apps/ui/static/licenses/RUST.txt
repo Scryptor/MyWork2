@@ -9,8 +9,8 @@ MyWork 0.2.8 — компоненты Rust
   M64   macOS x86_64              MA64  macOS ARM64
   L64   Linux x86_64 (GNU)        LA64  Linux ARM64 (GNU)
 
-Компоненты mw-* и собственная реализация option-ext входят в MyWork
-и распространяются по лицензии из LICENSE.txt. Номера T ведут в NOTICES.txt.
+Компоненты mw-* и реализация option-ext входят в собственный код MyWork.
+Лицензия для него пока не выбрана. Номера T ведут в NOTICES.txt.
 
 Пакет@версия | Лицензия | Программа для компьютера | Сервер | Тексты
 
@@ -341,15 +341,15 @@ mio@1.2.4 | MIT | все | все | T281
 moxcms@0.8.1 | BSD-3-Clause OR Apache-2.0 | все | все | T282, T283
 muda@0.20.0 | Apache-2.0 OR MIT | все | — | T046, T285, T286, T287
 mutate_once@0.1.2 | BSD-2-Clause | все | все | T288, T289
-mw-api@0.2.8 | MIT | все | все | LICENSE.txt
-mw-core@0.2.8 | MIT | все | все | LICENSE.txt
-mw-db@0.2.8 | MIT | все | все | LICENSE.txt
-mw-desktop@0.2.8 | MIT | все | — | LICENSE.txt
-mw-docs@0.2.8 | MIT | все | все | LICENSE.txt
-mw-domain@0.2.8 | MIT | все | все | LICENSE.txt
-mw-legacy@0.2.8 | MIT | все | все | LICENSE.txt
+mw-api@0.2.8 | — | все | все | LICENSE.txt
+mw-core@0.2.8 | — | все | все | LICENSE.txt
+mw-db@0.2.8 | — | все | все | LICENSE.txt
+mw-desktop@0.2.8 | — | все | — | LICENSE.txt
+mw-docs@0.2.8 | — | все | все | LICENSE.txt
+mw-domain@0.2.8 | — | все | все | LICENSE.txt
+mw-legacy@0.2.8 | — | все | все | LICENSE.txt
 mw-pc-diagnostics@0.2.0 | — | все | все | LICENSE.txt
-mw-server@0.2.8 | MIT | все | все | LICENSE.txt
+mw-server@0.2.8 | — | все | все | LICENSE.txt
 nix@0.31.3 | MIT | M64 MA64 L64 LA64 | M64 MA64 | T291
 nom@7.1.3 | MIT | все | — | T562
 nu-ansi-term@0.50.3 | MIT | все | все | T292
@@ -389,7 +389,7 @@ once_cell@1.21.4 | MIT OR Apache-2.0 | все | все | T046, T031
 once_cell_polyfill@1.70.2 | MIT OR Apache-2.0 | W64 WA64 | W64 WA64 | T038, T039
 open@5.4.5 | MIT | все | — | T296
 openssl-probe@0.2.2 | MIT OR Apache-2.0 | L64 LA64 | L64 LA64 | T046, T086
-option-ext@0.2.0 | MIT | все | — | LICENSE.txt
+option-ext@0.2.0 | — | все | — | LICENSE.txt
 ordered-float@4.6.0 | MIT | все | все | T297
 osakit@0.3.1 | MIT OR Apache-2.0 | M64 MA64 | — | T037, T298
 ouroboros@0.18.5 | MIT OR Apache-2.0 | все | все | T299, T300

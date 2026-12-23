@@ -79,7 +79,7 @@ readme = f"""# Сервер MyWork {version}
 {connection}
 
 [Настройка сервера, копирование и восстановление]({docs}/server-deploy.md)
-· [Лицензия](LICENSE) · [Сторонние компоненты](ui/licenses/README.txt)
+· [Авторские права](LICENSE) · [Сторонние компоненты](ui/licenses/README.txt)
 """
 (stage / "README.md").write_text(readme, encoding="utf-8")
 archive = tmp / f"MyWork-Server_{version}_{platform}"

@@ -26,9 +26,7 @@ use axum::extract::DefaultBodyLimit;
 use axum::middleware::from_fn;
 use utoipa::openapi::schema::AdditionalProperties;
 use utoipa::openapi::security::{HttpAuthScheme, HttpBuilder, SecurityScheme};
-use utoipa::openapi::{
-    ContentBuilder, InfoBuilder, LicenseBuilder, OpenApi, RefOr, ResponseBuilder, Schema,
-};
+use utoipa::openapi::{ContentBuilder, InfoBuilder, OpenApi, RefOr, ResponseBuilder, Schema};
 use utoipa::{Modify, OpenApi as _, ToSchema};
 
 pub use auth::{ACCOUNT_FAILURE_LIMIT, FAILURE_WINDOW_SECS, IP_FAILURE_LIMIT, OPEN_MODE_ACTOR};
@@ -125,12 +123,6 @@ impl Modify for CommonDoc {
             .title("MyWork 3 API")
             .version(mw_domain::product_version())
             .description(Some(API_DESCRIPTION))
-            .license(Some(
-                LicenseBuilder::new()
-                    .name("MIT")
-                    .identifier(Some("MIT"))
-                    .build(),
-            ))
             .build();
 
         let components = openapi.components.get_or_insert_with(Default::default);

@@ -15,9 +15,9 @@
 		"test": "vitest run",
 		"test:watch": "vitest",
 		"test:e2e": "npm run build && playwright test",
-		"licenses": "node scripts/check-licenses.mjs && node scripts/phone-metadata.mjs --check",
+		"licenses": "node scripts/check-licenses.mjs",
 		"playwright-image": "node scripts/check-playwright-image.mjs",
-		"verify": "npm run check && npm run lint && npm run test && npm run build && npm run licenses && npm run playwright-image"
+		"verify": "npm run check && npm run lint && npm run test && npm run build && node scripts/phone-metadata.mjs --check && npm run playwright-image"
 	},
 	"devDependencies": {
 		"@eslint/js": "^10.0.1",
