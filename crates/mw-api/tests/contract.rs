@@ -236,6 +236,13 @@ fn parameters_match_their_paths() {
                                 required && matches!(name, "device_type" | "brand" | "model"),
                                 "{at}: для подбора шаблона нужен параметр {name}"
                             );
+                        } else if path == "/api/v1/diagnostics/{id}/series" {
+                            assert!(required && name == "channel", "{at}: нужен канал");
+                        } else if path == "/api/v1/diagnostics/{id}/compare" {
+                            assert!(
+                                required && matches!(name, "after" | "order_id"),
+                                "{at}: нужны второй снимок и заказ"
+                            );
                         } else if (path == "/api/v1/reports/orders/details"
                             && matches!(name, "from" | "to"))
                             || (path == "/api/v1/reports/handoffs/details" && name == "person")
@@ -275,7 +282,7 @@ fn documented_operations_match_the_api_map() {
             }
         }
     }
-    assert_eq!(ops.len(), 210, "{ops:#?}");
+    assert_eq!(ops.len(), 218, "{ops:#?}");
     for expected in [
         "POST /api/v1/stock/catalog/search",
         "GET /api/v1/stock/catalog/suppliers",
@@ -422,6 +429,14 @@ fn documented_operations_match_the_api_map() {
         "POST /api/v1/orders/{id}/payments/status",
         "DELETE /api/v1/orders/{id}/payments/{payment_id}",
         "POST /api/v1/orders/{id}/attachments",
+        "GET /api/v1/diagnostics",
+        "POST /api/v1/diagnostics/import",
+        "GET /api/v1/diagnostics/{id}",
+        "GET /api/v1/diagnostics/{id}/target",
+        "POST /api/v1/diagnostics/{id}/decision",
+        "GET /api/v1/diagnostics/{id}/original",
+        "GET /api/v1/diagnostics/{id}/series",
+        "GET /api/v1/diagnostics/{id}/compare",
         "GET /api/v1/attachments/{id}/thumb",
         "DELETE /api/v1/intake-drafts/{key}",
         "POST /api/v1/setup",
@@ -601,4 +616,38 @@ fn stock_load_has_strict_inputs_and_only_binary_read() {
         types["StockLoadInput"]["properties"]["rows"]["maxItems"],
         50_000
     );
+}
+
+#[test]
+fn diagnostic_upload_and_download_are_binary_and_decisions_are_strict() {
+    let doc = serde_json::to_value(mw_api::openapi()).unwrap();
+    let paths = &doc["paths"];
+    let import = &paths["/api/v1/diagnostics/import"]["post"]["requestBody"]["content"];
+    let original =
+        &paths["/api/v1/diagnostics/{id}/original"]["get"]["responses"]["200"]["content"];
+    for media in [import, original] {
+        assert_eq!(
+            media["application/octet-stream"]["schema"]["format"],
+            "binary"
+        );
+        assert_eq!(media.as_object().unwrap().len(), 1);
+    }
+    for name in ["DiagnosticDecision", "DiagnosticOrder"] {
+        for choice in doc["components"]["schemas"][name]["oneOf"]
+            .as_array()
+            .unwrap()
+        {
+            assert_eq!(choice["additionalProperties"], false, "{name}");
+        }
+    }
+    for (path, methods) in paths
+        .as_object()
+        .unwrap()
+        .iter()
+        .filter(|(p, _)| p.starts_with("/api/v1/diagnostics"))
+    {
+        for operation in methods.as_object().unwrap().values() {
+            assert!(operation["security"][0]["bearer"].is_array(), "{path}");
+        }
+    }
 }

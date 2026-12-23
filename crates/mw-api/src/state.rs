@@ -179,6 +179,8 @@ impl ImportJobs {
 pub(crate) struct Limits {
     pub(crate) accounts: LoginLimiter,
     pub(crate) ips: LoginLimiter,
+    /// Одновременно читаем в память не более двух файлов диагностики.
+    pub(crate) diagnostic_uploads: tokio::sync::Semaphore,
 }
 
 // Ключи ограничителей содержат имена пользователей и сетевые адреса.
@@ -194,6 +196,7 @@ impl Limits {
         Limits {
             accounts: LoginLimiter::new(ACCOUNT_FAILURE_LIMIT, window),
             ips: LoginLimiter::new(IP_FAILURE_LIMIT, window),
+            diagnostic_uploads: tokio::sync::Semaphore::new(2),
         }
     }
 }

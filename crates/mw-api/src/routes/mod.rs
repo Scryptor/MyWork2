@@ -15,6 +15,7 @@ mod cash;
 mod catalogs;
 mod clients;
 mod devices;
+mod diagnostics;
 mod document_templates;
 mod documents;
 mod exports;
@@ -49,6 +50,7 @@ pub(crate) fn api_routes() -> OpenApiRouter<AppState> {
     // Храним только функции, чтобы и сами разделы строились по одному.
     const SECTIONS: &[fn() -> OpenApiRouter<AppState>] = &[
         file_routes,
+        diagnostic_routes,
         folder_routes,
         meta_routes,
         mobile_routes,
@@ -103,6 +105,24 @@ fn mobile_routes() -> OpenApiRouter<AppState> {
             OpenApiRouter::new()
                 .routes(routes!(mobile::upload_mobile_photo))
                 .layer(DefaultBodyLimit::max(attachments::UPLOAD_BODY_LIMIT)),
+        )
+}
+
+/// Лимит архива относится только к импорту, для решения действует обычный лимит JSON.
+#[inline(never)]
+fn diagnostic_routes() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .routes(routes!(diagnostics::list_diagnostics))
+        .routes(routes!(diagnostics::diagnostic_view))
+        .routes(routes!(diagnostics::diagnostic_target))
+        .routes(routes!(diagnostics::decide_diagnostic))
+        .routes(routes!(diagnostics::diagnostic_original))
+        .routes(routes!(diagnostics::diagnostic_series))
+        .routes(routes!(diagnostics::diagnostic_comparison))
+        .merge(
+            OpenApiRouter::new()
+                .routes(routes!(diagnostics::import_diagnostic))
+                .layer(DefaultBodyLimit::max(mw_core::MAX_DIAGNOSTIC_BYTES)),
         )
 }
 

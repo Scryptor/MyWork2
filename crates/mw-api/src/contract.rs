@@ -62,6 +62,16 @@ pub fn export_typescript(dir: &Path) -> Result<(), ts_rs::ExportError> {
     crate::dto::WorkFileQuery::export_all(&cfg)?;
     crate::dto::DownloadQuery::export_all(&cfg)?;
     mw_core::attachments::OrderFile::export_all(&cfg)?;
+    crate::dto::DiagnosticListQuery::export_all(&cfg)?;
+    crate::dto::DiagnosticOrderQuery::export_all(&cfg)?;
+    crate::dto::DiagnosticSeriesQuery::export_all(&cfg)?;
+    crate::dto::DiagnosticCompareQuery::export_all(&cfg)?;
+    mw_core::DiagnosticPage::export_all(&cfg)?;
+    mw_core::DiagnosticView::export_all(&cfg)?;
+    mw_core::DiagnosticTarget::export_all(&cfg)?;
+    mw_core::DiagnosticDecision::export_all(&cfg)?;
+    mw_core::DiagnosticSeries::export_all(&cfg)?;
+    mw_core::DiagnosticComparison::export_all(&cfg)?;
     AttachmentNameQuery::export_all(&cfg)?;
     CaptionPatch::export_all(&cfg)?;
     mw_core::Attachment::export_all(&cfg)?;

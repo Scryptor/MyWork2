@@ -1403,3 +1403,44 @@ pub struct SupportDetail {
     pub at_ms: i64,
     pub message: String,
 }
+
+/// Входящие диагностики или принятые отчёты заказа.
+#[derive(Debug, Clone, Default, Deserialize, TS, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[ts(optional_fields)]
+#[into_params(parameter_in=Query)]
+pub struct DiagnosticListQuery {
+    /// Без номера возвращаются все входящие. Для заказа отдельно выводятся подходящие входящие.
+    pub order_id: Option<i64>,
+    /// Размер страницы от 1 до 500. По умолчанию 50.
+    pub limit: Option<u64>,
+    /// Число пропускаемых записей.
+    pub offset: Option<u64>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, TS, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[ts(optional_fields)]
+#[into_params(parameter_in=Query)]
+pub struct DiagnosticOrderQuery {
+    /// Номер предложенного заказа. Для входящих без выбора можно опустить.
+    pub order_id: Option<i64>,
+}
+
+#[derive(Debug, Clone, Deserialize, TS, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in=Query)]
+pub struct DiagnosticSeriesQuery {
+    /// Индекс канала в снимке, начиная с нуля.
+    pub channel: u32,
+}
+
+#[derive(Debug, Clone, Deserialize, TS, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in=Query)]
+pub struct DiagnosticCompareQuery {
+    /// Номер заказа с принятым исходным снимком.
+    pub order_id: i64,
+    /// Номер второй квитанции, в том числе из входящих.
+    pub after: i64,
+}

@@ -102,6 +102,8 @@ HTTP API учёта сервисного центра MyWork 3.
 `Content-Type: application/octet-stream`, не больше 25 МБ; и загрузка логотипа (`PUT /settings/logo`): \
 тело — байты картинки, `Content-Type: application/octet-stream`, не больше 5 МБ.
 В папку заказа (`POST /orders/{id}/files`) оригиналы передаются потоком как `application/octet-stream` без ограничения в 25 МБ.
+Входящие диагностики (`POST /diagnostics/import`) принимают один файл .mwdiag как `application/octet-stream` до 64 МиБ. \
+Для просмотра и принятия нужно право `orders_edit`, для переноса дополнительно `orders_delete`.
 Для чтения прайса (`POST /stock/load/read`) передавайте байты без имени файла, \
 `Content-Type: application/octet-stream`, до 8 МиБ. Обычный JSON ограничен 1 МиБ, \
 для проверки всего списка (`POST /stock/load/preview`) разрешено до 16 МиБ JSON. \
@@ -149,6 +151,8 @@ impl Modify for CommonDoc {
         // utoipa не переносит deny_unknown_fields перечисления на объекты вариантов.
         // У вариантов с собственными полями разрешаем только эти поля.
         for name in [
+            "DiagnosticDecision",
+            "DiagnosticOrder",
             "StockOperation",
             "StockLoadOfferChoice",
             "StockLoadItemChoice",

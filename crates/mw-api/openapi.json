@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "MyWork 3 API",
-    "description": "HTTP API учёта сервисного центра MyWork 3.\n\n**Вход.** `POST /api/v1/auth/login` выдаёт токен; дальше он передаётся в заголовке `Authorization: Bearer <токен>`. При прямом локальном подключении без прокси, если в базе нет пользователей, которые могут войти (учётная запись активна, вход разрешён — `can_sign_in` — и задан пароль), вход не нужен (режим без входа): запросы без токена выполняются с полными правами. Узнать это можно по `GET /api/v1/server-info` (`auth_required`).\n\n**Диагностика.** Сервер возвращает `X-MW-Request-Id` из запроса (32 шестнадцатеричные цифры в нижнем регистре) или создаёт номер сам при отсутствии или ошибке формата. В `X-MW-Support-Scope` передаётся номер базы того же формата. Ни один из этих номеров не даёт прав доступа. Заголовок `X-MW-Support-Error: 1` указывает на сбой внутри успешного ответа, например при печати запасным шаблоном.\n\n**Форматы.** Поля JSON — `snake_case`. Деньги — целое число копеек. Даты и время — местное время предприятия без смещения, `YYYY-MM-DDTHH:MM:SS` (в схемах `local-date-time`, смещения в них нет).\n\n**Правки.** В теле `PATCH` непереданное поле не меняется; `null` очищает только те поля, которые бывают пустыми; `null` у остальных полей и неизвестные поля — ошибка 400.\n\n**Версия записи.** Изменение заказов, клиентов, позиций склада, предложений, пользователей и ролей принимает параметр `version` — версию записи, которую видел клиент; устаревшая даёт 409 с `current_version`. 409 без `current_version` — запись нельзя удалить, пока ею пользуются (например, роль с пользователями); причина — в `message`. Списание запчасти в заказ и её возврат (`/orders/{id}/parts`) версию заказа не меняют, а версию позиции склада — меняют.\n\n**Тело запроса.** Каждый изменяющий запрос (POST, PUT, PATCH, DELETE) должен нести `Content-Type: application/json`, даже без тела (выход, выдача, удаление), иначе ответ 415. Исключение — загрузка вложений (`POST /orders/{id}/attachments`, `POST /clients/{id}/attachments`, `POST /intake-drafts/{key}/attachments`, `POST /stock/{id}/photos`, `POST /mobile/photos`): тело — байты файла, `Content-Type: application/octet-stream`, не больше 25 МБ; и загрузка логотипа (`PUT /settings/logo`): тело — байты картинки, `Content-Type: application/octet-stream`, не больше 5 МБ.\nВ папку заказа (`POST /orders/{id}/files`) оригиналы передаются потоком как `application/octet-stream` без ограничения в 25 МБ.\nДля чтения прайса (`POST /stock/load/read`) передавайте байты без имени файла, `Content-Type: application/octet-stream`, до 8 МиБ. Обычный JSON ограничен 1 МиБ, для проверки всего списка (`POST /stock/load/preview`) разрешено до 16 МиБ JSON. Запись (`POST /stock/load/apply`) принимает до 500 строк и 1 МиБ за запрос.\n\n**Ошибки.** Любая ошибка — JSON `ErrorBody` с полями `code`, `message` (по-русски), `fields`, `current_version`, `permission`, `retry_after_secs`, `diagnostics` (ошибки своего Typst-кода шаблона со строкой и знаком; у остальных ошибок пусто). Коды: `bad_request` (400, 405, 413 — превышен предел тела запроса, 415), `unauthenticated` и `invalid_credentials` (401), `forbidden` (403), `not_found` (404), `conflict` (409), `validation` (422), `too_many_attempts` (429), `unavailable` и `timeout` (503), `internal` (500).",
+    "description": "HTTP API учёта сервисного центра MyWork 3.\n\n**Вход.** `POST /api/v1/auth/login` выдаёт токен; дальше он передаётся в заголовке `Authorization: Bearer <токен>`. При прямом локальном подключении без прокси, если в базе нет пользователей, которые могут войти (учётная запись активна, вход разрешён — `can_sign_in` — и задан пароль), вход не нужен (режим без входа): запросы без токена выполняются с полными правами. Узнать это можно по `GET /api/v1/server-info` (`auth_required`).\n\n**Диагностика.** Сервер возвращает `X-MW-Request-Id` из запроса (32 шестнадцатеричные цифры в нижнем регистре) или создаёт номер сам при отсутствии или ошибке формата. В `X-MW-Support-Scope` передаётся номер базы того же формата. Ни один из этих номеров не даёт прав доступа. Заголовок `X-MW-Support-Error: 1` указывает на сбой внутри успешного ответа, например при печати запасным шаблоном.\n\n**Форматы.** Поля JSON — `snake_case`. Деньги — целое число копеек. Даты и время — местное время предприятия без смещения, `YYYY-MM-DDTHH:MM:SS` (в схемах `local-date-time`, смещения в них нет).\n\n**Правки.** В теле `PATCH` непереданное поле не меняется; `null` очищает только те поля, которые бывают пустыми; `null` у остальных полей и неизвестные поля — ошибка 400.\n\n**Версия записи.** Изменение заказов, клиентов, позиций склада, предложений, пользователей и ролей принимает параметр `version` — версию записи, которую видел клиент; устаревшая даёт 409 с `current_version`. 409 без `current_version` — запись нельзя удалить, пока ею пользуются (например, роль с пользователями); причина — в `message`. Списание запчасти в заказ и её возврат (`/orders/{id}/parts`) версию заказа не меняют, а версию позиции склада — меняют.\n\n**Тело запроса.** Каждый изменяющий запрос (POST, PUT, PATCH, DELETE) должен нести `Content-Type: application/json`, даже без тела (выход, выдача, удаление), иначе ответ 415. Исключение — загрузка вложений (`POST /orders/{id}/attachments`, `POST /clients/{id}/attachments`, `POST /intake-drafts/{key}/attachments`, `POST /stock/{id}/photos`, `POST /mobile/photos`): тело — байты файла, `Content-Type: application/octet-stream`, не больше 25 МБ; и загрузка логотипа (`PUT /settings/logo`): тело — байты картинки, `Content-Type: application/octet-stream`, не больше 5 МБ.\nВ папку заказа (`POST /orders/{id}/files`) оригиналы передаются потоком как `application/octet-stream` без ограничения в 25 МБ.\nВходящие диагностики (`POST /diagnostics/import`) принимают один файл .mwdiag как `application/octet-stream` до 64 МиБ. Для просмотра и принятия нужно право `orders_edit`, для переноса дополнительно `orders_delete`.\nДля чтения прайса (`POST /stock/load/read`) передавайте байты без имени файла, `Content-Type: application/octet-stream`, до 8 МиБ. Обычный JSON ограничен 1 МиБ, для проверки всего списка (`POST /stock/load/preview`) разрешено до 16 МиБ JSON. Запись (`POST /stock/load/apply`) принимает до 500 строк и 1 МиБ за запрос.\n\n**Ошибки.** Любая ошибка — JSON `ErrorBody` с полями `code`, `message` (по-русски), `fields`, `current_version`, `permission`, `retry_after_secs`, `diagnostics` (ошибки своего Typst-кода шаблона со строкой и знаком; у остальных ошибок пусто). Коды: `bad_request` (400, 405, 413 — превышен предел тела запроса, 415), `unauthenticated` и `invalid_credentials` (401), `forbidden` (403), `not_found` (404), `conflict` (409), `validation` (422), `too_many_attempts` (429), `unavailable` и `timeout` (503), `internal` (500).",
     "license": {
       "name": "MIT",
       "identifier": "MIT"
@@ -2539,6 +2539,505 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/diagnostics": {
+      "get": {
+        "tags": [
+          "Диагностика ПК"
+        ],
+        "summary": "Входящие или история одного заказа. Требуется право `orders_edit`.",
+        "operationId": "list_diagnostics",
+        "parameters": [
+          {
+            "name": "order_id",
+            "in": "query",
+            "description": "Без номера возвращаются все входящие. Для заказа отдельно выводятся подходящие входящие.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Размер страницы от 1 до 500. По умолчанию 50.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "Число пропускаемых записей.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Страница отчётов и предложения для карточки",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiagnosticPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/diagnostics/import": {
+      "post": {
+        "tags": [
+          "Диагностика ПК"
+        ],
+        "summary": "Передать файл .mwdiag во входящие. При совпадении байтов и цели возвращается прежняя квитанция.",
+        "operationId": "import_diagnostic",
+        "parameters": [
+          {
+            "name": "order_id",
+            "in": "query",
+            "description": "Номер предложенного заказа. Для входящих без выбора можно опустить.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Полученная или существующая квитанция",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiagnosticReceipt"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Превышен предел 64 МиБ",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Нужен application/octet-stream",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Не удалось проверить архив, цель или свободное место",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/diagnostics/{id}": {
+      "get": {
+        "tags": [
+          "Диагностика ПК"
+        ],
+        "summary": "Открыть результаты проверок, инвентаризацию, события и список каналов.",
+        "operationId": "diagnostic_view",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Номер квитанции",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Снимок без исходного архива и точек графика",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiagnosticView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/diagnostics/{id}/compare": {
+      "get": {
+        "tags": [
+          "Диагностика ПК"
+        ],
+        "summary": "Сравнить принятый снимок с другим отчётом заказа или с открытым входящим.",
+        "operationId": "diagnostic_comparison",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Номер исходной квитанции",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "order_id",
+            "in": "query",
+            "description": "Номер заказа с принятым исходным снимком.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "Номер второй квитанции, в том числе из входящих.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Изменения и условия сопоставимости измерений",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiagnosticComparison"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/diagnostics/{id}/decision": {
+      "post": {
+        "tags": [
+          "Диагностика ПК"
+        ],
+        "summary": "Принять, отклонить или перенести отчёт. Перенос требует права `orders_delete` и причины.",
+        "operationId": "decide_diagnostic",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Номер квитанции",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DiagnosticDecision"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Результат решения",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiagnosticReceipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/diagnostics/{id}/original": {
+      "get": {
+        "tags": [
+          "Диагностика ПК"
+        ],
+        "summary": "Скачать точную копию файла .mwdiag после сверки контрольной суммы.",
+        "operationId": "diagnostic_original",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Номер квитанции",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Оригинал отчёта",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/diagnostics/{id}/series": {
+      "get": {
+        "tags": [
+          "Диагностика ПК"
+        ],
+        "summary": "Получить измерения одного канала. Пропущенные показания имеют значение null.",
+        "operationId": "diagnostic_series",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Номер квитанции",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "channel",
+            "in": "query",
+            "description": "Индекс канала в снимке, начиная с нуля.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Фазы и показания от начала прогона",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiagnosticSeries"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/diagnostics/{id}/target": {
+      "get": {
+        "tags": [
+          "Диагностика ПК"
+        ],
+        "summary": "Сверить предложение или выбранный вручную заказ перед принятием или переносом.",
+        "operationId": "diagnostic_target",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Номер квитанции",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "order_id",
+            "in": "query",
+            "description": "Номер предложенного заказа. Для входящих без выбора можно опустить.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Совпадения, версии и предупреждения для сверки",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiagnosticTarget"
                 }
               }
             }
@@ -16329,6 +16828,1138 @@
           }
         }
       },
+      "DiagnosticAttempt": {
+        "type": "object",
+        "required": [
+          "title",
+          "device_number",
+          "location",
+          "attempt",
+          "at_ms",
+          "method",
+          "status",
+          "tone",
+          "latest",
+          "confirmed",
+          "details",
+          "note"
+        ],
+        "properties": {
+          "at_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "attempt": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "confirmed": {
+            "type": "boolean",
+            "description": "Последний подтверждённый итог, даже если более позднюю попытку пропустили."
+          },
+          "details": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiagnosticLine"
+            }
+          },
+          "device_number": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "latest": {
+            "type": "boolean"
+          },
+          "location": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "method": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "tone": {
+            "$ref": "#/components/schemas/DiagnosticTone"
+          }
+        }
+      },
+      "DiagnosticCandidate": {
+        "type": "object",
+        "required": [
+          "id",
+          "version",
+          "device_type",
+          "brand",
+          "model",
+          "serial"
+        ],
+        "properties": {
+          "brand": {
+            "type": "string"
+          },
+          "device_type": {
+            "type": "string"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "model": {
+            "type": "string"
+          },
+          "serial": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "DiagnosticChange": {
+        "type": "object",
+        "required": [
+          "title",
+          "before",
+          "after",
+          "note",
+          "tone"
+        ],
+        "properties": {
+          "after": {
+            "type": "string"
+          },
+          "before": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "tone": {
+            "$ref": "#/components/schemas/DiagnosticTone"
+          }
+        }
+      },
+      "DiagnosticChannel": {
+        "type": "object",
+        "required": [
+          "index",
+          "device",
+          "label",
+          "metric",
+          "unit",
+          "source",
+          "start_ms",
+          "duration_ms",
+          "valid",
+          "gaps",
+          "min",
+          "mean",
+          "max"
+        ],
+        "properties": {
+          "device": {
+            "type": "string"
+          },
+          "duration_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "gaps": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "index": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "label": {
+            "type": "string"
+          },
+          "max": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "mean": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "metric": {
+            "type": "string"
+          },
+          "min": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "source": {
+            "type": "string"
+          },
+          "start_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "От начала осмотра до начала сравниваемого интервала.",
+            "minimum": 0
+          },
+          "unit": {
+            "type": "string"
+          },
+          "valid": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
+      "DiagnosticComparison": {
+        "type": "object",
+        "required": [
+          "before",
+          "after",
+          "issues",
+          "needs_confirmation",
+          "conditions",
+          "devices",
+          "checks",
+          "smart",
+          "metrics"
+        ],
+        "properties": {
+          "after": {
+            "$ref": "#/components/schemas/DiagnosticReceipt"
+          },
+          "before": {
+            "$ref": "#/components/schemas/DiagnosticReceipt"
+          },
+          "checks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiagnosticChange"
+            }
+          },
+          "conditions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiagnosticChange"
+            }
+          },
+          "devices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiagnosticChange"
+            }
+          },
+          "issues": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "metrics": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiagnosticMetric"
+            }
+          },
+          "needs_confirmation": {
+            "type": "boolean"
+          },
+          "smart": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiagnosticChange"
+            }
+          }
+        }
+      },
+      "DiagnosticDecision": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "version",
+              "order_id",
+              "order_version",
+              "reviewed",
+              "note",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "accept"
+                ]
+              },
+              "note": {
+                "type": "string"
+              },
+              "order_id": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "order_version": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "reviewed": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/DiagnosticWarning"
+                }
+              },
+              "version": {
+                "type": "integer",
+                "format": "int64"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "version",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "reject"
+                ]
+              },
+              "version": {
+                "type": "integer",
+                "format": "int64"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "version",
+              "from_order_id",
+              "from_order_version",
+              "order_id",
+              "order_version",
+              "reviewed",
+              "reason",
+              "kind"
+            ],
+            "properties": {
+              "from_order_id": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "from_order_version": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "move"
+                ]
+              },
+              "order_id": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "order_version": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "reviewed": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/DiagnosticWarning"
+                }
+              },
+              "version": {
+                "type": "integer",
+                "format": "int64"
+              }
+            },
+            "additionalProperties": false
+          }
+        ]
+      },
+      "DiagnosticDevice": {
+        "type": "object",
+        "required": [
+          "number",
+          "name",
+          "status",
+          "tone",
+          "has_driver",
+          "problem_code",
+          "details"
+        ],
+        "properties": {
+          "details": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiagnosticLine"
+            }
+          },
+          "has_driver": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "number": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "problem_code": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "status": {
+            "type": "string"
+          },
+          "tone": {
+            "$ref": "#/components/schemas/DiagnosticTone"
+          }
+        }
+      },
+      "DiagnosticEntry": {
+        "type": "object",
+        "required": [
+          "receipt",
+          "suggested_order_id",
+          "latest_revision"
+        ],
+        "properties": {
+          "latest_revision": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "receipt": {
+            "$ref": "#/components/schemas/DiagnosticReceipt"
+          },
+          "suggested_order_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Однозначное совпадение среди живых заказов."
+          }
+        }
+      },
+      "DiagnosticEvent": {
+        "type": "object",
+        "required": [
+          "at_ms",
+          "label",
+          "details"
+        ],
+        "properties": {
+          "at_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "details": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          }
+        }
+      },
+      "DiagnosticHistory": {
+        "type": "object",
+        "required": [
+          "prior",
+          "label",
+          "code",
+          "count",
+          "last_at"
+        ],
+        "properties": {
+          "code": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "count": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "label": {
+            "type": "string"
+          },
+          "last_at": {
+            "type": "string",
+            "format": "local-date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
+          },
+          "prior": {
+            "type": "boolean"
+          }
+        }
+      },
+      "DiagnosticLine": {
+        "type": "object",
+        "required": [
+          "label",
+          "value",
+          "tone"
+        ],
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "tone": {
+            "$ref": "#/components/schemas/DiagnosticTone"
+          },
+          "value": {
+            "type": "string"
+          }
+        }
+      },
+      "DiagnosticMetric": {
+        "type": "object",
+        "required": [
+          "before",
+          "after",
+          "delta",
+          "reason"
+        ],
+        "properties": {
+          "after": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DiagnosticChannel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "before": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DiagnosticChannel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "delta": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Разница максимумов по исходным значениям, после минус до."
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "DiagnosticOrder": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "id",
+              "kind"
+            ],
+            "properties": {
+              "id": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "number"
+                ]
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "value",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "barcode"
+                ]
+              },
+              "value": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          }
+        ],
+        "description": "Цифры штрихкода могут начинаться с нуля и не обозначают номер."
+      },
+      "DiagnosticPage": {
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "waiting"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiagnosticEntry"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "waiting": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiagnosticEntry"
+            },
+            "description": "Для карточки отдельно показываем входящие, подходящие по номеру или штрихкоду."
+          }
+        }
+      },
+      "DiagnosticPhase": {
+        "type": "object",
+        "required": [
+          "label",
+          "start_ms",
+          "end_ms",
+          "completed"
+        ],
+        "properties": {
+          "completed": {
+            "type": "boolean"
+          },
+          "end_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "label": {
+            "type": "string"
+          },
+          "start_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "DiagnosticPoint": {
+        "type": "object",
+        "required": [
+          "ms",
+          "value"
+        ],
+        "properties": {
+          "ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "value": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Пропущенный отсчёт разрывает линию."
+          }
+        }
+      },
+      "DiagnosticProperty": {
+        "type": "object",
+        "required": [
+          "device_number",
+          "label",
+          "value",
+          "source",
+          "missing"
+        ],
+        "properties": {
+          "device_number": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "label": {
+            "type": "string"
+          },
+          "missing": {
+            "type": "boolean"
+          },
+          "source": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        }
+      },
+      "DiagnosticReceipt": {
+        "type": "object",
+        "required": [
+          "id",
+          "report_id",
+          "revision",
+          "sha256",
+          "state",
+          "source",
+          "size",
+          "summary",
+          "target",
+          "order_id",
+          "received_at",
+          "decided_at",
+          "decided_by",
+          "note",
+          "version"
+        ],
+        "properties": {
+          "decided_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "local-date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
+          },
+          "decided_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "order_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "received_at": {
+            "type": "string",
+            "format": "local-date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
+          },
+          "report_id": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "source": {
+            "$ref": "#/components/schemas/DiagnosticSource"
+          },
+          "state": {
+            "$ref": "#/components/schemas/DiagnosticState"
+          },
+          "summary": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DiagnosticSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "target": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DiagnosticOrder",
+                "description": "Предложение отправителя. Окончательный выбор хранится отдельно."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "DiagnosticSeries": {
+        "type": "object",
+        "required": [
+          "channel",
+          "phases",
+          "points"
+        ],
+        "properties": {
+          "channel": {
+            "$ref": "#/components/schemas/DiagnosticChannel"
+          },
+          "phases": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiagnosticPhase"
+            }
+          },
+          "points": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiagnosticPoint"
+            }
+          }
+        }
+      },
+      "DiagnosticSource": {
+        "type": "string",
+        "enum": [
+          "file",
+          "lan"
+        ]
+      },
+      "DiagnosticStage": {
+        "type": "string",
+        "enum": [
+          "before",
+          "after",
+          "standalone"
+        ]
+      },
+      "DiagnosticState": {
+        "type": "string",
+        "enum": [
+          "pending",
+          "accepted",
+          "rejected"
+        ]
+      },
+      "DiagnosticSummary": {
+        "type": "object",
+        "required": [
+          "stage",
+          "captured_at",
+          "progress",
+          "app_version",
+          "order",
+          "model",
+          "serial",
+          "demo",
+          "full",
+          "protected",
+          "attempts",
+          "channels"
+        ],
+        "properties": {
+          "app_version": {
+            "type": "string"
+          },
+          "attempts": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "captured_at": {
+            "type": "string",
+            "format": "local-date-time",
+            "description": "Дата снимка по часам проверяемого компьютера в часовом поясе мастерской.",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
+          },
+          "channels": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "demo": {
+            "type": "boolean"
+          },
+          "full": {
+            "type": "boolean"
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "order": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DiagnosticOrder"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "progress": {
+            "$ref": "#/components/schemas/InspectionState"
+          },
+          "protected": {
+            "type": "boolean"
+          },
+          "serial": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "stage": {
+            "$ref": "#/components/schemas/DiagnosticStage"
+          }
+        }
+      },
+      "DiagnosticTarget": {
+        "type": "object",
+        "required": [
+          "receipt",
+          "matches",
+          "more_matches",
+          "selected",
+          "current_order",
+          "warnings",
+          "latest_revision"
+        ],
+        "properties": {
+          "current_order": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DiagnosticCandidate"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "latest_revision": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "matches": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiagnosticCandidate"
+            }
+          },
+          "more_matches": {
+            "type": "boolean"
+          },
+          "receipt": {
+            "$ref": "#/components/schemas/DiagnosticReceipt"
+          },
+          "selected": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DiagnosticCandidate"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiagnosticWarning"
+            }
+          }
+        }
+      },
+      "DiagnosticTone": {
+        "type": "string",
+        "enum": [
+          "neutral",
+          "muted",
+          "info",
+          "good",
+          "warning",
+          "problem"
+        ]
+      },
+      "DiagnosticView": {
+        "type": "object",
+        "required": [
+          "receipt",
+          "note",
+          "started_at",
+          "elapsed_ms",
+          "highlights",
+          "groups",
+          "devices",
+          "properties",
+          "checks",
+          "run",
+          "profile",
+          "history",
+          "events",
+          "channels"
+        ],
+        "properties": {
+          "channels": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiagnosticChannel"
+            }
+          },
+          "checks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiagnosticAttempt"
+            }
+          },
+          "devices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiagnosticDevice"
+            }
+          },
+          "elapsed_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiagnosticEvent"
+            }
+          },
+          "groups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiagnosticLine"
+            }
+          },
+          "highlights": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiagnosticLine"
+            }
+          },
+          "history": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiagnosticHistory"
+            }
+          },
+          "note": {
+            "type": "string"
+          },
+          "profile": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiagnosticLine"
+            }
+          },
+          "properties": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiagnosticProperty"
+            }
+          },
+          "receipt": {
+            "$ref": "#/components/schemas/DiagnosticReceipt"
+          },
+          "run": {
+            "type": "string"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "local-date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
+          }
+        }
+      },
+      "DiagnosticWarning": {
+        "type": "string",
+        "enum": [
+          "different_order",
+          "ambiguous_barcode",
+          "model_mismatch",
+          "serial_mismatch",
+          "older_revision",
+          "other_revision_order"
+        ]
+      },
       "DictionaryItem": {
         "type": "object",
         "description": "Значение справочника.",
@@ -17595,6 +19226,14 @@
           "writing",
           "placing",
           "done"
+        ]
+      },
+      "InspectionState": {
+        "type": "string",
+        "enum": [
+          "running",
+          "completed",
+          "interrupted"
         ]
       },
       "IssueDecision": {

@@ -294,7 +294,10 @@ fn upload_route(method: &Method, path: &str) -> bool {
     if method != Method::POST {
         return false;
     }
-    if matches!(path, "/api/v1/mobile/photos" | "/api/v1/stock/load/read") {
+    if matches!(
+        path,
+        "/api/v1/mobile/photos" | "/api/v1/stock/load/read" | "/api/v1/diagnostics/import"
+    ) {
         return true;
     }
     [
@@ -433,6 +436,8 @@ mod tests {
             (Method::POST, "/api/v1/stock/3/photos", 200),
             (Method::POST, "/api/v1/mobile/photos", 200),
             (Method::POST, "/api/v1/stock/load/read", 200),
+            (Method::POST, "/api/v1/diagnostics/import", 200),
+            (Method::POST, "/api/v1/diagnostics/2/decision", 503),
             (Method::PUT, "/api/v1/settings/logo", 200),
             (Method::POST, "/api/v1/orders/3/attachments/x", 503),
         ] {
