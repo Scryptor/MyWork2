@@ -41,7 +41,7 @@ pub fn on_milestone(event: Milestone, consent: &mut Consent) -> Option<SendReque
 
 /// Линейный код акта не заменяется ссылкой из клиентского QR статуса.
 /// Правила чтения уже сохранённых архивов от этого не меняются.
-pub(crate) fn valid_order(order: &Order) -> bool {
+pub fn valid_order(order: &Order) -> bool {
     order.is_valid()
         && !matches!(order, Order::Barcode(value) if
             value.trim_start().split_once("://").is_some_and(|(scheme,_)|

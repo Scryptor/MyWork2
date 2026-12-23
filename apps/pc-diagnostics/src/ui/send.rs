@@ -244,7 +244,8 @@ impl SendState {
             ),
             Status::Waiting(item) => (
                 format!(
-                    "Ждёт отправки · ред. {} · Приём пока недоступен · файл сохранён",
+                    "{} · ред. {} · Приём пока недоступен · файл сохранён",
+                    item.label(),
                     item.snapshot.key.revision
                 ),
                 AQUA,

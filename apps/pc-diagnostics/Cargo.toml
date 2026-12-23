@@ -26,6 +26,10 @@ tempfile = "3.27.0"
 zip = { version = "9.8.2", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 uuid = { version = "1", features = ["serde", "v4"] }
 
+[dev-dependencies]
+rcgen = { version = "0.14.12", default-features = false, features = ["ring", "crypto"] }
+rustls = { version = "0.23.46", default-features = false, features = ["std", "ring"] }
+
 [target.'cfg(windows)'.dependencies]
 windows-core = "0.62.2"
 windows = { version = "0.62.2", features = [
