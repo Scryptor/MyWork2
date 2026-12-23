@@ -443,8 +443,8 @@ fn contents(s: &mut Scene, v: &ViewState, b: Rect) {
 fn queue(s: &mut Scene, v: &ViewState, b: Rect) {
     let h = ((b.h - 46) / 5).min(43);
     let row = |i| b.row(h * i, h);
-    let status = v.delivery.entry();
-    let (msg, color) = v.delivery.message(status).unwrap_or((
+    let entry = v.delivery.entry();
+    let (msg, color) = v.delivery.message(entry).unwrap_or((
         "Откройте сохранённый файл, чтобы проверить очередь.".into(),
         MUTED,
     ));
@@ -457,9 +457,10 @@ fn queue(s: &mut Scene, v: &ViewState, b: Rect) {
             v.delivery.history.len(),
         );
     }
-    let Some(status) = status else {
+    let Some(entry) = entry else {
         return;
     };
+    let status = &entry.status;
     let file = status.file();
     if let Some((target, original_stage)) = status.destination() {
         line(s, row(1), describe(&target.workshop), LIGHT);
@@ -505,7 +506,7 @@ fn queue(s: &mut Scene, v: &ViewState, b: Rect) {
         b.row(b.h - 42, 39).part(0, 252),
         "Повторить проверку",
         SendAction::Retry,
-        if v.delivery.jobs.is_empty() {
+        if !v.retry_busy(entry) {
             Style::Primary
         } else {
             Style::Disabled

@@ -283,12 +283,7 @@ impl ViewState {
             SaveSource::Original(file) => file.key,
         };
         if let Dispatch::To(target, _) = &dispatch
-            && (self
-                .files
-                .exports
-                .iter()
-                .any(|(k, request)| *k == key && request.same_recipient(target))
-                || self.delivery.preparing(key, target))
+            && self.preparing(key, target)
         {
             return;
         }

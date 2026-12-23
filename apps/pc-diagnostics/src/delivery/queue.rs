@@ -238,8 +238,8 @@ impl PendingSend {
     fn read(snapshot: SavedRevision) -> Result<(Self, Vec<u8>), QueueError> {
         let path = record_path(&snapshot)?;
         let _dir = validated_directory(&path)?;
-        let record = Record::read(&path, &snapshot)?;
         let (_file, stage, order, bytes) = check_file(&snapshot)?;
+        let record = Record::read(&path, &snapshot)?;
         if record.stage != stage {
             return Err(QueueError::InvalidRecord);
         }

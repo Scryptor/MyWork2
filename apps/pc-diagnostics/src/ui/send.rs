@@ -49,12 +49,13 @@ impl Dispatch {
 enum Operation {
     Prepare(Destination, Stage),
     Inspect,
-    Retry(PendingSend),
+    Verify(PendingSend),
 }
 
 #[derive(Clone)]
 pub struct QueueJob {
     token: Uuid,
+    entry: Option<u64>,
     snapshot: SavedRevision,
     operation: Operation,
 }
@@ -64,7 +65,7 @@ impl QueueJob {
         let result = match self.operation {
             Operation::Prepare(target, _) => prepare(self.snapshot, target),
             Operation::Inspect => PendingSend::open(self.snapshot),
-            Operation::Retry(item) => item.read_verified().map(|_| item),
+            Operation::Verify(item) => item.read_verified().map(|_| item),
         };
         UiEvent::QueueDone(self.token, Box::new(result))
     }
@@ -90,12 +91,19 @@ impl Status {
             Self::Waiting(item) => Some((&item.target, item.stage)),
             Self::Failed(job, _) => match &job.operation {
                 Operation::Prepare(target, stage) => Some((target, *stage)),
-                Operation::Retry(item) => Some((&item.target, item.stage)),
+                Operation::Verify(item) => Some((&item.target, item.stage)),
                 Operation::Inspect => None,
             },
             Self::Only(_) => None,
         }
     }
+}
+
+// Идентификатор относится к одной записи списка. Ввод-вывод может
+// завершиться после перехода на другую страницу или новой отправки.
+struct Entry {
+    id: u64,
+    status: Status,
 }
 
 #[derive(Default)]
@@ -107,17 +115,12 @@ pub(super) struct SendState {
     page: usize,
     after_folder: Option<SendAction>,
     pub jobs: Vec<QueueJob>,
-    history: Vec<Status>,
+    history: Vec<Entry>,
+    latest: u64,
+    revisit: Option<u64>,
 }
 
 impl SendState {
-    pub(super) fn preparing(&self, key: Baseline, desired: &Destination) -> bool {
-        self.jobs.iter().any(|job| {
-            job.snapshot.key == key
-                && matches!(&job.operation,Operation::Prepare(target,_) if same(target,desired))
-        })
-    }
-
     pub(super) fn at_event(&self, snapshot: &Report, request: Option<SendRequest>) -> Dispatch {
         let (Some(request), Some(order)) = (request, &snapshot.order) else {
             return Dispatch::Save;
@@ -148,29 +151,57 @@ impl SendState {
             .unwrap_or_default()
     }
 
-    // Не скрываем ошибку раннего снимка после успеха следующего.
-    // В памяти остаются только реквизиты. Файл каждый раз проверяется заново.
-    fn remember(&mut self, status: Status) {
-        self.history.retain(|prior| {
-            prior.file() != status.file()
-                || match (prior.destination(), status.destination()) {
-                    (Some((before, _)), Some((after, _))) => !same(before, after),
-                    (Some(_), None) => true,
-                    _ => false,
+    fn remember(&mut self, status: Status, browsing: bool) {
+        let existing = self.history.iter().position(|row| {
+            row.status.file() == status.file()
+                && match (row.status.destination(), status.destination()) {
+                    (Some((before, _)), Some((after, _))) => same(before, after),
+                    _ => true,
                 }
         });
-        let index = if matches!(status, Status::Failed(..)) {
-            0
-        } else {
-            self.history
-                .partition_point(|s| matches!(s, Status::Failed(..)))
+        // Простое сохранение не отменяет состоявшуюся постановку.
+        if status.destination().is_none()
+            && existing.is_some_and(|i| self.history[i].status.destination().is_some())
+        {
+            return;
+        }
+        self.latest += 1;
+        let entry = Entry {
+            id: self.latest,
+            status,
         };
-        self.history.insert(index, status);
+        if let Some(index) = existing {
+            if browsing {
+                self.history[index] = entry;
+                return;
+            }
+            self.history.remove(index);
+        }
+        let index = if browsing { self.history.len() } else { 0 };
+        self.history.insert(index, entry);
     }
 
-    fn entry(&self) -> Option<&Status> {
+    fn entry(&self) -> Option<&Entry> {
         self.history
             .get(self.page.min(self.history.len().saturating_sub(1)))
+    }
+
+    fn busy(&self, entry: &Entry) -> bool {
+        self.jobs.iter().any(|job| job.entry == Some(entry.id))
+    }
+
+    // Не скрываем ошибку раннего снимка после успеха следующего.
+    fn primary_index(&self) -> usize {
+        self.history
+            .iter()
+            .enumerate()
+            .max_by_key(|(_, row)| (matches!(row.status, Status::Failed(..)), row.id))
+            .map(|(index, _)| index)
+            .unwrap_or_default()
+    }
+
+    fn primary(&self) -> Option<&Entry> {
+        self.history.get(self.primary_index())
     }
 
     pub(super) fn selected(&self) -> Option<&Workshop> {
@@ -178,19 +209,22 @@ impl SendState {
     }
 
     pub(super) fn current(&self, file: Option<&SavedRevision>) -> bool {
-        self.history.first().is_some_and(|s| Some(s.file()) == file)
+        self.primary()
+            .is_some_and(|row| Some(row.status.file()) == file)
     }
 
     pub(super) fn status(&self) -> Option<(String, scene::Color)> {
-        self.message(self.history.first())
+        self.message(self.primary())
     }
 
-    fn message(&self, status: Option<&Status>) -> Option<(String, scene::Color)> {
+    fn message(&self, entry: Option<&Entry>) -> Option<(String, scene::Color)> {
         use scene::*;
-        if !self.jobs.is_empty() {
+        if entry.is_some_and(|row| self.busy(row))
+            || self.jobs.iter().any(|job| job.entry.is_none())
+        {
             return Some(("Проверяем файл и очередь…".into(), MUTED));
         }
-        Some(match status? {
+        Some(match &entry?.status {
             Status::Only(file) => (
                 format!(
                     "Файл сохранён · ред. {}. Выберите мастерскую и заказ позже.",
@@ -227,6 +261,25 @@ impl SendState {
 }
 
 impl ViewState {
+    pub(super) fn preparing(&self, key: Baseline, desired: &Destination) -> bool {
+        self.files
+            .exports
+            .iter()
+            .any(|(k, request)| *k == key && request.same_recipient(desired))
+            || self.delivery.jobs.iter().any(|job| {
+                job.snapshot.key == key
+                    && matches!(&job.operation, Operation::Prepare(target, _) if same(target, desired))
+            })
+    }
+
+    fn retry_busy(&self, row: &Entry) -> bool {
+        self.delivery.busy(row)
+            || row
+                .status
+                .destination()
+                .is_some_and(|(target, _)| self.preparing(row.status.file().key, target))
+    }
+
     pub fn discovery_token(&self) -> Option<Uuid> {
         self.delivery.search
     }
@@ -418,8 +471,23 @@ impl ViewState {
                 self.delivery.page = 0;
                 self.panel = Some(Panel::Contents);
             }
-            Previous => self.delivery.page = self.delivery.page.saturating_sub(1),
-            Next => self.delivery.page = self.delivery.page.saturating_add(1),
+            Previous | Next => {
+                let current = self.delivery.page;
+                self.delivery.page = if action == Previous {
+                    current.saturating_sub(1)
+                } else {
+                    current.saturating_add(1)
+                };
+                if self.panel == Some(Panel::Queue) {
+                    self.delivery.page = self
+                        .delivery
+                        .page
+                        .min(self.delivery.history.len().saturating_sub(1));
+                    if self.delivery.page != current {
+                        self.check_entry(effects);
+                    }
+                }
+            }
             CancelAuto if self.running() => self.apply(Event::SetConsent(None))?,
             Now | Auto(_) if self.panel == Some(Panel::SendPreview) => {
                 if self.conflict() {
@@ -449,40 +517,69 @@ impl ViewState {
             }
             Queue => {
                 self.panel = Some(Panel::Queue);
-                self.delivery.page = 0;
+                self.delivery.page = self.delivery.primary_index();
                 if self.delivery.history.is_empty()
                     && self.delivery.jobs.is_empty()
                     && let Some(file) = self.saved().cloned()
                 {
-                    self.queue_job(file, Operation::Inspect, effects);
+                    self.delivery.remember(Status::Only(file), true);
                 }
+                self.check_entry(effects);
             }
-            Retry if self.panel == Some(Panel::Queue) && self.delivery.jobs.is_empty() => {
-                let (snapshot, operation) = match self.delivery.entry() {
-                    Some(Status::Failed(job, _)) => (job.snapshot.clone(), job.operation.clone()),
-                    Some(Status::Waiting(item)) => {
-                        (item.snapshot.clone(), Operation::Retry(item.clone()))
-                    }
-                    _ => return Err("Откройте сохранённый файл для проверки очереди.".into()),
+            Retry if self.panel == Some(Panel::Queue) => {
+                let Some(row) = self.delivery.entry() else {
+                    return Ok(());
+                };
+                if self.retry_busy(row) {
+                    return Ok(());
+                }
+                let operation = match &row.status {
+                    Status::Failed(job, _) => job.operation.clone(),
+                    Status::Waiting(item) => Operation::Verify(item.clone()),
+                    Status::Only(_) => return Ok(()),
                 };
                 let original = match &operation {
                     Operation::Inspect => None,
                     Operation::Prepare(target, _) => Some(target),
-                    Operation::Retry(item) => Some(&item.target),
+                    Operation::Verify(item) => Some(&item.target),
                 };
                 if original.is_some_and(|target| self.differs(target)) {
                     return Err(
                         "Сверьте мастерскую и заказ. Отложенная редакция не перенаправлена.".into(),
                     );
                 }
-                if matches!(operation, Operation::Retry(_)) && self.delivery.search.is_none() {
+                if matches!(operation, Operation::Verify(_)) && self.delivery.search.is_none() {
                     effects.push(Effect::FindWorkshop);
                 }
-                self.queue_job(snapshot, operation, effects);
+                self.queue_job(row.status.file().clone(), operation, Some(row.id), effects);
             }
             _ => (),
         }
         Ok(())
+    }
+
+    // Открытие и перелистывание только читают данные. Для известной
+    // записи даже после ошибки сверяемся с первоначальным адресатом.
+    fn check_entry(&mut self, effects: &mut Vec<Effect>) {
+        self.delivery.revisit = None;
+        let Some(row) = self.delivery.entry() else {
+            return;
+        };
+        if self.delivery.busy(row) {
+            // До смены страницы ответ уже мог быть готов. Пока он в пути,
+            // любое число повторных открытий требует ещё одного чтения.
+            self.delivery.revisit = Some(row.id);
+            return;
+        }
+        let operation = match &row.status {
+            Status::Only(_) => Operation::Inspect,
+            Status::Waiting(item) => Operation::Verify(item.clone()),
+            Status::Failed(job, _) => match job.operation {
+                Operation::Prepare(..) => return,
+                _ => job.operation.clone(),
+            },
+        };
+        self.queue_job(row.status.file().clone(), operation, Some(row.id), effects);
     }
 
     fn can_arm(&self, event: Milestone) -> bool {
@@ -511,9 +608,11 @@ impl ViewState {
         };
         match dispatch {
             Dispatch::Save => (),
-            Dispatch::WithoutTarget => self.delivery.remember(Status::Only(file)),
+            Dispatch::WithoutTarget => self
+                .delivery
+                .remember(Status::Only(file), self.panel == Some(Panel::Queue)),
             Dispatch::To(target, stage) => {
-                self.queue_job(file, Operation::Prepare(target, stage), effects)
+                self.queue_job(file, Operation::Prepare(target, stage), None, effects)
             }
         }
     }
@@ -522,10 +621,12 @@ impl ViewState {
         &mut self,
         snapshot: SavedRevision,
         operation: Operation,
+        entry: Option<u64>,
         effects: &mut Vec<Effect>,
     ) {
         let job = QueueJob {
             token: Uuid::new_v4(),
+            entry,
             snapshot,
             operation,
         };
@@ -534,18 +635,38 @@ impl ViewState {
         effects.push(Effect::File(FileOp::Queue(Box::new(job))));
     }
 
-    pub(super) fn queue_done(&mut self, token: Uuid, result: Result<PendingSend, QueueError>) {
+    pub(super) fn queue_done(
+        &mut self,
+        token: Uuid,
+        result: Result<PendingSend, QueueError>,
+        effects: &mut Vec<Effect>,
+    ) {
         let Some(index) = self.delivery.jobs.iter().position(|j| j.token == token) else {
             return;
         };
         let job = self.delivery.jobs.remove(index);
         self.files.complete_request();
-        if self.panel == Some(Panel::Queue) {
-            self.delivery.page = 0;
-        }
-        self.delivery.remember(match result {
+        let entry = job.entry;
+        let status = match result {
             Ok(item) => Status::Waiting(item),
+            Err(QueueError::NotQueued) if matches!(job.operation, Operation::Inspect) => {
+                Status::Only(job.snapshot)
+            }
             Err(error) => Status::Failed(job, error),
-        });
+        };
+        if let Some(id) = entry {
+            if let Some(row) = self.delivery.history.iter_mut().find(|row| row.id == id) {
+                row.status = status;
+            }
+            if self.delivery.revisit == Some(id)
+                && self.panel == Some(Panel::Queue)
+                && self.delivery.entry().is_some_and(|row| row.id == id)
+            {
+                self.check_entry(effects);
+            }
+        } else {
+            self.delivery
+                .remember(status, self.panel == Some(Panel::Queue));
+        }
     }
 }

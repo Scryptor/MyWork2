@@ -146,7 +146,7 @@ impl ViewState {
         }
         match event {
             UiEvent::Workshops(token, rows) => self.workshops(token, rows),
-            UiEvent::QueueDone(token, result) => self.queue_done(token, *result),
+            UiEvent::QueueDone(token, result) => self.queue_done(token, *result, effects),
             UiEvent::Compared(token, reply) => self.compared(token, reply)?,
             UiEvent::DiskList(token, reply) => self.disk_list(token, reply)?,
             UiEvent::DiskFinished(token, reply) => self.disk_finished(token, reply, effects)?,

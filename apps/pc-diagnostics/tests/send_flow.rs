@@ -996,3 +996,346 @@ fn relative_view_argument_can_reopen_a_queue_after_restart_without_changing_dire
     );
     assert_eq!(std::env::current_dir().unwrap(), cwd);
 }
+
+fn queue_read(v: &mut ViewState, action: SendAction) -> FileOp {
+    let mut effects = send(v, action);
+    assert_eq!(effects.len(), 1);
+    let Some(Effect::File(job @ FileOp::Queue(_))) = effects.pop() else {
+        panic!("При открытии очереди нужна только локальная проверка")
+    };
+    job
+}
+
+fn read_page(v: &mut ViewState, files: &mut Files, action: SendAction) -> String {
+    let job = queue_read(v, action);
+    assert!(reduce(v, files.execute(job)).is_empty());
+    compose(v, 760, 360).text()
+}
+
+#[test]
+fn returning_to_a_confirmed_entry_verifies_its_original_archive_and_recipient_without_writes() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = save_without_order(dir.path());
+    let item = prepare(file.clone(), destination()).unwrap();
+    let marker = queue::record_path(&file).unwrap();
+    let bytes = item.read_verified().unwrap();
+    let record = fs::read(&marker).unwrap();
+    let mut v = ViewState::new(LaunchMode::View(Some(file.path.clone())), at(0));
+    let mut files = Files::default();
+    let jobs = reduce(&mut v, UiEvent::Start);
+    run_files(&mut v, &mut files, jobs);
+    assert!(act(&mut v, Action::Send).is_empty());
+    assert!(read_page(&mut v, &mut files, SendAction::Queue).contains("Ждёт отправки"));
+
+    for (case, expected) in [
+        (0, "Сохранённый файл не найден"),
+        (1, "Файл изменён"),
+        (2, "нет записи в очереди"),
+        (3, "Запись очереди повреждена"),
+        (4, "другому номеру"),
+        (5, "другая мастерская"),
+    ] {
+        act(&mut v, Action::Back);
+        match case {
+            0 => fs::remove_file(&file.path).unwrap(),
+            1 => fs::write(&file.path, b"wrong bytes").unwrap(),
+            2 => fs::remove_file(&marker).unwrap(),
+            3 => fs::write(&marker, b"{}").unwrap(),
+            _ => {
+                fs::remove_file(&marker).unwrap();
+                let mut other = destination();
+                if case == 4 {
+                    other.target_order = Order::Number("1051".into());
+                } else {
+                    other.workshop.address.set_port(8444);
+                }
+                prepare(file.clone(), other).unwrap();
+            }
+        }
+        let current = (fs::read(&file.path).ok(), fs::read(&marker).ok());
+        for _ in 0..2 {
+            let text = read_page(&mut v, &mut files, SendAction::Queue);
+            assert!(text.contains(expected), "{text}");
+            assert!(
+                text.contains("№ 1050") && text.contains("192.168.1.9:8443"),
+                "{text}"
+            );
+            assert!(
+                !text.contains("Ждёт отправки") && !text.contains("файл сохранён"),
+                "{text}"
+            );
+            assert_eq!(current, (fs::read(&file.path).ok(), fs::read(&marker).ok()));
+            assert!(v.discovery_token().is_none());
+            act(&mut v, Action::Back);
+        }
+        fs::write(&file.path, &bytes).unwrap();
+        fs::write(&marker, &record).unwrap();
+        let text = read_page(&mut v, &mut files, SendAction::Queue);
+        assert!(text.contains("Ждёт отправки"), "{text}");
+    }
+    assert_eq!(item.read_verified().unwrap(), bytes);
+}
+
+#[test]
+fn a_plain_save_is_neutral_and_does_not_hide_the_next_successful_queue() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut v = selected();
+    let mut files = Files::default();
+    act(&mut v, Action::Back);
+    act(&mut v, Action::Save);
+    v.input = dir.path().to_string_lossy().into();
+    let jobs = act(&mut v, Action::Apply);
+    run_files(&mut v, &mut files, jobs);
+    let first = v.saved().unwrap().clone();
+    act(&mut v, Action::Send);
+    let text = read_page(&mut v, &mut files, SendAction::Queue);
+    assert!(!text.contains("Очередь не подтверждена"), "{text}");
+    assert!(
+        compose(&v, 760, 360)
+            .find(Action::Delivery(SendAction::Retry))
+            .is_none()
+    );
+    act(&mut v, Action::Back);
+    choose(&mut v);
+    set_order(&mut v, "1050", false);
+    send(&mut v, SendAction::Preview);
+    let jobs = send(&mut v, SendAction::Now);
+    run_files(&mut v, &mut files, jobs);
+    let file = v.saved().unwrap();
+    assert!(file.key.revision > first.key.revision);
+    assert!(PendingSend::open(file.clone()).is_ok());
+    assert!(!queue::record_path(&first).unwrap().exists());
+    let text = compose(&v, 760, 360).text();
+    assert!(
+        text.contains(&format!("Ждёт отправки · ред. {}", file.key.revision)),
+        "{text}"
+    );
+    assert!(!text.contains("Очередь не подтверждена"), "{text}");
+    files.finish().unwrap();
+}
+
+#[test]
+fn opening_a_plain_save_cannot_claim_a_missing_or_replaced_file_is_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = save_without_order(dir.path());
+    let mut v = ViewState::new(LaunchMode::View(Some(file.path.clone())), at(0));
+    let mut files = Files::default();
+    let jobs = reduce(&mut v, UiEvent::Start);
+    run_files(&mut v, &mut files, jobs);
+    act(&mut v, Action::Send);
+    fs::remove_file(&file.path).unwrap();
+    let text = read_page(&mut v, &mut files, SendAction::Queue);
+    assert!(text.contains("Сохранённый файл не найден"), "{text}");
+    act(&mut v, Action::Back);
+    fs::write(&file.path, b"new").unwrap();
+    let text = read_page(&mut v, &mut files, SendAction::Queue);
+    assert!(text.contains("Файл изменён"), "{text}");
+}
+
+#[test]
+fn browsing_older_entries_keeps_the_selected_page_even_when_checks_and_retries_finish_late() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut v = selected();
+    let mut files = Files::default();
+    choose(&mut v);
+    set_order(&mut v, "1050", false);
+    send(&mut v, SendAction::Preview);
+    send(&mut v, SendAction::Now);
+    let jobs = folder(&mut v, dir.path());
+    run_files(&mut v, &mut files, jobs);
+    let first = v.saved().unwrap().clone();
+    set_order(&mut v, "1051", false);
+    send(&mut v, SendAction::Preview);
+    let jobs = send(&mut v, SendAction::Now);
+    run_files(&mut v, &mut files, jobs);
+    let second = v.saved().unwrap().clone();
+    let check_new = queue_read(&mut v, SendAction::Queue);
+    let fresh = files.execute(check_new);
+    let check_old = queue_read(&mut v, SendAction::Next);
+    fs::remove_file(&first.path).unwrap();
+    assert!(reduce(&mut v, files.execute(check_old)).is_empty());
+    assert!(reduce(&mut v, fresh).is_empty());
+    let text = compose(&v, 760, 360).text();
+    assert!(
+        text.contains("2 из 2")
+            && text.contains("№ 1050")
+            && text.contains("Сохранённый файл не найден"),
+        "{text}"
+    );
+    let text = read_page(&mut v, &mut files, SendAction::Previous);
+    assert!(
+        text.contains("1 из 2") && text.contains("№ 1051") && text.contains("Ждёт отправки"),
+        "{text}"
+    );
+    let retry = send(&mut v, SendAction::Retry)
+        .into_iter()
+        .find_map(|e| match e {
+            Effect::File(job) => Some(files.execute(job)),
+            _ => None,
+        })
+        .unwrap();
+    let old = queue_read(&mut v, SendAction::Next);
+    assert!(reduce(&mut v, retry).is_empty());
+    assert!(reduce(&mut v, files.execute(old)).is_empty());
+    let text = compose(&v, 760, 360).text();
+    assert!(
+        text.contains("2 из 2")
+            && text.contains("№ 1050")
+            && text.contains("Сохранённый файл не найден"),
+        "{text}"
+    );
+    assert_eq!(
+        PendingSend::open(second).unwrap().target.target_order,
+        Order::Number("1051".into())
+    );
+    assert!(!v.saving());
+    files.finish().unwrap();
+}
+
+#[test]
+fn a_late_empty_read_cannot_replace_the_same_files_successful_manual_confirmation() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = save_without_order(dir.path());
+    let mut files = Files::default();
+    let mut v = ViewState::new(LaunchMode::View(Some(file.path.clone())), at(0));
+    let jobs = reduce(&mut v, UiEvent::Start);
+    run_files(&mut v, &mut files, jobs);
+    act(&mut v, Action::Send);
+    send(&mut v, SendAction::Folder);
+    let jobs = folder(&mut v, dir.path());
+    run_files(&mut v, &mut files, jobs);
+    let check = queue_read(&mut v, SendAction::Queue);
+    let late = files.execute(check);
+    act(&mut v, Action::Back);
+    choose(&mut v);
+    set_order(&mut v, "1050", false);
+    send(&mut v, SendAction::Preview);
+    let jobs = send(&mut v, SendAction::Now);
+    run_files(&mut v, &mut files, jobs);
+    assert_eq!(v.saved(), Some(&file));
+    assert!(reduce(&mut v, late).is_empty());
+    let text = compose(&v, 760, 360).text();
+    assert!(
+        text.contains("Ждёт отправки") && !text.contains("Очередь не подтверждена"),
+        "{text}"
+    );
+    let text = read_page(&mut v, &mut files, SendAction::Queue);
+    assert!(text.contains("№ 1050") && !text.contains("из 2"), "{text}");
+    assert!(!v.saving());
+    files.finish().unwrap();
+}
+
+#[test]
+fn revisiting_before_the_first_reply_coalesces_into_a_fresh_local_check() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = save_without_order(dir.path());
+    let item = prepare(file.clone(), destination()).unwrap();
+    let mut files = Files::default();
+    let mut v = ViewState::new(LaunchMode::View(Some(file.path.clone())), at(0));
+    let jobs = reduce(&mut v, UiEvent::Start);
+    run_files(&mut v, &mut files, jobs);
+    act(&mut v, Action::Send);
+    let first = queue_read(&mut v, SendAction::Queue);
+    let stale = files.execute(first);
+    fs::remove_file(queue::record_path(&file).unwrap()).unwrap();
+    for _ in 0..10 {
+        act(&mut v, Action::Back);
+        assert!(send(&mut v, SendAction::Queue).is_empty());
+    }
+    let fresh = reduce(&mut v, stale);
+    assert_eq!(run_files(&mut v, &mut files, fresh), 1);
+    let text = compose(&v, 760, 360).text();
+    assert!(
+        text.contains("нет записи в очереди") && text.contains("№ 1050"),
+        "{text}"
+    );
+    assert!(!v.saving());
+    assert!(v.discovery_token().is_none());
+    assert!(matches!(item.read_verified(), Err(QueueError::NotQueued)));
+}
+
+#[test]
+fn a_new_confirmation_keeps_the_open_page_but_is_visible_when_returning_to_send() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut v = selected();
+    let mut files = Files::default();
+    send(&mut v, SendAction::Preview);
+    send(&mut v, SendAction::Now);
+    let jobs = folder(&mut v, dir.path());
+    run_files(&mut v, &mut files, jobs);
+    let original = v.saved().unwrap().clone();
+    choose(&mut v);
+    set_order(&mut v, "1050", false);
+    send(&mut v, SendAction::Preview);
+    let jobs = send(&mut v, SendAction::Now);
+    let old = queue_read(&mut v, SendAction::Queue);
+    run_files(&mut v, &mut files, jobs);
+    let new = v.saved().unwrap().clone();
+    assert_ne!(original.key, new.key);
+    assert!(reduce(&mut v, files.execute(old)).is_empty());
+    let text = compose(&v, 760, 360).text();
+    assert!(
+        text.contains("1 из 2")
+            && text.contains(&format!("Файл сохранён · ред. {}", original.key.revision)),
+        "{text}"
+    );
+    act(&mut v, Action::Back);
+    let text = compose(&v, 760, 360).text();
+    assert!(
+        text.contains(&format!("Ждёт отправки · ред. {}", new.key.revision)),
+        "{text}"
+    );
+    assert!(PendingSend::open(new).is_ok());
+    files.finish().unwrap();
+}
+
+#[test]
+fn retry_cannot_duplicate_a_manual_request_for_the_same_recipient_and_revision() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = save_without_order(dir.path());
+    let marker = queue::record_path(&file).unwrap();
+    let mut files = Files::default();
+    let mut v = ViewState::new(LaunchMode::View(Some(file.path.clone())), at(0));
+    let jobs = reduce(&mut v, UiEvent::Start);
+    run_files(&mut v, &mut files, jobs);
+    act(&mut v, Action::Send);
+    choose(&mut v);
+    set_order(&mut v, "1050", false);
+    send(&mut v, SendAction::Preview);
+    send(&mut v, SendAction::Now);
+    fs::create_dir(&marker).unwrap();
+    let jobs = folder(&mut v, dir.path());
+    run_files(&mut v, &mut files, jobs);
+    assert!(
+        compose(&v, 760, 360)
+            .text()
+            .contains("Файл сохранён · очереди нет")
+    );
+    fs::remove_dir(&marker).unwrap();
+
+    send(&mut v, SendAction::Preview);
+    let mut jobs = send(&mut v, SendAction::Now);
+    assert!(send(&mut v, SendAction::Queue).is_empty());
+    for _ in 0..2 {
+        assert!(send(&mut v, SendAction::Retry).is_empty());
+        assert!(
+            compose(&v, 760, 360)
+                .buttons
+                .iter()
+                .any(|b| b.action == Action::Delivery(SendAction::Retry) && !b.enabled)
+        );
+        assert_eq!(jobs.len(), 1);
+        let Some(Effect::File(job)) = jobs.pop() else {
+            panic!()
+        };
+        jobs = reduce(&mut v, files.execute(job));
+    }
+    assert!(jobs.is_empty());
+    assert!(compose(&v, 760, 360).text().contains("Ждёт отправки"));
+    assert_eq!(
+        PendingSend::open(file).unwrap().target.target_order,
+        Order::Number("1050".into())
+    );
+    assert!(!v.saving());
+    files.finish().unwrap();
+}
