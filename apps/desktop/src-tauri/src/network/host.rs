@@ -1,5 +1,6 @@
 //! Основной HTTPS для рабочих мест и один необязательный порт для телефона.
 //! У каждого своя остановка подписок, у обоих одна база и общий лимит попыток входа.
+use super::diagnostics::{LocalAddress, Receiver};
 use super::{LanHttp, PhoneHttps, PhoneStatus, discovery, lan, pairing::Pairing, phone_tls, tls};
 use axum::{Router, extract::ConnectInfo};
 use hyper_util::rt::{TokioIo, TokioTimer};
@@ -20,6 +21,7 @@ pub(super) struct Host {
     pub port: u16,
     pub pin: String,
     pub pairing: Pairing,
+    pub diagnostics: Receiver,
     pub discoverable: bool,
     pub phone_problem: Option<String>,
     config: ApiConfig,
@@ -157,6 +159,8 @@ impl Host {
         // телефона строится другой экземпляр роутера без этой операции.
         let pairing = Pairing::new(core, &identity.pin);
         let router = pairing.route(mw_api::router(core.clone(), config.clone()));
+        let diagnostics = Receiver::new(core, shutdown.clone());
+        let router = diagnostics.route(router);
         let discovery = if local_test {
             None
         } else {
@@ -169,6 +173,7 @@ impl Host {
             port,
             pin: identity.pin,
             pairing,
+            diagnostics,
             discoverable: discovery.is_some(),
             phone_problem: None,
             config,
@@ -248,6 +253,7 @@ impl Host {
     }
 
     pub async fn stop(mut self) {
+        self.diagnostics.configure(None);
         self.desktop.shutdown.cancel();
         self.stop_phone().await;
         let _ = (&mut self.desktop.task).await;
@@ -309,7 +315,10 @@ impl Serving {
                         };
                         if !allowed { continue; }
                         let acceptor = tls.clone();
-                        let api = router.clone().layer(axum::Extension(ConnectInfo(peer)));
+                        let Ok(local) = tcp.local_addr() else { continue };
+                        let api = router.clone()
+                            .layer(axum::Extension(ConnectInfo(peer)))
+                            .layer(axum::Extension(LocalAddress(local)));
                         let done = stop.clone();
                         active.spawn(async move {
                             if let Some(acceptor) = acceptor {

@@ -72,6 +72,11 @@ impl Core {
 
     /// Очистка часового задания, повторная проверка также при каждом поступлении.
     pub async fn prune_diagnostics(&self) -> Result<u64, CoreError> {
+        // На старте не мешаем подготовке копии, когда удалять нечего.
+        // Условия перепроверяем в транзакции после получения доступа.
+        if !store::maintenance_due(self).await? {
+            return Ok(0);
+        }
         let _guard = self.try_hold_api_access()?;
         let tx = self.begin_write().await?;
         let n = store::prune(self, &tx).await?;

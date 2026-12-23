@@ -703,3 +703,29 @@ async fn page_groups_revisions_and_limits_ambiguous_orders_without_loading_the_f
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn idle_diagnostic_maintenance_does_not_compete_with_an_update() -> Result<(), CoreError> {
+    for t in cores().await {
+        let c = &t.core;
+        let id = c.import_diagnostic(&admin(), None, file(3)).await?.id;
+        let updating = c.reserve_replacement()?;
+        assert_eq!(c.prune_diagnostics().await?, 0);
+        t.clock.advance(Duration::days(14));
+        assert!(matches!(
+            c.prune_diagnostics().await,
+            Err(CoreError::Unavailable(_))
+        ));
+        assert_eq!(
+            diagnostic::Entity::find_by_id(id)
+                .one(c.db())
+                .await?
+                .unwrap()
+                .state,
+            "pending"
+        );
+        drop(updating);
+        assert_eq!(c.prune_diagnostics().await?, 1);
+    }
+    Ok(())
+}

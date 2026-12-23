@@ -4804,6 +4804,7 @@ dependencies = [
  "mw-db",
  "mw-domain",
  "mw-legacy",
+ "mw-pc-diagnostics",
  "mw-server",
  "open",
  "rcgen",
@@ -4892,6 +4893,8 @@ version = "0.2.0"
 dependencies = [
  "chrono",
  "flate2",
+ "httparse",
+ "rustls",
  "serde",
  "serde_json",
  "sha2 0.11.1",

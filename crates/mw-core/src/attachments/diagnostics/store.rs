@@ -8,8 +8,8 @@ use chrono::Duration;
 use mw_db::entity::{diagnostic as d, diagnostic_chunk as part, order};
 use mw_domain::barcode::normalize_scanned;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, QueryFilter,
-    QueryOrder, QuerySelect, Set,
+    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseTransaction, EntityTrait,
+    QueryFilter, QueryOrder, QuerySelect, Set,
 };
 use sha2::{Digest, Sha256};
 use std::io::Cursor;
@@ -343,23 +343,42 @@ pub(super) async fn reject(
     .map_err(Into::into)
 }
 
-pub(super) async fn prune(core: &Core, tx: &DatabaseTransaction) -> Result<u64, CoreError> {
+fn deadlines(core: &Core) -> (Condition, Condition) {
     let now = core.now_utc();
+    (
+        Condition::all()
+            .add(d::Column::State.eq("pending"))
+            .add(d::Column::ReceivedUtc.lte((now - TTL).naive_utc())),
+        Condition::all()
+            .add(d::Column::State.eq("rejected"))
+            .add(d::Column::DecidedUtc.lte((now - KEEP_REJECTION).naive_utc())),
+    )
+}
+
+pub(super) async fn maintenance_due(core: &Core) -> Result<bool, CoreError> {
+    let (pending, rejected) = deadlines(core);
+    Ok(d::Entity::find()
+        .select_only()
+        .column(d::Column::Id)
+        .filter(Condition::any().add(pending).add(rejected))
+        .into_tuple::<i64>()
+        .one(&core.db)
+        .await?
+        .is_some())
+}
+
+pub(super) async fn prune(core: &Core, tx: &DatabaseTransaction) -> Result<u64, CoreError> {
+    let (pending, rejected) = deadlines(core);
     let expired = d::Entity::find()
         .select_only()
         .columns([d::Column::Id, d::Column::Version])
-        .filter(d::Column::State.eq("pending"))
-        .filter(d::Column::ReceivedUtc.lte((now - TTL).naive_utc()))
+        .filter(pending)
         .into_tuple::<(i64, i64)>()
         .all(tx)
         .await?;
     for &(id, version) in &expired {
         reject(core, tx, id, version).await?;
     }
-    let removed = d::Entity::delete_many()
-        .filter(d::Column::State.eq("rejected"))
-        .filter(d::Column::DecidedUtc.lte((now - KEEP_REJECTION).naive_utc()))
-        .exec(tx)
-        .await?;
+    let removed = d::Entity::delete_many().filter(rejected).exec(tx).await?;
     Ok(expired.len() as u64 + removed.rows_affected)
 }

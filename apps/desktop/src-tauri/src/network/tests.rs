@@ -1,3 +1,4 @@
+mod diagnostics;
 mod lan;
 mod pairing;
 mod ports;

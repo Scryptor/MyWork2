@@ -37,6 +37,7 @@ mw-api = { path = "../../../crates/mw-api" }
 mw-core = { path = "../../../crates/mw-core" }
 mw-db = { path = "../../../crates/mw-db" }
 mw-domain = { path = "../../../crates/mw-domain" }
+pcd = { package = "mw-pc-diagnostics", path = "../../pc-diagnostics", default-features = false }
 axum = "0.8"
 hex = "0.4"
 hyper = { version = "1", features = ["client", "server", "http1"] }
@@ -90,6 +91,7 @@ windows = { version = "0.62", features = [
 image = { version = "0.25", default-features = false, features = ["png"] }
 
 [dev-dependencies]
+pcd = { package = "mw-pc-diagnostics", path = "../../pc-diagnostics", default-features = false, features = ["loopback-tests"] }
 tauri = { version = "2.12", features = ["test"] }
 futures-util = "0.3"
 tokio-tungstenite = "0.29"
