@@ -1136,3 +1136,68 @@ fn reusing_a_saved_revision_after_a_full_medium_requires_a_real_new_checkpoint()
         1
     );
 }
+
+#[test]
+fn manually_rebinding_a_selected_profile_still_requires_checking_conditions_first() {
+    let mut file = opened();
+    let previous = Arc::make_mut(&mut file.report);
+    previous.collection.mode = CollectionMode::Selected;
+    previous.collection.auto_at_ms = None;
+    previous.run.mode = RunMode::Stress;
+    previous.run.phases[0].phase = PhaseKind::Load;
+    previous.run.profile = Some(Profile {
+        algorithm: load::ALGORITHM.into(),
+        targets: vec![previous.devices[0].id.clone()],
+        requested: vec![Workload::Cpu],
+        started: vec![Workload::Cpu],
+        idle_s: 0,
+        load_s: 60,
+        cooldown_s: 0,
+        threads: 1,
+        memory_bytes: 0,
+        limits: vec![Limit {
+            channel: previous.channels[0].id.clone(),
+            max_degc: 88.,
+            source: LimitSource::Simulator,
+            rule: "demo.cpu".into(),
+        }],
+    });
+    report::validate(previous).unwrap();
+    file.file = Some(report::SavedRevision {
+        key: report::compare::key(previous),
+        path: "пример.mwdiag".into(),
+        sha256: [0; 32],
+    });
+    let mut v = ViewState::new(LaunchMode::View(None), at(0));
+    reduce(&mut v, UiEvent::Opened(Ok(file)));
+    assert!(act(&mut v, Action::RepeatProfile).is_empty());
+    let effects = act(&mut v, Action::Apply);
+    assert!(
+        !effects
+            .iter()
+            .any(|e| matches!(e, Effect::Launch(_) | Effect::CheckLoad(_)))
+    );
+    send(&mut v, 0, 10.);
+    act(&mut v, Action::Chart(ChartAction::Target(0)));
+    let confirm = confirmation(&mut v);
+    let status = show(&mut v, 760, 360).text();
+    assert!(
+        status.contains("Сверить условия") && !status.contains("Запустить"),
+        "{status}"
+    );
+    let effects = act(&mut v, confirm);
+    let [Effect::CheckLoad(plan)] = effects.as_slice() else {
+        panic!("{:?}", v.error)
+    };
+    assert!(
+        reduce(
+            &mut v,
+            UiEvent::LoadChecked(plan.token, Err(load::Refusal::Rule))
+        )
+        .is_empty()
+    );
+    assert_eq!(v.report().unwrap().run.mode, RunMode::None);
+    let refusal = show(&mut v, 760, 360);
+    assert!(refusal.text().contains("Нет проверенного правила"));
+    assert!(refusal.find(Action::Chart(ChartAction::ShowLive)).is_some());
+}

@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     Baseline, CheckStatus, CollectionMode, Device, Group, InventoryEntry, PhaseKind, Profile,
-    report::compare::{CheckChange, DeviceStatus, DriverChange, interval},
+    report::compare::{CheckChange, DeviceStatus, DriverChange, PositionStatus, interval},
     ui::{
         charts::draw::{clock, phase, power},
         scene::*,
@@ -106,6 +106,11 @@ impl Tables {
             let (note, color) = match pair.status {
                 DeviceStatus::Missing => ("Перестало определяться", RED),
                 DeviceStatus::Added => ("Появилось", AQUA),
+                DeviceStatus::Unknown
+                    if pair.reason == Some(Issue::Ambiguous) && from.is_some() && to.is_some() =>
+                {
+                    ("Экземпляр не подтверждён", AMBER)
+                }
                 DeviceStatus::Unknown => (reason(pair.reason.unwrap_or(Issue::Device)), AMBER),
                 DeviceStatus::Matched => match pair.driver {
                     DriverChange::Problem => ("Новая проблема", RED),
@@ -156,21 +161,45 @@ impl Tables {
                 .map(|i| &a.checks[i])
                 .or_else(|| pair.after.map(|i| &b.checks[i]))
                 .unwrap();
-            let (text, tone) = match pair.change {
-                CheckChange::Fixed => ("Исправлено", GREEN),
-                CheckChange::Remaining => ("Дефект остался", RED),
-                CheckChange::New => ("Новый дефект", RED),
-                CheckChange::Failed => ("Обнаружен дефект", RED),
-                CheckChange::Passed => ("Проверка пройдена", AQUA),
-                CheckChange::Skipped => ("Нет нового итога", AMBER),
-                CheckChange::Unknown => ("Нет сравнения", MUTED),
-            };
+            let (text, tone) = verdict(pair.change);
             checks.push(Row::new(
                 summary::check_name(check.id),
                 attempt(&left, pair.before),
                 attempt(&right, pair.after),
                 text,
                 tone,
+            ));
+        }
+        for part in &result.positions {
+            let parent = result.checks[part.check];
+            let check = parent
+                .before
+                .map(|i| &a.checks[i])
+                .or_else(|| parent.after.map(|i| &b.checks[i]))
+                .unwrap();
+            let keyboard = check.id == crate::CheckId::KeyboardKeys;
+            let position = if keyboard {
+                crate::checks::key_catalog::position(&part.id)
+                    .map_or("Неизвестная клавиша", |p| p.label)
+            } else {
+                ports::feature_name(&part.id)
+            };
+            let (note, color) = if part.before.is_some_and(PositionStatus::defect)
+                && matches!(part.change, CheckChange::Unknown | CheckChange::Skipped)
+            {
+                ("Не перепроверено", AMBER)
+            } else {
+                verdict(part.change)
+            };
+            checks.push(Row::new(
+                format!(
+                    "{position} · {}",
+                    summary::check_title(if parent.before.is_some() { a } else { b }, check)
+                ),
+                position_text(a, parent.before, part.before, keyboard),
+                position_text(b, parent.after, part.after, keyboard),
+                note,
+                color,
             ));
         }
         for pair in &result.smart {
@@ -205,9 +234,10 @@ impl Tables {
         for rows in [&mut devices, &mut checks] {
             rows.sort_by_key(|r| match r.tone {
                 RED => 0,
-                AQUA | GREEN => 1,
-                AMBER => 2,
-                _ => 3,
+                AMBER => 1,
+                GREEN => 2,
+                AQUA => 3,
+                _ => 4,
             });
         }
         Self {
@@ -221,6 +251,46 @@ impl Tables {
             smart,
             conditions: conditions(a, b, result),
         }
+    }
+}
+
+fn verdict(change: CheckChange) -> (&'static str, Color) {
+    match change {
+        CheckChange::Fixed => ("Исправлено", GREEN),
+        CheckChange::Remaining => ("Дефект остался", RED),
+        CheckChange::New => ("Новый дефект", RED),
+        CheckChange::Failed => ("Обнаружен дефект", RED),
+        CheckChange::Passed => ("Проверка пройдена", AQUA),
+        CheckChange::Skipped => ("Нет нового итога", AMBER),
+        CheckChange::Unknown => ("Нет сравнения", MUTED),
+    }
+}
+
+fn position_text(
+    r: &Report,
+    i: Option<usize>,
+    status: Option<PositionStatus>,
+    keyboard: bool,
+) -> String {
+    use PositionStatus::*;
+    let text = match status {
+        Some(Failed) if keyboard => "Нет отклика",
+        Some(Failed) => "Сбой",
+        Some(Stuck) => "Залипает",
+        Some(Passed) => "Работает",
+        Some(Observed) => "Сигнал получен",
+        Some(Excluded) => "Нет на клавиатуре",
+        Some(Untested) | None => "Не проверено",
+    };
+    if i.is_some_and(|i| {
+        matches!(
+            r.checks[i].status,
+            CheckStatus::Skipped | CheckStatus::Interrupted
+        )
+    }) {
+        format!("Ранее · {text}")
+    } else {
+        text.into()
     }
 }
 

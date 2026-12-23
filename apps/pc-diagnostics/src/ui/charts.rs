@@ -1,5 +1,6 @@
 //! Пока мастер просматривает показания, они не меняют осмотр. При старте
 //! записи фиксируются конкретные экземпляры, метрики, источники и порядок.
+mod conditions;
 pub(super) mod draw;
 mod profile;
 use super::*;
@@ -23,6 +24,7 @@ pub enum ChartAction {
     Profile,
     Review(usize),
     Confirm(Uuid),
+    PreviousCondition(Uuid),
     EditProfile,
     Target(usize),
     Duration(PhaseKind, bool),
@@ -417,7 +419,7 @@ impl ViewState {
         effects: &mut Vec<Effect>,
     ) -> Result<(), String> {
         use ChartAction::*;
-        if !matches!(action, Confirm(_) | Review(_)) {
+        if !matches!(action, Confirm(_) | Review(_) | PreviousCondition(_)) {
             self.charts.review = None;
             self.charts.refusal = None;
         }
@@ -480,19 +482,29 @@ impl ViewState {
                     .draft
                     .targets(self.charts.frame.as_ref(), self.live.as_ref().unwrap());
                 if let Some(item) = targets.into_iter().nth(index) {
-                    self.charts.draft.repeating = None;
+                    self.charts.draft.edited = true;
                     self.charts.draft.toggle(item);
                 }
             }
             Duration(phase, up) if self.running() && self.charts.profile => {
                 if let Some(next) = self.charts.draft.adjusted(phase, up) {
-                    self.charts.draft.repeating = None;
+                    self.charts.draft.edited = true;
                     self.charts.draft.durations = next;
                 }
             }
             Review(base) if self.running() && self.charts.profile => {
                 if let Err(reason) = self.review_load(base) {
                     self.refuse_load(reason);
+                }
+            }
+            PreviousCondition(token) if self.running() && self.charts.profile => {
+                if let Some(review) = self.charts.review.as_mut()
+                    && review.token == token
+                    && !review.pending()
+                    && let Some(view) = &mut review.conditions
+                    && view.previous()
+                {
+                    review.token = Uuid::new_v4();
                 }
             }
             Confirm(token) if self.running() && self.charts.profile => {

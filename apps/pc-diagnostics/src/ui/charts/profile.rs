@@ -17,6 +17,7 @@ pub(super) struct Draft {
     pub durations: [u32; 3],
     selected: Vec<Target>,
     pub(super) repeating: Option<Arc<Report>>,
+    pub(super) edited: bool,
 }
 
 impl Default for Draft {
@@ -25,11 +26,18 @@ impl Default for Draft {
             durations: BASE_PHASES,
             selected: vec![],
             repeating: None,
+            edited: false,
         }
     }
 }
 
 impl Draft {
+    /// Ручной выбор отменяет автоматическую привязку, но история остаётся
+    /// для сверки условий перед повтором.
+    pub fn binding(&self) -> Option<&Report> {
+        self.repeating.as_deref().filter(|_| !self.edited)
+    }
+
     pub fn count(&self) -> usize {
         self.selected.len()
     }
@@ -214,7 +222,7 @@ impl ViewState {
             load_s,
             cooldown_s,
         };
-        if let Some(source) = &draft.repeating {
+        if let Some(source) = draft.binding() {
             let expected = report::compare::mapped_request(source, session.view())?;
             // Состав и цели в файле записаны независимо. Сохраняем
             // исходный порядок нагрузок после проверки полного набора.
@@ -240,6 +248,7 @@ impl ViewState {
         self.charts.draft = Draft {
             durations: [request.idle_s, request.load_s, request.cooldown_s],
             repeating: Some(source),
+            edited: false,
             selected: vec![],
         };
         self.charts.refusal = None;
@@ -249,7 +258,7 @@ impl ViewState {
     pub(super) fn bind_repeat(&mut self) {
         let draft = &mut self.charts.draft;
         let (Some(source), Some(session), Some(frame)) =
-            (&draft.repeating, &self.live, &self.charts.frame)
+            (draft.binding(), &self.live, &self.charts.frame)
         else {
             return;
         };
@@ -313,6 +322,7 @@ pub(in crate::ui) struct Review {
     pub base: usize,
     pub power: Power,
     pending: Option<LoadPlan>,
+    pub(super) conditions: Option<conditions::Comparison>,
 }
 
 impl Review {
@@ -344,7 +354,7 @@ impl ViewState {
         if self.charts.action_base != base || self.charts.review.is_some() {
             return Err(Refusal::Mapping);
         }
-        if self.charts.draft.repeating.is_some() {
+        if self.charts.draft.binding().is_some() {
             self.requested_profile(crate::load::ALGORITHM)?;
         } else {
             self.profile_devices()?;
@@ -359,6 +369,7 @@ impl ViewState {
             base,
             power,
             pending: None,
+            conditions: None,
         });
         Ok(())
     }
@@ -370,20 +381,26 @@ impl ViewState {
         let Some(review) = self
             .charts
             .review
-            .as_ref()
+            .as_mut()
             .filter(|r| r.token == token && !r.pending())
         else {
             return Ok(None);
         };
+        if let Some(conditions) = &mut review.conditions
+            && conditions.next()
+        {
+            review.token = Uuid::new_v4();
+            return Ok(None);
+        }
+        let (base, power) = (review.base, review.power);
         let mut selected = self.profile_devices()?;
         let frame = self.charts.frame.as_ref().ok_or(Refusal::Device)?;
-        if review.base != self.charts.action_base {
+        if base != self.charts.action_base {
             return Err(Refusal::Mapping);
         }
-        if frame.power != review.power {
+        if frame.power != power {
             return Err(Refusal::Power);
         }
-        let power = review.power;
         let memory = self
             .charts
             .draft
@@ -472,8 +489,8 @@ impl ViewState {
         {
             return Ok(None);
         }
-        let review = self.charts.review.take().unwrap();
-        let plan = review.pending.unwrap();
+        let mut review = self.charts.review.take().unwrap();
+        let plan = review.pending.take().unwrap();
         if self.page != Page::Charts
             || self.panel.is_some()
             || !self.charts.profile
@@ -521,6 +538,22 @@ impl ViewState {
         if run.adapter() != plan.adapter {
             return Err(Refusal::Mapping);
         }
+        // Допуск, показанный для сверки, не сохраняем. После команды
+        // запуска заново получаем показания и проверяем именно их.
+        if let Some(source) = self.charts.draft.repeating.as_deref()
+            && let Some(diff) = conditions::Comparison::required(
+                source,
+                live.view(),
+                &run,
+                &plan,
+                review.conditions.as_ref(),
+            )
+        {
+            review.token = Uuid::new_v4();
+            review.conditions = Some(diff);
+            self.charts.review = Some(review);
+            return Ok(None);
+        }
         let mut overview = vec![];
         if caps.recording.is_none() {
             for i in self.charts.selected() {
@@ -548,3 +581,6 @@ impl ViewState {
         self.error = Some(reason.to_string());
     }
 }
+
+#[cfg(test)]
+mod tests;

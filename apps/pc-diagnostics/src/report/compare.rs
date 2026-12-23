@@ -89,6 +89,32 @@ pub struct CheckPair {
     pub change: CheckChange,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PositionStatus {
+    Passed,
+    Failed,
+    Stuck,
+    Untested,
+    Excluded,
+    Observed,
+}
+
+impl PositionStatus {
+    pub fn defect(self) -> bool {
+        matches!(self, Self::Failed | Self::Stuck)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PositionPair {
+    /// Номер строки в Comparison::checks, общий для обеих сторон.
+    pub check: usize,
+    pub id: String,
+    pub before: Option<PositionStatus>,
+    pub after: Option<PositionStatus>,
+    pub change: CheckChange,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Coverage {
     pub start_ms: u64,
@@ -126,10 +152,12 @@ pub struct Comparison {
     pub needs_confirmation: bool,
     pub devices: Vec<DevicePair>,
     pub checks: Vec<CheckPair>,
+    pub positions: Vec<PositionPair>,
     pub metrics: Vec<MetricPair>,
     pub smart: Vec<SmartPair>,
 }
 
+mod checks;
 mod nodes;
 mod profile;
 pub use profile::{aligned_series, interval};
@@ -182,7 +210,7 @@ pub fn compare(before: &Report, after: &Report) -> Comparison {
     let mut result = Comparison::default();
     let pairs = identify(before, after, &mut result);
     if result.refusal.is_none() {
-        nodes::checks(before, after, &pairs, &mut result);
+        checks::compare_checks(before, after, &pairs, &mut result);
         nodes::smart(before, after, &mut result);
         profile::conditions(before, after, &pairs, &mut result.issues);
         profile::metrics(before, after, &pairs, &mut result);

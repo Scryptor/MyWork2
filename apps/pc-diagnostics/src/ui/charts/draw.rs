@@ -508,6 +508,9 @@ fn profile(s: &mut Scene, v: &ViewState, sub: Rect, pane: Rect) {
         return;
     }
     if let Some(review) = &v.charts.review {
+        if let Some(conditions) = &review.conditions {
+            return conditions.draw(s, v, sub, pane, review);
+        }
         let line = (pane.h / 5).clamp(23, 40);
         let [idle, load, cool] = draft.durations;
         s.label(
@@ -581,6 +584,8 @@ fn profile(s: &mut Scene, v: &ViewState, sub: Rect, pane: Rect) {
             buttons.column(1, 2, 10),
             if review.pending() {
                 "Проверяем допуск…"
+            } else if draft.repeating.is_some() {
+                "Сверить условия"
             } else if !v.files.verified_export() {
                 "Запустить без сохранения"
             } else {
@@ -628,7 +633,7 @@ fn profile(s: &mut Scene, v: &ViewState, sub: Rect, pane: Rect) {
     let needs = draft.needs_recording(session);
     let status = if needs {
         "Сохраните отчёт. Для другого состава нужен новый связанный осмотр.".into()
-    } else if let Some(source) = &draft.repeating {
+    } else if let Some(source) = draft.binding() {
         if source.collection.mode == crate::CollectionMode::Selected {
             "Для нового допуска выберите цели на этом ПК.".into()
         } else if source
@@ -670,7 +675,7 @@ fn profile(s: &mut Scene, v: &ViewState, sub: Rect, pane: Rect) {
             Action::Chart(ChartAction::Review(v.charts.action_base)),
             if draft.count() > 0
                 && !v.charts.expired
-                && draft.repeating.as_ref().is_none_or(|r| {
+                && draft.binding().is_none_or(|r| {
                     r.run
                         .profile
                         .as_ref()

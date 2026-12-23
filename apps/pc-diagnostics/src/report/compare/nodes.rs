@@ -121,6 +121,12 @@ impl Node<'_> {
         ))
     }
 
+    fn confirms_instance(&self) -> bool {
+        // У процессора привязка к системе, у периферии один Hardware ID
+        // позволяет сопоставить только сведения о драйвере этой модели.
+        self.device.kind == "cpu" || !matches!(self.witness, Some(Witness::Hardware(_, None)))
+    }
+
     fn consistent(&self, other: &Self) -> bool {
         if self.device.kind == "gpu"
             && text(&self.fields, "serial") != text(&other.fields, "serial")
@@ -210,9 +216,10 @@ fn machine_issues(
         || b.collection.mode == CollectionMode::Selected
     {
         issues.push(Issue::Selected);
-    } else if !complete(a, "cpu") || !complete(b, "cpu") {
-        issues.push(Issue::Inventory);
     }
+    // Например, отсутствие доступа к TPM делает System частичной.
+    // Достоверность сведений о самом ПК проверяем отдельно от полноты
+    // каждой группы, включая PnP и накопители.
     for (x, y, k, reason) in [
         (&a.machine.model, &b.machine.model, "model", Issue::Model),
         (
@@ -350,6 +357,12 @@ pub(super) fn devices(a: &Report, b: &Report, result: &mut Comparison) {
                     Some(Issue::Inventory),
                     DriverChange::Unknown,
                 )
+            } else if !n.confirms_instance() {
+                (
+                    DeviceStatus::Unknown,
+                    Some(Issue::Ambiguous),
+                    driver(d, right.nodes[j].device),
+                )
             } else {
                 (
                     DeviceStatus::Matched,
@@ -382,65 +395,6 @@ pub(super) fn devices(a: &Report, b: &Report, result: &mut Comparison) {
             status,
             reason,
             driver: DriverChange::Unknown,
-        });
-    }
-}
-
-type CheckKey<'a> = (std::mem::Discriminant<CheckId>, Option<&'a DeviceId>);
-fn latest(r: &Report) -> HashMap<CheckKey<'_>, usize> {
-    let mut results = HashMap::new();
-    for (i, c) in r.checks.iter().enumerate() {
-        let key = (std::mem::discriminant(&c.id), c.device.as_ref());
-        let index = results.entry(key).or_insert(i);
-        if r.checks[*index].attempt < c.attempt {
-            *index = i;
-        }
-    }
-    results
-}
-
-fn check_change(a: Option<&Check>, b: Option<&Check>, comparable: bool) -> CheckChange {
-    use CheckStatus::*;
-    match b.map(|c| c.status) {
-        Some(Skipped | Interrupted) => CheckChange::Skipped,
-        Some(Failed) if comparable && a.is_some_and(|c| c.status == Failed) => {
-            CheckChange::Remaining
-        }
-        Some(Failed) if comparable && a.is_some_and(|c| c.status == Passed) => CheckChange::New,
-        Some(Failed) => CheckChange::Failed,
-        Some(Passed) if comparable && a.is_some_and(|c| c.status == Failed) => CheckChange::Fixed,
-        Some(Passed) => CheckChange::Passed,
-        _ => CheckChange::Unknown,
-    }
-}
-
-pub(super) fn checks(a: &Report, b: &Report, pairs: &Pairs, result: &mut Comparison) {
-    let left = latest(a);
-    let mut right = latest(b);
-    for (i, c) in a.checks.iter().enumerate() {
-        let kind = std::mem::discriminant(&c.id);
-        if left.get(&(kind, c.device.as_ref())) != Some(&i) {
-            continue;
-        }
-        let target = match c.device.as_ref() {
-            None => Some(None),
-            Some(id) => pairs.get(id).copied().map(Some),
-        };
-        let j = target.and_then(|target| right.remove(&(kind, target)));
-        let change = check_change(Some(c), j.map(|j| &b.checks[j]), !result.needs_confirmation);
-        result.checks.push(CheckPair {
-            before: Some(i),
-            after: j,
-            change,
-        });
-    }
-    let mut remaining: Vec<_> = right.into_values().collect();
-    remaining.sort_unstable();
-    for j in remaining {
-        result.checks.push(CheckPair {
-            before: None,
-            after: Some(j),
-            change: check_change(None, Some(&b.checks[j]), false),
         });
     }
 }

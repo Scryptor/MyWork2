@@ -102,7 +102,8 @@ fn missing_camera_is_not_a_fix() {
     report::validate(&b).unwrap();
     let result = compare(&a, &b);
     assert_eq!(status(&result, 2), DeviceStatus::Missing);
-    assert_eq!(status(&result, 1), DeviceStatus::Matched);
+    assert_eq!(status(&result, 1), DeviceStatus::Unknown);
+    assert_eq!(result.devices[1].reason, Some(Issue::Ambiguous));
     assert_eq!(result.devices[1].driver, DriverChange::Installed);
     assert!(result.checks.iter().all(|c| c.change != CheckChange::Fixed));
     let delta = result.metrics[0].delta;
@@ -139,6 +140,35 @@ fn partial_inventory_does_not_claim_disappearance() {
             .iter()
             .all(|p| p.status != DeviceStatus::Added)
     );
+}
+
+#[test]
+fn unavailable_tpm_does_not_hide_a_missing_camera_after_complete_pnp() {
+    let (mut a, mut b) = pair();
+    without_camera(&mut b);
+    disk(&mut a, "SSD-A", 10);
+    disk(&mut b, "SSD-A", 11);
+    for before in [true, false] {
+        let (mut left, mut right) = (a.clone(), b.clone());
+        let partial = if before { &mut left } else { &mut right };
+        partial
+            .collection
+            .groups
+            .insert(Group::System, GroupState::Partial);
+        let mut field = inventory::field("system", "tpm", "wmi", Err(MissingReason::Denied));
+        field.scope = "system".into();
+        partial.inventory.push(field);
+        report::validate(partial).unwrap();
+        let change = compare(&left, &right);
+        assert_eq!(status(&change, 2), DeviceStatus::Missing);
+        assert_eq!(status(&change, 0), DeviceStatus::Unknown);
+        assert_eq!(change.smart[0].delta, Some(1.));
+        assert!(!change.needs_confirmation);
+        right.machine.serial = None;
+        let uncertain = compare(&left, &right);
+        assert!(uncertain.needs_confirmation);
+        assert_eq!(status(&uncertain, 2), DeviceStatus::Unknown);
+    }
 }
 
 fn field(r: &mut Report, scope: &str, key: &str, value: Scalar) {
@@ -511,6 +541,48 @@ fn same_name_alone_does_not_transfer_a_diagnosis_or_hide_a_skipped_attempt() {
 }
 
 #[test]
+fn the_same_usb_model_is_not_proof_of_the_same_camera() {
+    let (mut a, mut b) = pair();
+    for r in [&mut a, &mut b] {
+        r.devices[2].bus = Some("USB".into());
+        r.devices[2]
+            .hardware_ids
+            .push(r"USB\VID_1234&PID_5678".into());
+        assert_eq!(r.devices[2].location, None);
+    }
+    a.checks[0].status = CheckStatus::Failed;
+    a.checks[0].details.moving_frames = Some(false);
+    report::validate(&a).unwrap();
+    report::validate(&b).unwrap();
+    let result = compare(&a, &b);
+    assert!(!result.checks.iter().any(|c| c.change == CheckChange::Fixed));
+    assert_eq!(status(&result, 2), DeviceStatus::Unknown);
+    assert_eq!(result.devices[2].reason, Some(Issue::Ambiguous));
+    assert_eq!(result.devices[2].after, Some(2));
+    assert_eq!(result.devices[2].driver, DriverChange::Unchanged);
+    b.checks[0].status = CheckStatus::Failed;
+    let result = compare(&a, &b);
+    assert!(
+        !result
+            .checks
+            .iter()
+            .any(|c| c.change == CheckChange::Remaining)
+    );
+    assert!(
+        result
+            .checks
+            .iter()
+            .any(|c| c.before == Some(0) && c.after.is_none())
+    );
+    assert!(
+        result
+            .checks
+            .iter()
+            .any(|c| c.after == Some(0) && c.before.is_none())
+    );
+}
+
+#[test]
 fn ambiguous_channels_and_missing_control_values_do_not_produce_an_improvement() {
     let (a, mut b) = pair();
     let mut c = b.channels[0].clone();
@@ -655,6 +727,133 @@ fn a_new_memory_module_changes_the_workload_even_at_the_same_capacity() {
     assert!(mapped_request(&a, &b).is_err());
 }
 
+fn keyboard_check(r: &mut Report, layout: Layout, pass: &[&str], fail: &[&str], stuck: &[&str]) {
+    use pcd::checks::{
+        key_catalog::{KeySignal, position},
+        keyboard::{KeyEvent, KeyMap, Mark},
+    };
+    let mut keys = KeyMap::default();
+    keys.set_layout(layout);
+    for id in pass.iter().chain(fail).chain(stuck) {
+        let p = position(id).unwrap();
+        let signal = KeySignal::new(p.scan, p.vk_hint.unwrap_or(0));
+        keys.handle(KeyEvent::Down(signal));
+        keys.handle(KeyEvent::Up(signal));
+    }
+    for key in fail {
+        keys.mark(key, Mark::Failed);
+    }
+    for key in stuck {
+        keys.mark(key, Mark::Stuck);
+    }
+    let status = if fail.is_empty() && stuck.is_empty() {
+        CheckStatus::Passed
+    } else {
+        CheckStatus::Failed
+    };
+    r.checks = vec![Check {
+        id: CheckId::KeyboardKeys,
+        device: None,
+        method: Method::Manual,
+        status,
+        attempt: 1,
+        at_ms: 500,
+        details: keys.result().details(),
+        note: String::new(),
+    }];
+    report::validate(r).unwrap();
+}
+
+#[test]
+fn an_unchecked_key_is_not_a_repair_or_a_continuing_failure_of_a_different_key() {
+    for old in ["Space", "F13", "NumpadAdd"] {
+        for layout in [Layout::Full104, Layout::Compact87] {
+            let (mut a, mut b) = pair();
+            keyboard_check(&mut a, Layout::Full104, &["Enter"], &[old], &[]);
+            keyboard_check(&mut b, layout, &["Enter"], &[], &[]);
+            let changes = compare(&a, &b);
+            assert_eq!(
+                changes.checks[0].change,
+                CheckChange::Unknown,
+                "{old} {layout:?}"
+            );
+            keyboard_check(&mut b, layout, &[], &["Enter"], &[]);
+            assert_ne!(compare(&a, &b).checks[0].change, CheckChange::Remaining);
+            keyboard_check(&mut b, layout, &[], &[], &[old]);
+            assert_eq!(compare(&a, &b).checks[0].change, CheckChange::Remaining);
+            keyboard_check(&mut b, layout, &[old], &[], &[]);
+            assert_eq!(compare(&a, &b).checks[0].change, CheckChange::Fixed);
+            // Отдельная пара без ссылки на более позднюю редакцию.
+            b.baseline = None;
+            assert_eq!(compare(&b, &a).checks[0].change, CheckChange::New);
+        }
+    }
+}
+
+#[test]
+fn every_failed_position_requires_a_confirmed_retest() {
+    let (mut a, mut b) = pair();
+    keyboard_check(
+        &mut a,
+        Layout::Full104,
+        &[],
+        &["Space", "F13"],
+        &["NumpadAdd"],
+    );
+    keyboard_check(&mut b, Layout::Compact87, &["Space", "NumpadAdd"], &[], &[]);
+    assert_eq!(compare(&a, &b).checks[0].change, CheckChange::Unknown);
+    keyboard_check(
+        &mut b,
+        Layout::Compact87,
+        &["Space", "NumpadAdd", "F13"],
+        &[],
+        &[],
+    );
+    assert_eq!(compare(&a, &b).checks[0].change, CheckChange::Fixed);
+    b.checks[0].details.extra.as_mut().unwrap()[0].result = ExtraKeyResult::Observed;
+    assert_eq!(compare(&a, &b).checks[0].change, CheckChange::Unknown);
+    b.checks[0].status = CheckStatus::Skipped;
+    assert_eq!(compare(&a, &b).checks[0].change, CheckChange::Skipped);
+}
+
+#[test]
+fn passing_a_different_manual_feature_is_not_a_fix() {
+    let (mut a, mut b) = pair();
+    let observation = |feature: &str, ok| {
+        let mut details = CheckDetails::default();
+        checks::manual::mark(&mut details, CheckId::PowerCharge, feature, Some(ok));
+        Check {
+            id: CheckId::PowerCharge,
+            device: None,
+            attempt: 1,
+            at_ms: 5,
+            method: Method::Manual,
+            status: checks::manual::result(&details).unwrap(),
+            details,
+            note: String::new(),
+        }
+    };
+    a.checks = vec![observation("charging", false)];
+    b.checks = vec![observation("ac", true)];
+    report::validate(&a).unwrap();
+    report::validate(&b).unwrap();
+    assert_eq!(compare(&a, &b).checks[0].change, CheckChange::Unknown);
+    b.checks = vec![observation("ac", false)];
+    assert_ne!(compare(&a, &b).checks[0].change, CheckChange::Remaining);
+    b.checks = vec![observation("charging", true)];
+    assert_eq!(compare(&a, &b).checks[0].change, CheckChange::Fixed);
+    a.checks[0].details.location = Some("USB-C слева".into());
+    b.checks[0].details.location = Some("USB-C справа".into());
+    let other = compare(&a, &b);
+    assert!(other.checks.iter().all(|c| c.change != CheckChange::Fixed));
+    assert!(
+        other
+            .positions
+            .iter()
+            .all(|p| p.change != CheckChange::Fixed)
+    );
+}
+
 mod window {
     use super::*;
     use pcd::ui::*;
@@ -780,6 +979,7 @@ mod window {
             let section = text(&mut v);
             if tab == CompareTab::Devices {
                 assert!(section.contains("Перестало определяться"), "{section}");
+                assert!(section.contains("Экземпляр не подтверждён"), "{section}");
                 assert!(
                     section.contains("Драйвер установлен · соединение не проверено"),
                     "{section}"
@@ -809,6 +1009,85 @@ mod window {
         load(&mut v, dir.path(), &cyclic);
         assert!(v.error.is_some());
         assert!(v.reflow(990, 590).text().contains("−22 °C"));
+    }
+
+    #[test]
+    fn mixed_keyboard_changes_keep_each_position_and_its_own_verdict_visible() {
+        let (mut a, mut b) = pair();
+        keyboard_check(
+            &mut a,
+            Layout::Compact87,
+            &["Enter"],
+            &["Space", "F13"],
+            &["NumpadAdd"],
+        );
+        keyboard_check(
+            &mut b,
+            Layout::Full104,
+            &["F13"],
+            &["Enter"],
+            &["NumpadAdd"],
+        );
+        let mut v = opened(&a);
+        load(&mut v, tempfile::tempdir().unwrap().path(), &b);
+        act(&mut v, Action::CompareTab(CompareTab::Checks));
+        geometry(&mut v);
+        let info = text(&mut v);
+        for (position, verdict) in [
+            ("Пробел", "Не перепроверено"),
+            ("F13", "Исправлено"),
+            ("Enter", "Новый дефект"),
+            ("Сложение", "Дефект остался"),
+        ] {
+            let row = info
+                .lines()
+                .skip_while(|line| !line.starts_with(position))
+                .take(4)
+                .collect::<Vec<_>>();
+            assert_eq!(row.last().copied(), Some(verdict), "{position} → {info}");
+        }
+    }
+
+    #[test]
+    fn unresolved_key_is_shown_before_the_list_of_passes_on_a_small_screen() {
+        let (mut a, mut b) = pair();
+        keyboard_check(&mut a, Layout::Full104, &[], &["Space"], &[]);
+        keyboard_check(
+            &mut b,
+            Layout::Full104,
+            &["Enter", "KeyA", "KeyB", "KeyC", "KeyD", "KeyE"],
+            &[],
+            &[],
+        );
+        let mut v = opened(&a);
+        load(&mut v, tempfile::tempdir().unwrap().path(), &b);
+        act(&mut v, Action::CompareTab(CompareTab::Checks));
+        let info = v.reflow(760, 360).text();
+        assert!(
+            info.contains("Пробел") && info.contains("Не перепроверено"),
+            "{info}"
+        );
+    }
+
+    #[test]
+    fn skipped_repetition_keeps_the_last_confirmed_defective_key_visible() {
+        let (mut a, mut b) = pair();
+        keyboard_check(&mut a, Layout::Full104, &[], &["Space"], &[]);
+        keyboard_check(&mut b, Layout::Full104, &["Enter"], &[], &[]);
+        let mut skipped = a.checks[0].clone();
+        skipped.attempt = 2;
+        skipped.status = CheckStatus::Skipped;
+        skipped.details = Default::default();
+        a.checks.push(skipped);
+        let mut v = opened(&a);
+        load(&mut v, tempfile::tempdir().unwrap().path(), &b);
+        act(&mut v, Action::CompareTab(CompareTab::Checks));
+        let info = text(&mut v);
+        assert!(
+            info.contains("Пробел") && info.contains("Не перепроверено"),
+            "{info}"
+        );
+        assert!(!info.contains("Исправлено"), "{info}");
     }
 
     #[test]
@@ -1118,6 +1397,8 @@ mod window {
         assert!(act(&mut v, review.action).is_empty());
         let scene = v.reflow(1366, 700);
         assert!(scene.text().contains("Нагрузка 4 с"), "{}", scene.text());
+        assert!(scene.text().contains("Сверить условия"), "{}", scene.text());
+        assert!(!scene.text().contains("Запустить"), "{}", scene.text());
         assert!(
             scene.text().contains("Питание изменилось"),
             "{}",
