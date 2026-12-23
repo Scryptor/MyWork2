@@ -1201,3 +1201,28 @@ fn manually_rebinding_a_selected_profile_still_requires_checking_conditions_firs
     assert!(refusal.text().contains("Нет проверенного правила"));
     assert!(refusal.find(Action::Chart(ChartAction::ShowLive)).is_some());
 }
+
+#[test]
+fn selecting_only_memory_requests_cpu_control_without_adding_cpu_work() {
+    let mut v = inspect();
+    send(&mut v, 0, 40.);
+    act(&mut v, Action::Chart(ChartAction::Profile));
+    act(&mut v, Action::Chart(ChartAction::Target(1)));
+    let confirm = confirmation(&mut v);
+    let effects = act(&mut v, confirm);
+    let [Effect::CheckLoad(plan)] = effects.as_slice() else {
+        panic!("{:?}", v.error);
+    };
+    assert_eq!(plan.request.requested, [Workload::Memory]);
+    let ram = plan.devices.iter().find(|d| d.kind == "memory").unwrap();
+    assert_eq!(plan.request.targets, std::slice::from_ref(&ram.id));
+    assert!(plan.devices.iter().any(|d| d.kind == "cpu"));
+    assert!(
+        reduce(
+            &mut v,
+            UiEvent::LoadChecked(plan.token, Err(load::Refusal::Sensor))
+        )
+        .is_empty()
+    );
+    assert_eq!(v.report().unwrap().run.mode, RunMode::None);
+}

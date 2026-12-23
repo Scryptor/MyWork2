@@ -140,15 +140,11 @@ impl Comparison {
             .profile
             .as_ref()
             .expect("Для повтора нужен исходный профиль");
-        let mapped = report::compare::mapped_request(prior, current).ok();
+        let mapped = report::compare::repeat_mapping(prior, current);
         let mut remaining = controls(&local.profile, &local.channels);
         let mut lines = vec![];
         for old in controls(p, &prior.channels) {
-            let device = p
-                .targets
-                .iter()
-                .position(|id| *id == old.device)
-                .and_then(|i| mapped.as_ref()?.targets.get(i));
+            let device = mapped.devices.get(&old.device).copied();
             let present = remaining
                 .iter()
                 .position(|c| Some(&c.device) == device)
@@ -165,7 +161,7 @@ impl Comparison {
             ));
         }
         let changed = prior.run.power != local.power
-            || mapped.as_ref() != Some(&plan.request)
+            || mapped.request.as_ref() != Ok(&plan.request)
             || lines.iter().flatten().any(|line| line.different);
         let mut pages = vec![];
         for mut lines in lines {

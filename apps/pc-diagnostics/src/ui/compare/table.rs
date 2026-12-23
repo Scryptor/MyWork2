@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    Baseline, CheckStatus, CollectionMode, Device, Group, InventoryEntry, PhaseKind, Profile,
+    Baseline, CollectionMode, Device, Group, InventoryEntry, PhaseKind, Profile,
     report::compare::{CheckChange, DeviceStatus, DriverChange, PositionStatus, interval},
     ui::{
         charts::draw::{clock, phase, power},
@@ -164,19 +164,19 @@ impl Tables {
             let (text, tone) = verdict(pair.change);
             checks.push(Row::new(
                 summary::check_name(check.id),
-                attempt(&left, pair.before),
-                attempt(&right, pair.after),
+                attempt(&left, pair.before, pair.before_confirmed),
+                attempt(&right, pair.after, pair.after_confirmed),
                 text,
                 tone,
             ));
         }
         for part in &result.positions {
             let parent = result.checks[part.check];
-            let check = parent
-                .before
-                .map(|i| &a.checks[i])
-                .or_else(|| parent.after.map(|i| &b.checks[i]))
-                .unwrap();
+            let (source, check) = if let Some(i) = part.before_check {
+                (a, &a.checks[i])
+            } else {
+                (b, &b.checks[part.after_check.unwrap()])
+            };
             let keyboard = check.id == crate::CheckId::KeyboardKeys;
             let position = if keyboard {
                 crate::checks::key_catalog::position(&part.id)
@@ -192,12 +192,9 @@ impl Tables {
                 verdict(part.change)
             };
             checks.push(Row::new(
-                format!(
-                    "{position} · {}",
-                    summary::check_title(if parent.before.is_some() { a } else { b }, check)
-                ),
-                position_text(a, parent.before, part.before, keyboard),
-                position_text(b, parent.after, part.after, keyboard),
+                format!("{position} · {}", summary::check_title(source, check)),
+                position_text(part.before, keyboard, part.before_check != parent.before),
+                position_text(part.after, keyboard, part.after_check != parent.after),
                 note,
                 color,
             ));
@@ -266,12 +263,7 @@ fn verdict(change: CheckChange) -> (&'static str, Color) {
     }
 }
 
-fn position_text(
-    r: &Report,
-    i: Option<usize>,
-    status: Option<PositionStatus>,
-    keyboard: bool,
-) -> String {
+fn position_text(status: Option<PositionStatus>, keyboard: bool, earlier: bool) -> String {
     use PositionStatus::*;
     let text = match status {
         Some(Failed) if keyboard => "Нет отклика",
@@ -282,12 +274,7 @@ fn position_text(
         Some(Excluded) => "Нет на клавиатуре",
         Some(Untested) | None => "Не проверено",
     };
-    if i.is_some_and(|i| {
-        matches!(
-            r.checks[i].status,
-            CheckStatus::Skipped | CheckStatus::Interrupted
-        )
-    }) {
+    if earlier && status.is_some() {
         format!("Ранее · {text}")
     } else {
         text.into()
@@ -346,19 +333,17 @@ fn device(side: &Index, index: Option<usize>) -> String {
     format!("{status} · №{} {}{serial}", i + 1, d.name)
 }
 
-fn attempt(side: &Index, index: Option<usize>) -> String {
+fn attempt(side: &Index, index: Option<usize>, confirmed: Option<usize>) -> String {
     let r = side.report;
     let Some(i) = index else {
         return "—".into();
     };
     let c = &r.checks[i];
     let mut line = summary::check_status(c.status).0.to_owned();
-    if matches!(c.status, CheckStatus::Skipped | CheckStatus::Interrupted)
-        && let Some(old) = r.last_confirmed(c.id, c.device.as_ref())
-    {
+    if let Some(old) = confirmed.filter(|j| *j != i) {
         line.push_str(&format!(
             " · ранее «{}»",
-            summary::check_status(old.status).0
+            summary::check_status(r.checks[old].status).0
         ));
     }
     if let Some((device, d)) = c

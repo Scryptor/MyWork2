@@ -86,6 +86,9 @@ pub enum CheckChange {
 pub struct CheckPair {
     pub before: Option<usize>,
     pub after: Option<usize>,
+    /// Последние подтверждённые попытки на том же месте проверки.
+    pub before_confirmed: Option<usize>,
+    pub after_confirmed: Option<usize>,
     pub change: CheckChange,
 }
 
@@ -110,6 +113,9 @@ pub struct PositionPair {
     /// Номер строки в Comparison::checks, общий для обеих сторон.
     pub check: usize,
     pub id: String,
+    /// Индексы попыток, откуда взяты состояния этой позиции в каждом отчёте.
+    pub before_check: Option<usize>,
+    pub after_check: Option<usize>,
     pub before: Option<PositionStatus>,
     pub after: Option<PositionStatus>,
     pub change: CheckChange,
@@ -235,11 +241,34 @@ pub fn repeat_profile(report: &Report) -> ProfileRequest {
 /// Сопоставление перед выбором параметров. Даже полный результат требует
 /// новой проверки текущих измерений и ограничений через load::admit.
 pub fn mapped_request(before: &Report, current: &Report) -> Result<ProfileRequest, load::Refusal> {
-    let p = before.run.profile.as_ref().ok_or(load::Refusal::Profile)?;
+    repeat_mapping(before, current).request
+}
+
+pub(crate) struct RepeatMapping<'a> {
+    pub request: Result<ProfileRequest, load::Refusal>,
+    pub devices: Pairs<'a>,
+}
+
+/// Контроль может охватывать устройства вне целей профиля. Например,
+/// при нагрузке только ОЗУ проверяем температуру каждого процессора.
+pub(crate) fn repeat_mapping<'a>(before: &'a Report, current: &'a Report) -> RepeatMapping<'a> {
     let mut result = Comparison::default();
-    let pairs = identify(before, current, &mut result);
+    let devices = identify(before, current, &mut result);
+    RepeatMapping {
+        request: map_targets(before, current, &result, &devices),
+        devices,
+    }
+}
+
+fn map_targets(
+    before: &Report,
+    current: &Report,
+    result: &Comparison,
+    pairs: &Pairs,
+) -> Result<ProfileRequest, load::Refusal> {
+    let p = before.run.profile.as_ref().ok_or(load::Refusal::Profile)?;
     if result.refusal.is_some()
-        || !profile::same_modules(before, current, &p.requested, &pairs)
+        || !profile::same_modules(before, current, &p.requested, pairs)
         || result.issues.iter().any(|issue| {
             *issue != Issue::Order || current.order.is_some() && before.order.is_some()
         })

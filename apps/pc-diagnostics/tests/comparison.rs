@@ -727,7 +727,7 @@ fn a_new_memory_module_changes_the_workload_even_at_the_same_capacity() {
     assert!(mapped_request(&a, &b).is_err());
 }
 
-fn keyboard_check(r: &mut Report, layout: Layout, pass: &[&str], fail: &[&str], stuck: &[&str]) {
+fn keyboard_attempt(layout: Layout, pass: &[&str], fail: &[&str], stuck: &[&str]) -> Check {
     use pcd::checks::{
         key_catalog::{KeySignal, position},
         keyboard::{KeyEvent, KeyMap, Mark},
@@ -751,7 +751,7 @@ fn keyboard_check(r: &mut Report, layout: Layout, pass: &[&str], fail: &[&str], 
     } else {
         CheckStatus::Failed
     };
-    r.checks = vec![Check {
+    Check {
         id: CheckId::KeyboardKeys,
         device: None,
         method: Method::Manual,
@@ -760,8 +760,147 @@ fn keyboard_check(r: &mut Report, layout: Layout, pass: &[&str], fail: &[&str], 
         at_ms: 500,
         details: keys.result().details(),
         note: String::new(),
-    }];
+    }
+}
+
+fn attempts(r: &mut Report, checks: &[Check]) {
+    // Порядок в массиве не определяет, какая попытка была позже.
+    r.checks = checks
+        .iter()
+        .cloned()
+        .enumerate()
+        .rev()
+        .map(|(i, mut c)| {
+            c.attempt = i as u32 + 1;
+            c
+        })
+        .collect();
     report::validate(r).unwrap();
+}
+
+fn keyboard_check(r: &mut Report, layout: Layout, pass: &[&str], fail: &[&str], stuck: &[&str]) {
+    attempts(r, &[keyboard_attempt(layout, pass, fail, stuck)]);
+}
+
+fn position_in<'a>(comparison: &'a Comparison, id: &str) -> &'a PositionPair {
+    comparison
+        .positions
+        .iter()
+        .find(|p| p.id == id)
+        .unwrap_or_else(|| panic!("Пропала позиция {id}"))
+}
+
+#[test]
+fn separate_attempts_keep_unresolved_positions_on_both_sides_of_the_repair() {
+    let (mut a, mut b) = pair();
+    for key in ["Space", "NumpadAdd", "F13"] {
+        let old = keyboard_attempt(Layout::Full104, &[], &[key], &[]);
+        let other = keyboard_attempt(Layout::Compact87, &[], &["Enter"], &[]);
+        let enter = keyboard_attempt(Layout::Compact87, &["Enter"], &[], &[]);
+        let fixed = keyboard_attempt(Layout::Full104, &[key], &[], &[]);
+        attempts(&mut a, &[old.clone(), other.clone()]);
+        attempts(&mut b, std::slice::from_ref(&enter));
+        let partial = compare(&a, &b);
+        assert_eq!(partial.checks[0].change, CheckChange::Unknown, "{key}");
+        assert_eq!(
+            position_in(&partial, key).before,
+            Some(PositionStatus::Failed)
+        );
+        assert_eq!(position_in(&partial, key).change, CheckChange::Unknown);
+        assert_eq!(position_in(&partial, "Enter").change, CheckChange::Fixed);
+
+        attempts(&mut b, &[old.clone(), enter.clone()]);
+        let still = compare(&a, &b);
+        assert_eq!(still.checks[0].change, CheckChange::Remaining, "{key}");
+        assert_eq!(position_in(&still, key).change, CheckChange::Remaining);
+
+        attempts(&mut a, &[fixed.clone(), other.clone()]);
+        let new = compare(&a, &b);
+        assert_eq!(new.checks[0].change, CheckChange::New, "{key}");
+        assert_eq!(position_in(&new, key).change, CheckChange::New);
+
+        attempts(&mut a, &[old.clone(), enter.clone()]);
+        attempts(&mut b, &[old, fixed, enter]);
+        let complete = compare(&a, &b);
+        assert_eq!(complete.checks[0].change, CheckChange::Fixed, "{key}");
+        assert_eq!(position_in(&complete, key).change, CheckChange::Fixed);
+    }
+}
+
+#[test]
+fn unconfirmed_attempts_neither_repair_nor_erase_an_earlier_defect() {
+    let (mut a, mut b) = pair();
+    let fail = keyboard_attempt(Layout::Full104, &[], &[], &["Space"]);
+    let pass = keyboard_attempt(Layout::Full104, &["Space"], &[], &[]);
+    attempts(&mut a, std::slice::from_ref(&fail));
+    for status in [
+        CheckStatus::Skipped,
+        CheckStatus::Interrupted,
+        CheckStatus::Pending,
+        CheckStatus::Running,
+        CheckStatus::Observed,
+    ] {
+        b.state = State::Running;
+        let mut unfinished = pass.clone();
+        unfinished.status = status;
+        attempts(&mut b, &[fail.clone(), unfinished]);
+        let c = compare(&a, &b);
+        assert_eq!(b.checks[c.checks[0].after.unwrap()].status, status);
+        let expected = if matches!(status, CheckStatus::Skipped | CheckStatus::Interrupted) {
+            CheckChange::Skipped
+        } else {
+            CheckChange::Unknown
+        };
+        assert_eq!(c.checks[0].change, expected);
+        let space = position_in(&c, "Space");
+        assert_eq!(space.after, Some(PositionStatus::Stuck), "{status:?}");
+        assert_eq!(space.change, expected, "{status:?}");
+
+        let (mut pre, mut post) = pair();
+        pre.state = State::Running;
+        pre.checks = b.checks.clone();
+        report::validate(&pre).unwrap();
+        keyboard_check(&mut post, Layout::Full104, &["Enter"], &[], &[]);
+        let c = compare(&pre, &post);
+        assert_eq!(position_in(&c, "Space").before, Some(PositionStatus::Stuck));
+        assert_eq!(c.checks[0].change, CheckChange::Unknown, "{status:?}");
+    }
+}
+
+#[test]
+fn an_observation_or_exclusion_is_not_a_confirmed_position_retest() {
+    let (mut a, mut b) = pair();
+    let fail = keyboard_attempt(Layout::Full104, &[], &["Space", "F13"], &[]);
+    let mut observation = keyboard_attempt(Layout::Compact87, &["Enter", "F13"], &[], &[]);
+    let d = &mut observation.details;
+    d.extra.as_mut().unwrap()[0].result = ExtraKeyResult::Observed;
+    d.untested.as_mut().unwrap().retain(|p| p != "Space");
+    d.excluded.as_mut().unwrap().push("Space".into());
+    attempts(&mut a, std::slice::from_ref(&fail));
+    attempts(&mut b, std::slice::from_ref(&observation));
+    let observed = compare(&a, &b);
+    assert_eq!(
+        position_in(&observed, "F13").after,
+        Some(PositionStatus::Observed)
+    );
+    assert_eq!(
+        position_in(&observed, "Space").after,
+        Some(PositionStatus::Excluded)
+    );
+    assert_eq!(observed.checks[0].change, CheckChange::Unknown);
+
+    attempts(&mut b, &[fail, observation.clone()]);
+    let retained = compare(&a, &b);
+    assert_eq!(retained.checks[0].change, CheckChange::Remaining);
+    for id in ["F13", "Space"] {
+        assert_eq!(
+            position_in(&retained, id).after,
+            Some(PositionStatus::Failed)
+        );
+    }
+    let retest = keyboard_attempt(Layout::Full104, &["Space", "F13"], &[], &[]);
+    attempts(&mut b, &[retest, observation]);
+    assert_eq!(compare(&a, &b).checks[0].change, CheckChange::Fixed);
 }
 
 #[test]
@@ -833,6 +972,27 @@ fn passing_a_different_manual_feature_is_not_a_fix() {
             note: String::new(),
         }
     };
+    attempts(
+        &mut a,
+        &[observation("charging", false), observation("ac", false)],
+    );
+    attempts(&mut b, &[observation("ac", true)]);
+    let partial = compare(&a, &b);
+    assert_eq!(partial.checks[0].change, CheckChange::Unknown);
+    assert_eq!(
+        position_in(&partial, "charging").before,
+        Some(PositionStatus::Failed)
+    );
+    let mut other_port = observation("charging", true);
+    other_port.details.location = Some("Справа".into());
+    attempts(&mut b, &[other_port, observation("ac", true)]);
+    assert_eq!(compare(&a, &b).checks[0].change, CheckChange::Unknown);
+    attempts(
+        &mut b,
+        &[observation("charging", true), observation("ac", true)],
+    );
+    assert_eq!(compare(&a, &b).checks[0].change, CheckChange::Fixed);
+
     a.checks = vec![observation("charging", false)];
     b.checks = vec![observation("ac", true)];
     report::validate(&a).unwrap();
@@ -1067,6 +1227,72 @@ mod window {
             info.contains("Пробел") && info.contains("Не перепроверено"),
             "{info}"
         );
+    }
+
+    #[test]
+    fn an_earlier_failure_stays_visible_after_a_successful_partial_check() {
+        let (mut a, mut b) = pair();
+        let other = keyboard_attempt(Layout::Compact87, &["Enter"], &[], &[]);
+        let defect = keyboard_attempt(Layout::Full104, &[], &["Space"], &[]);
+        attempts(&mut a, &[defect, other.clone()]);
+        attempts(&mut b, &[other]);
+        let mut v = opened(&a);
+        load(&mut v, tempfile::tempdir().unwrap().path(), &b);
+        act(&mut v, Action::CompareTab(CompareTab::Checks));
+        let info = text(&mut v);
+        assert!(
+            info.contains("Пробел") && info.contains("Ранее · Нет отклика"),
+            "{info}"
+        );
+        assert!(
+            info.contains("Не перепроверено") && !info.contains("Исправлено"),
+            "{info}"
+        );
+    }
+
+    #[test]
+    fn a_skipped_manual_retest_shows_earlier_evidence_only_from_its_own_location() {
+        let (mut a, mut b) = pair();
+        let check = |location: &str, status: CheckStatus| {
+            let mut details = CheckDetails {
+                location: Some(location.into()),
+                ..Default::default()
+            };
+            if status != CheckStatus::Skipped {
+                checks::manual::mark(
+                    &mut details,
+                    CheckId::PowerCharge,
+                    "charging",
+                    Some(status == CheckStatus::Passed),
+                );
+            }
+            Check {
+                id: CheckId::PowerCharge,
+                device: None,
+                attempt: 1,
+                at_ms: 500,
+                method: Method::Manual,
+                status,
+                details,
+                note: String::new(),
+            }
+        };
+        let left = check("Слева", CheckStatus::Failed);
+        attempts(&mut a, std::slice::from_ref(&left));
+        attempts(
+            &mut b,
+            &[
+                left,
+                check("Справа", CheckStatus::Passed),
+                check("Слева", CheckStatus::Skipped),
+            ],
+        );
+        let mut v = opened(&a);
+        load(&mut v, tempfile::tempdir().unwrap().path(), &b);
+        act(&mut v, Action::CompareTab(CompareTab::Checks));
+        let info = text(&mut v);
+        assert!(info.contains("Пропущено · ранее «Не работает»"), "{info}");
+        assert!(!info.contains("Исправлено"), "{info}");
     }
 
     #[test]

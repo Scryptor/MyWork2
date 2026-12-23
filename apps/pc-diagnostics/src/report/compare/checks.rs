@@ -3,68 +3,120 @@
 use super::*;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-type CheckKey<'a> = (std::mem::Discriminant<CheckId>, Option<&'a DeviceId>);
-fn latest(r: &Report) -> HashMap<CheckKey<'_>, usize> {
+type CheckKey<'a> = (
+    std::mem::Discriminant<CheckId>,
+    Option<&'a DeviceId>,
+    Option<&'a str>,
+);
+
+struct Attempts<'a> {
+    latest: usize,
+    confirmed: Option<usize>,
+    positions: BTreeMap<&'a str, (usize, PositionStatus)>,
+}
+
+impl<'a> Attempts<'a> {
+    fn status(&self, r: &Report) -> CheckStatus {
+        let latest = r.checks[self.latest].status;
+        if latest == CheckStatus::Passed && self.positions.values().any(|(_, s)| s.defect()) {
+            CheckStatus::Failed
+        } else {
+            latest
+        }
+    }
+
+    fn record(&mut self, r: &'a Report, i: usize) {
+        use PositionStatus::*;
+        let c = &r.checks[i];
+        if r.checks[self.latest].attempt < c.attempt {
+            self.latest = i;
+        }
+        if matches!(c.status, CheckStatus::Passed | CheckStatus::Failed) {
+            if self
+                .confirmed
+                .is_none_or(|j| r.checks[j].attempt < c.attempt)
+            {
+                self.confirmed = Some(i);
+            }
+        } else if c.status != CheckStatus::Observed {
+            return;
+        }
+        // Непроверенная позиция, смена схемы и одиночный сигнал не
+        // отменяют последний подтверждённый итог именно этой позиции.
+        let priority = |(index, state): (usize, PositionStatus)| {
+            let rank = match state {
+                Passed | Failed | Stuck => 2,
+                Observed => 1,
+                Untested | Excluded => 0,
+            };
+            (rank, r.checks[index].attempt)
+        };
+        let mut record = |id: &'a str, mut state| {
+            if c.status == CheckStatus::Observed && matches!(state, Passed | Failed | Stuck) {
+                state = Observed;
+            }
+            let candidate = (i, state);
+            let previous = self.positions.entry(id).or_insert(candidate);
+            if priority(candidate) > priority(*previous) {
+                *previous = candidate;
+            }
+        };
+        let d = &c.details;
+        for (list, status) in [
+            (&d.passed, Passed),
+            (&d.failed, Failed),
+            (&d.stuck, Stuck),
+            (&d.untested, Untested),
+            (&d.excluded, Excluded),
+        ] {
+            for id in list.iter().flatten() {
+                record(id, status);
+            }
+        }
+        for key in d.extra.iter().flatten() {
+            record(
+                &key.id,
+                match key.result {
+                    ExtraKeyResult::Passed => Passed,
+                    ExtraKeyResult::Stuck => Stuck,
+                    ExtraKeyResult::Failed => Failed,
+                    ExtraKeyResult::Observed => Observed,
+                },
+            );
+        }
+    }
+}
+
+fn attempts(r: &Report) -> HashMap<CheckKey<'_>, Attempts<'_>> {
     let mut results = HashMap::new();
     for (i, c) in r.checks.iter().enumerate() {
-        let key = (std::mem::discriminant(&c.id), c.device.as_ref());
-        let index = results.entry(key).or_insert(i);
-        if r.checks[*index].attempt < c.attempt {
-            *index = i;
-        }
+        let key = (
+            std::mem::discriminant(&c.id),
+            c.device.as_ref(),
+            c.details.location.as_deref(),
+        );
+        results
+            .entry(key)
+            .or_insert_with(|| Attempts {
+                latest: i,
+                confirmed: None,
+                positions: BTreeMap::new(),
+            })
+            .record(r, i);
     }
     results
 }
 
-fn check_change(a: Option<&Check>, b: Option<&Check>, comparable: bool) -> CheckChange {
+fn check_change(a: Option<CheckStatus>, b: Option<CheckStatus>, comparable: bool) -> CheckChange {
     use CheckStatus::*;
-    match b.map(|c| c.status) {
+    match b {
         Some(Skipped | Interrupted) => CheckChange::Skipped,
-        Some(Failed) if comparable && a.is_some_and(|c| c.status == Failed) => {
-            CheckChange::Remaining
-        }
-        Some(Failed) if comparable && a.is_some_and(|c| c.status == Passed) => CheckChange::New,
+        Some(Failed) if comparable && a == Some(Failed) => CheckChange::Remaining,
+        Some(Failed) if comparable && a == Some(Passed) => CheckChange::New,
         Some(Failed) => CheckChange::Failed,
-        Some(Passed) if comparable && a.is_some_and(|c| c.status == Failed) => CheckChange::Fixed,
+        Some(Passed) if comparable && a == Some(Failed) => CheckChange::Fixed,
         Some(Passed) => CheckChange::Passed,
         _ => CheckChange::Unknown,
-    }
-}
-
-fn positions(c: Option<&Check>) -> BTreeMap<&str, PositionStatus> {
-    use PositionStatus::*;
-    let mut parts = BTreeMap::new();
-    let Some(c) = c else { return parts };
-    let d = &c.details;
-    for (list, status) in [
-        (&d.passed, Passed),
-        (&d.failed, Failed),
-        (&d.stuck, Stuck),
-        (&d.untested, Untested),
-        (&d.excluded, Excluded),
-    ] {
-        for id in list.iter().flatten() {
-            parts.insert(id.as_str(), status);
-        }
-    }
-    for key in d.extra.iter().flatten() {
-        let status = match key.result {
-            ExtraKeyResult::Passed => Passed,
-            ExtraKeyResult::Stuck => Stuck,
-            ExtraKeyResult::Failed => Failed,
-            ExtraKeyResult::Observed => Observed,
-        };
-        parts.insert(key.id.as_str(), status);
-    }
-    parts
-}
-
-fn evidence(r: &Report, i: Option<usize>) -> Option<&Check> {
-    let c = &r.checks[i?];
-    if matches!(c.status, CheckStatus::Skipped | CheckStatus::Interrupted) {
-        r.last_confirmed(c.id, c.device.as_ref()).or(Some(c))
-    } else {
-        Some(c)
     }
 }
 
@@ -102,6 +154,7 @@ fn combined(change: CheckChange, parts: &[PositionPair]) -> CheckChange {
             Fixed
         }
         Fixed => Unknown,
+        Passed if old.any(|p| p.after != Some(PositionStatus::Passed)) => Unknown,
         Remaining | New if parts.iter().any(|p| p.change == Remaining) => Remaining,
         Remaining | New if parts.iter().any(|p| p.change == New) => New,
         Remaining | New => Failed,
@@ -109,15 +162,28 @@ fn combined(change: CheckChange, parts: &[PositionPair]) -> CheckChange {
     }
 }
 
-fn append(a: &Report, b: &Report, i: Option<usize>, j: Option<usize>, result: &mut Comparison) {
-    let before = i.map(|i| &a.checks[i]);
-    let after = j.map(|j| &b.checks[j]);
-    let id = before.or(after).unwrap().id;
+fn append(
+    a: &Report,
+    b: &Report,
+    left: Option<Attempts>,
+    right: Option<Attempts>,
+    result: &mut Comparison,
+) {
+    let i = left.as_ref().map(|x| x.latest);
+    let j = right.as_ref().map(|x| x.latest);
+    let before_confirmed = left.as_ref().and_then(|x| x.confirmed);
+    let after_confirmed = right.as_ref().and_then(|x| x.confirmed);
+    let before = left.as_ref().map(|x| x.status(a));
+    let after = right.as_ref().map(|x| x.status(b));
+    let id = i
+        .map(|i| a.checks[i].id)
+        .unwrap_or_else(|| b.checks[j.unwrap()].id);
     let comparable = !result.needs_confirmation;
     let mut change = check_change(before, after, comparable);
     if id == CheckId::KeyboardKeys || !report::fields::manual_features(id).is_empty() {
-        let (left, right) = (positions(evidence(a, i)), positions(evidence(b, j)));
-        let confirmed = |c: &Check| matches!(c.status, CheckStatus::Passed | CheckStatus::Failed);
+        let left = left.map(|x| x.positions).unwrap_or_default();
+        let right = right.map(|x| x.positions).unwrap_or_default();
+        let confirmed = |s| matches!(s, CheckStatus::Passed | CheckStatus::Failed);
         let same = comparable && before.is_some_and(confirmed) && after.is_some_and(confirmed);
         let first = result.positions.len();
         for key in left
@@ -126,7 +192,8 @@ fn append(a: &Report, b: &Report, i: Option<usize>, j: Option<usize>, result: &m
             .copied()
             .collect::<BTreeSet<_>>()
         {
-            let (x, y) = (left.get(key).copied(), right.get(key).copied());
+            let x = left.get(key).map(|p| p.1);
+            let y = right.get(key).map(|p| p.1);
             if [x, y]
                 .into_iter()
                 .flatten()
@@ -137,12 +204,14 @@ fn append(a: &Report, b: &Report, i: Option<usize>, j: Option<usize>, result: &m
             result.positions.push(PositionPair {
                 check: result.checks.len(),
                 id: key.into(),
+                before_check: left.get(key).map(|p| p.0),
+                after_check: right.get(key).map(|p| p.0),
                 before: x,
                 after: y,
-                change: if change == CheckChange::Skipped {
-                    change
-                } else {
+                change: if after.is_some_and(confirmed) {
                     position_change(x, y, same)
+                } else {
+                    change
                 },
             });
         }
@@ -151,35 +220,34 @@ fn append(a: &Report, b: &Report, i: Option<usize>, j: Option<usize>, result: &m
     result.checks.push(CheckPair {
         before: i,
         after: j,
+        before_confirmed,
+        after_confirmed,
         change,
     });
 }
 
 pub(super) fn compare_checks(a: &Report, b: &Report, pairs: &Pairs, result: &mut Comparison) {
-    let left = latest(a);
-    let mut right = latest(b);
-    for (i, c) in a.checks.iter().enumerate() {
-        let kind = std::mem::discriminant(&c.id);
-        if left.get(&(kind, c.device.as_ref())) != Some(&i) {
-            continue;
-        }
+    let mut left: Vec<_> = attempts(a).into_values().collect();
+    let mut right = attempts(b);
+    left.sort_unstable_by_key(|x| x.latest);
+    for group in left {
+        let c = &a.checks[group.latest];
         let target = match c.device.as_ref() {
             None => Some(None),
             Some(id) => pairs.get(id).copied().map(Some),
         };
-        let j = target.and_then(|target| {
-            let key = (kind, target);
-            let other = &b.checks[*right.get(&key)?];
-            if c.details.location != other.details.location {
-                return None;
-            }
-            right.remove(&key)
+        let other = target.and_then(|target| {
+            right.remove(&(
+                std::mem::discriminant(&c.id),
+                target,
+                c.details.location.as_deref(),
+            ))
         });
-        append(a, b, Some(i), j, result);
+        append(a, b, Some(group), other, result);
     }
     let mut remaining: Vec<_> = right.into_values().collect();
-    remaining.sort_unstable();
-    for j in remaining {
-        append(a, b, None, Some(j), result);
+    remaining.sort_unstable_by_key(|x| x.latest);
+    for group in remaining {
+        append(a, b, None, Some(group), result);
     }
 }
