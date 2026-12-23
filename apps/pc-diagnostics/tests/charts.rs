@@ -690,3 +690,257 @@ fn releasing_or_activating_a_focused_row_after_reordering_cannot_select_another_
         assert_eq!(show(&mut v, 760, 360).text(), before);
     }
 }
+
+fn confirmation(v: &mut ViewState) -> Action {
+    let review = show(v, 760, 360)
+        .buttons
+        .into_iter()
+        .find(|b| b.enabled && matches!(b.action, Action::Chart(ChartAction::Review(_))))
+        .unwrap();
+    assert!(act(v, review.action).is_empty());
+    let scene = show(v, 760, 360);
+    let text = scene.text();
+    assert!(
+        text.contains("охлажден") && text.contains("потер") && text.contains("сохран"),
+        "{text}"
+    );
+    assert!(scene.find(Action::Save).is_some());
+    scene
+        .buttons
+        .into_iter()
+        .find(|b| b.enabled && matches!(b.action, Action::Chart(ChartAction::Confirm(_))))
+        .unwrap()
+        .action
+}
+
+#[test]
+fn confirmation_starts_an_independent_recheck_and_refusal_keeps_the_whole_draft() {
+    let mut v = inspect();
+    send(&mut v, 0, 40.);
+    act(&mut v, Action::Chart(ChartAction::Profile));
+    for i in [0, 1] {
+        act(&mut v, Action::Chart(ChartAction::Target(i)));
+    }
+    let confirm = confirmation(&mut v);
+    assert!(v.report().unwrap().devices.is_empty());
+    let effects = act(&mut v, confirm);
+    let [Effect::CheckLoad(plan)] = effects.as_slice() else {
+        panic!("{:?}", v.error)
+    };
+    assert_eq!(plan.request.requested, [Workload::Cpu, Workload::Memory]);
+    assert_eq!(plan.request.targets.len(), 2);
+    assert_eq!(v.report().unwrap().run.mode, RunMode::None);
+    assert!(act(&mut v, confirm).is_empty());
+    let effects = reduce(
+        &mut v,
+        UiEvent::LoadChecked(plan.token, Err(pcd::load::Refusal::Memory)),
+    );
+    assert!(effects.is_empty());
+    assert_eq!(
+        v.requested_profile("trial").unwrap().requested,
+        [Workload::Cpu, Workload::Memory]
+    );
+    assert!(show(&mut v, 760, 360).text().contains("Недостаточно"));
+    let next = confirmation(&mut v);
+    assert_ne!(confirm, next);
+    assert!(act(&mut v, confirm).is_empty());
+    assert!(matches!(
+        act(&mut v, next).as_slice(),
+        [Effect::CheckLoad(_)]
+    ));
+}
+
+#[test]
+fn changing_adapter_or_power_during_confirmation_cancels_the_click() {
+    let mut v = inspect();
+    let report_id = v.report().unwrap().report_id;
+    let feed = |v: &mut ViewState, at_ms, luid, power| {
+        let mut group = SensorGroup::new(
+            FoundDevice::new("gpu:one", "gpu", "Карта"),
+            vec![Metric::GpuTemperature.display(40.)],
+        );
+        group.adapter = Some(Adapter {
+            luid,
+            vendor_id: 1,
+            device_id: 2,
+            subsystem_id: None,
+            location: PciAddress::new(1, 2, 3),
+        });
+        reduce(v, UiEvent::Tick(at(at_ms)));
+        reduce(
+            v,
+            UiEvent::Readings(ChartFrame {
+                report_id,
+                at_ms,
+                power,
+                groups: vec![group],
+            }),
+        );
+    };
+    feed(&mut v, 0, 9, Power::Ac);
+    act(&mut v, Action::Chart(ChartAction::Profile));
+    act(&mut v, Action::Chart(ChartAction::Target(0)));
+    let confirm = confirmation(&mut v);
+    feed(&mut v, 100, 9, Power::Battery);
+    assert!(act(&mut v, confirm).is_empty());
+    assert!(v.report().unwrap().devices.is_empty());
+    let confirm = confirmation(&mut v);
+    feed(&mut v, 200, 11, Power::Battery);
+    assert!(act(&mut v, confirm).is_empty());
+    assert!(v.report().unwrap().devices.is_empty());
+    assert!(v.profile_devices().is_err());
+}
+
+#[test]
+fn incompatible_channels_offer_save_and_keep_recording_and_live_observation() {
+    let mut v = inspect();
+    send(&mut v, 0, 42.);
+    act(&mut v, Action::Chart(ChartAction::Record));
+    let before = v.report().unwrap().clone();
+    act(&mut v, Action::Chart(ChartAction::Profile));
+    act(&mut v, Action::Chart(ChartAction::Target(0)));
+    let confirm = confirmation(&mut v);
+    let effects = act(&mut v, confirm);
+    let [Effect::CheckLoad(plan)] = effects.as_slice() else {
+        panic!()
+    };
+    reduce(
+        &mut v,
+        UiEvent::LoadChecked(plan.token, Err(pcd::load::Refusal::NewRecording)),
+    );
+    for (width, height) in [(760, 360), (1280, 720)] {
+        let scene = show(&mut v, width, height);
+        assert!(scene.text().contains("связанный осмотр"));
+        assert!(scene.find(Action::Save).is_some());
+        assert!(scene.find(Action::Chart(ChartAction::ShowLive)).is_some());
+    }
+    assert_eq!(v.report().unwrap().samples, before.samples);
+    assert_eq!(v.report().unwrap().channels, before.channels);
+    assert_eq!(v.report().unwrap().run, before.run);
+    act(&mut v, Action::Chart(ChartAction::ShowLive));
+    send(&mut v, 900, 23.);
+    reduce(&mut v, UiEvent::Tick(at(1000)));
+    assert_eq!(v.report().unwrap().samples[1].values[0], Some(23.));
+    assert!(show(&mut v, 760, 360).text().contains("23,0 %"));
+}
+
+#[test]
+fn the_second_click_on_launch_after_a_fast_refusal_cannot_toggle_a_different_device() {
+    for (width, height) in [(760, 360), (1280, 720), (1366, 768)] {
+        let mut v = inspect();
+        let report_id = v.report().unwrap().report_id;
+        let mut groups = vec![
+            SensorGroup::new(
+                FoundDevice::new("cpu:a", "cpu", "CPU"),
+                vec![Metric::CpuUsage.display(1.)],
+            ),
+            SensorGroup::new(
+                FoundDevice::new("memory:a", "memory", "ОЗУ"),
+                vec![Metric::MemoryAvailable.display(8589934592.)],
+            ),
+        ];
+        for i in 0..8 {
+            groups.push(SensorGroup::new(
+                FoundDevice::new(&format!("gpu:{i}"), "gpu", "GPU"),
+                vec![Metric::GpuTemperature.display(40.)],
+            ));
+        }
+        reduce(
+            &mut v,
+            UiEvent::Readings(ChartFrame {
+                report_id,
+                at_ms: 0,
+                power: Power::Ac,
+                groups,
+            }),
+        );
+        act(&mut v, Action::Chart(ChartAction::Profile));
+        for n in 0..=1 {
+            act(&mut v, Action::Chart(ChartAction::Target(n)));
+        }
+        let confirm = confirmation(&mut v);
+        let bounds = show(&mut v, width, height).find(confirm).unwrap();
+        let effects = act(&mut v, confirm);
+        let [Effect::CheckLoad(plan)] = effects.as_slice() else {
+            panic!()
+        };
+        reduce(
+            &mut v,
+            UiEvent::LoadChecked(plan.token, Err(pcd::load::Refusal::Rule)),
+        );
+        let scene = show(&mut v, width, height);
+        for b in &scene.buttons {
+            assert!(
+                !b.enabled || !bounds.overlaps(b.bounds),
+                "{:?} overlaps {:?}",
+                bounds,
+                b
+            );
+        }
+        assert!(
+            scene
+                .find(Action::Chart(ChartAction::EditProfile))
+                .is_some()
+        );
+        assert_eq!(
+            v.requested_profile("trial").unwrap().requested,
+            [Workload::Cpu, Workload::Memory]
+        );
+    }
+}
+
+#[test]
+fn a_stalled_preflight_expires_without_accepting_its_late_reply() {
+    let mut v = inspect();
+    send(&mut v, 0, 40.);
+    act(&mut v, Action::Chart(ChartAction::Profile));
+    act(&mut v, Action::Chart(ChartAction::Target(0)));
+    let confirm = confirmation(&mut v);
+    let effects = act(&mut v, confirm);
+    let [Effect::CheckLoad(plan)] = effects.as_slice() else {
+        panic!()
+    };
+    reduce(&mut v, UiEvent::Tick(at(3001)));
+    let screen = show(&mut v, 760, 360);
+    assert!(!screen.text().contains("Проверяем допуск"));
+    assert!(screen.text().contains("свежего"));
+    let token = plan.token;
+    assert!(
+        reduce(
+            &mut v,
+            UiEvent::LoadChecked(token, Err(pcd::load::Refusal::Memory))
+        )
+        .is_empty()
+    );
+    assert_eq!(show(&mut v, 760, 360).text(), screen.text());
+}
+
+#[test]
+fn a_combined_profile_needs_enough_slots_to_record_each_target() {
+    let mut v = inspect();
+    send(&mut v, 0, 40.);
+    for _ in 1..MAX_CHECKS {
+        v.session_mut()
+            .unwrap()
+            .apply(Event::RecordCheck {
+                id: CheckId::WifiConnection,
+                device: None,
+                method: Method::Automatic,
+                outcome: Outcome {
+                    status: CheckStatus::Skipped,
+                    note: String::new(),
+                    details: Default::default(),
+                },
+            })
+            .unwrap();
+    }
+    act(&mut v, Action::Chart(ChartAction::Profile));
+    act(&mut v, Action::Chart(ChartAction::Target(0)));
+    assert!(v.profile_devices().is_ok());
+    act(&mut v, Action::Chart(ChartAction::Target(1)));
+    assert!(matches!(
+        v.profile_devices(),
+        Err(pcd::load::Refusal::NewRecording)
+    ));
+    assert_eq!(v.report().unwrap().checks.len(), MAX_CHECKS - 1);
+}

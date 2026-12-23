@@ -313,6 +313,9 @@ struct Window {
     surface: Option<fill::Surface>,
     inventory: Option<WindowsInventory>,
     monitor: Option<crate::win::monitor::Monitor>,
+    workers: Option<crate::load::Workers>,
+    checking: bool,
+    listing_disks: bool,
     client: Option<Arc<Mutex<ProbeClient>>>,
     tx: mpsc::Sender<Reply>,
     rx: mpsc::Receiver<Reply>,
@@ -431,6 +434,9 @@ impl Window {
             surface: None,
             inventory: None,
             monitor: None,
+            workers: None,
+            checking: false,
+            listing_disks: false,
             client: None,
             tx,
             rx,
@@ -442,6 +448,100 @@ impl Window {
     fn effect(&mut self, effect: Effect) {
         let tx = self.tx.clone();
         match effect {
+            Effect::ListDisks(token, folders) => {
+                use crate::checks::disk::DiskError;
+                let client = self.client.clone();
+                if self.listing_disks {
+                    self.dispatch(UiEvent::DiskList(token, Err(DiskError::InUse)));
+                    return;
+                }
+                self.listing_disks = thread::Builder::new()
+                    .name("pc-disks".into())
+                    .spawn(move || {
+                        let reply = client
+                            .ok_or(DiskError::Disconnected)
+                            .and_then(|c| crate::win::storage::list_disks(&c, &folders));
+                        let _ = tx.send(Reply::Event(UiEvent::DiskList(token, reply)));
+                    })
+                    .is_ok();
+                if !self.listing_disks {
+                    self.dispatch(UiEvent::DiskList(token, Err(DiskError::InUse)));
+                }
+            }
+            Effect::ReadDisk(job) => {
+                use crate::checks::disk::DiskError;
+                let token = job.token;
+                let client = self.client.clone();
+                if self.listing_disks
+                    || self.view.stress_busy()
+                    || self
+                        .workers
+                        .as_ref()
+                        .is_some_and(|w| w.progress().phase != crate::load::WorkerPhase::Stopped)
+                {
+                    self.dispatch(UiEvent::DiskFinished(token, Err(DiskError::Busy)));
+                    return;
+                }
+                if thread::Builder::new()
+                    .name("pc-read".into())
+                    .spawn(move || {
+                        let reply = client.ok_or(DiskError::Disconnected).and_then(|c| {
+                            crate::win::storage::read_disk(&c, *job, |status| {
+                                let _ =
+                                    tx.send(Reply::Event(UiEvent::DiskFinished(token, Ok(status))));
+                            })
+                        });
+                        let _ = tx.send(Reply::Event(UiEvent::DiskFinished(token, reply)));
+                    })
+                    .is_err()
+                {
+                    self.dispatch(UiEvent::DiskFinished(token, Err(DiskError::InUse)));
+                }
+            }
+            Effect::CheckLoad(plan) => {
+                let token = plan.token;
+                if self.checking
+                    || self
+                        .workers
+                        .as_ref()
+                        .is_some_and(|w| w.progress().phase != crate::load::WorkerPhase::Stopped)
+                {
+                    self.view.refuse_load(crate::load::Refusal::Profile);
+                    return;
+                }
+                self.checking = thread::Builder::new()
+                    .name("pc-preflight".into())
+                    .spawn(move || {
+                        let checked = crate::win::monitor::check_load(&plan);
+                        let _ = tx.send(Reply::Event(UiEvent::LoadChecked(token, checked)));
+                    })
+                    .is_ok();
+                if !self.checking {
+                    self.view.refuse_load(crate::load::Refusal::Device);
+                }
+            }
+            Effect::Launch(mut approved) => {
+                let Some(session) = self.view.session() else {
+                    return;
+                };
+                let base = session.timestamp().monotonic_ms - session.elapsed_ms();
+                approved.origin = self
+                    .started
+                    .checked_add(std::time::Duration::from_millis(base));
+                match crate::load::Workers::start(*approved) {
+                    Ok(workers) => {
+                        self.view.connect_supervisor(workers.signals());
+                        self.workers = Some(workers);
+                    }
+                    Err(e) => {
+                        self.view.error = Some(e.to_string());
+                        if let Some(live) = self.view.session_mut() {
+                            let _ =
+                                live.apply(crate::Event::RunStopped(crate::StopReason::WorkerLost));
+                        }
+                    }
+                }
+            }
             Effect::RequestAccess => {
                 thread::spawn(move || {
                     let _ = tx.send(Reply::Access(elevation::request()));
@@ -486,9 +586,12 @@ impl Window {
                     DestroyWindow(self.hwnd);
                 }
             }
-            // Поиск мастерской подключается в задаче 12, исполнитель нагрузки в задаче 10.
+            // Поиск мастерской подключается в задаче 12.
             Effect::FindWorkshop => (),
             Effect::StopRun => {
+                if let Some(workers) = &mut self.workers {
+                    workers.stop(crate::StopReason::Manual);
+                }
                 if let Some(guard) = &self.view.charts.signals {
                     guard.send(GuardEvent::Manual);
                 }
@@ -537,11 +640,16 @@ impl Window {
 
     fn tick(&mut self) {
         let now = time(self.started);
-        let before = self
-            .view
-            .report()
-            .map(|r| (r.samples.len(), r.run.state, r.run.phases.len()));
-        let mut changed = false;
+        let last_second = self.view.now.monotonic_ms / 1000;
+        let before = self.view.report().map(|r| {
+            (
+                r.samples.len(),
+                r.run.state,
+                r.run.phases.len(),
+                r.events.len(),
+            )
+        });
+        let mut changed = self.view.stress_busy() && now.monotonic_ms / 1000 != last_second;
         let mut inventory_changed = false;
         if let Some(edit) = &self.edit {
             self.view.input = edit.text();
@@ -549,6 +657,15 @@ impl Window {
         while let Ok(reply) = self.rx.try_recv() {
             changed = true;
             match reply {
+                Reply::Event(event @ UiEvent::DiskList(..)) => {
+                    self.listing_disks = false;
+                    self.dispatch(event);
+                }
+                Reply::Event(event @ UiEvent::LoadChecked(..)) => {
+                    self.checking = false;
+                    self.dispatch(UiEvent::Tick(now));
+                    self.dispatch(event);
+                }
                 Reply::Event(event) => self.dispatch(event),
                 Reply::Access(Err(access)) => self.dispatch(UiEvent::Access(access)),
                 Reply::Access(Ok(client)) => {
@@ -583,6 +700,7 @@ impl Window {
                 }
                 if Some(id) == selected.as_ref() {
                     self.view.instrument.stop_stream();
+                    self.view.disk.cancel();
                 }
             }) {
                 Ok(changes) => {
@@ -637,14 +755,21 @@ impl Window {
         let page = self.view.page;
         let signal = self.view.signal_active();
         let expired = self.view.charts.expired;
+        let refusal = self.view.charts.refusal;
         changed |= self.view.probe_pending();
         self.dispatch(UiEvent::Tick(now));
-        changed |= signal != self.view.signal_active() || expired != self.view.charts.expired;
+        changed |= refusal != self.view.charts.refusal
+            || signal != self.view.signal_active()
+            || expired != self.view.charts.expired;
         changed |= before
-            != self
-                .view
-                .report()
-                .map(|r| (r.samples.len(), r.run.state, r.run.phases.len()));
+            != self.view.report().map(|r| {
+                (
+                    r.samples.len(),
+                    r.run.state,
+                    r.run.phases.len(),
+                    r.events.len(),
+                )
+            });
         if self.view.probe_pending() {
             self.dispatch(UiEvent::PollProbe);
         }

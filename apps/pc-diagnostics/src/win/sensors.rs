@@ -169,3 +169,78 @@ impl ProbeClient {
         Ok(page)
     }
 }
+
+use crate::checks::disk::{
+    DiskCode, DiskCommand, DiskError, DiskOperation, DiskResult, DiskTarget, disk_list,
+};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+impl ProbeClient {
+    fn disk_request<T>(
+        &mut self,
+        command: DiskCommand,
+        decode: impl FnOnce(Uuid, u64, &[u8]) -> Result<T, ProbeError>,
+    ) -> Result<T, ProbeError> {
+        let pipe = self.pipe.take().ok_or(ProbeError::Disconnected)?;
+        let deadline = Instant::now() + Duration::from_millis(RESPONSE_TIMEOUT_MS);
+        self.seq = self.seq.checked_add(1).ok_or(ProbeError::Invalid)?;
+        let request = command.encode(self.session, self.seq)?;
+        let bytes = pipe.exchange(&request, deadline)?;
+        let result = decode(self.session, self.seq, &bytes)?;
+        if Instant::now() > deadline {
+            return Err(ProbeError::Timeout);
+        }
+        self.pipe = Some(pipe);
+        Ok(result)
+    }
+
+    pub(crate) fn list_disks(&mut self) -> Result<Vec<DiskTarget>, DiskError> {
+        self.disk_request(DiskCommand::List, disk_list)
+            .map_err(|_| DiskError::Disconnected)
+    }
+
+    pub(crate) fn read_disk(
+        &mut self,
+        id: Uuid,
+        cancel: &AtomicBool,
+        mut progress: impl FnMut(DiskResult),
+    ) -> Result<DiskResult, DiskError> {
+        let start = Instant::now();
+        let mut operation = DiskOperation::new(id);
+        while let Ok(command) = operation.next(
+            cancel.load(Ordering::Acquire),
+            start.elapsed().as_millis() as u64,
+        ) {
+            let Some(command) = command else {
+                return Ok(operation.result().unwrap_or(DiskResult {
+                    id,
+                    code: DiskCode::Cancelled,
+                    bytes: 0,
+                    duration_ms: 0,
+                }));
+            };
+            let Ok(reply) = self.disk_request(command, |session, seq, bytes| {
+                command.result(session, seq, bytes)
+            }) else {
+                break;
+            };
+            if operation.update(reply).is_err() {
+                break;
+            }
+            if reply.code == DiskCode::Running {
+                progress(reply);
+                std::thread::sleep(Duration::from_millis(40));
+            }
+        }
+        // Разрыв канала прерывает и сборщик. При неизвестной судьбе
+        // незавершённого запроса нельзя выдавать разрешение на новую работу.
+        self.pipe.take();
+        if unsafe { WaitForSingleObject(self.process.as_raw_handle(), RESPONSE_TIMEOUT_MS as u32) }
+            == WAIT_OBJECT_0
+        {
+            Err(DiskError::Disconnected)
+        } else {
+            Err(DiskError::Unconfirmed)
+        }
+    }
+}

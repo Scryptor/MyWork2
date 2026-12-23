@@ -9,7 +9,8 @@ use crate::{
     telemetry::*,
     *,
 };
-pub(super) use draw::draw;
+pub(super) use draw::{draw, pages};
+pub use profile::{CheckedLoad, LoadPlan};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -20,6 +21,9 @@ pub enum ChartAction {
     ShowLive,
     ShowGraph,
     Profile,
+    Review(usize),
+    Confirm(Uuid),
+    EditProfile,
     Target(usize),
     Duration(PhaseKind, bool),
 }
@@ -85,6 +89,8 @@ pub(super) struct ChartState {
     index: usize,
     profile: bool,
     draft: profile::Draft,
+    pub(super) review: Option<profile::Review>,
+    pub(super) refusal: Option<crate::load::Refusal>,
     pub(super) signals: Option<Signals>,
 }
 
@@ -208,6 +214,16 @@ impl ChartState {
             self.action_base = self
                 .action_base
                 .wrapping_add(self.live.len().max(old.groups.len() + self.draft.count()) + 1);
+        }
+        if let Some(review) = &self.review
+            && (review.base != self.action_base || review.power != frame.power)
+        {
+            self.refusal = Some(if review.power != frame.power {
+                crate::load::Refusal::Power
+            } else {
+                crate::load::Refusal::Mapping
+            });
+            self.review = None;
         }
         self.live = live;
         if self.live_mode {
@@ -400,6 +416,10 @@ impl ViewState {
         effects: &mut Vec<Effect>,
     ) -> Result<(), String> {
         use ChartAction::*;
+        if !matches!(action, Confirm(_) | Review(_)) {
+            self.charts.review = None;
+            self.charts.refusal = None;
+        }
         let editable = self.running() && self.report().unwrap().run.mode == RunMode::None;
         match action {
             Select(token) if self.charts.live_mode => {
@@ -465,6 +485,18 @@ impl ViewState {
             Duration(phase, up) if self.running() && self.charts.profile => {
                 if let Some(next) = self.charts.draft.adjusted(phase, up) {
                     self.charts.draft.durations = next;
+                }
+            }
+            Review(base) if self.running() && self.charts.profile => {
+                if let Err(reason) = self.review_load(base) {
+                    self.refuse_load(reason);
+                }
+            }
+            Confirm(token) if self.running() && self.charts.profile => {
+                match self.confirm_load(token) {
+                    Ok(Some(plan)) => effects.push(Effect::CheckLoad(Box::new(plan))),
+                    Ok(None) => (),
+                    Err(reason) => self.refuse_load(reason),
                 }
             }
             Profile if self.running() => {
@@ -579,6 +611,15 @@ impl ViewState {
         };
         let now = live.elapsed_ms();
         self.charts.expire(now);
+        if self
+            .charts
+            .review
+            .as_ref()
+            .is_some_and(|review| review.overdue(now))
+        {
+            self.charts.review = None;
+            self.charts.refusal = Some(crate::load::Refusal::Sensor);
+        }
         if live.view().run.state != RunState::Running || self.charts.bindings.is_empty() {
             return Ok(());
         }

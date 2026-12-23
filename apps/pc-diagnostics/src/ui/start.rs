@@ -260,7 +260,13 @@ pub(super) fn home(s: &mut Scene, view: &ViewState) {
 pub(super) fn all(s: &mut Scene) {
     let b = s.body;
     let top = if s.compact { 44 } else { 63 };
-    s.title(b.row(0, top), "Все проверки");
+    s.title(b.row(0, top).part(0, b.w - 316), "Все проверки");
+    s.button(
+        b.row(2, top - 6).part(b.w - 302, 184),
+        "Чтение диска",
+        Action::Check(StorageRead),
+        Style::Normal,
+    );
     s.button(
         b.row(2, top - 6).part(b.w - 108, 108),
         "Назад",
@@ -310,6 +316,9 @@ pub(super) fn test(s: &mut Scene, view: &ViewState, id: CheckId) {
         Action::Settings,
         Style::Normal,
     );
+    if id == StorageRead {
+        return disk::draw(s, view);
+    }
     let area = b.row(51, b.h - 108);
     if crate::checks::manual::supported(id) {
         return ports::draw(s, view, id);

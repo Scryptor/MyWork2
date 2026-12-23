@@ -52,13 +52,24 @@ impl Session {
         let Some(signals) = &self.supervisor else {
             return Ok(());
         };
+        let progress = signals.worker_progress();
         if self.report.run.state != RunState::Running {
+            if let Some(progress) = progress {
+                self.sync_workers(
+                    progress,
+                    self.report.run.stopped_at_ms.unwrap_or(self.elapsed_ms()),
+                    true,
+                )?;
+            }
             return Ok(());
         }
         let now = self.elapsed_ms();
         let outcome = signals.outcome().filter(|o| o.at_ms <= now);
         let through = outcome.map_or_else(|| self.recording_through(), |o| o.at_ms);
         self.sync_profile_clock(through)?;
+        if let Some(progress) = progress {
+            self.sync_workers(progress, through, outcome.is_some())?;
+        }
         if let Some(outcome) = outcome {
             if let Some(reason) = outcome.reason {
                 return self.protect_at(through, reason);
@@ -84,6 +95,13 @@ impl Session {
         Ok(())
     }
 
+    /// На каждого исполнителя нужна своя строка, а на остановку — место
+    /// для запроса, причины срабатывания защиты и подтверждения завершения.
+    pub(crate) fn fits_profile(&self, workers: usize) -> bool {
+        self.report.checks.len().saturating_add(workers) <= MAX_CHECKS
+            && self.report.events.len() <= MAX_EVENTS - 3
+    }
+
     /// При переходе от наблюдения меняется профиль, но не ряд и не его
     /// начало. Проверяем актуальность разрешения до изменения отчёта.
     pub fn begin_profile<A>(
@@ -105,6 +123,9 @@ impl Session {
                 })
         {
             return Err(SessionError::InvalidRun);
+        }
+        if !self.fits_profile(p.requested.len()) {
+            return Err(SessionError::Limit);
         }
         if self.report.run.mode == RunMode::None {
             let mut available = run.required().to_vec();
@@ -445,5 +466,123 @@ impl Session {
             }
             self.emit(Milestone::RunEnded);
         }
+    }
+}
+
+impl Session {
+    fn sync_workers(
+        &mut self,
+        progress: crate::load::WorkerProgress,
+        through: u64,
+        terminal: bool,
+    ) -> Result<(), SessionError> {
+        use crate::load::{LaunchError, WorkerPhase};
+        let stopped = progress.phase == WorkerPhase::Stopped;
+        if (stopped || terminal || progress.phase == WorkerPhase::Unconfirmed)
+            && !self.report.events.iter().any(|e| {
+                e.kind
+                    == if stopped {
+                        "workers_stopped"
+                    } else {
+                        "stop_unconfirmed"
+                    }
+            })
+            && (self.report.events.len() < MAX_EVENTS - 1
+                || stopped
+                    && self.report.run.state != RunState::Running
+                    && self.report.events.len() < MAX_EVENTS)
+        {
+            self.workers_stopped(stopped)?;
+        }
+        let Some(phase) = self
+            .report
+            .run
+            .phases
+            .iter()
+            .find(|p| p.phase == PhaseKind::Load)
+        else {
+            return Ok(());
+        };
+        let begin = phase.start_ms;
+        let end = phase.end_ms.unwrap_or(through).min(through);
+        for stat in progress.stats {
+            let Some(start) = stat.started_ms.filter(|&t| t >= begin && t <= end) else {
+                continue;
+            };
+            let (id, kind) = match stat.work {
+                Workload::Cpu => (CheckId::CpuCompute, "cpu"),
+                Workload::Gpu => (CheckId::GpuCompute, "gpu"),
+                Workload::Memory => (CheckId::MemoryPattern, "memory"),
+            };
+            let profile = self.report.run.profile.as_ref().unwrap();
+            let device = profile
+                .targets
+                .iter()
+                .find(|id| {
+                    self.report
+                        .devices
+                        .iter()
+                        .any(|d| d.id == **id && d.kind == kind)
+                })
+                .cloned();
+            if !profile.started.contains(&stat.work) {
+                let profile = self.change().run.profile.as_mut().unwrap();
+                profile.started.push(stat.work);
+                profile.threads = profile.threads.saturating_add(stat.threads);
+                if stat.work == Workload::Memory {
+                    profile.memory_bytes = stat.allocated;
+                }
+            }
+            let interrupted = self
+                .supervisor
+                .as_ref()
+                .and_then(|s| s.outcome())
+                .is_some_and(|o| o.reason.is_some());
+            let status = if stat.error == Some(LaunchError::Calculation) {
+                CheckStatus::Failed
+            } else if stat.error.is_some() {
+                CheckStatus::Error
+            } else if interrupted || terminal && !stopped {
+                CheckStatus::Interrupted
+            } else if !stopped {
+                CheckStatus::Running
+            } else if stat.verified == 0 {
+                CheckStatus::Unavailable
+            } else {
+                CheckStatus::Observed
+            };
+            let details = CheckDetails {
+                verified_blocks: Some(stat.verified),
+                errors: Some(u64::from(stat.error.is_some())),
+                tested_bytes: (stat.work == Workload::Memory).then_some(stat.tested),
+                duration_ms: Some(end - start),
+                ..Default::default()
+            };
+            if let Some(i) = self
+                .report
+                .checks
+                .iter()
+                .rposition(|c| c.id == id && c.device == device)
+            {
+                let check = &self.report.checks[i];
+                if check.status != status || check.details != details {
+                    let check = &mut self.change().checks[i];
+                    check.status = status;
+                    check.details = details;
+                }
+            } else if self.report.checks.len() < MAX_CHECKS {
+                self.record_check(
+                    id,
+                    device,
+                    Method::Automatic,
+                    Outcome {
+                        status,
+                        details,
+                        note: String::new(),
+                    },
+                )?;
+            }
+        }
+        Ok(())
     }
 }

@@ -20,7 +20,7 @@ internal interface IProbe : IDisposable
     Observation Capture();
 }
 
-internal sealed class Collector(IProbe[] sources, Func<ProtectedField, bool?>? inventory = null) : IDisposable
+internal sealed class Collector(IProbe[] sources, Func<ProtectedField, bool?>? inventory = null, DiskRead? disks = null) : IDisposable
 {
     private const int MaxFrame = 256 * 1024;
     private static readonly JsonSerializerOptions Json = new()
@@ -32,7 +32,9 @@ internal sealed class Collector(IProbe[] sources, Func<ProtectedField, bool?>? i
         MaxDepth = 6
     };
 
-    private sealed record Request(uint Version, Guid Session, ulong Seq, string Command, JsonElement Page = default);
+    private sealed record Request(uint Version, Guid Session, ulong Seq, string Command, JsonElement Page = default, JsonElement Disk = default);
+    private sealed record ListReply(uint Version, Guid Session, ulong Seq, string Command, DiskChoice[] Targets);
+    private sealed record DiskReply(uint Version, Guid Session, ulong Seq, string Command, DiskResult Result);
     private sealed record Response(uint Version, Guid Session, ulong Seq, string Command, Observation[] Readings);
 
     internal Observation[] Read(CancellationToken cancellation)
@@ -70,7 +72,10 @@ internal sealed class Collector(IProbe[] sources, Func<ProtectedField, bool?>? i
             throw new InvalidDataException();
         }
         if (request is not { Version: 1 } || request.Session != session || request.Seq != next ||
-            (next == 1 ? request.Command != "capabilities" : request.Command is not ("read" or "stop")))
+            (next == 1 ? request.Command != "capabilities" : request.Command is not ("read" or "stop" or "disk_list" or "disk_begin" or "disk_progress" or "disk_cancel")))
+            throw new InvalidDataException();
+        bool takesId = request.Command is "disk_begin" or "disk_progress" or "disk_cancel";
+        if (takesId ? request.Disk.ValueKind != JsonValueKind.String : request.Disk.ValueKind != JsonValueKind.Undefined)
             throw new InvalidDataException();
         return request;
     }
@@ -97,7 +102,32 @@ internal sealed class Collector(IProbe[] sources, Func<ProtectedField, bool?>? i
                 await stream.ReadExactlyAsync(input, token);
                 var request = Parse(input, session, next);
                 byte[] output;
-                if (request.Page.ValueKind != JsonValueKind.Undefined)
+                if (request.Command.StartsWith("disk_", StringComparison.Ordinal))
+                {
+                    if (disks == null || nextPage != 0 || request.Page.ValueKind != JsonValueKind.Undefined)
+                        throw new InvalidDataException();
+                    if (request.Command == "disk_list")
+                    {
+                        var capture = Task.Run(() => disks.List(token), token);
+                        pending = capture;
+                        var rows = await capture.WaitAsync(token);
+                        pending = null;
+                        output = JsonSerializer.SerializeToUtf8Bytes(new ListReply(1, session, next, request.Command, rows), Json);
+                    }
+                    else
+                    {
+                        if (!request.Disk.TryGetGuid(out var id) || id.Version != 4) throw new InvalidDataException();
+                        var result = request.Command switch
+                        {
+                            "disk_begin" => disks.Begin(id),
+                            "disk_progress" => disks.Progress(id),
+                            "disk_cancel" => disks.Cancel(id),
+                            _ => throw new InvalidDataException()
+                        };
+                        output = JsonSerializer.SerializeToUtf8Bytes(new DiskReply(1, session, next, request.Command, result), Json);
+                    }
+                }
+                else if (request.Page.ValueKind != JsonValueKind.Undefined)
                 {
                     if (request.Command != "read" || request.Page.ValueKind != JsonValueKind.Number ||
                         !request.Page.TryGetUInt32(out uint page) || page != nextPage || page >= Inventory.Pages)
@@ -144,6 +174,7 @@ internal sealed class Collector(IProbe[] sources, Func<ProtectedField, bool?>? i
 
     public void Dispose()
     {
+        disks?.Dispose();
         foreach (var source in sources) source.Dispose();
     }
 }

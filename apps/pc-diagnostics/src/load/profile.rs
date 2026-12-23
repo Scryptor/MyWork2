@@ -15,6 +15,8 @@ pub const BASE_PHASES: [u32; 3] = [120, 600, 180];
 pub enum Refusal {
     #[error("Проверьте выбранные устройства и длительность фаз")]
     Profile,
+    #[error("Дождитесь подтверждения остановки предыдущей проверки")]
+    Busy,
     #[error("Не удалось подтвердить доступность устройства")]
     Device,
     #[error("Не удалось однозначно связать устройство и датчик")]
@@ -30,7 +32,7 @@ pub enum Refusal {
     #[error("Сократите состав нагрузки. Обязательные каналы не помещаются в запись")]
     TooManyRequired,
     #[error(
-        "Сохраните текущую запись и начните новый связанный осмотр. Изменились каналы или не хватает времени"
+        "Сохраните текущую запись и начните новый связанный осмотр. Изменились каналы или исчерпан лимит осмотра"
     )]
     NewRecording,
     #[error("Недостаточно свободной памяти для безопасного старта")]
@@ -139,6 +141,9 @@ pub struct ApprovedRun<A = Hardware> {
     power: Power,
     approved_ms: u64,
     authority: std::marker::PhantomData<fn(A) -> A>,
+    #[cfg(windows)]
+    pub(crate) origin: Option<std::time::Instant>,
+    pub(crate) controls: Option<std::sync::mpsc::Receiver<ControlSample>>,
 }
 
 impl<A> ApprovedRun<A> {
@@ -333,5 +338,8 @@ pub fn admit<A>(
         power: caps.power,
         approved_ms: caps.now_ms,
         authority: std::marker::PhantomData,
+        #[cfg(windows)]
+        origin: None,
+        controls: None,
     })
 }

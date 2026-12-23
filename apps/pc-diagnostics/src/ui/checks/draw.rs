@@ -543,6 +543,34 @@ pub(in crate::ui) fn wireless_metrics(d: &CheckDetails, reason: Option<CheckReas
 
 pub(in crate::ui) fn observation(c: &Check) -> String {
     let d = &c.details;
+    if matches!(c.id, StorageRead | CpuCompute | GpuCompute | MemoryPattern) {
+        let mut parts = vec![];
+        if let Some(n) = d.tested_bytes {
+            parts.push(format!("{n} байт"));
+        }
+        if let Some(n) = d.verified_blocks {
+            parts.push(format!("Проверено блоков {n}"));
+        }
+        if let Some(n) = d.duration_ms {
+            parts.push(format!("{n} мс"));
+        }
+        if let Some(n) = d.errors {
+            parts.push(format!("Ошибок {n}"));
+        }
+        if let Some(reason) = d.reason {
+            parts.push(
+                match reason {
+                    CheckReason::Timeout => "Время истекло",
+                    CheckReason::Denied => "Нет доступа",
+                    CheckReason::DeviceLost => "Устройство изменилось или отключено",
+                    CheckReason::Error => "Сбой проверки",
+                    _ => "Проверка недоступна",
+                }
+                .to_owned(),
+            );
+        }
+        return parts.join(" · ");
+    }
     if d.reason == Some(CheckReason::DeviceLost) {
         return "Потерян выбранный источник. Проверка прервана.".into();
     }

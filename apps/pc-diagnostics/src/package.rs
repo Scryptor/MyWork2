@@ -45,6 +45,10 @@ fn hex(bytes: [u8; 32]) -> String {
     result
 }
 
+pub(crate) fn publisher_matches(expected: &str, signer: [u8; 32]) -> bool {
+    expected.eq_ignore_ascii_case(&hex(signer))
+}
+
 pub fn pins_match(
     publisher: Option<&str>,
     package: Option<&str>,
@@ -53,6 +57,6 @@ pub fn pins_match(
     payload: [u8; 32],
 ) -> bool {
     ui_signer == probe_signer
-        && publisher.is_some_and(|p| p.eq_ignore_ascii_case(&hex(ui_signer)))
+        && publisher.is_some_and(|p| publisher_matches(p, ui_signer))
         && package.is_some_and(|p| p.eq_ignore_ascii_case(&hex(payload)))
 }

@@ -65,7 +65,7 @@ pub(super) fn memory() -> [Observation; 3] {
     }
 }
 
-fn one_processor() -> bool {
+pub(crate) fn one_processor() -> bool {
     let mut first = SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX::default();
     let capacity = size_of_val(&first) as u32;
     let mut bytes = capacity;

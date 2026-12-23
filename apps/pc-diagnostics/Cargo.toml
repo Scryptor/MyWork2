@@ -2,6 +2,7 @@
 
 [package]
 name = "mw-pc-diagnostics"
+default-run = "MyWorkDiagnostics"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.95"
@@ -30,7 +31,9 @@ windows-core = "0.62.2"
 windows = { version = "0.62.2", features = [
     "Wdk_Graphics_Direct3D",
     "Win32_Devices_FunctionDiscovery",
-    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Direct3D_Fxc",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dxgi_Common",
     "Win32_Media_Audio_Endpoints",
     "Win32_Media_MediaFoundation",
     "Win32_UI_Shell_PropertiesSystem",
@@ -49,9 +52,12 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_NetworkManagement_Ndis",
     "Win32_NetworkManagement_WiFi",
     "Win32_Networking_WinSock",
+    "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_EventLog",
     "Win32_System_Ioctl",
+    "Win32_System_JobObjects",
     "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
     "Win32_System_Power",
     "Win32_System_Performance",
     "Win32_System_Registry",

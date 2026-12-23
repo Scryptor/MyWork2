@@ -108,6 +108,7 @@ impl Files {
 #[derive(Default)]
 pub(super) struct SaveState {
     pub folder: Option<PathBuf>,
+    pub folders: Vec<PathBuf>,
     pub saved: Option<SavedRevision>,
     pub saved_at: Option<chrono::DateTime<chrono::Utc>>,
     pub pending: usize,
@@ -126,6 +127,9 @@ impl SaveState {
             self.point_ms = None;
             self.schedule = CheckpointSchedule::default();
             self.folder = Some(folder.into());
+            if !self.folders.iter().any(|f| f == folder) {
+                self.folders.push(folder.into());
+            }
         }
     }
 

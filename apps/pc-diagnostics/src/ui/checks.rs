@@ -101,7 +101,7 @@ pub(super) fn supported(id: CheckId) -> bool {
 }
 pub(super) fn method(id: CheckId) -> Method {
     match id {
-        WifiConnection | EthernetLink => Method::Automatic,
+        WifiConnection | EthernetLink | StorageRead => Method::Automatic,
         CameraPreview | AudioLeft | AudioRight | MicrophoneLevel => Method::Assisted,
         _ => Method::Manual,
     }

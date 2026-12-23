@@ -318,14 +318,15 @@ fn reliability(
     counters.map(|_| ())
 }
 
+const DISKS: &str = concat!(
+    "SELECT Index, PNPDeviceID, DeviceID, Model, FirmwareRevision, SerialNumber, ",
+    "InterfaceType, Size FROM Win32_DiskDrive",
+);
+
 pub(super) fn collect(deadline: Instant) -> ProbeResult {
     let mut result = ProbeResult::empty(Group::Storage, GroupState::Complete);
     let until = deadline - Duration::from_millis(300);
     let wmi = LocalWmi::connect(r"root\cimv2").map_err(reason);
-    const DISKS: &str = concat!(
-        "SELECT Index, PNPDeviceID, DeviceID, Model, FirmwareRevision, SerialNumber, ",
-        "InterfaceType, Size FROM Win32_DiskDrive",
-    );
     let disks = wmi.as_ref().map_err(|e| *e).and_then(|wmi| {
         wmi.query(DISKS, until, MAX_DEVICES, physical)
             .map_err(reason)
@@ -404,4 +405,124 @@ pub(super) fn temperature_groups(deadline: Instant) -> Vec<crate::ui::SensorGrou
         groups.push(SensorGroup::new(row, vec![obs]));
     });
     groups
+}
+
+use super::sensors::ProbeClient;
+use crate::checks::disk::{DiskError, DiskResult, choose_disk, volume_disks};
+use crate::ui::{DiskJob, DiskList};
+use std::{path::PathBuf, sync::Mutex};
+
+fn media(paths: &[PathBuf]) -> Option<Vec<u32>> {
+    use std::os::windows::{ffi::OsStrExt, io::FromRawHandle};
+    use windows_sys::Win32::{
+        Foundation::INVALID_HANDLE_VALUE,
+        Storage::FileSystem::{
+            CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE, GetVolumeNameForVolumeMountPointW,
+            GetVolumePathNameW, IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, OPEN_EXISTING,
+        },
+    };
+    let mut disks = vec![];
+    let exe = std::env::current_exe().ok()?;
+    for path in paths.iter().chain([&exe]) {
+        let full = path.canonicalize().ok()?;
+        let path: Vec<_> = full.as_os_str().encode_wide().chain([0]).collect();
+        let mut root = vec![0u16; 32768];
+        let mut volume = [0u16; 128];
+        if unsafe { GetVolumePathNameW(path.as_ptr(), root.as_mut_ptr(), root.len() as u32) } == 0
+            || unsafe {
+                GetVolumeNameForVolumeMountPointW(
+                    root.as_ptr(),
+                    volume.as_mut_ptr(),
+                    volume.len() as u32,
+                )
+            } == 0
+        {
+            return None;
+        }
+        let name = super::inventory::wide(&volume)?;
+        if !name.starts_with(r"\\?\Volume{") || !name.ends_with("}\\") {
+            return None;
+        }
+        let end = volume.iter().position(|&n| n == 0)?;
+        volume[end - 1] = 0;
+        let handle = unsafe {
+            CreateFileW(
+                volume.as_ptr(),
+                0,
+                FILE_SHARE_READ | FILE_SHARE_WRITE,
+                std::ptr::null(),
+                OPEN_EXISTING,
+                0,
+                null_mut(),
+            )
+        };
+        if handle == INVALID_HANDLE_VALUE {
+            return None;
+        }
+        let handle = unsafe { OwnedHandle::from_raw_handle(handle) };
+        let mut data = [0u8; 8 + 256 * 24];
+        let mut bytes = 0;
+        if unsafe {
+            DeviceIoControl(
+                handle.as_raw_handle(),
+                IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS,
+                std::ptr::null(),
+                0,
+                data.as_mut_ptr().cast(),
+                data.len() as u32,
+                &mut bytes,
+                null_mut(),
+            )
+        } == 0
+        {
+            // Включая ERROR_MORE_DATA. Первая часть списка не доказывает,
+            // что выбранная цель не входит в этот том.
+            return None;
+        }
+        disks.extend(volume_disks(data.get(..bytes as usize)?)?);
+    }
+    Some(disks)
+}
+
+fn disk_devices() -> Result<Vec<(u32, FoundDevice)>, DiskError> {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let wmi = LocalWmi::connect(r"root\cimv2").map_err(|_| DiskError::Changed)?;
+    wmi.query(DISKS, deadline, MAX_DEVICES, |row| {
+        row.string(w!("PNPDeviceID"))
+            .ok()
+            .filter(|s| !s.trim().is_empty())?;
+        let (device, identity) = physical(row);
+        Some((u32::try_from(identity?.number).ok()?, device))
+    })
+    .map(|v| v.into_iter().flatten().collect())
+    .map_err(|_| DiskError::Changed)
+}
+
+pub(crate) fn list_disks(
+    client: &Mutex<ProbeClient>,
+    paths: &[PathBuf],
+) -> Result<DiskList, DiskError> {
+    let targets = client
+        .try_lock()
+        .map_err(|_| DiskError::InUse)?
+        .list_disks()?;
+    Ok(DiskList::new(targets, disk_devices()?, media(paths)))
+}
+
+pub(crate) fn read_disk(
+    client: &Mutex<ProbeClient>,
+    job: DiskJob,
+    progress: impl FnMut(DiskResult),
+) -> Result<DiskResult, DiskError> {
+    // За время выбора возможны смена носителя отчётов и смена его номера.
+    // Сборщик ещё раз сверит саму цель на том же дескрипторе перед чтением.
+    let deadline = Instant::now() + Duration::from_secs(2);
+    choose_disk(&job.targets, job.id, media(&job.folders).as_deref(), false)?;
+    if Instant::now() >= deadline {
+        return Err(DiskError::Medium);
+    }
+    client
+        .try_lock()
+        .map_err(|_| DiskError::InUse)?
+        .read_disk(job.id, &job.cancel, progress)
 }

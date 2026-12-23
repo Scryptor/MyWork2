@@ -17,6 +17,11 @@ pub struct PciAddress {
     function: u32,
 }
 impl PciAddress {
+    #[cfg(windows)]
+    pub(crate) fn encoded(self) -> u64 {
+        u64::from(self.bus << 8 | self.device << 3 | self.function)
+    }
+
     pub fn new(bus: u32, device: u32, function: u32) -> Option<Self> {
         (bus < 256 && device < 32 && function < 8).then_some(Self {
             bus,

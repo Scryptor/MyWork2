@@ -331,3 +331,64 @@ impl Monitor {
             })
     }
 }
+
+/// Повторная проверка не использует кэш наблюдения. Выполняется только после
+/// подтверждения мастера. Здесь подключаются допущенные по стендам поставщики.
+pub(crate) fn check_load(
+    plan: &crate::ui::LoadPlan,
+) -> Result<crate::ui::CheckedLoad, crate::load::Refusal> {
+    use crate::load::{Refusal, memory_budget};
+    if plan.power == Power::Unknown || plan.power != power() {
+        return Err(Refusal::Power);
+    }
+    let memory = plan.request.requested.contains(&Workload::Memory);
+    if memory {
+        let available = native::memory()
+            .into_iter()
+            .find(|o| o.metric == Metric::MemoryAvailable)
+            .and_then(|o| o.value);
+        if available.and_then(|n| memory_budget(n as u64)).is_none() {
+            return Err(Refusal::Memory);
+        }
+    }
+    if (memory || plan.request.requested.contains(&Workload::Cpu))
+        && (!native::one_processor()
+            || plan
+                .devices
+                .iter()
+                .filter(|d| d.kind == "cpu" && d.present == Some(true))
+                .count()
+                != 1)
+    {
+        return Err(Refusal::Mapping);
+    }
+    let adapters = if let Some(expected) = plan.adapter {
+        let list = native::enumerate_adapters().map_err(|_| Refusal::Device)?;
+        let mut nodes = pnp::display_devices(Instant::now() + Duration::from_secs(2))
+            .map_err(|_| Refusal::Device)?;
+        let key = plan.gpu_key.as_ref().ok_or(Refusal::Mapping)?;
+        let target = plan
+            .devices
+            .iter()
+            .find(|d| d.kind == "gpu" && plan.request.targets.contains(&d.id))
+            .ok_or(Refusal::Device)?;
+        if !crate::load::gpu::same_device(key, target, expected, &mut nodes, &list) {
+            return Err(Refusal::Mapping);
+        }
+        list
+    } else {
+        vec![]
+    };
+    certified_source(plan, adapters)
+}
+
+// Ни один доступный графику источник ещё не подтверждает одновременно
+// физическое время измерения, точную цель и рабочую температурную границу.
+// Для включения нужен сам источник выдачи ControlSample со своей очередью,
+// независимой от рисования и таймера окна. Значения из ChartFrame не подходят.
+fn certified_source(
+    _plan: &crate::ui::LoadPlan,
+    _adapters: Vec<Adapter>,
+) -> Result<crate::ui::CheckedLoad, crate::load::Refusal> {
+    Err(crate::load::Refusal::Rule)
+}

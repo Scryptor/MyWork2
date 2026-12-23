@@ -912,6 +912,10 @@ pub(super) fn detail(s: &mut Scene, view: &ViewState, detail: Detail) {
                 CheckId::UsbData,
                 CheckId::DisplayColors,
                 CheckId::PowerCharge,
+                CheckId::StorageRead,
+                CheckId::CpuCompute,
+                CheckId::GpuCompute,
+                CheckId::MemoryPattern,
             ]
             .into_iter()
             .find(|&id| {
@@ -950,7 +954,15 @@ pub(super) fn detail(s: &mut Scene, view: &ViewState, detail: Detail) {
                 SOFT,
             ));
             let device = target(r, c);
-            if checks::supported(c.id) {
+            if checks::supported(c.id)
+                || matches!(
+                    c.id,
+                    CheckId::StorageRead
+                        | CheckId::CpuCompute
+                        | CheckId::GpuCompute
+                        | CheckId::MemoryPattern
+                )
+            {
                 rows.push(Row::new("Наблюдение", checks::observation(c), SOFT));
             }
             if c.id == CheckId::KeyboardKeys {

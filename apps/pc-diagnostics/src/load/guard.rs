@@ -7,7 +7,7 @@ use crate::{
 };
 use std::sync::{
     Arc, OnceLock,
-    atomic::{AtomicBool, AtomicU64, Ordering},
+    atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering},
     mpsc::{self, RecvTimeoutError, SyncSender},
 };
 use std::time::Duration;
@@ -220,8 +220,12 @@ impl Guard {
     }
 }
 
+const END_REACHED: u8 = 1;
+const WORKERS_SETTLED: u8 = 2;
+
 #[derive(Default)]
 struct State {
+    completion: AtomicU8,
     revoked: AtomicBool,
     expires: AtomicU64,
     confirmed: AtomicU64,
@@ -229,6 +233,15 @@ struct State {
 }
 
 impl State {
+    /// Штатный итог возможен после последней проверки исполнителей.
+    /// Поток защиты не ждёт их. Ошибку публикуем сразу при обнаружении.
+    fn finish(&self, end_at: u64, flag: u8) {
+        let complete = self.completion.fetch_or(flag, Ordering::AcqRel) | flag;
+        if complete == (END_REACHED | WORKERS_SETTLED) {
+            self.stop(|| end_at, None);
+        }
+    }
+
     fn stop(&self, stamp: impl FnOnce() -> u64, reason: Option<StopReason>) {
         // Отзыв для всех целей предшествует публикации, даже при двух
         // одновременных причинах. Повторный запуск требует нового объекта.
@@ -264,6 +277,7 @@ impl Lease {
 
 #[derive(Clone)]
 pub struct Signals {
+    pub(super) workers: Option<super::workers::Progress>,
     state: Arc<State>,
     sender: SyncSender<GuardEvent>,
     identity: Arc<Identity>,
@@ -272,6 +286,18 @@ pub struct Signals {
 }
 
 impl Signals {
+    pub fn worker_progress(&self) -> Option<super::WorkerProgress> {
+        self.workers.as_ref().map(|p| p.get())
+    }
+    #[cfg(any(windows, test))]
+    pub(super) fn settled(&self) {
+        self.state.finish(self.end_at, WORKERS_SETTLED);
+    }
+    pub(super) fn stop(&self, reason: StopReason) {
+        self.state
+            .stop(|| (self.clock)().min(self.end_at), Some(reason));
+    }
+
     pub(crate) fn adapter(&self) -> Option<&(DeviceId, Adapter)> {
         self.identity.adapter.as_ref()
     }
@@ -283,7 +309,8 @@ impl Signals {
         if let Some(reason) = self.identity.reason(&event) {
             self.state
                 .stop(|| (self.clock)().min(self.end_at), Some(reason));
-        } else if matches!(event, GuardEvent::Heartbeat(_) | GuardEvent::Measurement(_))
+        } else if self.state.completion.load(Ordering::Acquire) & END_REACHED == 0
+            && matches!(event, GuardEvent::Heartbeat(_) | GuardEvent::Measurement(_))
             && self.sender.try_send(event).is_err()
         {
             self.state.stop(
@@ -320,13 +347,23 @@ impl Supervisor {
         run: &ApprovedRun<A>,
         clock: impl Fn() -> u64 + Send + Sync + 'static,
     ) -> std::io::Result<Self> {
+        Self::start_inner(run, clock, false)
+    }
+
+    pub(super) fn start_inner<A>(
+        run: &ApprovedRun<A>,
+        clock: impl Fn() -> u64 + Send + Sync + 'static,
+        workers: bool,
+    ) -> std::io::Result<Self> {
         let mut guard = Guard::new(run);
         let state = Arc::new(State {
+            completion: AtomicU8::new(if workers { 0 } else { WORKERS_SETTLED }),
             confirmed: AtomicU64::new(run.approved_ms()),
             ..State::default()
         });
         let (sender, receiver) = mpsc::sync_channel(256);
         let signals = Signals {
+            workers: None,
             state: state.clone(),
             sender,
             identity: Arc::new(guard.identity.clone()),
@@ -354,7 +391,9 @@ impl Supervisor {
                             break;
                         }
                         Decision::Complete => {
-                            state.stop(|| guard.end_at, None);
+                            state.expires.store(0, Ordering::Release);
+                            state.confirmed.store(guard.end_at, Ordering::Release);
+                            state.finish(guard.end_at, END_REACHED);
                             break;
                         }
                         Decision::Continue(PhaseKind::Load) => {

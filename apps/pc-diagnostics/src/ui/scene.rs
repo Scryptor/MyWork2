@@ -344,13 +344,15 @@ pub fn compose(view: &ViewState, width: i32, height: i32) -> Scene {
         let active = view.running() && view.report().unwrap().run.state == crate::RunState::Running;
         scene.command(
             block(2),
-            if active && view.report().unwrap().run.mode == crate::RunMode::Monitor {
+            if view.disk.reading() {
+                "Остановить чтение"
+            } else if active && view.report().unwrap().run.mode == crate::RunMode::Monitor {
                 "Остановить запись"
             } else {
                 "Остановить нагрузку"
             },
             Action::Stop,
-            if active {
+            if active || view.disk.reading() {
                 Style::Danger
             } else {
                 Style::Disabled
@@ -396,6 +398,21 @@ fn status_line(view: &ViewState) -> (String, Color) {
     if let Some(error) = &view.error {
         return (format!("{saved_at}{error}"), RED);
     }
+    if view.disk.unconfirmed {
+        return (crate::checks::disk::DiskError::Unconfirmed.to_string(), RED);
+    }
+    if let Some((text, color)) = stress_line(view) {
+        let saved = if view.saving() {
+            "Идёт запись…"
+        } else if view.current_saved() {
+            "Копия сохранена"
+        } else if view.saved().is_some() {
+            "Есть изменения"
+        } else {
+            "Нет сохранённой копии"
+        };
+        return (format!("{text}   ·   {saved}"), color);
+    }
     if let Some(notice) = &view.notice {
         return (notice.clone(), AQUA);
     }
@@ -432,4 +449,60 @@ fn status_line(view: &ViewState) -> (String, Color) {
             AMBER,
         )
     }
+}
+
+fn stress_line(view: &ViewState) -> Option<(String, Color)> {
+    use crate::{PhaseKind, RunMode, RunState, load::WorkerPhase};
+    let report = view.report()?;
+    let run = &report.run;
+    if view.opened.is_some() || run.mode != RunMode::Stress {
+        return None;
+    }
+    let progress = view.charts.signals.as_ref()?.worker_progress()?;
+    let stopping = match progress.phase {
+        WorkerPhase::Stopped => "Остановка подтверждена",
+        WorkerPhase::Unconfirmed => "Остановка не подтверждена",
+        _ => "Ждём подтверждения остановки",
+    };
+    if run.state != RunState::Running {
+        return Some((
+            format!("{} · {stopping}", summary::run(report)),
+            if progress.phase == WorkerPhase::Stopped {
+                SOFT
+            } else {
+                AMBER
+            },
+        ));
+    }
+    if matches!(
+        progress.phase,
+        WorkerPhase::Stopping | WorkerPhase::Unconfirmed
+    ) {
+        return Some((stopping.into(), AMBER));
+    }
+    let profile = run.profile.as_ref()?;
+    let phase = run.phases.last()?;
+    let (label, total) = match phase.phase {
+        PhaseKind::Idle => ("Покой", profile.idle_s),
+        PhaseKind::Load => ("Нагрузка", profile.load_s),
+        PhaseKind::Cooldown => ("Остывание", profile.cooldown_s),
+        PhaseKind::Observe => return None,
+    };
+    let elapsed =
+        (view.session()?.elapsed_ms().saturating_sub(phase.start_ms) / 1000).min(u64::from(total));
+    let extra = if progress.phase == WorkerPhase::Stopped {
+        " · Остановка подтверждена"
+    } else {
+        ""
+    };
+    Some((
+        format!(
+            "{label}  {:02}:{:02} / {:02}:{:02}{extra}",
+            elapsed / 60,
+            elapsed % 60,
+            total / 60,
+            total % 60
+        ),
+        AQUA,
+    ))
 }

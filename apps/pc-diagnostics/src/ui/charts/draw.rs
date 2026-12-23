@@ -274,7 +274,12 @@ fn description(r: &Report, i: usize) -> Option<(Metric, String)> {
     Some((metric, format!("№{} · {}", n + 1, d.name)))
 }
 
-fn pages(s: &mut Scene, v: &ViewState, area: Rect, count: usize) -> Vec<(usize, Rect)> {
+pub(in crate::ui) fn pages(
+    s: &mut Scene,
+    v: &ViewState,
+    area: Rect,
+    count: usize,
+) -> Vec<(usize, Rect)> {
     let h = if s.compact && v.charts.profile {
         34
     } else if s.compact {
@@ -458,6 +463,120 @@ fn show_live(s: &mut Scene, area: Rect, item: &Live, g: &SensorGroup, editable: 
 fn profile(s: &mut Scene, v: &ViewState, sub: Rect, pane: Rect) {
     let Some(session) = v.session() else { return };
     let draft = &v.charts.draft;
+    if let Some(reason) = v.charts.refusal {
+        // Повторный щелчок на месте запуска не должен менять состав.
+        let line = (pane.h / 5).clamp(23, 40);
+        s.label(sub, "Нагрузка не запущена", 16, AMBER, true, Align::Left);
+        s.label(
+            pane.row(0, line),
+            draft.names(),
+            16,
+            LIGHT,
+            true,
+            Align::Left,
+        );
+        let message = if reason == crate::load::Refusal::NewRecording {
+            "Сохраните отчёт и откройте новый связанный осмотр. Текущая запись сохранена в памяти."
+                .to_owned()
+        } else {
+            reason.to_string()
+        };
+        s.label(pane.row(line, line), message, 15, AMBER, true, Align::Left);
+        let buttons = pane.row(2 * line, line);
+        s.button(
+            buttons.column(0, 2, 10),
+            "Изменить выбор",
+            Action::Chart(ChartAction::EditProfile),
+            Style::Normal,
+        );
+        if reason != crate::load::Refusal::NewRecording {
+            s.button(
+                buttons.column(1, 2, 10),
+                "Повторить проверку",
+                Action::Chart(ChartAction::Review(v.charts.action_base)),
+                Style::Selected,
+            );
+        }
+        return;
+    }
+    if let Some(review) = &v.charts.review {
+        let line = (pane.h / 5).clamp(23, 40);
+        let [idle, load, cool] = draft.durations;
+        s.label(
+            sub,
+            format!(
+                "Покой {} мин   ·   Нагрузка {} мин   ·   Остывание {} мин   ·   {}",
+                idle / 60,
+                load / 60,
+                cool / 60,
+                power(review.power)
+            ),
+            15,
+            SOFT,
+            true,
+            Align::Left,
+        );
+        s.label(
+            pane.row(0, line),
+            draft.names(),
+            16,
+            LIGHT,
+            true,
+            Align::Left,
+        );
+        s.label(
+            pane.row(line, line),
+            "Проверьте охлаждение и питание. При опасных признаках сразу остановите тест.",
+            15,
+            SOFT,
+            false,
+            Align::Left,
+        );
+        s.label(
+            pane.row(2 * line, line),
+            if v.files.folder.is_some() {
+                "Проверьте место и сохранение отчёта. При сбое записи возможна потеря данных."
+            } else {
+                "Папка не выбрана. Без сохранения при сбое возможна потеря данных."
+            },
+            15,
+            AMBER,
+            true,
+            Align::Left,
+        );
+        s.label(
+            pane.row(3 * line, line),
+            "Проверим все цели и датчики заново. Без подтверждения защиты запуск исключён.",
+            14,
+            SOFT,
+            false,
+            Align::Left,
+        );
+        let buttons = pane.row(4 * line, (pane.h - 4 * line).min(46));
+        s.button(
+            buttons.column(0, 2, 10),
+            "Изменить выбор",
+            Action::Chart(ChartAction::EditProfile),
+            Style::Normal,
+        );
+        s.button(
+            buttons.column(1, 2, 10),
+            if review.pending() {
+                "Проверяем допуск…"
+            } else if v.files.folder.is_none() {
+                "Запустить без сохранения"
+            } else {
+                "Запустить нагрузку"
+            },
+            Action::Chart(ChartAction::Confirm(review.token)),
+            if review.pending() {
+                Style::Disabled
+            } else {
+                Style::Primary
+            },
+        );
+        return;
+    }
     for (i, p) in [PhaseKind::Idle, PhaseKind::Load, PhaseKind::Cooldown]
         .into_iter()
         .enumerate()
@@ -488,24 +607,38 @@ fn profile(s: &mut Scene, v: &ViewState, sub: Rect, pane: Rect) {
     }
     let h = if s.compact { 28 } else { 43 };
     let targets = draft.targets(v.charts.frame.as_ref(), session);
-    let status = if draft.needs_recording(session) {
-        "Сохраните отчёт и откройте новый осмотр. Нагрузка недоступна.".into()
+    let needs = draft.needs_recording(session);
+    let status = if needs {
+        "Сохраните отчёт. Для другого состава нужен новый связанный осмотр.".into()
     } else if targets.is_empty() {
-        "Проверяем доступность устройств. Нагрузка не запускается.".into()
+        "Проверяем доступность устройств".into()
     } else {
         format!(
-            "Выбрано {}   ·   Нагрузка недоступна   ·   Можно наблюдать и записывать показания",
+            "Выбрано {}   ·   Нагрузка недоступна без проверки защиты",
             draft.count()
         )
     };
+    let width = if needs { 0 } else { 183 };
     s.label(
-        pane.row(0, h),
+        pane.row(0, h).part(0, pane.w - width),
         status,
-        if s.compact { 14 } else { 18 },
+        if s.compact { 14 } else { 16 },
         AMBER,
         true,
         Align::Left,
     );
+    if !needs {
+        s.button(
+            pane.row(0, h).part(pane.w - width, width),
+            "Проверить допуск",
+            Action::Chart(ChartAction::Review(v.charts.action_base)),
+            if draft.count() > 0 && !v.charts.expired {
+                Style::Primary
+            } else {
+                Style::Disabled
+            },
+        );
+    }
     for (i, row) in pages(s, v, pane.row(h + 4, pane.h - h - 4), targets.len()) {
         let item = &targets[i];
         let selected = draft.selected(item);

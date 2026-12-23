@@ -152,7 +152,7 @@ impl ViewState {
         if draft.selected.is_empty() {
             return Err(Refusal::Profile);
         }
-        if draft.needs_recording(session) {
+        if draft.needs_recording(session) || !session.fits_profile(draft.count()) {
             return Err(Refusal::NewRecording);
         }
         let frame = self
@@ -212,5 +212,269 @@ impl ViewState {
             load_s,
             cooldown_s,
         })
+    }
+}
+
+use crate::load::{
+    ApprovedRun, Capabilities, ControlSample, Hardware, LimitEvidence, Recording, admit,
+};
+
+/// Запрос для повторного чтения. Не даёт права запускать процесс.
+#[derive(Clone)]
+pub struct LoadPlan {
+    pub token: Uuid,
+    pub request: ProfileRequest,
+    pub power: Power,
+    pub adapter: Option<Adapter>,
+    pub gpu_key: Option<DeviceKey>,
+    pub devices: Vec<Device>,
+    pub checked_at: u64,
+}
+
+/// У измерений своё время источника. Время получения ответа окном применяется
+/// только для проверки их давности, в том числе после задержки очереди.
+pub struct CheckedLoad<A = Hardware> {
+    pub generation: u64,
+    pub power: Power,
+    pub adapters: Vec<Adapter>,
+    pub samples: Vec<ControlSample>,
+    pub evidence: Vec<LimitEvidence<A>>,
+    pub controls: Option<std::sync::mpsc::Receiver<ControlSample>>,
+}
+
+pub(in crate::ui) struct Review {
+    pub token: Uuid,
+    pub base: usize,
+    pub power: Power,
+    pending: Option<LoadPlan>,
+}
+
+impl Review {
+    pub fn pending(&self) -> bool {
+        self.pending.is_some()
+    }
+    pub fn overdue(&self, now: u64) -> bool {
+        self.pending
+            .as_ref()
+            .is_some_and(|p| now.saturating_sub(p.checked_at) > crate::load::MAX_AGE_MS)
+    }
+}
+
+impl Draft {
+    pub fn names(&self) -> String {
+        self.selected
+            .iter()
+            .map(|t| t.name.as_str())
+            .collect::<Vec<_>>()
+            .join("   ·   ")
+    }
+}
+
+impl ViewState {
+    pub(super) fn review_load(&mut self, base: usize) -> Result<(), Refusal> {
+        if self.disk_busy() || self.stress_busy() {
+            return Err(Refusal::Busy);
+        }
+        if self.charts.action_base != base || self.charts.review.is_some() {
+            return Err(Refusal::Mapping);
+        }
+        self.profile_devices()?;
+        let power = self.charts.frame.as_ref().ok_or(Refusal::Device)?.power;
+        if power == Power::Unknown {
+            return Err(Refusal::Power);
+        }
+        self.charts.refusal = None;
+        self.charts.review = Some(Review {
+            token: Uuid::new_v4(),
+            base,
+            power,
+            pending: None,
+        });
+        Ok(())
+    }
+
+    pub(super) fn confirm_load(&mut self, token: Uuid) -> Result<Option<LoadPlan>, Refusal> {
+        if self.disk_busy() || self.stress_busy() {
+            return Err(Refusal::Busy);
+        }
+        let Some(review) = self
+            .charts
+            .review
+            .as_ref()
+            .filter(|r| r.token == token && !r.pending())
+        else {
+            return Ok(None);
+        };
+        let mut selected = self.profile_devices()?;
+        let frame = self.charts.frame.as_ref().ok_or(Refusal::Device)?;
+        if review.base != self.charts.action_base {
+            return Err(Refusal::Mapping);
+        }
+        if frame.power != review.power {
+            return Err(Refusal::Power);
+        }
+        let power = review.power;
+        let memory = self
+            .charts
+            .draft
+            .selected
+            .iter()
+            .any(|t| t.work == Workload::Memory);
+        // Для одной памяти также предъявляем все необходимые процессоры.
+        if memory {
+            for group in frame
+                .groups
+                .iter()
+                .filter(|g| g.device.device.kind == "cpu")
+            {
+                if !group.mapped {
+                    return Err(Refusal::Mapping);
+                }
+                if !selected.iter().any(|d| d.key == group.device.key) {
+                    selected.push(group.device.clone());
+                }
+            }
+        }
+        let live = self.live.as_mut().ok_or(Refusal::Device)?;
+        for found in selected {
+            if live.device_id(&found.key).is_none() {
+                live.register_instance(found).map_err(|_| Refusal::Device)?;
+            }
+        }
+        for group in &mut self.charts.frame.as_mut().unwrap().groups {
+            if let Some(id) = live.device_id(&group.device.key) {
+                group.device.device.id = id.clone();
+            }
+        }
+        let request = self.requested_profile(crate::load::ALGORITHM)?;
+        let adapter = self
+            .charts
+            .draft
+            .selected
+            .iter()
+            .find(|t| t.work == Workload::Gpu)
+            .and_then(|t| t.adapter);
+        if request.requested.contains(&Workload::Gpu) && adapter.is_none() {
+            return Err(Refusal::Mapping);
+        }
+        let live = self.live.as_ref().unwrap();
+        let devices = live
+            .view()
+            .devices
+            .iter()
+            .filter(|d| {
+                request.targets.contains(&d.id)
+                    || d.kind == "cpu" && (memory || request.requested.contains(&Workload::Cpu))
+                    || d.kind == "gpu" && adapter.is_some()
+            })
+            .cloned()
+            .collect();
+        let gpu_key = self
+            .charts
+            .draft
+            .selected
+            .iter()
+            .find(|t| t.work == Workload::Gpu)
+            .map(|t| t.key.clone());
+        let plan = LoadPlan {
+            token,
+            request,
+            power,
+            adapter,
+            gpu_key,
+            devices,
+            checked_at: live.elapsed_ms(),
+        };
+        self.charts.review.as_mut().unwrap().pending = Some(plan.clone());
+        Ok(Some(plan))
+    }
+
+    pub(crate) fn checked_load<A>(
+        &mut self,
+        token: Uuid,
+        result: Result<CheckedLoad<A>, Refusal>,
+    ) -> Result<Option<ApprovedRun<A>>, Refusal> {
+        if !self
+            .charts
+            .review
+            .as_ref()
+            .is_some_and(|r| r.token == token && r.pending())
+        {
+            return Ok(None);
+        }
+        let review = self.charts.review.take().unwrap();
+        let plan = review.pending.unwrap();
+        if self.page != Page::Charts
+            || self.panel.is_some()
+            || !self.charts.profile
+            || !self.running()
+        {
+            return Ok(None);
+        }
+        if self.disk_busy() || self.stress_busy() {
+            return Err(Refusal::Busy);
+        }
+        let checked = result?;
+        let request = self.requested_profile(crate::load::ALGORITHM)?;
+        let live = self.live.as_mut().unwrap();
+        if request != plan.request
+            || review.base != self.charts.action_base
+            || plan
+                .devices
+                .iter()
+                .any(|old| !live.view().devices.contains(old))
+            || live.elapsed_ms().saturating_sub(plan.checked_at) > crate::load::MAX_AGE_MS
+        {
+            return Err(Refusal::Device);
+        }
+        if plan.power != checked.power
+            || self
+                .charts
+                .frame
+                .as_ref()
+                .is_none_or(|f| f.power != checked.power)
+        {
+            return Err(Refusal::Power);
+        }
+        let caps = Capabilities {
+            now_ms: live.elapsed_ms(),
+            generation: checked.generation,
+            power: checked.power,
+            devices: live.view().devices.clone(),
+            adapters: checked.adapters,
+            samples: checked.samples,
+            evidence: checked.evidence,
+            recording: Recording::from_report(live.view()),
+        };
+        let mut run = admit(&request, &caps)?;
+        run.controls = checked.controls;
+        if run.adapter() != plan.adapter {
+            return Err(Refusal::Mapping);
+        }
+        let mut overview = vec![];
+        if caps.recording.is_none() {
+            for i in self.charts.selected() {
+                let item = &self.charts.live[i];
+                let Some(id) = live.device_id(&item.key.device) else {
+                    continue;
+                };
+                if !plan.devices.iter().any(|d| d.id == *id) {
+                    continue;
+                }
+                let channel = item.key.metric.channel(id);
+                if !overview.contains(&channel) {
+                    overview.push(channel);
+                }
+            }
+        }
+        live.begin_profile(&run, &overview)
+            .map_err(|_| Refusal::Profile)?;
+        Ok(Some(run))
+    }
+
+    pub(in crate::ui) fn refuse_load(&mut self, reason: Refusal) {
+        self.charts.review = None;
+        self.charts.refusal = Some(reason);
+        self.error = Some(reason.to_string());
     }
 }

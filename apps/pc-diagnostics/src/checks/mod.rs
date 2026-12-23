@@ -1,5 +1,6 @@
 //! Ограниченный обмен между исполнителем одной проверки и окном.
 pub mod connectivity;
+pub mod disk;
 pub mod key_catalog;
 pub mod keyboard;
 pub mod manual;

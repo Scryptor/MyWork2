@@ -82,7 +82,7 @@ fn wide(path: &Path) -> Vec<u16> {
     path.as_os_str().encode_wide().chain([0]).collect()
 }
 
-fn system32() -> Option<PathBuf> {
+pub(crate) fn system32() -> Option<PathBuf> {
     let mut buffer = vec![0u16; 32768];
     let len = unsafe { GetSystemDirectoryW(buffer.as_mut_ptr(), buffer.len() as u32) } as usize;
     if len == 0 || len >= buffer.len() {
@@ -437,6 +437,72 @@ pub(crate) fn request() -> Result<ProbeClient, Access> {
     let mut client = launch.connect(process).map_err(|_| Access::Unavailable)?;
     client.hold_package(verified.held);
     Ok(client)
+}
+
+pub(crate) struct WorkerFiles {
+    pub worker: PathBuf,
+    _held: Vec<File>,
+}
+
+/// Обе стороны запуска сверяют издателя и расположение. В отличие от
+/// ProbeHost исполнитель всегда работает в контексте обычного пользователя.
+pub(crate) fn worker_files(parent: Option<u32>) -> Option<WorkerFiles> {
+    let publisher = option_env!("MWDIAG_PUBLISHER_SHA256")?;
+    let here = local_path(&std::env::current_exe().ok()?)?;
+    let root = if parent.is_some() {
+        here.parent()?.parent()?
+    } else {
+        here.parent()?
+    };
+    let entry = root.join("MyWorkDiagnostics.exe");
+    let worker = root.join("components").join("load-worker.exe");
+    if here != *if parent.is_some() { &worker } else { &entry }
+        || local_path(&entry)? != entry
+        || local_path(&worker)? != worker
+    {
+        return None;
+    }
+    let mut held = directory_chain(worker.parent()?)?;
+    let ui = locked_file(&entry)?;
+    let executable = locked_file(&worker)?;
+    let leaf = signer(&entry, &ui)?;
+    if signer(&worker, &executable)? != leaf || !crate::package::publisher_matches(publisher, leaf)
+    {
+        return None;
+    }
+    if let Some(pid) = parent {
+        use windows_sys::Win32::System::{
+            Diagnostics::ToolHelp::*,
+            Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION},
+        };
+        let raw = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+        if raw == INVALID_HANDLE_VALUE {
+            return None;
+        }
+        let snapshot = unsafe { OwnedHandle::from_raw_handle(raw) };
+        let mut info = PROCESSENTRY32W {
+            dwSize: size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        let mut ok = unsafe { Process32FirstW(snapshot.as_raw_handle(), &mut info) };
+        while ok != 0 && info.th32ProcessID != std::process::id() {
+            ok = unsafe { Process32NextW(snapshot.as_raw_handle(), &mut info) };
+        }
+        if ok == 0 || info.th32ParentProcessID != pid {
+            return None;
+        }
+        let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+        if handle.is_null()
+            || !process_matches(&unsafe { OwnedHandle::from_raw_handle(handle) }, &entry)
+        {
+            return None;
+        }
+    }
+    held.extend([ui, executable]);
+    Some(WorkerFiles {
+        worker,
+        _held: held,
+    })
 }
 
 #[cfg(test)]

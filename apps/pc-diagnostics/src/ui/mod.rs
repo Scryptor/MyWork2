@@ -3,6 +3,7 @@
 mod actions;
 mod charts;
 mod checks;
+mod disk;
 mod display;
 mod files;
 mod keyboard;
@@ -21,8 +22,9 @@ use crate::{
 };
 
 pub use actions::{Action, Effect, Picker, UiEvent, reduce};
-pub use charts::{ChartAction, ChartFrame, SensorGroup};
+pub use charts::{ChartAction, ChartFrame, CheckedLoad, LoadPlan, SensorGroup};
 pub use checks::Control;
+pub use disk::{DiskAction, DiskJob, DiskList};
 pub use display::Fill;
 pub use files::{FileOp, Files, SaveSource};
 pub use keyboard::KeyboardAction;
@@ -193,6 +195,7 @@ pub struct ViewState {
     recovery_folder: Option<PathBuf>,
     recovered_id: Option<crate::Uuid>,
     files: files::SaveState,
+    disk: disk::DiskState,
     reading: bool,
     picker: Option<Picker>,
     suggestion: Option<PathBuf>,
@@ -233,6 +236,7 @@ impl ViewState {
             recovery_folder: None,
             recovered_id: None,
             files: Default::default(),
+            disk: Default::default(),
             reading: false,
             picker: None,
             suggestion: None,

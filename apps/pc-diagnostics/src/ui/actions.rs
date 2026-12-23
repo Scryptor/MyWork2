@@ -1,4 +1,5 @@
 use super::*;
+use crate::checks::disk::{DiskError, DiskResult};
 use crate::{
     CheckDetails, CheckStatus, CollectionMode, Event, Group, InterruptReason, Order, Outcome,
     RunState, StopReason, Uuid,
@@ -14,6 +15,7 @@ pub enum Picker {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Action {
     Charts,
+    Disk(DiskAction),
     Chart(ChartAction),
     Keyboard(KeyboardAction),
     Manual(ManualAction),
@@ -57,6 +59,9 @@ pub enum Action {
 }
 
 pub enum UiEvent {
+    DiskList(Uuid, Result<DiskList, DiskError>),
+    DiskFinished(Uuid, Result<DiskResult, DiskError>),
+    LoadChecked(Uuid, Result<CheckedLoad, crate::load::Refusal>),
     /// Оба перечисления GPU, PnP и DXGI, завершились успешно.
     Readings(ChartFrame),
     /// Часть источников доступна, отсутствие GPU пока не подтверждено.
@@ -82,6 +87,10 @@ pub enum UiEvent {
 }
 
 pub enum Effect {
+    ListDisks(Uuid, Vec<PathBuf>),
+    ReadDisk(Box<DiskJob>),
+    CheckLoad(Box<LoadPlan>),
+    Launch(Box<crate::load::ApprovedRun>),
     RequestAccess,
     StartInventory,
     FindWorkshop,
@@ -99,6 +108,7 @@ pub fn reduce(view: &mut ViewState, event: UiEvent) -> Vec<Effect> {
         view.error = Some(message);
         view.close_after_save = false;
     }
+    view.sync_disk();
     view.sync_instrument();
     view.sync_manual();
     view.milestones(&mut effects);
@@ -115,6 +125,16 @@ impl ViewState {
             self.sync_guard()?;
         }
         match event {
+            UiEvent::DiskList(token, reply) => self.disk_list(token, reply)?,
+            UiEvent::DiskFinished(token, reply) => self.disk_finished(token, reply, effects)?,
+            UiEvent::LoadChecked(token, result) => match self.checked_load(token, result) {
+                Ok(Some(run)) => {
+                    effects.push(Effect::Launch(Box::new(run)));
+                    self.checkpoint(CheckpointTrigger::PhaseChanged, effects);
+                }
+                Ok(None) => (),
+                Err(reason) => self.refuse_load(reason),
+            },
             UiEvent::Readings(frame) => self.chart_update(frame, true),
             UiEvent::PartialReadings(frame) => self.chart_update(frame, false),
             UiEvent::Active => self.active = true,
@@ -267,12 +287,28 @@ impl ViewState {
             .map_err(|e| e.to_string())
     }
 
+    fn begin_tool(&mut self, id: CheckId, effects: &mut Vec<Effect>) -> Result<(), String> {
+        if matches!(
+            id,
+            CheckId::CpuCompute | CheckId::GpuCompute | CheckId::MemoryPattern
+        ) {
+            self.chart_open();
+            return self.chart_action(ChartAction::Profile, effects);
+        }
+        self.start_check(id)?;
+        if id == CheckId::StorageRead {
+            self.disk_action(DiskAction::Refresh, effects)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn start_check(&mut self, id: CheckId) -> Result<(), String> {
         let session = self.live.get_or_insert_with(|| {
             Session::start(Uuid::new_v4(), self.now, CollectionMode::Selected)
         });
         let report = session.view();
         let device = match self.page {
+            _ if id == CheckId::StorageRead => None,
             Page::Detail(Detail::Device(i)) => report
                 .devices
                 .get(i)
@@ -430,6 +466,9 @@ impl ViewState {
 
     fn action(&mut self, action: Action, effects: &mut Vec<Effect>) -> Result<(), String> {
         use Action::*;
+        if !matches!(action, Chart(_)) {
+            self.charts.review = None;
+        }
         if self.reading && !matches!(action, Close | Back | Stop | Discard) {
             return Ok(());
         }
@@ -450,6 +489,29 @@ impl ViewState {
         }
         if matches!(action, FirstPage | PreviousPage | NextPage | LastPage) {
             self.follow_key = false;
+        }
+        if matches!(action, Close | Finish | Stop) {
+            self.disk.cancel();
+        }
+        if action == Stop && self.disk.reading() {
+            return Ok(());
+        }
+        if self.disk.reading() && matches!(action, Finish | Skip | Suspend) {
+            return Err("Дождитесь остановки чтения.".into());
+        }
+        if matches!(
+            action,
+            Check(_) | Repeat | New | Full | Refresh | RetryAccess
+        ) {
+            if self.stress_busy() {
+                return Err(DiskError::Busy.to_string());
+            }
+            if self.disk.unconfirmed {
+                return Err(DiskError::Unconfirmed.to_string());
+            }
+            if self.disk.reading() {
+                return Err("Дождитесь остановки чтения.".into());
+            }
         }
         if action == Close {
             self.stop(effects)?;
@@ -472,6 +534,7 @@ impl ViewState {
             Chart(c) if self.page == Page::Charts && self.panel.is_none() => {
                 self.chart_action(c, effects)?
             }
+            Disk(c) => self.disk_action(c, effects)?,
             Keyboard(c) if self.running() => self.keyboard_action(c, effects)?,
             Manual(c) if self.panel.is_none() && self.running() => {
                 self.manual_action(c, effects)?
@@ -521,12 +584,12 @@ impl ViewState {
                     Effect::SuggestFolder,
                 ]);
             }
-            Check(id) if available => self.start_check(id)?,
+            Check(id) if available => self.begin_tool(id, effects)?,
             Repeat if available => {
                 if let Page::Result(index) = self.page
                     && let Some(row) = self.report().and_then(|r| r.checks.get(index))
                 {
-                    self.start_check(row.id)?;
+                    self.begin_tool(row.id, effects)?;
                 }
             }
             Skip if matches!(self.page, Page::Test(_)) => {
@@ -678,6 +741,12 @@ impl ViewState {
                         effects.push(Effect::File(FileOp::Recover(path)));
                     }
                     _ => {
+                        if self.files.folder.as_ref() != Some(&path) {
+                            if self.disk_busy() {
+                                return Err("Дождитесь остановки чтения перед сменой папки.".into());
+                            }
+                            self.disk.invalidate();
+                        }
                         self.files.select(&path);
                         self.panel = None;
                         if self.close_after_save {

@@ -152,4 +152,38 @@ public sealed class InventoryTests
         Assert.Equal("denied", page["status"]!.ToString());
         Assert.Null(page["value"]);
     }
+
+    [Fact]
+    public async Task DiskListHasOnlySessionKeysAndDisplayProperties()
+    {
+        using var stream = new Duplex(Frame(1,"capabilities"), Frame(2,"disk_list"), Frame(3,"stop"));
+        var lab = new DiskReadTests.Lab();
+        await new Collector([], null, new DiskRead(lab)).ServeAsync(stream, Session, default);
+        var frames = stream.Responses().ToArray();
+        Assert.Equal(3, frames.Length);
+        var item = Assert.Single(frames[1]["targets"]!.AsArray())!;
+        Assert.Equal(4, Guid.Parse(item["id"]!.ToString()).Version);
+        Assert.Equal("DEMO123", item["serial"]!.ToString());
+        Assert.Equal(5, item.AsObject().Count);
+        Assert.Equal(0, lab.Opens);
+    }
+
+    [Theory]
+    [InlineData("read", ",\"disk\":null")]
+    [InlineData("disk_begin", ",\"disk\":7")]
+    [InlineData("disk_begin", ",\"disk\":\"not-an-id\"")]
+    [InlineData("disk_list", ",\"path\":\"DEMO\"")]
+    [InlineData("disk_list", ",\"page\":0")]
+    [InlineData("disk_list", ",\"disk\":null")]
+    [InlineData("disk_begin", ",\"disk\":\"71e7b997-3257-4040-811d-a64eb78653dc\",\"offset\":0")]
+    [InlineData("disk_begin", ",\"disk\":\"71e7b997-3257-4040-811d-a64eb78653dc\"")]
+    public async Task DiskOperationsRejectPathsOffsetsAndUnissuedValues(string command, string suffix)
+    {
+        using var stream = new Duplex(Frame(1, "capabilities"), Frame(2, command, suffix));
+        var lab = new DiskReadTests.Lab();
+        var service = new Collector([], null, new DiskRead(lab)).ServeAsync(stream, Session, default);
+        await Assert.ThrowsAsync<InvalidDataException>(() => service);
+        Assert.Single(stream.Responses());
+        Assert.Equal(0, lab.Opens);
+    }
 }

@@ -57,7 +57,7 @@ internal static class Program
 
             // Все источники открываются лениво при первом read.
             var collector = new Collector([new CpuFrequency(), new CpuTemperature(elevated)],
-                elevated ? Inventory.ReadWindows : null);
+                elevated ? Inventory.ReadWindows : null, elevated ? new DiskRead(new WindowsDiskSource()) : null);
             await collector.ServeAsync(pipe, launch.Session, CancellationToken.None);
             return 0;
         }
