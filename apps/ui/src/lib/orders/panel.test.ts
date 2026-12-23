@@ -119,6 +119,23 @@ describe('orderPanel', () => {
 		off();
 	});
 
+	it('разворот сохраняется при переходе и при отказе в закрытии, сбрасывается при закрытии и выходе', async () => {
+		await orderPanel.open(1);
+		orderPanel.expanded = true;
+		await orderPanel.open(2);
+		expect(orderPanel.expanded).toBe(true);
+		const off = orderPanel.guard(async () => false);
+		await expect(orderPanel.close()).resolves.toBe(false);
+		off();
+		expect(orderPanel.expanded).toBe(true);
+		await orderPanel.close();
+		expect(orderPanel.expanded).toBe(false);
+		await orderPanel.open(3);
+		orderPanel.expanded = true;
+		orderPanel.reset();
+		expect(orderPanel.expanded).toBe(false);
+	});
+
 	it('a guard that fails keeps the order', async () => {
 		orderPanel.open(1);
 		const off = orderPanel.guard(() => Promise.reject(new Error('нет связи')));

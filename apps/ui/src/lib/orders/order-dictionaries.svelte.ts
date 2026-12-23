@@ -26,10 +26,10 @@ export function createOrderDictionaries(enabled: () => boolean) {
 		color: []
 	});
 
-	// The dictionaries of the fields, once per opening of the card: settings may have changed. The masters
-	// on their own: dictionaries not read leave them, and the other way round.
+	// Смена номера внутри открытой панели не требует повторного чтения справочников.
+	const isOpen = $derived.by(enabled);
 	$effect(() => {
-		if (!enabled()) return;
+		if (!isOpen) return;
 		const kinds = [
 			'warranty',
 			'client_part',

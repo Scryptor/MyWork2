@@ -20,6 +20,7 @@ export type LeaveGuard = () => Promise<boolean>;
  */
 class OrderPanel {
 	id = $state<number | null>(null);
+	expanded = $state(false);
 	warrantyFor = $state<number | null>(null);
 	back = $state.raw<PanelOptions['back'] | null>(null);
 	#neighbors: (() => number[]) | undefined;
@@ -80,6 +81,7 @@ class OrderPanel {
 
 	#shut(): void {
 		this.id = null;
+		this.expanded = false;
 		this.warrantyFor = null;
 		this.back = null;
 		this.#neighbors = undefined;

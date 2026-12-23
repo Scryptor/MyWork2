@@ -21,6 +21,7 @@
 	import { onDestroy, untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
+	import type { ResolvedPathname } from '$app/types';
 	import { page } from '$app/state';
 	import type { OrderListItem } from '$api/OrderListItem';
 	import { logout, revokeToken } from '#lib/api/auth.js';
@@ -358,6 +359,12 @@
 		})
 	);
 
+	// В развороте новый экран был бы закрыт заказом. Сначала дожидаемся его сохранения.
+	async function openScreen(path: ResolvedPathname) {
+		if (orderPanel.expanded && !(await orderPanel.close())) return;
+		await goto(path);
+	}
+
 	function onselect(item: CommandItem, opts: { alt: boolean }) {
 		const [kind, ...rest] = item.id.split(':');
 		const value = rest.join(':');
@@ -365,23 +372,23 @@
 		if (kind === 'order') {
 			const id = Number(value);
 			if (!opts.alt) return void orderPanel.open(id);
-			return void goto(resolve(`orders/${id}`));
+			return void openScreen(resolve(`orders/${id}`));
 		}
 		// A client: their panel on «Клиенты», with their orders.
-		if (kind === 'client') return void goto(resolve(clientHref(Number(value))));
-		if (kind === 'stock') return void goto(resolve(stockItemHref(Number(value))));
+		if (kind === 'client') return void openScreen(resolve(clientHref(Number(value))));
+		if (kind === 'stock') return void openScreen(resolve(stockItemHref(Number(value))));
 		const [command, arg] = value.split(':');
 		if (command === 'intake') intake.open();
 		else if (command === 'scan') scannerOpen = true;
 		else if (command === 'blankAct') void printDocument('blank_intake_act', {});
 		else if (command === 'theme') prefs.set({ theme: arg as ThemePref });
-		else if (command === 'settings') void goto(resolve('settings'));
-		else if (command === 'appearance') void goto(resolve('settings/appearance'));
-		else if (command === 'shortcuts') void goto(resolve('settings/shortcuts'));
+		else if (command === 'settings') void openScreen(resolve('settings'));
+		else if (command === 'appearance') void openScreen(resolve('settings/appearance'));
+		else if (command === 'shortcuts') void openScreen(resolve('settings/shortcuts'));
 		else if (command === 'sizeUp') stepSize(1);
 		else if (command === 'sizeDown') stepSize(-1);
 		else if (command === 'sizeAuto') autoSize();
-		else if (command === 'attention') void goto(resolve(`orders?attention=${arg}`));
+		else if (command === 'attention') void openScreen(resolve(`orders?attention=${arg}`));
 	}
 
 	// The scanner works from anywhere outside fields and modals; a scan into a field stays there.
@@ -495,7 +502,7 @@
 {#if signedOut}
 	<div class="app signing-out" role="status">{ru.app.signingOut}</div>
 {:else}
-	<div class="app">
+	<div class="app" inert={orderPanel.expanded}>
 		<AppShell bind:pinned={() => sidebarPinned, setSidebarPinned}>
 			{#snippet topbar()}
 				<AppTopBar
@@ -551,7 +558,7 @@
 			canViewStock={canSeeStock}
 			canEditStock={app.can('stock_edit')}
 			onorder={onscan}
-			onitem={(id) => void goto(resolve(stockItemHref(id)))}
+			onitem={(id) => void openScreen(resolve(stockItemHref(id)))}
 			onmoved={(message) => toast.show({ message, tone: 'success' })}
 		/>
 	{/if}

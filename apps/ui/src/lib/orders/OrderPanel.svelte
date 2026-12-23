@@ -44,7 +44,7 @@
 	import Tabs from '#lib/ui/Tabs.svelte';
 	const t = ru.order;
 	let workspace = $state<ReturnType<typeof OrderWorkspace> | null>(null);
-	let expanded = $state(false);
+	const expanded = $derived(orderPanel.expanded);
 	const layout = $derived(orderPanelLayout(display.value.layoutWidth, expanded));
 	const catalogs = createOrderDictionaries(() => orderPanel.id !== null);
 	const dictionaries = $derived(catalogs.value);
@@ -110,10 +110,7 @@
 
 	function load(id: number | null) {
 		orderActions.deleteOpen = false;
-		if (id === null) {
-			refocusId = null;
-			expanded = false;
-		}
+		if (id === null) refocusId = null;
 		return opened.open(id);
 	}
 
@@ -284,7 +281,7 @@
 			<IconButton
 				label={expanded ? t.collapsePanel : t.expandPanel}
 				icon={expanded ? Minimize2 : Maximize2}
-				onclick={() => (expanded = !expanded)}
+				onclick={() => (orderPanel.expanded = !expanded)}
 			/>
 		{/if}
 	{/snippet}

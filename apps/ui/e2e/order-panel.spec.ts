@@ -1117,3 +1117,69 @@ test('частые работы для типа устройства есть в
 	await page.getByRole('button', { name: 'Из справочника' }).click();
 	await expect(frequent.getByRole('button')).toHaveText(['Замена аккумулятора']);
 });
+
+test('панель повторно читает справочники при новом открытии, но не при смене заказа', async ({
+	page,
+	request
+}) => {
+	const model = uniq('Справочники');
+	const older = await createOrder(request, { model });
+	const newer = await createOrder(request, { model });
+	let reads = 0;
+	page.on('request', (r) => {
+		if (r.url().endsWith('/api/v1/dictionaries/condition/usage')) reads++;
+	});
+	await openPanel(page, model, newer.id);
+	await expect.poll(() => reads).toBe(1);
+	await page.keyboard.press('Alt+ArrowDown');
+	const panel = panelOf(page, older.id);
+	await expect(panel.getByRole('textbox', { name: 'Неисправность' })).toBeVisible();
+	expect(reads).toBe(1);
+	await page.keyboard.press('Escape');
+	await expect(panel).toBeHidden();
+	await rowOf(page, older.id).getByRole('gridcell').nth(3).click();
+	await expect(panel).toBeVisible();
+	await expect.poll(() => reads).toBe(2);
+});
+
+test('из развёрнутого заказа палитра открывает прямую ссылку на другой заказ после сохранения', async ({
+	page,
+	request
+}) => {
+	const a = await createOrder(request, { model: uniq('Первый') });
+	const b = await createOrder(request, { model: uniq('Второй') });
+	await openPanel(page, a.model, a.id);
+	const panel = panelOf(page, a.id);
+	await panel.getByRole('button', { name: 'Развернуть заказ' }).click();
+	const change = uniq('Нет звука');
+	await panel.getByRole('textbox', { name: 'Неисправность' }).fill(change);
+	const modifier = await mod(page);
+	await page.keyboard.press(modifier + '+KeyF');
+	const palette = page.getByRole('dialog', { name: 'Найти или выполнить' });
+	await palette.getByRole('combobox').fill(String(b.id));
+	await expect(palette.getByRole('option').first()).toContainText('№ ' + b.id);
+	await page.keyboard.press(modifier + '+Enter');
+	await expect(page).toHaveURL(new RegExp('/orders/' + b.id + '$'));
+	await expect(panel).toBeHidden();
+	await expect(page.getByRole('heading', { name: '№ ' + b.id, level: 1 })).toBeVisible();
+	expect((await fetchOrder(request, a.id)).malfunction).toBe(change);
+});
+
+test('в развёрнутом заказе фильтр таблицы недоступен для фокуса до сворачивания', async ({
+	page,
+	request
+}) => {
+	const order = await createOrder(request, { model: uniq('Фокус') });
+	await openPanel(page, order.model, order.id);
+	const panel = panelOf(page, order.id);
+	const filter = page.getByRole('searchbox', { name: 'Фильтр списка' });
+	const input = await filter.elementHandle();
+	await panel.getByRole('button', { name: 'Развернуть заказ' }).click();
+	const collapse = panel.getByRole('button', { name: 'Свернуть заказ' });
+	await collapse.focus();
+	await input.evaluate((node) => (node as HTMLElement).focus());
+	await expect(collapse).toBeFocused();
+	await collapse.click();
+	await page.keyboard.press('Slash');
+	await expect(filter).toBeFocused();
+});
