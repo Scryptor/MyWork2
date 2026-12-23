@@ -1,6 +1,6 @@
 //! Основной HTTPS для рабочих мест и один необязательный порт для телефона.
 //! У каждого своя остановка подписок, у обоих одна база и общий лимит попыток входа.
-use super::diagnostics::{LocalAddress, Receiver};
+use super::diagnostics::{Distribution, LocalAddress, Receiver};
 use super::{LanHttp, PhoneHttps, PhoneStatus, discovery, lan, pairing::Pairing, phone_tls, tls};
 use axum::{Router, extract::ConnectInfo};
 use hyper_util::rt::{TokioIo, TokioTimer};
@@ -22,6 +22,7 @@ pub(super) struct Host {
     pub pin: String,
     pub pairing: Pairing,
     pub diagnostics: Receiver,
+    pub distribution: Distribution,
     pub discoverable: bool,
     pub phone_problem: Option<String>,
     config: ApiConfig,
@@ -39,7 +40,7 @@ enum PhoneMode {
     Https(PhoneStatus, Vec<u8>),
 }
 
-struct Serving {
+pub(super) struct Serving {
     shutdown: CancellationToken,
     task: JoinHandle<()>,
 }
@@ -174,6 +175,7 @@ impl Host {
             pin: identity.pin,
             pairing,
             diagnostics,
+            distribution: Distribution::new(data, shutdown.child_token(), local_test).await,
             discoverable: discovery.is_some(),
             phone_problem: None,
             config,
@@ -255,6 +257,7 @@ impl Host {
     pub async fn stop(mut self) {
         self.diagnostics.configure(None);
         self.desktop.shutdown.cancel();
+        self.distribution.stop_page().await;
         self.stop_phone().await;
         let _ = (&mut self.desktop.task).await;
     }
@@ -278,6 +281,35 @@ impl Drop for Serving {
 }
 
 impl Serving {
+    pub(super) fn page(
+        listener: TcpListener,
+        router: Router,
+        shutdown: CancellationToken,
+        address: lan::Address,
+        mask: Ipv4Addr,
+    ) -> Self {
+        Self::start(
+            listener,
+            router,
+            shutdown,
+            None,
+            Some((address, mask)),
+            None,
+        )
+    }
+
+    pub(super) fn live(&self) -> bool {
+        !self.shutdown.is_cancelled() && !self.task.is_finished()
+    }
+
+    pub(super) async fn stop_page(mut self) {
+        // Раздача не меняет базу. Медленный клиент не должен задержать
+        // смену интерфейса или выход из MyWork.
+        self.shutdown.cancel();
+        self.task.abort();
+        let _ = (&mut self.task).await;
+    }
+
     fn start(
         listener: TcpListener,
         router: Router,

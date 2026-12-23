@@ -1,11 +1,15 @@
 //! Приём осмотров работает только на основном HTTPS главного компьютера.
 //! В сетевой протокол не входят операции сотрудника и данные карточек.
+pub(crate) mod commands;
 mod limits;
-#[cfg(test)]
 pub(super) mod package;
-#[cfg(test)]
 pub(super) mod page;
 mod receive;
+mod settings;
+
+#[cfg(test)]
+pub(super) use settings::Adapter;
+pub(super) use settings::{DiagnosticConfig, Distribution};
 
 use super::discovery;
 use axum::{Router, routing::post};

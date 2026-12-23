@@ -126,3 +126,39 @@ export async function prepareTransfer(): Promise<[string, TransferReport] | null
 		token: getToken() ?? ''
 	});
 }
+
+// Локальная настройка хоста. Путь к ZIP и адрес открытия определяет сама программа.
+export interface DiagnosticAdapter {
+	ip: string;
+	mask: string;
+}
+
+export interface DiagnosticConfig {
+	adapter: DiagnosticAdapter | null;
+	port: number;
+	receive: boolean;
+	share: boolean;
+}
+
+export interface DiagnosticStatus {
+	adapters: DiagnosticAdapter[];
+	config: DiagnosticConfig;
+	receive_address: string | null;
+	page_url: string | null;
+	code: string;
+	fingerprint: string;
+	problem: string | null;
+	package: { version: string; sha256: string; size: number; signed: boolean } | null;
+	package_problem: string | null;
+}
+
+export const diagnosticsStatus = () =>
+	desktopCommand<DiagnosticStatus>('diagnostics_status', { token: getToken() ?? '' });
+export const configureDiagnostics = (config: DiagnosticConfig) =>
+	desktopCommand<DiagnosticStatus>('configure_diagnostics', { token: getToken() ?? '', config });
+export const installDiagnosticsPackage = () =>
+	desktopCommand<DiagnosticStatus | null>('install_diagnostics_package', {
+		token: getToken() ?? ''
+	});
+export const openDiagnosticsPage = () =>
+	desktopCommand('open_diagnostics_page', { token: getToken() ?? '' });

@@ -33,23 +33,33 @@ pub(super) fn find_free(
     alternatives: &[u16],
     exclude: Option<u16>,
 ) -> Option<u16> {
-    std::iter::once(requested)
-        .chain(alternatives.iter().copied())
-        .find(|&port| {
-            port != 0
-                && Some(port) != exclude
-                && TcpSocket::new_v4()
-                    .and_then(|socket| {
-                        // Те же параметры, что у TcpListener::bind при перезапуске.
-                        #[cfg(unix)]
-                        socket.set_reuseaddr(true)?;
-                        socket.bind((ip, port).into())
-                    })
-                    .inspect_err(|error| {
-                        crate::support::network(true, format!("TCP bind {ip}:{port} · {error}"))
-                    })
-                    .is_ok()
-        })
+    available(
+        ip,
+        std::iter::once(requested).chain(alternatives.iter().copied()),
+        exclude.as_slice(),
+    )
+}
+
+pub(super) fn available(
+    ip: Ipv4Addr,
+    choices: impl IntoIterator<Item = u16>,
+    reserved: &[u16],
+) -> Option<u16> {
+    choices.into_iter().find(|&port| {
+        port != 0
+            && !reserved.contains(&port)
+            && TcpSocket::new_v4()
+                .and_then(|socket| {
+                    // Те же параметры, что у TcpListener::bind при перезапуске.
+                    #[cfg(unix)]
+                    socket.set_reuseaddr(true)?;
+                    socket.bind((ip, port).into())
+                })
+                .inspect_err(|error| {
+                    crate::support::network(true, format!("TCP bind {ip}:{port} · {error}"))
+                })
+                .is_ok()
+    })
 }
 
 impl Network {
@@ -90,7 +100,12 @@ impl Network {
             } else {
                 [8080, 8081, 8888, 18080]
             };
-            Some(find_free(phone.ip, phone.port, &alternatives, Some(host))
+            let page = state
+                .host
+                .as_ref()
+                .and_then(|h| h.distribution.port())
+                .unwrap_or_default();
+            Some(available(phone.ip, std::iter::once(phone.port).chain(alternatives), &[host,page])
                 .ok_or("Не удалось подобрать порт для телефона. Укажите другой порт в параметрах подключения")?)
         } else {
             None

@@ -4,6 +4,8 @@
 	import Camera from '@lucide/svelte/icons/camera';
 	import Laptop from '@lucide/svelte/icons/laptop';
 	import Monitor from '@lucide/svelte/icons/monitor';
+	import Activity from '@lucide/svelte/icons/activity';
+	import DiagnosticNetwork from './DiagnosticNetwork.svelte';
 	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
 	import DesktopInvite from './DesktopInvite.svelte';
 	import JoinWorkshop from './JoinWorkshop.svelte';
@@ -72,7 +74,7 @@
 
 	const t = ru.network;
 	const desktop = isTauri();
-	type Stage = 'home' | 'share' | 'phone' | 'join' | 'server';
+	type Stage = 'home' | 'share' | 'phone' | 'join' | 'server' | 'diagnostics';
 	let stage = $state<Stage>('home');
 	let goal = $state<'login' | 'photo'>();
 	let clientAction = $state<'connect' | 'leave'>();
@@ -198,7 +200,10 @@
 	onMount(() => {
 		loadStatus();
 		return onSupportReset(() => {
-			if (server || wizard || stage === 'server') {
+			if (stage === 'diagnostics') {
+				stage = 'home';
+				connection = undefined;
+			} else if (server || wizard || stage === 'server') {
 				closeVps();
 				stage = 'home';
 				connection = undefined;
@@ -319,6 +324,14 @@
 									onclick={() => selectStage('share')}
 								/>
 							{/if}
+							{#if manage && !openMode && connection.mode === 'host'}
+								<OptionCard
+									title={t.pc.title}
+									description={t.pc.intro}
+									icon={Activity}
+									onclick={() => selectStage('diagnostics')}
+								/>
+							{/if}
 							{#if connection.mode !== 'host' && !archived && !managedVps && !editingVps}
 								<OptionCard
 									title={t.here}
@@ -347,6 +360,10 @@
 				>
 			{/if}
 		</div>
+	{/if}
+
+	{#if guided && manage && !openMode && connection.mode === 'host' && stage === 'diagnostics'}
+		<Card><DiagnosticNetwork onbusy={(value) => (serverBusy = value)} /></Card>
 	{/if}
 
 	{#if vpsOwner && !transfer && stage === 'server'}

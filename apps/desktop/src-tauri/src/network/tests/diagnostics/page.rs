@@ -18,7 +18,7 @@ use tokio::net::TcpListener;
 
 const FIXTURE: &str = "UEsDBBQAAAAAAAAAIQBJUotJIAAAACAAAAANAAAAU3ludGhldGljLnR4dE15V29yayBkaWFnbm9zdGljcyBkb3dubG9hZCB0ZXN0UEsBAhQDFAAAAAAAAAAhAElSi0kgAAAAIAAAAA0AAAAAAAAAAAAAAIABAAAAAFN5bnRoZXRpYy50eHRQSwUGAAAAAAEAAQA7AAAASwAAAAAA";
 
-fn client() -> reqwest::Client {
+pub(super) fn client() -> reqwest::Client {
     let _ = tokio_rustls::rustls::crypto::ring::default_provider().install_default();
     reqwest::Client::builder()
         .no_proxy()
@@ -43,7 +43,7 @@ async fn serve(catalog: Catalog, subnet: Subnet) -> (String, tokio::task::JoinHa
     (format!("http://{local}"), task)
 }
 
-fn source(data: &Path) -> Vec<u8> {
+pub(super) fn source(data: &Path) -> Vec<u8> {
     let path = std::env::var_os("MW_TEST_DIAGNOSTICS_ZIP");
     let bytes = match path {
         Some(file) => {

@@ -1,7 +1,7 @@
 //! Настройки этого компьютера. Права на управление хостом проверяются по локальной сессии.
 //! Режим рабочего места меняется с перезапуском, чтобы разделить хранилища и сессии.
 mod custom_tls;
-mod diagnostics;
+pub(crate) mod diagnostics;
 mod discovery;
 mod host;
 mod lan;
@@ -98,6 +98,8 @@ pub(crate) struct Settings {
     // HTTP не сохраняется даже после штатного выхода.
     #[serde(skip_serializing_if = "Option::is_none")]
     phone: Option<PhoneHttps>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    diagnostics: Option<diagnostics::DiagnosticConfig>,
     pub peer: Option<Peer>,
     #[serde(skip_serializing_if = "Option::is_none")]
     archived: Option<String>,
@@ -335,6 +337,7 @@ impl Network {
                             Err(problem) => host.phone_problem = Some(problem),
                         }
                     }
+                    host.restore_diagnostics(&mut state.settings, data).await;
                     state.host = Some(host);
                 }
                 Err(message) => {
@@ -603,6 +606,9 @@ impl Network {
                 None
             };
             let mut host = Host::start(core, &self.data, &self.ui, port, false).await?;
+            let config = *settings
+                .diagnostics
+                .get_or_insert_with(|| host.diagnostic_defaults(state.settings.host.is_none()));
             if let Err(e) = settings.save_settings(&self.data) {
                 host.stop().await;
                 return Err(e);
@@ -610,6 +616,8 @@ impl Network {
             if let Some(ready) = ready {
                 host.attach(core, ready);
             }
+            host.resume_diagnostics(config, settings.phone.as_ref().map(|p| p.port))
+                .await;
             state.host = Some(host);
         } else {
             settings.save_settings(&self.data)?;
@@ -632,6 +640,7 @@ impl Network {
         let host = state.host.as_mut().ok_or("Сначала включите режим хоста")?;
         if let Some(config) = config {
             host.ensure_free()?;
+            host.check_phone_port(config.port)?;
             let ready = PreparedPhone::http(host.port, config).await?;
             host.attach(core, ready);
         } else if host.http_config().is_some() {
@@ -656,6 +665,7 @@ impl Network {
         }
         if let Some(phone) = &settings.phone {
             host.ensure_free()?;
+            host.check_phone_port(phone.port)?;
             let ready = PreparedPhone::https(host.port, core, &self.data, phone).await?;
             settings.save_settings(&self.data)?;
             host.attach(core, ready);

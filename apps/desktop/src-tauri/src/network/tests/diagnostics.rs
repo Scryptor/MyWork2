@@ -492,3 +492,6 @@ async fn at_most_two_uploads_recheck_service_before_accepting_the_rest() {
 
 #[path = "diagnostics/page.rs"]
 mod diagnostics_page;
+
+#[path = "diagnostics/settings.rs"]
+mod diagnostics_settings;

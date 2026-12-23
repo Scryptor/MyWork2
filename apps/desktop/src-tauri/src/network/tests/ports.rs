@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 // Сокет в этих тестах нужно отпустить и привязать заново. Не берём для него
 // временный порт ОС, который параллельный клиент может занять между вызовами.
-async fn spare_listener() -> TcpListener {
+pub(super) async fn spare_listener() -> TcpListener {
     static NEXT: AtomicU32 = AtomicU32::new(0);
     for _ in 0..10_000 {
         let n = u64::from(NEXT.fetch_add(1, Ordering::Relaxed));

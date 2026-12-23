@@ -101,6 +101,13 @@ pub struct Catalog {
 }
 
 impl Catalog {
+    pub fn unavailable() -> Self {
+        Self {
+            content: Arc::new(RwLock::new(Err(UNREADABLE.to_owned()))),
+            replace: Arc::default(),
+        }
+    }
+
     pub fn load(data: &Path) -> Self {
         Self {
             content: Arc::new(RwLock::new(Package::read(&data.join(FILE)))),
