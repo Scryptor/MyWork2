@@ -8,6 +8,7 @@ use super::*;
 use crate::{
     DeviceChange,
     checks::keyboard::KeyEvent,
+    load::GuardEvent,
     win::{elevation, inventory::WindowsInventory, sensors::ProbeClient},
 };
 use paint::Frame;
@@ -51,6 +52,7 @@ enum Input {
     Inactive,
     Size,
     Timer,
+    Power(GuardEvent),
     Click(i32, i32, bool),
     Move(i32, i32),
     Close,
@@ -125,6 +127,20 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             WM_SIZE if wp == SIZE_MINIMIZED as usize => queue(Input::Inactive),
             WM_SIZE => queue(Input::Size),
             WM_TIMER => queue(Input::Timer),
+            WM_POWERBROADCAST => {
+                match wp as u32 {
+                    PBT_APMSUSPEND | PBT_APMRESUMEAUTOMATIC | PBT_APMRESUMESUSPEND => {
+                        queue(Input::Power(GuardEvent::Sleep));
+                    }
+                    PBT_APMPOWERSTATUSCHANGE => {
+                        queue(Input::Power(
+                            GuardEvent::Power(crate::win::monitor::power()),
+                        ));
+                    }
+                    _ => (),
+                }
+                1
+            }
             WM_LBUTTONDOWN | WM_LBUTTONUP => queue(Input::Click(x, y, msg == WM_LBUTTONDOWN)),
             WM_RBUTTONDOWN | WM_RBUTTONUP => queue(Input::PointerButton(
                 x,
@@ -296,6 +312,7 @@ struct Window {
     edit: Option<Edit>,
     surface: Option<fill::Surface>,
     inventory: Option<WindowsInventory>,
+    monitor: Option<crate::win::monitor::Monitor>,
     client: Option<Arc<Mutex<ProbeClient>>>,
     tx: mpsc::Sender<Reply>,
     rx: mpsc::Receiver<Reply>,
@@ -346,6 +363,9 @@ pub(super) fn launch(mode: LaunchMode) -> Result<(), AppError> {
             -1 => return Err(AppError::Window),
             0 => break,
             _ => (),
+        }
+        if let Some(guard) = &window.view.charts.signals {
+            guard.heartbeat();
         }
         // На схеме не вызываем TranslateMessage и не создаём WM_CHAR.
         if msg.hwnd == hwnd
@@ -410,6 +430,7 @@ impl Window {
             edit: None,
             surface: None,
             inventory: None,
+            monitor: None,
             client: None,
             tx,
             rx,
@@ -466,7 +487,12 @@ impl Window {
                 }
             }
             // Поиск мастерской подключается в задаче 12, исполнитель нагрузки в задаче 10.
-            Effect::FindWorkshop | Effect::StopRun => (),
+            Effect::FindWorkshop => (),
+            Effect::StopRun => {
+                if let Some(guard) = &self.view.charts.signals {
+                    guard.send(GuardEvent::Manual);
+                }
+            }
         }
     }
 
@@ -537,6 +563,7 @@ impl Window {
                 return;
             }
         }
+        let guard = self.view.charts.signals.clone();
         if let Some(inventory) = &mut self.inventory
             && let Some(live) = self.view.live.as_mut()
         {
@@ -547,6 +574,9 @@ impl Window {
                 .and_then(|i| live.view().checks.get(i))
                 .and_then(|c| c.device.clone());
             match inventory.update(live, now, |id| {
+                if let Some(guard) = &guard {
+                    guard.send(GuardEvent::DeviceLost(id.clone()));
+                }
                 if Some(id) == selected.as_ref() {
                     self.view.instrument.stop_stream();
                 }
@@ -575,11 +605,46 @@ impl Window {
                 self.effect(effect);
             }
         }
+        if self.view.monitor_requested() {
+            if self.monitor.is_none() {
+                self.monitor = crate::win::monitor::Monitor::new().ok();
+                if self.monitor.is_none() {
+                    self.view.error = Some("Не удалось запустить чтение датчиков.".into());
+                }
+            }
+            if let Some(live) = self.view.session_mut() {
+                let _ = live.apply(crate::Event::Tick(now));
+                if let Some(frame) = self
+                    .monitor
+                    .as_mut()
+                    .and_then(|m| m.poll(live, self.client.clone()))
+                {
+                    let base = self.view.charts.action_base;
+                    self.dispatch(UiEvent::Readings(frame));
+                    if self.view.charts.action_base != base
+                        && self.down == Some(Action::Chart(ChartAction::Record))
+                    {
+                        self.down = None;
+                    }
+                    changed = true;
+                }
+            }
+        }
+        let before = self
+            .view
+            .report()
+            .map(|r| (r.samples.len(), r.run.state, r.run.phases.len()));
         let page = self.view.page;
         let signal = self.view.signal_active();
+        let expired = self.view.charts.expired;
         changed |= self.view.probe_pending();
         self.dispatch(UiEvent::Tick(now));
-        changed |= signal != self.view.signal_active();
+        changed |= signal != self.view.signal_active() || expired != self.view.charts.expired;
+        changed |= before
+            != self
+                .view
+                .report()
+                .map(|r| (r.samples.len(), r.run.state, r.run.phases.len()));
         if self.view.probe_pending() {
             self.dispatch(UiEvent::PollProbe);
         }
@@ -719,6 +784,12 @@ impl Window {
                 self.layout();
             }
             Input::Timer => self.tick(),
+            Input::Power(event) => {
+                if let Some(guard) = &self.view.charts.signals {
+                    guard.send(event);
+                }
+                self.tick();
+            }
             Input::Close => self.activate(Action::Close),
             Input::Move(x, y) => {
                 let action = self.scene.hit(x * 96 / self.dpi, y * 96 / self.dpi);

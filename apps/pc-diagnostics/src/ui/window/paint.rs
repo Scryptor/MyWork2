@@ -274,6 +274,29 @@ fn draw(dc: HDC, frame: &Frame) {
                         SRCCOPY,
                     );
                 }
+                Shape::Curve(points, color) => {
+                    let points: Vec<_> = points
+                        .iter()
+                        .map(|&(x, y)| POINT {
+                            x: px(x, dpi),
+                            y: px(y, dpi),
+                        })
+                        .collect();
+                    let pen = CreatePen(PS_SOLID, px(2, dpi).max(1), rgb(*color));
+                    let old = SelectObject(dc, pen);
+                    if points.len() > 1 {
+                        Polyline(dc, points.as_ptr(), points.len() as i32);
+                    }
+                    if let Some(p) = points.last() {
+                        let side = px(if points.len() == 1 { 3 } else { 2 }, dpi);
+                        let brush = SelectObject(dc, GetStockObject(DC_BRUSH));
+                        SetDCBrushColor(dc, rgb(*color));
+                        Ellipse(dc, p.x - side, p.y - side, p.x + side + 1, p.y + side + 1);
+                        SelectObject(dc, brush);
+                    }
+                    SelectObject(dc, old);
+                    DeleteObject(pen);
+                }
                 Shape::Box(r, fill, stroke, radius) => box_shape(
                     dc,
                     scale(*r, dpi),

@@ -284,6 +284,20 @@ impl DeviceRegistry {
         let record = self.keys.get(key)?;
         Some(&self.devices[record.index].id)
     }
+    pub(crate) fn only_detected_key(&self, kind: &str) -> Option<&DeviceKey> {
+        let mut active = self.devices.iter().enumerate().filter(|(_, d)| {
+            d.kind == kind && d.origin == Origin::Detected && d.present == Some(true)
+        });
+        let (index, _) = active.next()?;
+        if active.next().is_some() {
+            return None;
+        }
+        self.keys
+            .iter()
+            .find(|(_, b)| b.index == index)
+            .map(|(key, _)| key)
+    }
+
     pub(crate) fn entries(&self) -> impl Iterator<Item = &InventoryEntry> {
         self.fields.values().flat_map(|fields| fields.values())
     }

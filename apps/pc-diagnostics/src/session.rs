@@ -16,6 +16,8 @@ use crate::{
     model::*,
 };
 
+mod recording;
+
 pub const POLL_TIMEOUT_MS: u64 = 15_000;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -186,6 +188,10 @@ impl Session {
     /// Текущее содержимое для окна. Публичная редакция выделяется только snapshot.
     pub fn view(&self) -> &Report {
         &self.report
+    }
+
+    pub(crate) fn single_processor_key(&self) -> Option<&DeviceKey> {
+        self.registry.only_detected_key("cpu")
     }
 
     pub fn device_id(&self, key: &DeviceKey) -> Option<&DeviceId> {
@@ -651,19 +657,8 @@ impl Session {
                 power,
                 channels,
             } => self.start_run(profile, power, channels)?,
-            Event::RunStopped(reason) => {
-                let state = match reason {
-                    StopReason::Manual => RunState::Stopped,
-                    StopReason::Crash => return Err(SessionError::InvalidTransition),
-                    _ => RunState::Protected,
-                };
-                self.end_run(state, Some(reason))?;
-                self.emit(Milestone::RunEnded);
-            }
-            Event::RunFinished => {
-                self.end_run(RunState::Completed, None)?;
-                self.emit(Milestone::RunEnded);
-            }
+            Event::RunStopped(reason) => self.protect_at(self.elapsed_ms(), reason)?,
+            Event::RunFinished => self.finish_run_at(self.elapsed_ms())?,
             Event::SetOrder(order) => self.set_order(order)?,
             Event::SetStage(stage) => {
                 if self.report.stage != stage {
@@ -728,6 +723,7 @@ impl Session {
     fn advance(&mut self, now: Timestamp) {
         self.clock = now;
         let elapsed_ms = self.elapsed_ms();
+        self.check_recording_window(elapsed_ms);
         for group in Group::ALL {
             if let Some(poll) = self.poll(group)
                 && elapsed_ms - poll.started_ms >= POLL_TIMEOUT_MS
@@ -941,11 +937,40 @@ impl Session {
         Ok(())
     }
 
-    fn end_run(&mut self, state: RunState, reason: Option<StopReason>) -> Result<(), SessionError> {
-        if self.report.run.state != RunState::Running {
+    pub(crate) fn finish_run_at(&mut self, at_ms: u64) -> Result<(), SessionError> {
+        self.end_run(RunState::Completed, None, at_ms)?;
+        self.emit(Milestone::RunEnded);
+        Ok(())
+    }
+
+    fn end_run(
+        &mut self,
+        state: RunState,
+        reason: Option<StopReason>,
+        at_ms: u64,
+    ) -> Result<(), SessionError> {
+        if self.report.run.state != RunState::Running
+            || at_ms > self.elapsed_ms()
+            || self
+                .report
+                .run
+                .phases
+                .last()
+                .is_none_or(|p| p.start_ms > at_ms)
+            || self.report.samples.last().is_some_and(|s| s.t_ms > at_ms)
+        {
             return Err(SessionError::InvalidTransition);
         }
-        let at_ms = self.elapsed_ms();
+        let active = &self.report.run;
+        if state == RunState::Completed
+            && active.mode == RunMode::Stress
+            && (active.profile.as_ref().is_none_or(|p| p.started.is_empty())
+                || !active.phases.iter().any(|phase| {
+                    phase.phase == PhaseKind::Load && phase.end_ms.unwrap_or(at_ms) > phase.start_ms
+                }))
+        {
+            return Err(SessionError::InvalidTransition);
+        }
         let run = &mut self.change().run;
         run.state = state;
         run.stop_reason = reason;
@@ -963,7 +988,7 @@ impl Session {
                 Some(InterruptReason::Manual) => (RunState::Interrupted, StopReason::Manual),
                 None => (RunState::Stopped, StopReason::Manual),
             };
-            self.end_run(state, Some(cause))?;
+            self.end_run(state, Some(cause), self.elapsed_ms())?;
         }
         if self.registry.needs_storage() {
             self.finish_unconfirmed_disks(self.generation);

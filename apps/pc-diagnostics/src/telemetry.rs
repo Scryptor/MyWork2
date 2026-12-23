@@ -3,6 +3,8 @@ use crate::{Channel, Device, DeviceId, Origin, Uuid};
 use std::collections::{BTreeMap, BTreeSet};
 use thiserror::Error;
 
+mod counters;
+pub use counters::*;
 mod metrics;
 mod protocol;
 pub use metrics::*;
@@ -277,11 +279,16 @@ impl SampleTracker {
             if id.is_empty()
                 || !ids.insert(id)
                 || self.channels.get(id).is_some_and(|c| c != &r.channel)
-                || r.value.is_some_and(|v| !v.is_finite())
             {
                 return Err(ProbeError::Invalid);
             }
 
+            if r.value.is_some_and(|v| !valid_reading(r.channel.unit, v)) {
+                r.status = ReadingStatus::Error;
+                r.value = None;
+                r.sample_id = None;
+                r.age_ms = None;
+            }
             match (r.status, r.value, r.sample_id, r.age_ms) {
                 (
                     ReadingStatus::Measured | ReadingStatus::Cached,

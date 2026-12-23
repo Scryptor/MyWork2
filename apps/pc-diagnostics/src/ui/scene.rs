@@ -109,6 +109,7 @@ pub struct Button {
 
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(super) enum Shape {
+    Curve(Vec<(i32, i32)>, Color),
     // В том числе при сворачивании окна кэш не продлевает жизнь кадра.
     Preview(Rect, std::sync::Weak<crate::checks::media::Preview>),
     Box(Rect, Color, Color, i32),
@@ -300,6 +301,7 @@ pub fn compose(view: &ViewState, width: i32, height: i32) -> Scene {
         start::panel(&mut scene, view, panel);
     } else {
         match view.page {
+            Page::Charts => charts::draw(&mut scene, view),
             Page::Start => start::home(&mut scene, view),
             Page::All => start::all(&mut scene),
             Page::Test(id) => start::test(&mut scene, view, id),
@@ -342,7 +344,11 @@ pub fn compose(view: &ViewState, width: i32, height: i32) -> Scene {
         let active = view.running() && view.report().unwrap().run.state == crate::RunState::Running;
         scene.command(
             block(2),
-            "Остановить нагрузку",
+            if active && view.report().unwrap().run.mode == crate::RunMode::Monitor {
+                "Остановить запись"
+            } else {
+                "Остановить нагрузку"
+            },
             Action::Stop,
             if active {
                 Style::Danger

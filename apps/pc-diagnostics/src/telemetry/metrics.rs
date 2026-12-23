@@ -1,7 +1,7 @@
 use super::{Reading, ReadingStatus};
 use crate::{Channel, DeviceId, Unit};
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Metric {
     CpuUsage,
@@ -21,10 +21,16 @@ pub enum Metric {
     GpuFan,
     GpuMemoryFrequency,
     GpuPower,
+    GpuUsage,
+    GpuDedicatedUsed,
+    GpuSharedUsed,
+    GpuEngine0Frequency,
+    GpuEngine0Voltage,
+    StorageTemperature,
 }
 
 impl Metric {
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 23] = [
         Self::CpuUsage,
         Self::CpuMeanFrequency,
         Self::CpuTemperature,
@@ -42,6 +48,12 @@ impl Metric {
         Self::GpuFan,
         Self::GpuMemoryFrequency,
         Self::GpuPower,
+        Self::GpuUsage,
+        Self::GpuDedicatedUsed,
+        Self::GpuSharedUsed,
+        Self::GpuEngine0Frequency,
+        Self::GpuEngine0Voltage,
+        Self::StorageTemperature,
     ];
 
     pub fn from_channel(channel: &Channel) -> Option<Self> {
@@ -52,6 +64,12 @@ impl Metric {
 
     pub fn key(self) -> &'static str {
         match self {
+            Self::GpuUsage => "gpu_usage",
+            Self::GpuDedicatedUsed => "gpu_dedicated_used",
+            Self::GpuSharedUsed => "gpu_shared_used",
+            Self::GpuEngine0Frequency => "gpu_engine0_frequency",
+            Self::GpuEngine0Voltage => "gpu_engine0_voltage",
+            Self::StorageTemperature => "storage_temperature",
             Self::CpuUsage => "cpu_usage",
             Self::CpuMeanFrequency => "cpu_mean_frequency",
             Self::CpuTemperature | Self::WmiCpuTemperature => "cpu_temperature",
@@ -70,8 +88,14 @@ impl Metric {
 
     pub fn label(self) -> &'static str {
         match self {
+            Self::GpuUsage => "Загрузка GPU · самый занятый движок",
+            Self::GpuDedicatedUsed => "Выделено GPU · занято",
+            Self::GpuSharedUsed => "Общая память GPU · занято",
+            Self::GpuEngine0Frequency => "Частота GPU · движок 0",
+            Self::GpuEngine0Voltage => "Напряжение GPU · движок 0",
+            Self::StorageTemperature => "Температура накопителя",
             Self::CpuUsage => "Загрузка CPU",
-            Self::CpuMeanFrequency => "Средняя частота CPU по данным Windows",
+            Self::CpuMeanFrequency => "Средняя частота CPU",
             Self::CpuTemperature | Self::WmiCpuTemperature => "Температура CPU",
             Self::PackageTemperature | Self::WmiPackageTemperature => "Температура CPU Package",
             Self::TdieTemperature | Self::WmiTdieTemperature => "Температура CPU Tdie",
@@ -88,6 +112,12 @@ impl Metric {
 
     pub fn unit(self) -> Unit {
         match self {
+            Self::GpuUsage => Unit::Percent,
+            Self::GpuDedicatedUsed => Unit::Bytes,
+            Self::GpuSharedUsed => Unit::Bytes,
+            Self::GpuEngine0Frequency => Unit::Mhz,
+            Self::GpuEngine0Voltage => Unit::Volts,
+            Self::StorageTemperature => Unit::DegC,
             Self::CpuUsage | Self::MemoryUsage | Self::GpuPower => Unit::Percent,
             Self::CpuMeanFrequency | Self::GpuMemoryFrequency => Unit::Mhz,
             Self::MemoryUsed | Self::MemoryAvailable => Unit::Bytes,
@@ -106,6 +136,12 @@ impl Metric {
 
     pub fn source(self) -> &'static str {
         match self {
+            Self::GpuUsage => "pdh",
+            Self::GpuDedicatedUsed => "pdh",
+            Self::GpuSharedUsed => "pdh",
+            Self::GpuEngine0Frequency => "d3dkmt",
+            Self::GpuEngine0Voltage => "d3dkmt",
+            Self::StorageTemperature => "storage",
             Self::CpuUsage => "system_times",
             Self::CpuMeanFrequency => "processor_power",
             Self::WmiCpuTemperature
@@ -142,7 +178,7 @@ impl Metric {
     }
 
     pub fn display(self, value: f64) -> Observation {
-        if !value.is_finite() {
+        if !valid_reading(self.unit(), value) {
             return self.unavailable(ReadingStatus::Error);
         }
         Observation {
@@ -320,6 +356,19 @@ pub fn wmi_cpu_temperature(cpus: &[String], temperatures: &[WmiTemperature]) -> 
 #[cfg(any(windows, test))]
 pub(crate) fn single_package_record(capacity: u32, written: u32, first_size: u32) -> bool {
     (8..=capacity).contains(&written) && first_size == written
+}
+
+/// Отбрасываем ошибки представления и заведомо невозможные показания
+/// оборудования. Это проверка данных, не температурный предел для нагрузки.
+pub fn valid_reading(unit: Unit, v: f64) -> bool {
+    v.is_finite()
+        && match unit {
+            Unit::DegC => (-273.15..=1000.).contains(&v),
+            Unit::Percent => (0.0..=100.).contains(&v),
+            Unit::Bytes => (0.0..u64::MAX as f64).contains(&v),
+            Unit::Rpm | Unit::Mhz | Unit::Volts | Unit::Watts => (0.0..=1_000_000.).contains(&v),
+            Unit::OpsPerS => v >= 0.,
+        }
 }
 
 #[cfg(test)]

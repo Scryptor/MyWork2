@@ -380,3 +380,28 @@ pub(super) fn collect(deadline: Instant) -> ProbeResult {
     }
     result
 }
+
+/// Отдельный мониторинг. Обращаемся только к свойству температуры, без
+/// чтения данных, просмотра томов или полного опроса накопителей.
+pub(super) fn temperature_groups(deadline: Instant) -> Vec<crate::ui::SensorGroup> {
+    use crate::{
+        telemetry::{Metric, ReadingStatus},
+        ui::SensorGroup,
+    };
+    let mut groups = Vec::new();
+    let _ = pnp::interfaces(&GUID_DEVINTERFACE_DISK, 0, deadline, |instance, file| {
+        let metric = Metric::StorageTemperature;
+        let obs = match file.as_ref().map_err(|why| *why).and_then(temperature) {
+            Ok(Scalar::Unsigned(n)) => metric.display(n as f64),
+            Ok(Scalar::Signed(n)) => metric.display(n as f64),
+            Err(Reason::Absent) => metric.unavailable(ReadingStatus::Absent),
+            Err(Reason::Denied) => metric.unavailable(ReadingStatus::Denied),
+            Err(Reason::Unsupported) => metric.unavailable(ReadingStatus::Unsupported),
+            Err(Reason::Timeout) => metric.unavailable(ReadingStatus::Timeout),
+            _ => metric.unavailable(ReadingStatus::Error),
+        };
+        let row = FoundDevice::new(instance, "disk", "Накопитель");
+        groups.push(SensorGroup::new(row, vec![obs]));
+    });
+    groups
+}

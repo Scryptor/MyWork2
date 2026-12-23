@@ -13,6 +13,8 @@ pub enum Picker {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Action {
+    Charts,
+    Chart(ChartAction),
     Keyboard(KeyboardAction),
     Manual(ManualAction),
     Control(Control),
@@ -55,6 +57,7 @@ pub enum Action {
 }
 
 pub enum UiEvent {
+    Readings(ChartFrame),
     Active,
     Pointer(PointerEvent),
     Key(crate::checks::keyboard::KeyEvent),
@@ -105,7 +108,11 @@ pub fn reduce(view: &mut ViewState, event: UiEvent) -> Vec<Effect> {
 
 impl ViewState {
     fn event(&mut self, event: UiEvent, effects: &mut Vec<Effect>) -> Result<(), String> {
+        if matches!(event, UiEvent::Action(_)) {
+            self.sync_guard()?;
+        }
         match event {
+            UiEvent::Readings(frame) => self.chart_update(frame),
             UiEvent::Active => self.active = true,
             UiEvent::Pointer(e) => self.pointer_input(e),
             UiEvent::Key(input) => self.key_input(input, effects)?,
@@ -128,6 +135,7 @@ impl ViewState {
                 self.now = now;
                 if self.running() {
                     self.apply(Event::Tick(now))?;
+                    self.chart_tick(effects)?;
                     self.expire_probe(effects)?;
                     if let Some(i) = self.active_check
                         && self
@@ -216,6 +224,7 @@ impl ViewState {
     fn install(&mut self, opened: Opened) {
         self.files = Default::default();
         self.files.saved = opened.file.clone();
+        self.charts = Default::default();
         self.opened = Some(opened);
         self.error = None;
         self.notice = None;
@@ -360,7 +369,15 @@ impl ViewState {
     fn stop(&mut self, effects: &mut Vec<Effect>) -> Result<(), String> {
         if self.running() && self.report().unwrap().run.state == RunState::Running {
             effects.push(Effect::StopRun);
-            self.apply(Event::RunStopped(StopReason::Manual))?;
+            if let Some(signals) = &self.charts.signals {
+                signals.send(crate::load::GuardEvent::Manual);
+                self.sync_guard()?;
+                if self.report().unwrap().run.state == RunState::Running {
+                    return Err("Ждём подтверждения остановки.".into());
+                }
+            } else {
+                self.apply(Event::RunStopped(StopReason::Manual))?;
+            }
         }
         Ok(())
     }
@@ -445,6 +462,12 @@ impl ViewState {
             return self.commit_panel(effects);
         }
         match action {
+            Charts if available || self.report().is_some() && self.active_check.is_none() => {
+                self.chart_open()
+            }
+            Chart(c) if self.page == Page::Charts && self.panel.is_none() => {
+                self.chart_action(c, effects)?
+            }
             Keyboard(c) if self.running() => self.keyboard_action(c, effects)?,
             Manual(c) if self.panel.is_none() && self.running() => {
                 self.manual_action(c, effects)?

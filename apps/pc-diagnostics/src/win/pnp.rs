@@ -763,3 +763,21 @@ pub(super) fn interfaces(
     }
     Err(Reason::Error)
 }
+
+/// Для отдельного наблюдения запрашиваем только класс видеоадаптеров.
+pub(super) fn display_devices(deadline: Instant) -> Read<Vec<FoundDevice>> {
+    let set = InfoSet::new(&GUID_DEVCLASS_DISPLAY, DIGCF_PRESENT)?;
+    let mut list = Vec::new();
+    for index in 0..MAX_DEVICES as u32 {
+        if Instant::now() >= deadline {
+            return Err(Reason::Timeout);
+        }
+        let Some(data) = set.item(index)? else {
+            return Ok(list);
+        };
+        let id = set.instance(&data)?;
+        let node = Node { set: &set, data };
+        list.push(node.collect(&id, Some(true)));
+    }
+    Err(Reason::Error)
+}

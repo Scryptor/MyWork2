@@ -1,0 +1,692 @@
+#[allow(dead_code)]
+mod support;
+use pcd::{
+    report::{self, CheckpointStatus},
+    telemetry::*,
+    ui::*,
+    *,
+};
+use std::sync::Arc;
+use support::*;
+
+fn act(v: &mut ViewState, a: Action) -> Vec<Effect> {
+    reduce(v, UiEvent::Action(a))
+}
+
+fn show(v: &mut ViewState, width: i32, height: i32) -> Scene {
+    let scene = v.reflow(width, height);
+    for (i, b) in scene.buttons.iter().enumerate() {
+        assert!(b.bounds.inside(width, height), "{b:?}");
+        for other in &scene.buttons[..i] {
+            assert!(!b.bounds.overlaps(other.bounds), "{b:?} and {other:?}");
+        }
+        if b.enabled {
+            assert_eq!(scene.hit(b.bounds.x + 1, b.bounds.y + 1), Some(b.action));
+        }
+    }
+    scene
+}
+
+fn opened() -> Opened {
+    let mut report: Report =
+        serde_json::from_slice(include_bytes!("fixtures/v1/report.json")).unwrap();
+    report.samples = include_str!("fixtures/v1/samples.ndjson")
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    Opened {
+        file: None,
+        report: Arc::new(report),
+    }
+}
+
+#[test]
+fn view_rebuilds_graphs_from_samples_only_and_never_opens_live_sources() {
+    let mut v = ViewState::new(LaunchMode::View(None), at(0));
+    let mut fixture = opened();
+    let report = Arc::make_mut(&mut fixture.report);
+    report.events.push(ReportEvent {
+        at_ms: 16000,
+        kind: "throttle_start".into(),
+        cause: Some("power_limit".into()),
+        target: Some("cpu_temp".into()),
+        code: None,
+        value: None,
+    });
+    assert!(reduce(&mut v, UiEvent::Opened(Ok(fixture))).is_empty());
+    assert!(show(&mut v, 760, 360).find(Action::Charts).is_some());
+    assert!(act(&mut v, Action::Charts).is_empty());
+    for (w, h) in [(760, 360), (896, 420), (1280, 650), (1366, 768)] {
+        let scene = show(&mut v, w, h);
+        let text = scene.text();
+        for required in [
+            "55,5",
+            "56,5",
+            "54,5",
+            "°C",
+            "Пропуски 1",
+            "00:02",
+            "мощност",
+            "неизвестн",
+        ] {
+            assert!(text.contains(required), "{required} в {text}");
+        }
+        assert!(scene.find(Action::Chart(ChartAction::Record)).is_none());
+    }
+    assert!(act(&mut v, Action::Chart(ChartAction::Record)).is_empty());
+    assert!(v.session().is_none() && !v.monitor_requested());
+}
+
+fn inspect() -> ViewState {
+    let mut v = ViewState::new(LaunchMode::Inspect, at(0));
+    reduce(&mut v, UiEvent::Start);
+    reduce(&mut v, UiEvent::Access(Access::Declined));
+    assert!(show(&mut v, 760, 360).find(Action::Charts).is_some());
+    assert!(act(&mut v, Action::Charts).is_empty());
+    assert!(v.monitor_requested());
+    v
+}
+
+fn send(v: &mut ViewState, when: u64, usage: f64) -> Vec<Effect> {
+    let id = v.report().unwrap().report_id;
+    reduce(
+        v,
+        UiEvent::Readings(ChartFrame {
+            report_id: id,
+            at_ms: when,
+            power: Power::Ac,
+            groups: vec![
+                SensorGroup::new(
+                    FoundDevice::new("cpu:CPU0", "cpu", "Процессор"),
+                    vec![
+                        Metric::CpuUsage.display(usage),
+                        Metric::WmiCpuTemperature.unavailable(ReadingStatus::Denied),
+                    ],
+                ),
+                SensorGroup::new(
+                    FoundDevice::new("memory:physical", "memory", "ОЗУ"),
+                    memory_observations(8 << 30, 2 << 30).to_vec(),
+                ),
+            ],
+        }),
+    )
+}
+
+#[test]
+fn live_monitor_and_recording_are_separate_and_tolerate_lost_readings() {
+    let mut v = inspect();
+    assert!(send(&mut v, 0, 42.).is_empty());
+    let report = v.report().unwrap();
+    assert!(report.samples.is_empty() && report.channels.is_empty() && report.devices.is_empty());
+    for (w, h) in [(760, 360), (900, 420), (1280, 650)] {
+        let scene = show(&mut v, w, h);
+        assert!(scene.text().contains("42,0 %"));
+        assert!(scene.text().contains("ОЗУ"));
+    }
+    act(&mut v, Action::Chart(ChartAction::Select(1)));
+    assert!(show(&mut v, 760, 360).text().contains("Нет доступа"));
+    act(&mut v, Action::Chart(ChartAction::Select(0)));
+    act(&mut v, Action::Chart(ChartAction::Record));
+    assert_eq!(v.report().unwrap().channels.len(), 4);
+    assert_eq!(v.report().unwrap().samples.len(), 1);
+    act(&mut v, Action::Back);
+    assert!(v.monitor_requested());
+    reduce(&mut v, UiEvent::Tick(at(1000)));
+    let report = v.report().unwrap();
+    assert!(report.samples[1].values.iter().all(Option::is_none));
+    send(&mut v, 0, 99.);
+    send(&mut v, 1800, 26.);
+    reduce(&mut v, UiEvent::Tick(at(2000)));
+    let report = v.report().unwrap();
+    assert_eq!(report.samples[2].values[0], Some(26.));
+    assert_eq!(
+        report.collection.groups[&Group::Network],
+        GroupState::NotRequested
+    );
+    act(&mut v, Action::Charts);
+    assert!(show(&mut v, 760, 360).text().contains("Остановить запись"));
+    act(&mut v, Action::Settings);
+    assert!(show(&mut v, 760, 360).find(Action::Stop).is_some());
+    act(&mut v, Action::Stop);
+    assert_eq!(v.report().unwrap().state, State::Running);
+    assert_eq!(
+        v.report().unwrap().run.stop_reason,
+        Some(StopReason::Manual)
+    );
+    report::encode(&v.session_mut().unwrap().snapshot(at(3000))).unwrap();
+}
+
+#[test]
+fn checkpoints_at_start_and_ten_seconds_do_not_delay_the_stop_button() {
+    let mut v = inspect();
+    send(&mut v, 0, 42.);
+    act(&mut v, Action::Folder);
+    let temp = tempfile::tempdir().unwrap();
+    v.input = temp.path().to_string_lossy().to_string();
+    let mut files = Files::default();
+    let jobs = act(&mut v, Action::Apply);
+    for job in jobs {
+        if let Effect::File(op) = job {
+            reduce(&mut v, files.execute(op));
+        }
+    }
+    let start = act(&mut v, Action::Chart(ChartAction::Record));
+    assert!(matches!(
+        start.as_slice(),
+        [Effect::File(FileOp::Checkpoint(..))]
+    ));
+    for i in 1..10 {
+        assert!(reduce(&mut v, UiEvent::Tick(at(1000 * i))).is_empty());
+    }
+    let ten = reduce(&mut v, UiEvent::Tick(at(10_000)));
+    assert!(matches!(
+        ten.as_slice(),
+        [Effect::File(FileOp::Checkpoint(..))]
+    ));
+    let stop = act(&mut v, Action::Stop);
+    assert!(matches!(
+        stop.as_slice(),
+        [
+            Effect::StopRun,
+            Effect::File(FileOp::Save(..)),
+            Effect::File(FileOp::Checkpoint(..))
+        ]
+    ));
+    for effect in start.into_iter().chain(ten).chain(stop) {
+        if let Effect::File(op) = effect {
+            let result = files.execute(op);
+            assert!(matches!(
+                result,
+                UiEvent::Checkpoint(Ok(CheckpointStatus::Stored { .. })) | UiEvent::Saved(Ok(_))
+            ));
+            reduce(&mut v, result);
+        }
+    }
+    assert!(!v.saving());
+    files.finish().unwrap();
+}
+
+#[test]
+fn changing_sources_keeps_the_old_channel_empty_and_new_data_visible() {
+    let mut v = inspect();
+    let id = v.report().unwrap().report_id;
+    let frame = |at_ms, metric: Metric| {
+        UiEvent::Readings(ChartFrame {
+            report_id: id,
+            at_ms,
+            power: Power::Ac,
+            groups: vec![SensorGroup::new(
+                FoundDevice::new("cpu:CPU0", "cpu", "Процессор"),
+                vec![metric.display(56.)],
+            )],
+        })
+    };
+    reduce(&mut v, frame(0, Metric::PackageTemperature));
+    act(&mut v, Action::Chart(ChartAction::Record));
+    reduce(&mut v, frame(900, Metric::WmiPackageTemperature));
+    reduce(&mut v, UiEvent::Tick(at(1000)));
+    assert_eq!(v.report().unwrap().samples[1].values, [None]);
+    assert_eq!(v.report().unwrap().channels[0].source, "lhm_0_9_6");
+    act(&mut v, Action::Chart(ChartAction::ShowLive));
+    let text = show(&mut v, 1280, 650).text();
+    assert!(text.contains("56,0 °C") && text.contains("WMI"), "{text}");
+}
+
+#[test]
+fn asynchronous_frames_fit_the_grid_for_different_polling_and_recording_offsets() {
+    for tick in [77, 80, 81, 100] {
+        for latency in [1, 130, 320, 480, 620, 650] {
+            for offset in 0..15 {
+                let mut v = inspect();
+                let start = (40 + offset) * tick;
+                let mut next = 0;
+                let mut pending = None;
+                for now in (0..=start + 10_000).step_by(tick as usize) {
+                    v.session_mut()
+                        .unwrap()
+                        .apply(Event::Tick(at(now)))
+                        .unwrap();
+                    if let Some(sent) = pending
+                        && now - sent >= latency
+                    {
+                        send(&mut v, sent, (sent / 1000) as f64);
+                        pending = None;
+                    }
+                    if now >= next {
+                        pending = Some(now);
+                        next += 1000;
+                    }
+                    reduce(&mut v, UiEvent::Tick(at(now)));
+                    if now == start {
+                        act(&mut v, Action::Chart(ChartAction::Record));
+                    }
+                }
+                let context = (tick, latency, start);
+                let r = v.report().unwrap();
+                assert!(r.samples.len() >= 10, "{context:?} {:?}", v.error);
+                let mut previous = 0.;
+                for (i, row) in r.samples.iter().enumerate() {
+                    assert_eq!(row.t_ms, start + i as u64 * 1000);
+                    assert!(
+                        row.values.iter().all(Option::is_some),
+                        "{context:?} {row:?}"
+                    );
+                    assert!(row.values[0].unwrap() > previous, "{context:?} {row:?}");
+                    previous = row.values[0].unwrap();
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_delayed_collector_shows_no_stale_reading_and_does_not_repeat_the_last_value() {
+    let mut v = inspect();
+    send(&mut v, 0, 42.);
+    reduce(&mut v, UiEvent::Tick(at(200)));
+    act(&mut v, Action::Chart(ChartAction::Record));
+    act(&mut v, Action::Chart(ChartAction::ShowLive));
+    reduce(&mut v, UiEvent::Tick(at(2100)));
+    let text = show(&mut v, 1280, 650).text();
+    assert!(
+        !text.contains("42,0 %") && text.contains("Нет ответа"),
+        "{text}"
+    );
+    assert_eq!(v.report().unwrap().samples.last().unwrap().values[0], None);
+    send(&mut v, 2200, 62.);
+    reduce(&mut v, UiEvent::Tick(at(2250)));
+    assert!(show(&mut v, 1280, 650).text().contains("62,0 %"));
+    assert_eq!(
+        v.report().unwrap().samples.last().unwrap().values[0],
+        Some(62.)
+    );
+}
+
+#[test]
+fn checked_channels_do_not_depend_on_symbol_fonts() {
+    let mut v = inspect();
+    send(&mut v, 0, 42.);
+    let scene = show(&mut v, 1280, 650);
+    assert!(!scene.text().contains('✓'));
+    assert!(scene.find(Action::Chart(ChartAction::Toggle(0))).is_some());
+}
+
+#[test]
+fn consecutive_lost_polls_are_gaps_even_when_their_neighbours_are_both_fresh() {
+    fn next(seed: &mut u64, n: u64) -> u64 {
+        *seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+        (*seed >> 33) % n
+    }
+    for seed in 0..160 {
+        let mut rng = seed;
+        let mut v = inspect();
+        let launch = 3050 + next(&mut rng, 1000);
+        let mut now = 0;
+        let mut poll_at = 0;
+        let mut pending = None;
+        let lost = seed % 6;
+        while now <= launch + 30_000 {
+            v.session_mut()
+                .unwrap()
+                .apply(Event::Tick(at(now)))
+                .unwrap();
+            if let Some((sent, ready)) = pending
+                && now >= ready
+            {
+                send(&mut v, sent, (sent / 1000) as f64);
+                pending = None;
+            }
+            if now >= poll_at {
+                if !(22_000..22_000 + 1000 * lost).contains(&poll_at) {
+                    pending = Some((now, now + 1 + next(&mut rng, 650)));
+                }
+                poll_at += 1000;
+            }
+            reduce(&mut v, UiEvent::Tick(at(now)));
+            if now >= launch && v.report().unwrap().run.mode == RunMode::None {
+                act(&mut v, Action::Chart(ChartAction::Record));
+            }
+            now += 77 + next(&mut rng, 24);
+        }
+        let frames: Vec<_> = v
+            .report()
+            .unwrap()
+            .samples
+            .iter()
+            .map(|s| s.values[0])
+            .collect();
+        assert_eq!(
+            frames.iter().filter(|v| v.is_none()).count(),
+            lost as usize,
+            "{seed} {frames:?}"
+        );
+        if lost > 0 {
+            assert!(!frames.contains(&Some(22.)));
+        }
+    }
+}
+
+#[test]
+fn windows_totals_match_the_single_detected_processor_without_creating_a_second_one() {
+    let mut v = inspect();
+    let cpu = v
+        .session_mut()
+        .unwrap()
+        .register_instance(FoundDevice::new("cpu:CPU0", "cpu", "Модель №1"))
+        .unwrap();
+    let id = v.report().unwrap().report_id;
+    reduce(
+        &mut v,
+        UiEvent::Readings(ChartFrame {
+            report_id: id,
+            at_ms: 0,
+            power: Power::Ac,
+            groups: vec![SensorGroup::new(
+                FoundDevice::new("cpu:aggregate", "cpu", "Процессор"),
+                vec![Metric::CpuUsage.display(72.)],
+            )],
+        }),
+    );
+    assert!(show(&mut v, 1280, 650).text().contains("Модель №1"));
+    act(&mut v, Action::Chart(ChartAction::Record));
+    let r = v.report().unwrap();
+    assert_eq!(r.devices.len(), 1);
+    assert_eq!(r.channels[0].device, cpu);
+}
+
+#[test]
+fn old_cached_or_ambiguous_values_are_never_shown_as_live_or_exported_as_new() {
+    let mut v = inspect();
+    send(&mut v, 0, 37.);
+    act(&mut v, Action::Chart(ChartAction::Record));
+    act(&mut v, Action::Chart(ChartAction::ShowLive));
+    let id = v.report().unwrap().report_id;
+    for (tick, observations) in [
+        (
+            1000,
+            vec![Metric::CpuUsage.display(50.), Metric::CpuUsage.display(51.)],
+        ),
+        (
+            2000,
+            vec![Observation {
+                status: ReadingStatus::Cached,
+                ..Metric::CpuUsage.display(50.)
+            }],
+        ),
+        (
+            3000,
+            vec![Observation {
+                status: ReadingStatus::Denied,
+                ..Metric::CpuUsage.display(50.)
+            }],
+        ),
+    ] {
+        reduce(
+            &mut v,
+            UiEvent::Readings(ChartFrame {
+                report_id: id,
+                at_ms: tick,
+                power: Power::Ac,
+                groups: vec![SensorGroup::new(
+                    FoundDevice::new("cpu:CPU0", "cpu", "Процессор"),
+                    observations,
+                )],
+            }),
+        );
+        reduce(&mut v, UiEvent::Tick(at(tick)));
+        let text = show(&mut v, 1280, 650).text();
+        assert!(
+            !text.contains("50,0 %") && !text.contains("51,0 %"),
+            "{text}"
+        );
+        assert_eq!(v.report().unwrap().samples.last().unwrap().values[0], None);
+    }
+}
+
+#[test]
+fn an_observation_retains_the_gap_reason_and_power_transitions_for_reopening() {
+    let mut v = inspect();
+    send(&mut v, 0, 37.);
+    act(&mut v, Action::Chart(ChartAction::Record));
+    let id = v.report().unwrap().report_id;
+    for (tick, power) in [
+        (1000, Power::Ac),
+        (2000, Power::Battery),
+        (3000, Power::Battery),
+        (4000, Power::Ac),
+    ] {
+        reduce(
+            &mut v,
+            UiEvent::Readings(ChartFrame {
+                report_id: id,
+                at_ms: tick,
+                power,
+                groups: vec![SensorGroup::new(
+                    FoundDevice::new("cpu:CPU0", "cpu", "Процессор"),
+                    vec![Metric::CpuUsage.unavailable(ReadingStatus::Denied)],
+                )],
+            }),
+        );
+        reduce(&mut v, UiEvent::Tick(at(tick)));
+    }
+    let snapshot = v.session_mut().unwrap().snapshot(at(4000));
+    let data = report::decode(std::io::Cursor::new(report::encode(&snapshot).unwrap())).unwrap();
+    let events = data
+        .events
+        .iter()
+        .filter(|e| e.kind == "power_change")
+        .collect::<Vec<_>>();
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[0].at_ms, 2000);
+    assert_eq!(events[0].value, Some(Scalar::Text("battery".into())));
+    assert_eq!(events[1].value, Some(Scalar::Text("ac".into())));
+    assert!(data.events.iter().any(|e| e.kind == "sample_missing"
+        && e.cause.as_deref() == Some("denied")
+        && e.target.as_ref() == Some(&data.channels[0].id)));
+}
+
+#[test]
+fn the_profile_keeps_exact_targets_across_reordering_and_does_not_run_on_preview() {
+    use pcd::load::Refusal;
+    let mut v = inspect();
+    let mut devices = [
+        FoundDevice::new("cpu:CPU0", "cpu", "Процессор"),
+        FoundDevice::new("memory:physical", "memory", "ОЗУ"),
+        FoundDevice::new("gpu:one", "gpu", "Одинаковые карты"),
+        FoundDevice::new("gpu:two", "gpu", "Одинаковые карты"),
+    ];
+    devices[2].device.location = Some("pci:2:0:0".into());
+    devices[3].device.location = Some("pci:4:0:0".into());
+    let id = v.report().unwrap().report_id;
+    let ids: Vec<_> = devices
+        .iter()
+        .map(|d| {
+            v.session_mut()
+                .unwrap()
+                .register_instance(d.clone())
+                .unwrap()
+        })
+        .collect();
+    let frame = |at_ms, positions: &[usize]| {
+        UiEvent::Readings(ChartFrame {
+            report_id: id,
+            at_ms,
+            power: Power::Ac,
+            groups: positions
+                .iter()
+                .map(|&i| {
+                    SensorGroup::new(
+                        devices[i].clone(),
+                        vec![match i {
+                            0 => Metric::CpuUsage.display(45.),
+                            1 => Metric::MemoryAvailable.display(8_589_934_592.),
+                            _ => Metric::GpuTemperature.display(40.),
+                        }],
+                    )
+                })
+                .collect(),
+        })
+    };
+    reduce(&mut v, frame(0, &[0, 1, 2, 3]));
+    act(&mut v, Action::Chart(ChartAction::Profile));
+    for (w, h) in [(760, 360), (896, 420), (1280, 650)] {
+        let scene = show(&mut v, w, h);
+        let text = scene.text();
+        for required in [
+            "2 мин",
+            "10 мин",
+            "3 мин",
+            "2:0:0",
+            "4:0:0",
+            "Нет температуры",
+            "правил",
+        ] {
+            assert!(text.contains(required), "{required} {text}");
+        }
+        for i in 0..4 {
+            assert!(scene.find(Action::Chart(ChartAction::Target(i))).is_some());
+        }
+    }
+    for i in [0, 1, 2, 3] {
+        assert!(act(&mut v, Action::Chart(ChartAction::Target(i))).is_empty());
+    }
+    for (phase, up) in [
+        (PhaseKind::Idle, false),
+        (PhaseKind::Load, true),
+        (PhaseKind::Cooldown, false),
+    ] {
+        act(&mut v, Action::Chart(ChartAction::Duration(phase, up)));
+    }
+    let plan = v.requested_profile("trial").unwrap();
+    assert_eq!([plan.idle_s, plan.load_s, plan.cooldown_s], [60, 660, 120]);
+    assert_eq!(
+        plan.targets,
+        vec![ids[0].clone(), ids[1].clone(), ids[3].clone()]
+    );
+    assert_eq!(
+        plan.requested,
+        vec![Workload::Cpu, Workload::Memory, Workload::Gpu]
+    );
+    assert_eq!(v.report().unwrap().run.mode, RunMode::None);
+    assert!(v.report().unwrap().channels.is_empty());
+    act(&mut v, Action::Back);
+    act(&mut v, Action::Charts);
+    act(&mut v, Action::Chart(ChartAction::Profile));
+    reduce(&mut v, frame(1000, &[3, 1, 0, 2]));
+    assert_eq!(v.requested_profile("trial").unwrap(), plan);
+    reduce(&mut v, frame(2000, &[1, 0, 2]));
+    assert!(matches!(v.requested_profile("trial"), Err(Refusal::Device)));
+    let text = show(&mut v, 760, 360).text();
+    assert!(
+        text.contains("4:0:0") && text.contains("подключен"),
+        "{text}"
+    );
+    assert_eq!(v.report().unwrap().run.mode, RunMode::None);
+}
+
+#[test]
+fn a_throttle_duration_requires_confirmed_cause_and_a_matching_end() {
+    for confirmed in [false, true] {
+        let mut v = ViewState::new(LaunchMode::View(None), at(0));
+        let mut file = opened();
+        let r = Arc::make_mut(&mut file.report);
+        for (at_ms, kind) in [(15000, "throttle_start"), (17000, "throttle_end")] {
+            r.events.push(ReportEvent {
+                at_ms,
+                kind: kind.into(),
+                cause: confirmed.then_some("power_limit".into()),
+                target: Some("cpu_temp".into()),
+                code: None,
+                value: None,
+            });
+        }
+        reduce(&mut v, UiEvent::Opened(Ok(file)));
+        act(&mut v, Action::Charts);
+        let text = show(&mut v, 760, 360).text();
+        if confirmed {
+            assert!(
+                text.contains("по мощности") && text.contains("до 00:02"),
+                "{text}"
+            );
+        } else {
+            assert!(
+                text.contains("длительность неизвестна") && !text.contains("до 00:02"),
+                "{text}"
+            );
+        }
+    }
+}
+
+#[test]
+fn standalone_profile_preparation_only_returns_selected_devices_without_starting_work() {
+    let mut v = inspect();
+    send(&mut v, 0, 45.);
+    act(&mut v, Action::Chart(ChartAction::Profile));
+    act(&mut v, Action::Chart(ChartAction::Target(0)));
+    let selected = v.profile_devices().unwrap();
+    assert_eq!(selected.len(), 1);
+    assert_eq!(selected[0].device.kind, "cpu");
+    assert!(v.report().unwrap().devices.is_empty());
+    assert!(matches!(
+        v.requested_profile("trial"),
+        Err(pcd::load::Refusal::Device)
+    ));
+    let id = v
+        .session_mut()
+        .unwrap()
+        .register_instance(selected[0].clone())
+        .unwrap();
+    let request = v.requested_profile("trial").unwrap();
+    assert_eq!(request.targets, vec![id]);
+    assert_eq!(request.requested, vec![Workload::Cpu]);
+    assert_eq!(v.report().unwrap().run.mode, RunMode::None);
+}
+
+#[test]
+fn releasing_or_activating_a_focused_row_after_reordering_cannot_select_another_gpu() {
+    for action in [
+        ChartAction::Target(0),
+        ChartAction::Toggle(0),
+        ChartAction::Select(0),
+    ] {
+        let mut v = inspect();
+        let id = v.report().unwrap().report_id;
+        let feed = |v: &mut ViewState, at_ms, order: [usize; 2]| {
+            let groups = order
+                .into_iter()
+                .map(|n| {
+                    SensorGroup::new(
+                        FoundDevice::new(&format!("gpu:{n}"), "gpu", "Две карты"),
+                        vec![Metric::GpuTemperature.display(40. + n as f64 + at_ms as f64 / 1000.)],
+                    )
+                })
+                .collect();
+            reduce(
+                v,
+                UiEvent::Readings(ChartFrame {
+                    report_id: id,
+                    at_ms,
+                    power: Power::Ac,
+                    groups,
+                }),
+            );
+            reduce(v, UiEvent::Tick(at(at_ms)));
+        };
+        feed(&mut v, 0, [0, 1]);
+        if action == ChartAction::Target(0) {
+            act(&mut v, Action::Chart(ChartAction::Profile));
+        }
+        let press = Action::Chart(action);
+        let bounds = show(&mut v, 760, 360).find(press).unwrap();
+        let (x, y) = (bounds.x + 1, bounds.y + 1);
+        feed(&mut v, 1000, [0, 1]);
+        assert_eq!(show(&mut v, 760, 360).hit(x, y), Some(press));
+        feed(&mut v, 2000, [1, 0]);
+        let scene = show(&mut v, 760, 360);
+        assert_ne!(scene.hit(x, y), Some(press));
+        assert!(scene.find(press).is_none());
+        let before = scene.text();
+        act(&mut v, press);
+        assert_eq!(show(&mut v, 760, 360).text(), before);
+    }
+}

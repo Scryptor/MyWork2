@@ -35,7 +35,7 @@ use windows_sys::Win32::{
     },
 };
 
-fn cpu_times() -> Result<CpuTimes, ReadingStatus> {
+pub(super) fn cpu_times() -> Result<CpuTimes, ReadingStatus> {
     let ticks =
         |time: FILETIME| (u64::from(time.dwHighDateTime) << 32) | u64::from(time.dwLowDateTime);
     let [mut idle, mut kernel, mut user] = [FILETIME::default(); 3];
@@ -53,7 +53,7 @@ fn cpu_times() -> Result<CpuTimes, ReadingStatus> {
     })
 }
 
-fn memory() -> [Observation; 3] {
+pub(super) fn memory() -> [Observation; 3] {
     let mut m = MEMORYSTATUSEX {
         dwLength: size_of::<MEMORYSTATUSEX>() as u32,
         ..Default::default()
@@ -361,4 +361,53 @@ impl SensorSource for NativeSensors {
             readings,
         })
     }
+}
+
+pub(super) fn gpu_observations(adapter: Adapter, counters: &GraphicsCounters) -> Vec<Observation> {
+    use windows::Wdk::Graphics::Direct3D::{D3DKMT_NODE_PERFDATA, KMTQAITYPE_NODEPERFDATA};
+    let mut items = match GraphicsHandle::read(adapter) {
+        Ok(data) => data.observations().to_vec(),
+        Err(reason) => GPU_METRICS.map(|m| m.unavailable(reason)).to_vec(),
+    };
+    let check = || {
+        let handle = GraphicsHandle::open(adapter.luid)?;
+        let count: D3DKMT_PHYSICAL_ADAPTER_COUNT =
+            unsafe { handle.query(KMTQAITYPE_PHYSICALADAPTERCOUNT)? };
+        if count.Count != 1 || adapter.location.is_some() && handle.location() != adapter.location {
+            return Err(ReadingStatus::Ambiguous);
+        }
+        Ok(handle)
+    };
+    match check() {
+        Ok(handle) => {
+            // По умолчанию оба индекса равны нулю. Проверку физического
+            // адаптера выше нельзя заменять порядком перечисления DXGI.
+            let node: Result<D3DKMT_NODE_PERFDATA, _> =
+                unsafe { handle.query(KMTQAITYPE_NODEPERFDATA) };
+            items.extend(counters.observations(adapter.luid, 0));
+            match node {
+                Ok(data) => items.extend(node_observations(
+                    data.NodeOrdinal,
+                    data.PhysicalAdapterIndex,
+                    data.Frequency,
+                    data.Voltage,
+                )),
+                Err(why) => items.extend(
+                    [Metric::GpuEngine0Frequency, Metric::GpuEngine0Voltage]
+                        .map(|m| m.unavailable(why)),
+                ),
+            }
+        }
+        Err(why) => items.extend(
+            [
+                Metric::GpuUsage,
+                Metric::GpuDedicatedUsed,
+                Metric::GpuSharedUsed,
+                Metric::GpuEngine0Frequency,
+                Metric::GpuEngine0Voltage,
+            ]
+            .map(|m| m.unavailable(why)),
+        ),
+    }
+    items
 }

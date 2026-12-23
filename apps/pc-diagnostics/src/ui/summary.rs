@@ -64,7 +64,7 @@ fn group_status(g: GroupState) -> (&'static str, Color) {
     }
 }
 
-fn run(r: &Report) -> &'static str {
+pub(super) fn run(r: &Report) -> &'static str {
     match r.run.state {
         RunState::NotStarted => "Не запускали",
         RunState::Running => "Продолжался на момент снимка",
@@ -498,6 +498,15 @@ pub(super) fn summary(s: &mut Scene, view: &ViewState, tab: Tab) {
             "Другой отчёт",
             Action::Open,
             Style::Normal,
+        );
+    }
+    if view.running() || !r.channels.is_empty() {
+        right -= 128;
+        s.button(
+            top.part(right, 128).inset(1),
+            "Графики",
+            Action::Charts,
+            Style::Selected,
         );
     }
     s.title(top.part(0, right - 8), title);

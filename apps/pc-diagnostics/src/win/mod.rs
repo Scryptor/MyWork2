@@ -1,9 +1,11 @@
 mod audio;
 mod camera;
+mod counters;
 pub(crate) mod elevation;
 mod events;
 pub mod inventory;
 pub(crate) mod manual;
+pub(crate) mod monitor;
 mod native;
 mod network;
 mod notifications;

@@ -19,9 +19,16 @@ pub fn channel_metric(channel: &Channel, kind: &str) -> Option<Metric> {
     };
     let expected = match metric {
         Metric::MemoryUsage | Metric::MemoryUsed | Metric::MemoryAvailable => "memory",
-        Metric::GpuTemperature | Metric::GpuFan | Metric::GpuMemoryFrequency | Metric::GpuPower => {
-            "gpu"
-        }
+        Metric::StorageTemperature => "disk",
+        Metric::GpuUsage
+        | Metric::GpuDedicatedUsed
+        | Metric::GpuSharedUsed
+        | Metric::GpuEngine0Frequency
+        | Metric::GpuEngine0Voltage
+        | Metric::GpuTemperature
+        | Metric::GpuFan
+        | Metric::GpuMemoryFrequency
+        | Metric::GpuPower => "gpu",
         Metric::CpuUsage
         | Metric::CpuMeanFrequency
         | Metric::CpuTemperature

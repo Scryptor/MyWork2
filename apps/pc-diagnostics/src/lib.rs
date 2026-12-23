@@ -3,6 +3,7 @@
 pub mod checks;
 pub mod devices;
 pub mod inventory;
+pub mod load;
 pub mod model;
 pub mod report;
 pub mod session;

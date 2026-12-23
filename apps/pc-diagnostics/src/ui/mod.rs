@@ -1,6 +1,7 @@
 //! Состояние окна и маршруты без обращения к Windows, диску или сети.
 //! Сеанс принадлежит потоку окна. Исполнители получают только данные своих команд.
 mod actions;
+mod charts;
 mod checks;
 mod display;
 mod files;
@@ -20,6 +21,7 @@ use crate::{
 };
 
 pub use actions::{Action, Effect, Picker, UiEvent, reduce};
+pub use charts::{ChartAction, ChartFrame, SensorGroup};
 pub use checks::Control;
 pub use display::Fill;
 pub use files::{FileOp, Files, SaveSource};
@@ -105,6 +107,7 @@ impl Access {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Page {
+    Charts,
     Start,
     All,
     Test(CheckId),
@@ -201,6 +204,7 @@ pub struct ViewState {
     signal_until: u64,
     active: bool,
     manual: ports::ManualState,
+    charts: charts::ChartState,
     audio_pair: Option<(usize, usize)>,
     endpoint_routes: checks::Routes,
     instrument: checks::Instrument,
@@ -240,6 +244,7 @@ impl ViewState {
             signal_until: 0,
             active: true,
             manual: Default::default(),
+            charts: Default::default(),
             audio_pair: None,
             endpoint_routes: Default::default(),
             instrument: Default::default(),

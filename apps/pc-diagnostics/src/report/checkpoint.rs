@@ -168,7 +168,31 @@ pub(super) fn check_report(report: &mut Report) -> Result<(), SaveError> {
     Ok(result?)
 }
 
+#[cfg(unix)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Fingerprint {
+    device: u64,
+    inode: u64,
+    modified: (i64, i64),
+    changed: (i64, i64),
+}
+
+#[cfg(unix)]
+impl From<&fs::Metadata> for Fingerprint {
+    fn from(m: &fs::Metadata) -> Self {
+        use std::os::unix::fs::MetadataExt;
+        Self {
+            device: m.dev(),
+            inode: m.ino(),
+            modified: (m.mtime(), m.mtime_nsec()),
+            changed: (m.ctime(), m.ctime_nsec()),
+        }
+    }
+}
+
 pub struct CheckpointStore {
+    #[cfg(unix)]
+    fingerprint: Option<Fingerprint>,
     pub(super) owner: Owner,
     pub(super) id: Uuid,
     samples: Option<File>,
@@ -199,6 +223,8 @@ impl CheckpointStore {
             id,
             owner,
             samples: None,
+            #[cfg(unix)]
+            fingerprint: None,
             reserved,
             generation: 0,
             length: 0,
@@ -297,19 +323,49 @@ impl CheckpointStore {
         }
         let path = self.owner.dir.join(SAMPLES);
         if self.samples.is_none() {
-            self.samples = Some(
-                File::options()
-                    .create_new(true)
-                    .read(true)
-                    .write(true)
-                    .open(&path)?,
-            );
+            let mut options = File::options();
+            options.create_new(true).read(true).write(true);
+            // Windows защищает уже подтверждённую часть от чужой записи
+            // и замены, пока жив владелец рабочего файла.
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::OpenOptionsExt;
+                options.share_mode(windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ);
+            }
+            self.samples = Some(options.open(&path)?);
         }
         let file = self.samples.as_mut().unwrap();
         regular(&path, false)?;
-        let size = file.metadata()?.len();
-        if size < self.length || fs::metadata(&path)?.len() != size {
+        let metadata = file.metadata()?;
+        let size = metadata.len();
+        let actual = fs::metadata(&path)?;
+        if size < self.length || actual.len() != size {
             return Err(SaveError::Damaged);
+        }
+        #[cfg(unix)]
+        {
+            let mark = Fingerprint::from(&metadata);
+            if mark != Fingerprint::from(&actual) {
+                return Err(SaveError::Damaged);
+            }
+            if self.length > 0 && self.fingerprint != Some(mark) {
+                // Проверяем длинный префикс только после постороннего
+                // изменения или неудачной попытки дописать хвост.
+                file.rewind()?;
+                let mut verify = Sha256::new();
+                let mut prefix = (&mut *file).take(self.length);
+                let mut buffer = [0; 16 * 1024];
+                loop {
+                    let n = prefix.read(&mut buffer)?;
+                    if n == 0 {
+                        break;
+                    }
+                    verify.update(&buffer[..n]);
+                }
+                if verify.finalize() != self.hash.clone().finalize() {
+                    return Err(SaveError::Damaged);
+                }
+            }
         }
         // После отказа при предыдущей записи обрезаем только неподтверждённый хвост.
         if size > self.length {
@@ -331,6 +387,16 @@ impl CheckpointStore {
             return Err(SaveError::Damaged);
         }
 
+        #[cfg(unix)]
+        {
+            let mark = Fingerprint::from(&reader.metadata()?);
+            if mark != Fingerprint::from(&file.metadata()?)
+                || mark != Fingerprint::from(&fs::metadata(&path)?)
+            {
+                return Err(SaveError::Damaged);
+            }
+            self.fingerprint = Some(mark);
+        }
         let slot = self.owner.dir.join(format!("state.{}", generation % 2));
         let temp = stage(&self.owner.dir, &bytes)?;
         self.uncertain = true;

@@ -195,6 +195,13 @@ pub(super) fn home(s: &mut Scene, view: &ViewState) {
         Align::Left,
     );
     let gap = if compact { 7 } else { 12 };
+    s.button(
+        b.row(tile_y - section + 1, section - 2)
+            .part(b.w - 214, 214),
+        "Графики и нагрузка",
+        Action::Charts,
+        Style::Link,
+    );
     let tile_h = (banner_y - tile_y - gap * 3) / 2;
     for i in 0..8 {
         let r = b
@@ -262,6 +269,12 @@ pub(super) fn all(s: &mut Scene) {
     );
     let gap = if s.compact { 7 } else { 12 };
     let h = ((b.h - top - gap * 3) / 4).min(106);
+    s.button(
+        b.row(top + 3 * (h + gap), h).column(3, 4, gap),
+        "Графики и нагрузка",
+        Action::Charts,
+        Style::Selected,
+    );
     for (i, id) in TOOLS.into_iter().enumerate() {
         let i = i as i32;
         tile(
@@ -510,6 +523,13 @@ pub(super) fn panel(s: &mut Scene, view: &ViewState, panel: Panel) {
         Recover => "Восстановить осмотр",
         Send => "Передача в MyWork",
         Close => "Закрыть программу?",
+        EndRun
+            if view
+                .report()
+                .is_some_and(|r| r.run.mode == crate::RunMode::Monitor) =>
+        {
+            "Остановить запись и завершить осмотр?"
+        }
         EndRun => "Остановить нагрузку и завершить осмотр?",
         Finished => "Осмотр завершён",
         Cleanup => "Удалить рабочую копию?",
@@ -670,12 +690,7 @@ pub(super) fn panel(s: &mut Scene, view: &ViewState, panel: Panel) {
             );
         }
         EndRun => {
-            tip(
-                s,
-                0,
-                "Нагрузка ещё идёт. В отчёт войдут результаты до остановки.",
-                AMBER,
-            );
+            tip(s, 0, "В отчёт войдут результаты до остановки.", AMBER);
             primary(s, "Остановить и завершить");
         }
         Send | Finished | Close | Cleanup => {

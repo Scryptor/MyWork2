@@ -519,3 +519,98 @@ fn probe_with_exit_code(exit_code: i32) -> Result<(), ProbeError> {
     assert_eq!(batch.readings[0].status, ReadingStatus::DisplayOnly);
     client.stop()
 }
+
+#[test]
+fn driver_values_outside_the_domain_are_missing_without_losing_other_channels() {
+    let gpu = GpuData {
+        temperature_tenths: u32::MAX - 1,
+        fan_rpm: 1200,
+        max_fan_rpm: Some(2000),
+        memory_hz: u64::MAX - 1,
+        power_tenths_percent: 1001,
+    };
+    let data = gpu.observations();
+    assert_eq!(data.map(|r| r.value), [None, Some(1200.), None, None]);
+    assert_eq!(
+        Metric::WmiPackageTemperature.display(-500.).status,
+        ReadingStatus::Error
+    );
+    let mut tracker = SampleTracker::new(SESSION);
+    let template = packet();
+    for (i, bad) in [f64::NAN, -500., f64::MAX, f64::INFINITY]
+        .into_iter()
+        .enumerate()
+    {
+        let mut batch = template.clone();
+        batch.seq += i as u64;
+        batch.readings[0].value = Some(bad);
+        let batch = tracker.accept(batch, i as u64, i as u64).unwrap();
+        assert_eq!(batch.readings[0].status, ReadingStatus::Error);
+        assert_eq!(batch.readings[0].value, None);
+        assert_eq!(batch.readings[1].value, Some(0.));
+        assert_eq!(tracker.age_ms("temperature", i as u64), None);
+    }
+}
+
+#[test]
+fn gpu_counters_use_complete_luid_physical_adapter_and_busiest_engine() {
+    let a = 0x20304050_1234abcd;
+    let mut c = GraphicsCounters::default();
+    for (pid, engine, value) in [(7, 1, 25.), (8, 1, 35.), (7, 3, 50.)] {
+        assert!(c.engine(
+            &format!("pid_{pid}_luid_0x20304050_0x1234ABCD_phys_0_eng_{engine}_engtype_3D"),
+            value
+        ));
+    }
+    assert!(c.engine(
+        "pid_8_luid_0x20304050_0x1234abcd_phys_1_eng_1_engtype_3D",
+        90.
+    ));
+    assert!(c.engine(
+        "pid_8_luid_0x00112233_0x1234abcd_phys_0_eng_1_engtype_3D",
+        99.
+    ));
+    assert!(c.memory("luid_0x20304050_0x1234abcd_phys_0", false, 2_000_000.));
+    assert!(c.memory("luid_0x20304050_0x1234abcd_phys_1", true, 1_000_000.));
+    assert_eq!(
+        c.observations(a, 0).map(|o| o.value),
+        [Some(60.), Some(2_000_000.), None]
+    );
+    assert_eq!(
+        c.observations(a, 1).map(|o| o.value),
+        [Some(90.), None, Some(1_000_000.)]
+    );
+    for name in [
+        "pid_2_luid_0x20304050_0x1234abc_phys_0_eng_1_engtype_3D",
+        "pid_2_luid_0x20304050_0x1234abcd_phys_0_eng_1",
+        "pid_A_luid_0x20304050_0x1234abcd_phys_0_eng_1_engtype_Copy",
+        "pid_2_luid_0x20304050_0x1234abcd_phys_0_eng_1_engtype_Copy_phys_0",
+    ] {
+        assert!(!c.engine(name, 10.));
+    }
+    assert!(!c.memory("luid_0x20304050_0x1234abcd_phys_0_extra", false, 1.));
+    assert!(c.engine(
+        "pid_9_luid_0x20304050_0x1234abcd_phys_0_eng_1_engtype_3D",
+        50.
+    ));
+    assert_eq!(c.observations(a, 0)[0].value, None);
+    assert_eq!(c.observations(a, 1)[0].value, Some(90.));
+}
+
+#[test]
+fn reported_engine_zero_uses_clock_in_hz_and_voltage_in_mv() {
+    let readings = node_observations(0, 0, 1_325_000_000, 941);
+    assert_eq!(readings[0].value, Some(1325.));
+    assert_eq!(readings[1].value, Some(0.941));
+    for (node, physical, freq, mv) in [
+        (1, 0, 1_000_000, 900),
+        (0, 1, 1_000_000, 900),
+        (0, 0, 0, 0),
+        (0, 0, u64::MAX, u32::MAX),
+    ] {
+        assert_eq!(
+            node_observations(node, physical, freq, mv).map(|o| o.value),
+            [None, None]
+        );
+    }
+}

@@ -749,16 +749,27 @@ fn replacing_the_row_file_does_not_acknowledge_an_unreachable_write() {
         .unwrap();
     let path = working_dir(dir.path()).join("samples.ndjson");
     let moved = path.with_extension("other");
-    fs::rename(&path, &moved).unwrap();
-    fs::write(&path, b"other").unwrap();
-    next_sample(&mut r, 3_000);
-    assert!(
+    #[cfg(windows)]
+    {
+        assert!(fs::rename(&path, &moved).is_err());
+        next_sample(&mut r, 3_000);
         writer
             .append(CheckpointDelta::from_report(&r, 2).unwrap())
-            .is_err()
-    );
-    assert_eq!(writer.rows(), 2);
-    assert_eq!(fs::read(&path).unwrap(), b"other");
+            .unwrap();
+    }
+    #[cfg(not(windows))]
+    {
+        fs::rename(&path, &moved).unwrap();
+        fs::write(&path, b"other").unwrap();
+        next_sample(&mut r, 3_000);
+        assert!(
+            writer
+                .append(CheckpointDelta::from_report(&r, 2).unwrap())
+                .is_err()
+        );
+        assert_eq!(writer.rows(), 2);
+        assert_eq!(fs::read(&path).unwrap(), b"other");
+    }
 }
 
 #[test]
@@ -1112,4 +1123,40 @@ fn retained_baseline_above_the_version_one_limit_is_rejected() {
         Err(SaveError::Report(ReportError::Invalid("baseline")))
     ));
     assert_eq!(writer.rows(), 0);
+}
+
+#[test]
+fn same_length_corruption_cannot_be_acknowledged_on_next_append() {
+    let dir = tempdir().unwrap();
+    let mut r = active();
+    let mut writer = CheckpointStore::new(dir.path(), ID).unwrap();
+    writer
+        .append(CheckpointDelta::from_report(&r, 0).unwrap())
+        .unwrap();
+    let path = working_dir(dir.path()).join("samples.ndjson");
+    let original = fs::read_to_string(&path).unwrap();
+    let changed = original.replace("55.0", "44.0");
+    assert_ne!(original, changed);
+    assert_eq!(original.len(), changed.len());
+    let edit = fs::write(&path, changed);
+    #[cfg(windows)]
+    {
+        assert_eq!(edit.unwrap_err().raw_os_error(), Some(32));
+        assert_eq!(fs::read_to_string(&path).unwrap(), original);
+        next_sample(&mut r, 3_000);
+        writer
+            .append(CheckpointDelta::from_report(&r, 2).unwrap())
+            .unwrap();
+    }
+    #[cfg(not(windows))]
+    {
+        edit.unwrap();
+        next_sample(&mut r, 3_000);
+        assert!(matches!(
+            writer.append(CheckpointDelta::from_report(&r, 2).unwrap()),
+            Err(SaveError::Damaged)
+        ));
+        assert_eq!(writer.rows(), 2);
+        assert!(!working_dir(dir.path()).join("state.0").exists());
+    }
 }
