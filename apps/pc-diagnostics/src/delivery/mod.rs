@@ -1,4 +1,11 @@
 //! Поиск мастерских, локальная очередь и подтверждение доставки.
+#[cfg(feature = "transport")]
+mod client;
+#[cfg(feature = "loopback-tests")]
+#[doc(hidden)]
+pub use client::inspect_loopback;
+#[cfg(feature = "transport")]
+pub use client::{Recipient, inspect_recipient};
 pub mod discovery;
 pub use discovery::{Workshop, parse_reply};
 pub mod intent;

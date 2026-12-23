@@ -3,7 +3,7 @@
 [package]
 name = "mw-pc-diagnostics"
 default-run = "MyWorkDiagnostics"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.95"
 publish = false
@@ -15,12 +15,21 @@ name = "pcd"
 name = "MyWorkDiagnostics"
 path = "src/main.rs"
 
+[[test]]
+name = "connected"
+required-features = ["loopback-tests"]
+
 [features]
+default = ["transport"]
+transport = ["dep:rustls", "dep:httparse"]
+loopback-tests = ["transport"]
 signed-package = []
 
 [dependencies]
 chrono = { version = "0.4", default-features = false, features = ["std", "serde"] }
 flate2 = { version = "1.1.11", default-features = false, features = ["zlib-rs"] }
+httparse = { version = "1.10.1", optional = true }
+rustls = { version = "0.23.46", default-features = false, features = ["std", "ring"], optional = true }
 serde = { version = "1", features = ["derive"] }
 thiserror = "2"
 serde_json = { version = "1", features = ["float_roundtrip"] }

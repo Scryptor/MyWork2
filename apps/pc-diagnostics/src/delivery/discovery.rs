@@ -19,6 +19,12 @@ pub struct Workshop {
 }
 
 impl Workshop {
+    /// Очередь прежней версии допускает и ручной адрес внешнего сервера.
+    /// Сетевую передачу v1 разрешаем только в частной сети.
+    pub fn is_local_address(address: SocketAddr) -> bool {
+        matches!(address, SocketAddr::V4(peer) if peer.port() != 0 && local(*peer.ip()))
+    }
+
     /// Ручной адрес (в том числе отдельного сервера) только сохраняется.
     pub fn manual(input: &str) -> Option<Self> {
         let address = input.trim().parse().ok()?;
