@@ -105,14 +105,23 @@ impl Files {
     }
 }
 
+// Экспорт неизменённой редакции может только прочитать готовый файл.
+// Запись подтверждает следующая фактически сохранённая рабочая точка.
+#[derive(Default, Eq, PartialEq)]
+enum WriteProof {
+    #[default]
+    Missing,
+    ExportFound,
+    Stored,
+}
+
 #[derive(Default)]
 pub(super) struct SaveState {
     pub folder: Option<PathBuf>,
     pub folders: Vec<PathBuf>,
     pub saved: Option<SavedRevision>,
-    // Последний сохранённый файл может относиться к другой папке
-    // или предшествовать отказу записи на этом же носителе.
-    pub verified_export: bool,
+    proof: WriteProof,
+    before_failure: usize,
     pub saved_at: Option<chrono::DateTime<chrono::Utc>>,
     pub pending: usize,
     pub point_ms: Option<u64>,
@@ -125,7 +134,8 @@ pub(super) struct SaveState {
 impl SaveState {
     pub(super) fn select(&mut self, folder: &Path) {
         if self.folder.as_deref() != Some(folder) {
-            self.verified_export = false;
+            self.proof = WriteProof::Missing;
+            self.before_failure = 0;
             self.submitted = 0;
             self.confirmed = 0;
             self.point_ms = None;
@@ -137,13 +147,57 @@ impl SaveState {
         }
     }
 
+    pub(super) fn verified_export(&self) -> bool {
+        self.proof == WriteProof::Stored
+    }
+
+    fn complete_request(&mut self) -> bool {
+        self.pending -= 1;
+        // Единственная очередь Files сохраняет порядок ответов. Папку
+        // и осмотр можно сменить только после её опустошения. Работы,
+        // поставленные до ошибки, не подтверждают её устранение.
+        if self.before_failure == 0 {
+            true
+        } else {
+            self.before_failure -= 1;
+            false
+        }
+    }
+
+    pub(super) fn confirm_export(
+        &mut self,
+        result: Result<SavedRevision, SaveError>,
+        report_id: Option<Uuid>,
+        at: chrono::DateTime<chrono::Utc>,
+    ) -> Result<(), String> {
+        let fresh = self.complete_request();
+        let saved = result.map_err(|e| e.to_string())?;
+        if self.folder.is_none()
+            || saved.path.parent() != self.folder.as_deref()
+            || report_id != Some(saved.key.report_id)
+        {
+            return Err("Полученная копия относится к другой папке или осмотру.".into());
+        }
+        if fresh && self.proof == WriteProof::Missing {
+            self.proof = WriteProof::ExportFound;
+        }
+        if self.saved.as_ref() != Some(&saved) {
+            self.saved_at = Some(at);
+            self.saved = Some(saved);
+        }
+        Ok(())
+    }
+
     pub(super) fn confirmed(
         &mut self,
         result: Result<CheckpointStatus, SaveError>,
     ) -> Result<(), SaveError> {
-        self.pending -= 1;
+        let fresh = self.complete_request();
         match result {
             Ok(CheckpointStatus::Stored { rows, elapsed_ms }) => {
+                if fresh && self.proof == WriteProof::ExportFound {
+                    self.proof = WriteProof::Stored;
+                }
                 self.confirmed = rows;
                 self.submitted = self.submitted.max(rows);
                 self.point_ms = Some(elapsed_ms);
@@ -161,7 +215,8 @@ impl SaveState {
 
 impl ViewState {
     pub(super) fn write_failed(&mut self) {
-        self.files.verified_export = false;
+        self.files.proof = WriteProof::Missing;
+        self.files.before_failure = self.files.pending;
         // Отзываем и видимое подтверждение, и уже начатую проверку.
         // Повторная ошибка требует нового решения даже после отказа.
         if self.charts.review.is_some() {
@@ -244,7 +299,7 @@ impl ViewState {
         if self
             .live
             .as_ref()
-            .is_some_and(|s| s.view().state == State::Running && self.files.point_ms.is_none())
+            .is_some_and(|s| s.view().state == State::Running && !self.files.verified_export())
         {
             self.checkpoint(CheckpointTrigger::CheckFinished, effects);
         }

@@ -225,23 +225,11 @@ impl ViewState {
             // на прежнюю запись не должен отменять отказ или менять счётчик.
             UiEvent::Saved(_) | UiEvent::Checkpoint(_) | UiEvent::Cleaned(_) if !self.saving() => {}
             UiEvent::Saved(result) => {
-                self.files.pending -= 1;
-                let saved = result.map_err(|e| {
+                let report_id = self.report().map(|r| r.report_id);
+                if let Err(message) = self.files.confirm_export(result, report_id, self.now.utc) {
                     self.write_failed();
-                    e.to_string()
-                })?;
-                if saved.path.parent() == self.files.folder.as_deref()
-                    && self.files.folder.is_some()
-                    && self
-                        .report()
-                        .is_some_and(|r| r.report_id == saved.key.report_id)
-                {
-                    self.files.verified_export = true;
-                } else {
-                    self.write_failed();
+                    return Err(message);
                 }
-                self.files.saved = Some(saved);
-                self.files.saved_at = Some(self.now.utc);
                 self.notice = None;
             }
             UiEvent::Checkpoint(result) => {

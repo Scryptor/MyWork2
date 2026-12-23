@@ -1255,3 +1255,86 @@ fn a_new_or_failed_folder_requires_risk_confirmation_until_an_export_there_succe
     risk(&mut v, false);
     files.finish().unwrap();
 }
+
+#[test]
+fn queued_or_misdirected_exports_cannot_prove_recovery_after_a_write_failure() {
+    for mismatch in ["queued", "folder", "report"] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut files = Files::default();
+        let mut v = inspect();
+        act(&mut v, Action::Charts);
+        let report_id = v.report().unwrap().report_id;
+        reduce(
+            &mut v,
+            UiEvent::Readings(ChartFrame {
+                report_id,
+                at_ms: 0,
+                power: Power::Ac,
+                groups: vec![SensorGroup::new(
+                    FoundDevice::new("cpu:CPU0", "cpu", "CPU"),
+                    vec![pcd::telemetry::Metric::CpuUsage.display(1.)],
+                )],
+            }),
+        );
+        act(&mut v, Action::Chart(ChartAction::Profile));
+        act(&mut v, Action::Chart(ChartAction::Target(0)));
+        let mut first = save_to(&mut v, dir.path()).into_iter();
+        let Some(Effect::File(export @ FileOp::Save(..))) = first.next() else {
+            panic!()
+        };
+        reduce(&mut v, files.execute(export));
+        let initial = v.saved().unwrap().clone();
+        let bytes = initial.read_verified().unwrap();
+        let queued = (mismatch == "queued").then(|| act(&mut v, Action::Save));
+        assert!(matches!(
+            first.next(),
+            Some(Effect::File(FileOp::Checkpoint(..)))
+        ));
+        reduce(&mut v, UiEvent::Checkpoint(Err(report::SaveError::Full)));
+        let mut pending = queued
+            .unwrap_or_else(|| act(&mut v, Action::Save))
+            .into_iter();
+        let retry = act(&mut v, Action::Save);
+        let Some(Effect::File(job @ FileOp::Save(..))) = pending.next() else {
+            panic!()
+        };
+        let UiEvent::Saved(Ok(mut saved)) = files.execute(job) else {
+            panic!()
+        };
+        match mismatch {
+            "folder" => {
+                saved.path = dir
+                    .path()
+                    .join("другая")
+                    .join(saved.path.file_name().unwrap())
+            }
+            "report" => saved.key.report_id = Uuid::new_v4(),
+            _ => (),
+        }
+        reduce(&mut v, UiEvent::Saved(Ok(saved)));
+        let Some(Effect::File(job @ FileOp::Checkpoint(..))) = pending.next() else {
+            panic!()
+        };
+        reduce(&mut v, files.execute(job));
+        assert_eq!(v.saved(), Some(&initial));
+        let risk = |v: &mut ViewState| {
+            act(v, Action::Chart(ChartAction::Review(0)));
+            let text = v.reflow(896, 420).text();
+            act(v, Action::Chart(ChartAction::EditProfile));
+            text.contains("Запустить без сохранения")
+        };
+        assert!(risk(&mut v), "{mismatch}");
+        disk(&mut v, &mut files, retry);
+        if mismatch != "queued" {
+            // Этот повтор стоял в очереди до обнаружения неверного ответа.
+            assert!(risk(&mut v), "{mismatch}");
+            let current = act(&mut v, Action::Save);
+            disk(&mut v, &mut files, current);
+        }
+        assert!(!risk(&mut v), "{mismatch}");
+        assert_eq!(v.saved(), Some(&initial));
+        assert_eq!(initial.read_verified().unwrap(), bytes);
+        assert_eq!(v.report().unwrap().revision, initial.key.revision);
+        files.finish().unwrap();
+    }
+}

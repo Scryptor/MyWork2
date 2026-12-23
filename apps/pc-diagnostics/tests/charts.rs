@@ -966,19 +966,30 @@ fn report_write_failure_revokes_the_visible_or_submitted_confirmation_even_on_an
             let Some(Effect::File(checkpoint @ FileOp::Checkpoint(..))) = jobs.next() else {
                 panic!()
             };
-            if failure != "checkpoint" {
-                reduce(&mut v, files.execute(checkpoint));
-                if failure == "retry" {
-                    assert!(matches!(
-                        act(&mut v, Action::Save).as_slice(),
-                        [Effect::File(FileOp::Save(..))]
-                    ));
-                    reduce(&mut v, UiEvent::Saved(Err(report::SaveError::Denied)));
-                }
+            reduce(&mut v, files.execute(checkpoint));
+            if failure == "checkpoint" {
+                reduce(&mut v, UiEvent::Tick(at(10_000)));
+                send(&mut v, 10_000, 40.);
+                act(&mut v, Action::Note);
+                assert!(matches!(
+                    act(&mut v, Action::Apply).as_slice(),
+                    [Effect::File(FileOp::Checkpoint(..))]
+                ));
+            } else {
                 assert!(matches!(
                     act(&mut v, Action::Save).as_slice(),
                     [Effect::File(FileOp::Save(..))]
                 ));
+                if failure == "retry" {
+                    reduce(&mut v, UiEvent::Saved(Err(report::SaveError::Denied)));
+                    assert!(matches!(
+                        act(&mut v, Action::Save).as_slice(),
+                        [
+                            Effect::File(FileOp::Save(..)),
+                            Effect::File(FileOp::Checkpoint(..))
+                        ]
+                    ));
+                }
             }
             let old = confirmation(&mut v);
             let Action::Chart(ChartAction::Confirm(token)) = old else {
@@ -1043,4 +1054,85 @@ fn report_write_failure_revokes_the_visible_or_submitted_confirmation_even_on_an
             files.finish().unwrap();
         }
     }
+}
+
+#[test]
+fn reusing_a_saved_revision_after_a_full_medium_requires_a_real_new_checkpoint() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut files = Files::default();
+    let mut v = inspect();
+    send(&mut v, 0, 40.);
+    act(&mut v, Action::Chart(ChartAction::Profile));
+    act(&mut v, Action::Chart(ChartAction::Target(0)));
+    act(&mut v, Action::Folder);
+    v.input = dir.path().to_string_lossy().to_string();
+    for job in act(&mut v, Action::Apply) {
+        let Effect::File(job) = job else { panic!() };
+        reduce(&mut v, files.execute(job));
+    }
+    let initial = v.saved().unwrap().clone();
+    let bytes = initial.read_verified().unwrap();
+    let expect_risk = |v: &mut ViewState, expected: bool| {
+        confirmation(v);
+        let text = show(v, 760, 360).text();
+        assert_eq!(
+            text.contains("Запустить без сохранения"),
+            expected,
+            "{text}"
+        );
+        assert_eq!(text.contains("Запустить нагрузку"), !expected, "{text}");
+        act(v, Action::Chart(ChartAction::EditProfile));
+    };
+    expect_risk(&mut v, false);
+    reduce(&mut v, UiEvent::Tick(at(10_000)));
+    send(&mut v, 10_000, 42.);
+    // Текст не изменился. Настало время очередной рабочей копии.
+    act(&mut v, Action::Note);
+    assert!(matches!(
+        act(&mut v, Action::Apply).as_slice(),
+        [Effect::File(FileOp::Checkpoint(..))]
+    ));
+    reduce(&mut v, UiEvent::Checkpoint(Err(report::SaveError::Full)));
+    expect_risk(&mut v, true);
+    for step in 0..3 {
+        let mut jobs = act(&mut v, Action::Save).into_iter();
+        let Some(Effect::File(export @ FileOp::Save(..))) = jobs.next() else {
+            panic!()
+        };
+        let response = files.execute(export);
+        assert!(matches!(&response, UiEvent::Saved(Ok(saved)) if saved == &initial));
+        reduce(&mut v, response);
+        expect_risk(&mut v, true);
+        let Some(Effect::File(checkpoint @ FileOp::Checkpoint(..))) = jobs.next() else {
+            panic!()
+        };
+        assert!(jobs.next().is_none());
+        let reply = match step {
+            0 => UiEvent::Checkpoint(Err(report::SaveError::Full)),
+            1 => UiEvent::Checkpoint(Ok(CheckpointStatus::Coalesced)),
+            _ => files.execute(checkpoint),
+        };
+        reduce(&mut v, reply);
+        if step == 0 {
+            let time = at(0).utc.format("%H:%M:%S UTC");
+            assert!(
+                show(&mut v, 760, 360)
+                    .text()
+                    .contains(&format!("Предыдущая копия {time}"))
+            );
+        }
+        expect_risk(&mut v, step != 2);
+        assert_eq!(v.saved(), Some(&initial));
+        assert_eq!(initial.read_verified().unwrap(), bytes);
+        assert_eq!(v.report().unwrap().revision, initial.key.revision);
+    }
+    files.finish().unwrap();
+    assert_eq!(
+        std::fs::read_dir(dir.path())
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|f| f.path().extension().is_some_and(|s| s == "mwdiag"))
+            .count(),
+        1
+    );
 }
