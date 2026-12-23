@@ -56,6 +56,10 @@ test.describe('navigation', () => {
 
 	test('FilterChips: click selects one, Mod+click adds', async ({ page }) => {
 		const chips = page.locator('#navigation').getByRole('group', { name: 'Быстрые фильтры' });
+		await expect(chips.getByRole('button', { name: /^Текущие/ })).toHaveAttribute(
+			'aria-pressed',
+			'true'
+		);
 		const ready = chips.getByRole('button', { name: /^Готов/ });
 		const diag = chips.getByRole('button', { name: /^Диагностика/ });
 		await ready.click();

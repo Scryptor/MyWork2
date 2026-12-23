@@ -137,32 +137,65 @@ const summaryOf = (counts: Record<number, number>): OrderSummary => ({
 });
 
 describe('viewToQuery', () => {
-	it('work chip asks for open and diagnostics statuses', () => {
-		const q = viewToQuery(defaultView(), STATUSES, null);
-		expect(q.status_ids).toEqual(
-			STATUSES.filter((s) => s.kind === 'open' || s.kind === 'diagnostics').map((s) => s.id)
-		);
-		expect(q).toMatchObject({ sort: 'received_at', descending: true });
+	it('«Текущие» запрашивают невыданные заказы точки, даже пока нет справочника статусов', () => {
+		expect(viewToQuery(defaultView(), [], 7)).toMatchObject({
+			issued: 'in_service',
+			status_ids: undefined,
+			service_point_id: 7,
+			sort: 'received_at',
+			descending: true
+		});
 	});
 
-	it('work chip keeps the orders of an archived open status', () => {
-		const withArchived: Status[] = [
+	it('ссылка «В работе» выбирает открытые заказы и диагностику, включая архивные статусы', () => {
+		const view = viewFromSearch(new URLSearchParams('chips=work'));
+		expect(viewToSearch(view)).toBe('chips=work');
+		expect(hasFilters(view)).toBe(true);
+		const statuses = [
 			...STATUSES,
-			{
-				id: 6,
-				name: 'Старый',
-				kind: 'open',
-				color: 'gray',
-				warranty_intake: false,
-				sort_order: 5,
-				archived: true
-			}
+			{ ...STATUSES[0]!, id: 6, archived: true },
+			{ ...STATUSES[2]!, id: 7, archived: true }
 		];
-		expect(viewToQuery(defaultView(), withArchived, null).status_ids).toEqual([1, 2, 6]);
-		const { main } = quickFilterItems(withArchived, summaryOf({ 1: 4, 6: 2 }));
-		expect(main[0]).toEqual({ id: 'work', label: 'В работе', count: 6 });
-		// The chip of the archived status itself is not offered.
-		expect(main.some((i) => i.id === '6')).toBe(false);
+		expect(viewToQuery(view, statuses, null)).toMatchObject({
+			status_ids: [1, 2, 6],
+			issued: undefined
+		});
+		const { main } = quickFilterItems(statuses, summaryOf({ 1: 4, 6: 2, 7: 3, 4: 10 }));
+		expect(main[0]).toEqual({ id: 'current', label: 'Текущие', count: 9 });
+		expect(main[1]).toEqual({ id: 'work', label: 'В работе', count: 6 });
+		expect(main.some((i) => i.id === '6' || i.id === '7')).toBe(false);
+		expect(resetFilters(view).chips).toEqual(['current']);
+	});
+
+	it('с добавлением «В работе» к текущим выданные остаются скрыты без справочника', () => {
+		const view = withChips(defaultView(), ['work', 'current']);
+		expect(viewToQuery(view, [], null)).toMatchObject({
+			issued: 'in_service',
+			status_ids: undefined
+		});
+	});
+
+	it('множественный выбор добавляет к текущим только указанные выданные статусы', () => {
+		const statuses = [
+			...STATUSES,
+			{ ...STATUSES[2]!, id: 5, archived: true },
+			{ ...STATUSES[3]!, id: 6 }
+		];
+		const view = viewFromSearch(new URLSearchParams('chips=current,work,3,4'));
+		expect(viewToSearch(view)).toBe('chips=current,work,3,4');
+		expect(viewToQuery(view, statuses, null)).toMatchObject({
+			issued: undefined,
+			status_ids: [1, 2, 3, 5, 4]
+		});
+		for (const chips of [
+			['issued', 'current'],
+			['current', 'all']
+		]) {
+			expect(viewToQuery(withChips(view, chips), statuses, null)).toMatchObject({
+				issued: undefined,
+				status_ids: undefined
+			});
+		}
 	});
 
 	it('attention replaces chips', () => {
@@ -178,9 +211,9 @@ describe('viewToQuery', () => {
 		});
 		expect(
 			viewToQuery({ ...defaultView(), attention: 'longDiagnostics' }, STATUSES, null)
-		).toMatchObject({ overdue_diagnostics: true, status_ids: undefined });
+		).toMatchObject({ overdue_diagnostics: true, status_ids: undefined, issued: undefined });
 		expect(viewToQuery({ ...defaultView(), attention: 'longReady' }, STATUSES, null)).toMatchObject(
-			{ stale_ready: true }
+			{ stale_ready: true, issued: undefined }
 		);
 	});
 
@@ -392,7 +425,7 @@ describe('the view in the address', () => {
 		expect(viewToSearch(defaultView())).toBe('');
 		expect(viewFromSearch(new URLSearchParams(''))).toEqual(defaultView());
 		expect(defaultView()).toEqual({
-			chips: ['work'],
+			chips: ['current'],
 			attention: null,
 			query: '',
 			filters: {},
@@ -464,7 +497,7 @@ describe('changing the view', () => {
 	});
 
 	it('the pressed chips: none while attention or statuses of «Фильтры» decide', () => {
-		expect(displayedChips(defaultView())).toEqual(['work']);
+		expect(displayedChips(defaultView())).toEqual(['current']);
 		expect(displayedChips({ ...defaultView(), attention: 'parts' })).toEqual([]);
 		expect(displayedChips({ ...defaultView(), filters: { statusIds: [3] } })).toEqual([]);
 	});
@@ -557,6 +590,7 @@ describe('applied filters', () => {
 		const query = viewToQuery(view, STATUSES, 1);
 		expect(query.service_point_id).toBeUndefined();
 		expect(query.status_ids).toBeUndefined();
+		expect(query.issued).toBeUndefined();
 		expect(query.issued_from).toBeUndefined();
 		expect(query.received_to).toBeUndefined();
 		expect(query).toMatchObject({
@@ -671,9 +705,10 @@ describe('quick filters', () => {
 		...STATUSES.slice(2)
 	];
 
-	it('«В работе», statuses in order with counts, «Выданные», «Все»', () => {
+	it('«Текущие», «В работе», статусы со счётчиками, «Выданные», «Все»', () => {
 		const { main, more } = quickFilterItems(WITH_AGREED, summaryOf({ 1: 4, 2: 3, 5: 1, 3: 10 }));
 		expect(main).toEqual([
+			{ id: 'current', label: 'Текущие', count: 18 },
 			{ id: 'work', label: 'В работе', count: 8 },
 			{ id: '1', label: 'Принят', count: 4, color: 'gray' },
 			{ id: '2', label: 'Диагностика', count: 3, color: 'blue' },
@@ -758,7 +793,7 @@ describe('quick filters', () => {
 
 	it('statuses without orders go to more', () => {
 		const { main, more } = quickFilterItems(WITH_AGREED, summaryOf({ 1: 4, 2: 3, 3: 10, 4: 50 }));
-		expect(main.map((i) => i.id)).toEqual(['work', '1', '2', '3', 'issued', 'all']);
+		expect(main.map((i) => i.id)).toEqual(['current', 'work', '1', '2', '3', 'issued', 'all']);
 		expect(more).toEqual([
 			{ id: '5', label: 'Согласовано', count: 0, color: 'indigo' },
 			{ id: '4', label: 'Выдан', count: 50, color: 'slate', issued: true }
@@ -768,6 +803,7 @@ describe('quick filters', () => {
 	it('before the summary comes: every status in work, no counts', () => {
 		const { main, more } = quickFilterItems(WITH_AGREED, null);
 		expect(main.map((i) => [i.id, i.count])).toEqual([
+			['current', undefined],
 			['work', undefined],
 			['1', undefined],
 			['2', undefined],
@@ -836,12 +872,12 @@ describe('saved views', () => {
 					{ name: '', search: 'chips=3' },
 					{ name: 'Без адреса' },
 					'строка',
-					{ name: 'Все', search: '' }
+					{ name: 'Прежний', search: '' }
 				])
 			)
 		).toEqual([
 			{ name: 'Готовые Samsung', search: 'chips=3&brand=Samsung' },
-			{ name: 'Все', search: '' }
+			{ name: 'Прежний', search: 'chips=work' }
 		]);
 	});
 });

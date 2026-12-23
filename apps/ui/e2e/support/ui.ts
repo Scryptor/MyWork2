@@ -22,3 +22,15 @@ export function mod(page: Page): Promise<'Meta' | 'Control'> {
 export function orderPanel(page: Page, id: number): Locator {
 	return page.getByRole('dialog', { name: new RegExp(`^№ ${id}(?!\\d)`) });
 }
+
+/** Прямой адрес заказа через палитру команд, с переходом назад на исходный экран. */
+export async function openOrderLink(page: Page, id: number) {
+	await expect(page.getByRole('grid', { name: 'Заказы' })).toBeVisible();
+	const modifier = await mod(page);
+	await page.keyboard.press(modifier + '+KeyF');
+	const palette = page.getByRole('dialog', { name: 'Найти или выполнить' });
+	await palette.getByRole('combobox').fill(String(id));
+	await expect(palette.getByRole('option').first()).toContainText('№ ' + id);
+	await page.keyboard.press(modifier + '+Enter');
+	await expect(page).toHaveURL(new RegExp('/orders/' + id + '$'));
+}

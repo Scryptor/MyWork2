@@ -1,13 +1,19 @@
 import type { OrderSummary } from '$api/OrderSummary';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { STATUSES } from './fixtures.test-helper.js';
-import { SUMMARY_GAP_MS, attentionCounts, createSummary, inWorkCount } from './summary.svelte.js';
+import {
+	SUMMARY_GAP_MS,
+	attentionCounts,
+	createSummary,
+	currentOrderCount
+} from './summary.svelte.js';
 
 const summaryOf = (need_call: number): OrderSummary => ({
 	by_status: [
 		{ status_id: 1, count: 4 },
 		{ status_id: 2, count: 3 },
-		{ status_id: 3, count: 10 }
+		{ status_id: 3, count: 10 },
+		{ status_id: 4, count: 9 }
 	],
 	need_call,
 	need_parts: 0,
@@ -96,9 +102,16 @@ describe('summary', () => {
 		expect(s.diagnosticsDays).toBeNull();
 	});
 
-	it('«В работе» counts open and diagnostics statuses; attention follows the summary', () => {
-		expect(inWorkCount(summaryOf(5), STATUSES)).toBe(7);
-		expect(inWorkCount(null, STATUSES)).toBeUndefined();
+	it('счётчик «Заказы» включает готовые заказы с архивным статусом и исключает выданные', () => {
+		const statuses = STATUSES.map((s) => ({
+			...s,
+			archived: s.kind === 'ready' || s.kind === 'issued'
+		}));
+		expect(currentOrderCount(summaryOf(5), statuses)).toBe(17);
+		expect(currentOrderCount(null, statuses)).toBeUndefined();
+	});
+
+	it('счётчики «Требуют внимания» соответствуют сводке', () => {
 		expect(attentionCounts(summaryOf(5))).toEqual({
 			call: 5,
 			parts: 0,

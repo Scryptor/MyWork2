@@ -213,9 +213,9 @@ test('право редактирования не открывает удале
 	const remove = page.getByRole('button', { name: 'Удалить', exact: true });
 	await expect(page.getByRole('textbox', { name: 'Неисправность' })).toBeEditable();
 	await expect(remove).toHaveCount(0);
-	await page.getByRole('button', { name: 'Открыть карточку' }).click();
+	await page.getByRole('button', { name: 'Развернуть заказ' }).click();
 	await expect(
-		page.getByRole('main').getByRole('textbox', { name: 'Неисправность' })
+		page.getByRole('dialog').getByRole('textbox', { name: 'Неисправность' })
 	).toBeEditable();
 	await expect(remove).toHaveCount(0);
 });

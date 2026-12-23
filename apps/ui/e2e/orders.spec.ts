@@ -1,5 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
-import { createOrder, statusId, uniq } from './support/api';
+import type { ServicePoint } from '$api/ServicePoint';
+import type { Status } from '$api/Status';
+import { createOrder, deleteOrder, issueOnCredit, patchOrder, statusId, uniq } from './support/api';
 import { mod, orderPanel as panelOf } from './support/ui';
 
 // The orders screen on the server of 4173 (open mode). The database is shared by every test and both
@@ -37,8 +39,12 @@ test('quick filters and counts follow the server', async ({ page, request }) => 
 	await createOrder(request, { model: m, status_id: ready });
 
 	await openOrders(page);
-	await expect(chip(page, 'В работе')).toHaveAttribute('aria-pressed', 'true');
+	await expect(chip(page, 'Текущие')).toHaveAttribute('aria-pressed', 'true');
 	await narrow(page, m);
+	await expect(rowsOf(page, m)).toHaveCount(3);
+
+	await chip(page, 'В работе').click();
+	await expect(page).toHaveURL(/chips=work/);
 	await expect(rowsOf(page, m)).toHaveCount(2);
 
 	await chip(page, 'Готов').click();
@@ -53,6 +59,86 @@ test('quick filters and counts follow the server', async ({ page, request }) => 
 	await expect(chip(page, 'Готов')).toHaveAccessibleName(/^Готов\s*[1-9]\d*$/);
 	// «Выданные» is a sum over the issued statuses and has a number like «В работе».
 	await expect(chip(page, 'Выданные')).toHaveAccessibleName(/^Выданные\s*\d+$/);
+});
+
+test('«Текущие» и счётчик точки учитывают готовый заказ с архивным статусом и старой датой выдачи', async ({
+	page,
+	request
+}) => {
+	const marker = uniq('Проверка');
+	const madePoint = await request.post('/api/v1/service-points', { data: { name: uniq('Точка') } });
+	await expect(madePoint).toBeOK();
+	const point: ServicePoint = await madePoint.json();
+	const atPoint = { model: marker, service_point_id: point.id };
+	try {
+		const made = await request.post('/api/v1/statuses', {
+			data: { name: uniq('Ожидает клиента'), kind: 'ready', color: 'green' }
+		});
+		await expect(made).toBeOK();
+		const status: Status = await made.json();
+		try {
+			const archived = await createOrder(request, { ...atPoint, status_id: status.id });
+			await patchOrder(request, archived.id, {
+				received_at: '2026-03-01T10:00:00',
+				issued_at: '2026-03-02T10:00:00'
+			});
+		} finally {
+			await expect(
+				await request.patch(`/api/v1/statuses/${status.id}`, { data: { archived: true } })
+			).toBeOK();
+		}
+		await createOrder(request, atPoint);
+		await createOrder(request, { model: marker });
+		const deleted = await createOrder(request, atPoint);
+		await deleteOrder(request, deleted.id);
+		const ready = await createOrder(request, {
+			...atPoint,
+			master: uniq('Мастер'),
+			status_id: await statusId(request, 'Готов')
+		});
+		await issueOnCredit(
+			request,
+			await patchOrder(request, ready.id, {
+				work_done: 'Чистка',
+				final_price: 100000
+			})
+		);
+
+		await page.addInitScript((id) => localStorage.setItem('mw.point', String(id)), point.id);
+		await openOrders(page);
+		await expect(chip(page, 'Текущие')).toHaveAccessibleName(/^Текущие\s*2$/);
+		await expect(navOf(page).getByRole('link', { name: /^Заказы/ })).toHaveAccessibleName(
+			/^Заказы:?\s*2$/
+		);
+		await expect(rowsOf(page, marker)).toHaveCount(2);
+		await expect(gridOf(page)).toContainText(status.name);
+		await chip(page, 'Выданные').click({ modifiers: [await mod(page)] });
+		await expect(rowsOf(page, marker)).toHaveCount(3);
+		await expect(numberCell(page, ready.id)).toBeVisible();
+	} finally {
+		await request.patch(`/api/v1/service-points/${point.id}`, { data: { archived: true } });
+	}
+});
+
+test('прежний вид без быстрых фильтров в адресе открывает «В работе»', async ({
+	page,
+	request
+}) => {
+	const marker = uniq('M');
+	await createOrder(request, { model: marker });
+	await createOrder(request, { model: marker, status_id: await statusId(request, 'Готов') });
+	await page.addInitScript((model) => {
+		localStorage.setItem('mw.views', JSON.stringify([{ name: 'Прежний', search: `q=${model}` }]));
+	}, marker);
+	await openOrders(page);
+	const saved = navOf(page).getByRole('link', { name: 'Прежний' });
+	await saved.click();
+	await expect(saved).toHaveAttribute('aria-current', 'page');
+	await expect(chip(page, 'В работе')).toHaveAttribute('aria-pressed', 'true');
+	await expect(rowsOf(page, marker)).toHaveCount(1);
+	await chip(page, 'Текущие').click();
+	await expect(saved).not.toHaveAttribute('aria-current', 'page');
+	await expect(rowsOf(page, marker)).toHaveCount(2);
 });
 
 test('filters menu narrows by brand ignoring case', async ({ page, request }) => {
@@ -149,7 +235,7 @@ test('back button restores the previous view', async ({ page, request }) => {
 	await expect(chip(page, 'Готов')).toHaveAttribute('aria-pressed', 'true');
 	await expect(chip(page, 'Все')).toHaveAttribute('aria-pressed', 'false');
 	await page.goBack();
-	await expect(chip(page, 'В работе')).toHaveAttribute('aria-pressed', 'true');
+	await expect(chip(page, 'Текущие')).toHaveAttribute('aria-pressed', 'true');
 });
 
 test('the list filter: «/» focuses it, typing narrows, back brings it back', async ({
@@ -171,7 +257,7 @@ test('the list filter: «/» focuses it, typing narrows, back brings it back', a
 	await expect(chip(page, 'Все')).toHaveAttribute('aria-pressed', 'true');
 	await page.goBack();
 	await expect(filterOf(page)).toHaveValue(m);
-	await expect(chip(page, 'В работе')).toHaveAttribute('aria-pressed', 'true');
+	await expect(chip(page, 'Текущие')).toHaveAttribute('aria-pressed', 'true');
 });
 
 test('typing n in the list filter does not open intake', async ({ page }) => {
@@ -245,7 +331,7 @@ test('nothing found offers to reset the filters', async ({ page }) => {
 	await page.getByRole('button', { name: 'Сбросить фильтры' }).click();
 	await expect(filterOf(page)).toHaveValue('');
 	await expect(page).toHaveURL(/\/orders$/);
-	await expect(chip(page, 'В работе')).toHaveAttribute('aria-pressed', 'true');
+	await expect(chip(page, 'Текущие')).toHaveAttribute('aria-pressed', 'true');
 });
 
 test('a saved view appears in «Мои виды», opens and can be removed', async ({ page, request }) => {
@@ -307,6 +393,11 @@ test('saving a view applies the filters being edited', async ({ page, request })
 	await expect(page.getByText(`Бренд: ${brand}`, { exact: true })).toHaveCount(0);
 	await navOf(page).getByRole('link', { name: 'Один бренд' }).click();
 	await expect(page).toHaveURL(new RegExp(`brand=${brand}`));
+	await expect(navOf(page).getByRole('link', { name: 'Один бренд' })).toHaveAttribute(
+		'aria-current',
+		'page'
+	);
+	await expect(chip(page, 'Текущие')).toHaveAttribute('aria-pressed', 'true');
 	await expect(page.getByText(`Бренд: ${brand}`, { exact: true })).toBeVisible();
 	await expect(rowsOf(page, m)).toHaveCount(1);
 	await expect(rowsOf(page, m)).toContainText(brand);

@@ -1,9 +1,10 @@
 import type { OrderSummary } from '$api/OrderSummary';
 import type { Status } from '$api/Status';
+import { app } from '#lib/app/context.svelte.js';
 import { onSessionReset } from '#lib/app/session-reset.js';
 import { getSettings } from '#lib/api/catalogs.js';
 import { orderSummary } from '#lib/api/orders.js';
-import { workStatusIds, type AttentionKey } from '#lib/orders/view.js';
+import { orderGroupCount, type AttentionKey } from '#lib/orders/view.js';
 
 export { ATTENTION_KEYS, type AttentionKey } from '#lib/orders/view.js';
 
@@ -21,11 +22,12 @@ export function attentionCounts(s: OrderSummary | null): Record<AttentionKey, nu
 	};
 }
 
-/** «В работе»: orders in statuses of kinds `open` and `diagnostics`. */
-export function inWorkCount(s: OrderSummary | null, statuses: Status[]): number | undefined {
-	if (!s) return undefined;
-	const work = workStatusIds(statuses);
-	return s.by_status.reduce((n, c) => (work.includes(c.status_id) ? n + c.count : n), 0);
+/** «Заказы» в меню и «Текущие» в списке показывают одну и ту же сводку выбранной точки. */
+export function currentOrderCount(
+	s: OrderSummary | null,
+	statuses: readonly Status[]
+): number | undefined {
+	return orderGroupCount('current', s, statuses);
 }
 
 /**
@@ -34,7 +36,8 @@ export function inWorkCount(s: OrderSummary | null, statuses: Status[]): number 
  */
 export function createSummary(
 	load: (point: number | null) => Promise<OrderSummary>,
-	readDiagnosticsDays: () => Promise<number>
+	readDiagnosticsDays: () => Promise<number>,
+	onLoaded?: (counts: OrderSummary) => void
 ) {
 	let current = $state.raw<OrderSummary | null>(null);
 	let diagnosticsDays = $state<number | null>(null);
@@ -58,6 +61,7 @@ export function createSummary(
 			if (mine !== seq) return;
 			current = counts;
 			diagnosticsDays = days;
+			onLoaded?.(counts);
 		} catch {
 			// The counts keep their last value; the screens report lost connection themselves.
 		}
@@ -91,7 +95,8 @@ export function createSummary(
 
 export const summary = createSummary(
 	orderSummary,
-	async () => (await getSettings()).diagnostics_overdue_days
+	async () => (await getSettings()).diagnostics_overdue_days,
+	(counts) => void app.ensureStatuses(counts.by_status.map((c) => c.status_id))
 );
 
 onSessionReset(() => summary.reset());

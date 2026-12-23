@@ -231,8 +231,11 @@ test('an archived status and point keep their orders: «В работе», the b
 		await request.patch(`/api/v1/statuses/${status.id}`, { data: { archived: true } });
 		await request.patch(`/api/v1/service-points/${point.id}`, { data: { archived: true } });
 
-		// «В работе» (the default view) still lists the order, with the badge of its status.
-		await page.goto(`/orders?q=${encodeURIComponent(model)}`);
+		await page.goto(`/orders?chips=work&q=${encodeURIComponent(model)}`);
+		await expect(page.getByRole('button', { name: /^В работе/ })).toHaveAttribute(
+			'aria-pressed',
+			'true'
+		);
 		const grid = page.getByRole('grid', { name: 'Заказы' });
 		const row = grid.getByRole('row').filter({ hasText: model });
 		await expect(row).toHaveCount(1);

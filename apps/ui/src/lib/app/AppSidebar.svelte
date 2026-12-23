@@ -26,13 +26,13 @@
 	import { ru } from '#lib/i18n/ru.js';
 	import { savedViews } from '#lib/orders/saved-views.svelte.js';
 	import { updates } from '#lib/settings/updates.svelte.js';
-	import { viewFromSearch, viewToSearch } from '#lib/orders/view.js';
+	import { savedViewSearch, viewFromSearch, viewToSearch } from '#lib/orders/view.js';
 	import { stockCount } from '#lib/stock/summary.svelte.js';
 	import type { NavItem, NavSection } from '#lib/ui/shell/nav.js';
 	import SidebarNav from '#lib/ui/shell/SidebarNav.svelte';
 	import { app } from './context.svelte.js';
 	import { programSections, savedViewHref } from './sections.js';
-	import { ATTENTION_KEYS, attentionCounts, inWorkCount, summary } from './summary.svelte.js';
+	import { ATTENTION_KEYS, attentionCounts, currentOrderCount, summary } from './summary.svelte.js';
 
 	const ORDERS = resolve('orders');
 	const CLIENTS = resolve('clients');
@@ -81,7 +81,7 @@
 		{
 			items: programSections((p) => app.can(p), app.cashSupported).map((item) => {
 				if (item.id === 'orders')
-					return { ...item, count: inWorkCount(summary.current, app.statuses) };
+					return { ...item, count: currentOrderCount(summary.current, app.statuses) };
 				if (item.id === 'stock' && stockCount.restock !== null && stockCount.restock > 0)
 					return { ...item, count: stockCount.restock };
 				return item;
@@ -126,7 +126,7 @@
 		if (page.url.pathname.startsWith(`${ORDERS}/`)) return 'orders';
 		if (page.url.pathname !== ORDERS) return '';
 		// The address in its own form: a saved view is current however its address was written.
-		const search = viewToSearch(viewFromSearch(page.url.searchParams));
+		const search = savedViewSearch(viewToSearch(viewFromSearch(page.url.searchParams)));
 		const saved = savedViews.list.findIndex((v) => v.search === search);
 		if (saved >= 0) return `view:${saved}`;
 		const key = ATTENTION_KEYS.find((k) => k === page.url.searchParams.get('attention'));

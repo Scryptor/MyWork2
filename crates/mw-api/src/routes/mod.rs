@@ -365,6 +365,7 @@ fn order_list_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(orders::list_orders, orders::create_order))
         .routes(routes!(orders::order_summary))
         .routes(routes!(orders::handoff_people))
+        .routes(routes!(catalogs::frequent_works))
         .routes(routes!(orders::order_values))
         .routes(routes!(orders::orders_by_barcode))
         .routes(routes!(

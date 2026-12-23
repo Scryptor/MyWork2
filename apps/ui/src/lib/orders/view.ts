@@ -61,7 +61,7 @@ export interface OrderFilters {
 }
 
 export interface OrdersView {
-	/** Quick filters: `work`, `issued`, `all` or status ids; several are a union. */
+	/** Быстрые фильтры по группам или номерам статусов. Несколько фильтров объединяются. */
 	chips: string[];
 	attention: AttentionKey | null;
 	query: string;
@@ -123,12 +123,12 @@ export function handoffOrdersHref(query: HandoffDetailsQuery, back: string): `or
 }
 
 export const DEFAULT_SORT: SortState = { columnId: 'received', descending: true };
-const DEFAULT_CHIPS = ['work'];
+const DEFAULT_CHIP = 'current';
 
-/** «В работе», sorted by «Принят», newest first. */
+/** «Текущие» по дате приёма, сначала новые. */
 export function defaultView(): OrdersView {
 	return {
-		chips: [...DEFAULT_CHIPS],
+		chips: [DEFAULT_CHIP],
 		attention: null,
 		query: '',
 		filters: {},
@@ -137,35 +137,54 @@ export function defaultView(): OrdersView {
 	};
 }
 
-const IN_WORK: readonly StatusKind[] = ['open', 'diagnostics'];
-
-/** «В работе»: statuses of kinds `open` and `diagnostics`, archived ones too. */
-export function workStatusIds(statuses: readonly Status[]): number[] {
-	return statuses.filter((s) => IN_WORK.includes(s.kind)).map((s) => s.id);
-}
+type StatusGroup = 'current' | 'work' | 'issued';
 
 const isId = (c: string) => /^[1-9]\d*$/.test(c);
-const isChip = (c: string) => c === 'work' || c === 'issued' || c === 'all' || isId(c);
+const isGroup = (c: string): c is StatusGroup => c === 'current' || c === 'work' || c === 'issued';
+const isChip = (c: string) => isGroup(c) || c === 'all' || isId(c);
+
+/** Архивные статусы учитываем в группах, даже когда у них нет своей кнопки. */
+function inGroup(group: StatusGroup, kind: StatusKind): boolean {
+	if (group === 'current') return kind !== 'issued';
+	if (group === 'issued') return kind === 'issued';
+	return kind === 'open' || kind === 'diagnostics';
+}
+
+export function orderGroupCount(
+	group: StatusGroup,
+	summary: OrderSummary | null,
+	statuses: readonly Status[]
+): number | undefined {
+	if (!summary) return undefined;
+	const kinds = new Map(statuses.map((s) => [s.id, s.kind]));
+	let total = 0;
+	for (const { status_id, count } of summary.by_status) {
+		const kind = kinds.get(status_id);
+		// В сводке уже может быть новый статус другой станции. До загрузки его вида итог неизвестен.
+		if (!kind) return undefined;
+		if (inGroup(group, kind)) total += count;
+	}
+	return total;
+}
 
 function chipsQuery(
 	chips: readonly string[],
 	statuses: readonly Status[]
 ): Pick<OrderListQuery, 'status_ids' | 'issued'> {
 	if (chips.length === 0 || chips.includes('all')) return {};
-	if (chips.length === 1 && chips[0] === 'issued') return { issued: 'issued' };
-	const ids: number[] = [];
-	for (const c of chips) {
-		const add =
-			c === 'work'
-				? workStatusIds(statuses)
-				: c === 'issued'
-					? statuses.filter((s) => s.kind === 'issued').map((s) => s.id)
-					: isId(c)
-						? [Number(c)]
-						: [];
-		for (const id of add) if (!ids.includes(id)) ids.push(id);
+	if (chips.includes('current')) {
+		if (chips.includes('issued')) return {};
+		// «В работе» входит в «Текущие». Перечень статусов нужен только при выборе отдельных статусов.
+		if (!chips.some(isId)) return { issued: 'in_service' };
 	}
-	return ids.length > 0 ? { status_ids: ids } : {};
+	if (chips.length === 1 && chips[0] === 'issued') return { issued: 'issued' };
+	const ids = new Set<number>();
+	for (const c of chips) {
+		if (isGroup(c)) {
+			for (const s of statuses) if (inGroup(c, s.kind)) ids.add(s.id);
+		} else if (isId(c)) ids.add(Number(c));
+	}
+	return ids.size > 0 ? { status_ids: [...ids] } : {};
 }
 
 const sortable = (columnId: string) => Object.hasOwn(SORT_FIELD, columnId);
@@ -318,9 +337,7 @@ export function viewToSearch(v: OrdersView): string {
 	const put = (key: string, value: string | number | undefined | null) => {
 		if (value !== undefined && value !== null) out.push([key, String(value)]);
 	};
-	const sameChips =
-		v.chips.length === DEFAULT_CHIPS.length && v.chips.every((c, i) => c === DEFAULT_CHIPS[i]);
-	if (!sameChips) put('chips', v.chips.join(','));
+	if (v.chips.length !== 1 || v.chips[0] !== DEFAULT_CHIP) put('chips', v.chips.join(','));
 	put('attention', v.attention);
 	if (v.query !== '') put('q', v.query);
 	put('client', v.clientId);
@@ -491,7 +508,7 @@ export interface QuickFilterItem {
 }
 
 /**
- * Quick filters (spec 6.1): «В работе», every status that is not archived in its order with its count,
+ * Quick filters (spec 6.1): «Текущие», «В работе», every active status in its order with its count,
  * «Выданные» (the sum of the issued statuses), «Все». Statuses without orders and issued statuses go to `more`.
  * Before the summary comes there are no counts and nothing is hidden for being empty.
  */
@@ -501,10 +518,11 @@ export function quickFilterItems(
 ): { main: QuickFilterItem[]; more: QuickFilterItem[] } {
 	const counts = new Map((summary?.by_status ?? []).map((c) => [c.status_id, c.count]));
 	const countOf = (id: number) => (summary ? (counts.get(id) ?? 0) : undefined);
-	const inWork = summary
-		? workStatusIds(statuses).reduce((n, id) => n + (counts.get(id) ?? 0), 0)
-		: undefined;
-	const main: QuickFilterItem[] = [{ id: 'work', label: ru.orders.inWork, count: inWork }];
+	const groupCount = (group: StatusGroup) => orderGroupCount(group, summary, statuses);
+	const main: QuickFilterItem[] = [
+		{ id: 'current', label: ru.orders.current, count: groupCount('current') },
+		{ id: 'work', label: ru.orders.inWork, count: groupCount('work') }
+	];
 	const more: QuickFilterItem[] = [];
 	const listed = statuses.filter((s) => !s.archived).sort((a, b) => a.sort_order - b.sort_order);
 	for (const s of listed) {
@@ -518,11 +536,8 @@ export function quickFilterItems(
 		else if (entry.count === 0) more.push(entry);
 		else main.push(entry);
 	}
-	const issued = summary
-		? statuses.filter((s) => s.kind === 'issued').reduce((n, s) => n + (counts.get(s.id) ?? 0), 0)
-		: undefined;
 	main.push(
-		{ id: 'issued', label: ru.orders.issued, count: issued },
+		{ id: 'issued', label: ru.orders.issued, count: groupCount('issued') },
 		{ id: 'all', label: ru.orders.all }
 	);
 	return { main, more };
@@ -696,8 +711,14 @@ export function isOverdueDiagnostics(
 
 export interface SavedView {
 	name: string;
-	/** `viewToSearch` of the view. */
+	/** Адрес вида с явно указанным быстрым фильтром. */
 	search: string;
+}
+
+/** В старых видах отсутствие chips означало «В работе». У новых явно сохраняем «Текущие». */
+export function savedViewSearch(search: string, fallback: StatusGroup = DEFAULT_CHIP): string {
+	if (new URLSearchParams(search).has('chips')) return search;
+	return search ? `chips=${fallback}&${search}` : `chips=${fallback}`;
 }
 
 /** Stored views; anything that is not a named view is dropped. */
@@ -713,7 +734,7 @@ export function parseSavedViews(raw: string | null): SavedView[] {
 		if (typeof x !== 'object' || x === null) return [];
 		const { name, search } = x as Record<string, unknown>;
 		return typeof name === 'string' && name.trim() !== '' && typeof search === 'string'
-			? [{ name, search }]
+			? [{ name, search: savedViewSearch(search, 'work') }]
 			: [];
 	});
 }

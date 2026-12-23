@@ -1,6 +1,6 @@
 import { render, screen, waitFor } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
-import { beforeAll, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { serverClock } from '#lib/api/server-clock.svelte.js';
 import type { IssueValues } from './IssueDialog.svelte';
 import { ApiError } from '#lib/api/client.js';
@@ -26,6 +26,15 @@ vi.mock('#lib/app/context.svelte.js', () => ({
 }));
 
 vi.mock('#lib/print/platform.js', () => ({ canPrintDirectly: () => true }));
+
+const requests = vi.fn<(url: string, init: RequestInit) => Promise<Response>>();
+beforeEach(() => {
+	vi.stubGlobal(
+		'fetch',
+		requests.mockReset().mockImplementation(async () => Response.json([]))
+	);
+});
+afterEach(() => vi.unstubAllGlobals());
 
 it('показывает место выдачи и позволяет выбрать кассу без точки', async () => {
 	const { ui, onissue } = show(0, 100000, { pickup_point_id: 7 });
@@ -183,6 +192,57 @@ it('в справочнике ищет по словам, отмечает и с
 	expect(onissue).toHaveBeenCalledExactlyOnceWith(
 		expect.objectContaining({ work_done: initial + '\nДиагностика' })
 	);
+});
+
+it('при выдаче Enter выбирает первую частую работу, повтор снимает её, поиск учитывает весь справочник', async () => {
+	requests.mockResolvedValueOnce(Response.json(['Замена разъёма']));
+	const { ui, rerender, props, onissue } = show(0, 0, { device_type: 'Планшет' });
+	await rerender({
+		dictionaries: {
+			...props.dictionaries,
+			work_done: ['Замена кнопки', 'Замена разъёма', 'Чистка']
+		}
+	});
+	await ui.click(screen.getByRole('button', { name: 'Из справочника' }));
+	expect(await screen.findByLabelText('Частые')).toHaveTextContent('Замена разъёма');
+	expect(requests.mock.calls[0]?.[0]).toContain(encodeURIComponent('Планшет'));
+	expect(screen.getByText('3 работы')).toBeInTheDocument();
+	const search = screen.getByLabelText('Найти работу');
+	const field = screen.getByRole('textbox', { name: 'Выполненные работы' });
+	await ui.click(search);
+	await ui.keyboard('{Enter}');
+	expect(field).toHaveValue('Замена разъёма');
+	await ui.keyboard('{ArrowDown}');
+	expect(screen.getByText('Замена разъёма').closest('button')).toHaveFocus();
+	await ui.keyboard('{Enter}');
+	expect(field).toHaveValue('');
+	await ui.type(search, 'замена{Enter}');
+	expect(screen.queryByText('Частые')).toBeNull();
+	expect(field).toHaveValue('Замена кнопки');
+	await ui.click(screen.getByText('Замена разъёма'));
+	await ui.click(screen.getByText('Готово'));
+	await ui.click(submit());
+	expect(onissue).toHaveBeenCalledExactlyOnceWith(
+		expect.objectContaining({ work_done: 'Замена кнопки\nЗамена разъёма' })
+	);
+});
+
+it('поздняя группировка сохраняет выбранную стрелками работу в фокусе', async () => {
+	const slow = Promise.withResolvers<Response>();
+	requests.mockReturnValueOnce(slow.promise);
+	const { ui, rerender, props } = show();
+	await rerender({
+		dictionaries: { ...props.dictionaries, work_done: ['Осмотр', 'Чистка'] }
+	});
+	await ui.click(screen.getByRole('button', { name: 'Из справочника' }));
+	await ui.click(await screen.findByLabelText('Найти работу'));
+	await ui.keyboard('{ArrowDown}');
+	expect(screen.getByText('Осмотр').closest('button')).toHaveFocus();
+	slow.resolve(Response.json(['Чистка']));
+	await screen.findByLabelText('Частые');
+	expect(screen.getByText('Осмотр').closest('button')).toHaveFocus();
+	await ui.keyboard('{Enter}');
+	expect(screen.getByRole('textbox', { name: 'Выполненные работы' })).toHaveValue('Осмотр');
 });
 
 it('снимает и добавляет многострочную работу из старого справочника без повторов в акте', async () => {

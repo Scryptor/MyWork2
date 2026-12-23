@@ -236,6 +236,8 @@ fn parameters_match_their_paths() {
                                 required && matches!(name, "device_type" | "brand" | "model"),
                                 "{at}: для подбора шаблона нужен параметр {name}"
                             );
+                        } else if path == "/api/v1/orders/frequent-works" {
+                            assert!(required && name == "device_type", "{at}: нужен тип техники");
                         } else if path == "/api/v1/diagnostics/{id}/series" {
                             assert!(required && name == "channel", "{at}: нужен канал");
                         } else if path == "/api/v1/diagnostics/{id}/compare" {
@@ -282,7 +284,7 @@ fn documented_operations_match_the_api_map() {
             }
         }
     }
-    assert_eq!(ops.len(), 218, "{ops:#?}");
+    assert_eq!(ops.len(), 219, "{ops:#?}");
     for expected in [
         "POST /api/v1/stock/catalog/search",
         "GET /api/v1/stock/catalog/suppliers",
@@ -305,6 +307,7 @@ fn documented_operations_match_the_api_map() {
         "PUT /api/v1/checklist-templates",
         "GET /api/v1/orders/{id}/checklist/{stage}/document",
         "GET /api/v1/orders/handoff-people",
+        "GET /api/v1/orders/frequent-works",
         "GET /api/v1/reports/handoffs",
         "GET /api/v1/reports/handoffs/details",
         "GET /api/v1/clients/{id}/folders",

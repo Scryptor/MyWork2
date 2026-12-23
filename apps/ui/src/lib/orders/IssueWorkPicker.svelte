@@ -5,8 +5,9 @@
 	import Plus from '@lucide/svelte/icons/plus';
 	import Search from '@lucide/svelte/icons/search';
 	import { display } from '#lib/design/prefs.svelte.js';
-	import { countLabel, matchesQuery, normalizeSearch } from '#lib/format/index.js';
+	import { countLabel, normalizeSearch } from '#lib/format/index.js';
 	import { ru } from '#lib/i18n/ru.js';
+	import { createWorkSuggestions } from './frequent-works.svelte.js';
 	import { splitWorks } from './works.js';
 	import Button from '#lib/ui/Button.svelte';
 	import Dialog from '#lib/ui/Dialog.svelte';
@@ -16,11 +17,15 @@
 	let {
 		open = $bindable(false),
 		value = $bindable(''),
+		orderId,
+		deviceType,
 		items,
 		disabled
 	}: {
 		open: boolean;
 		value: string;
+		orderId: number;
+		deviceType: string;
 		items: string[];
 		disabled: boolean;
 	} = $props();
@@ -28,7 +33,13 @@
 	const t = ru.order;
 	let query = $state('');
 	let picker = $state<HTMLDivElement>();
-	const matches = $derived(items.filter((item) => matchesQuery(item, query)));
+	const suggestions = createWorkSuggestions({
+		open: () => open,
+		orderId: () => orderId,
+		deviceType: () => deviceType,
+		items: () => items,
+		query: () => query
+	});
 	const works = $derived(splitWorks(value, items));
 	const selected = $derived(new Set(works.map(normalizeSearch)));
 
@@ -82,23 +93,34 @@
 			autocomplete="off"
 			bind:value={query}
 			onenter={() => {
-				if (matches[0]) toggle(matches[0]);
+				if (suggestions.first) toggle(suggestions.first);
 			}}
 		>
 			{#snippet prefix()}<Search size={16} aria-hidden="true" />{/snippet}
-			{#snippet suffix()}<span class="count">{countLabel(matches.length, t.workCount)}</span
+			{#snippet suffix()}<span class="count">{countLabel(suggestions.count, t.workCount)}</span
 				>{/snippet}
 		</TextInput>
-		<div class="choices">
-			{#each matches as item (item)}
-				{@const active = selected.has(normalizeSearch(item))}
-				<button type="button" class="mw-option" aria-pressed={active} onclick={() => toggle(item)}>
-					<span>{item}</span>
-					{#if active}<Check size={16} aria-hidden="true" />{:else}<Plus
-							size={16}
-							aria-hidden="true"
-						/>{/if}
-				</button>
+		<div class="choices" {@attach suggestions.keepFocus}>
+			{#each suggestions.groups as group (group.label)}
+				<div role="group" aria-label={group.label}>
+					{#if group.label}<div class="mw-group-heading" aria-hidden="true">{group.label}</div>{/if}
+					{#each group.items as item (item)}
+						{@const active = selected.has(normalizeSearch(item))}
+						<button
+							type="button"
+							value={item}
+							class="mw-option"
+							aria-pressed={active}
+							onclick={() => toggle(item)}
+						>
+							<span>{item}</span>
+							{#if active}<Check size={16} aria-hidden="true" />{:else}<Plus
+									size={16}
+									aria-hidden="true"
+								/>{/if}
+						</button>
+					{/each}
+				</div>
 			{:else}
 				<div class="mw-empty" role="status">{ru.common.nothingFound}</div>
 			{/each}

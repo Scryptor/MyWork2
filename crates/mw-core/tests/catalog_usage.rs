@@ -19,6 +19,33 @@ async fn delete(core: &Core, id: i64) {
     core.delete_order(&admin(), id, o.version).await.unwrap();
 }
 
+async fn order_with_work(
+    core: &Core,
+    device_type: &str,
+    work_done: &str,
+) -> Result<i64, CoreError> {
+    let order = core
+        .create_order(
+            &admin(),
+            NewOrder {
+                device_type: device_type.into(),
+                ..sample_new_order()
+            },
+        )
+        .await?;
+    core.update_order(
+        &admin(),
+        order.id,
+        order.version,
+        mw_core::OrderPatch {
+            work_done: Some(work_done.into()),
+            ..Default::default()
+        },
+    )
+    .await?;
+    Ok(order.id)
+}
+
 async fn item_id(core: &Core, kind: DictionaryKind, value: &str) -> i64 {
     let items = core.list_dictionary(kind, true).await.unwrap();
     items
@@ -241,6 +268,164 @@ async fn dictionary_usage_reads_condition_malfunction_and_work_done() -> Result<
 }
 
 #[tokio::test]
+async fn frequent_works_counts_orders_once_and_breaks_ties_in_catalog_order()
+-> Result<(), CoreError> {
+    for t in cores().await {
+        let core = &t.core;
+        let kind = DictionaryKind::WorkDone;
+        let mut ids: Vec<_> = core
+            .list_dictionary(kind, true)
+            .await?
+            .into_iter()
+            .map(|i| i.id)
+            .collect();
+        ids.reverse();
+        core.reorder_dictionary(&admin(), kind, &ids, None).await?;
+        order_with_work(
+            core,
+            "Радиоприёмник",
+            "Чистка, Диагностика, ДИАГНОСТИКА.\nдиагностика\r\nЗамена дисплея.\nЗамена аккумулятора, Замена разъема зарядки, Прошивка",
+        )
+        .await?;
+        for _ in 0..2 {
+            order_with_work(core, "радиоприемник", "Замена дисплея").await?;
+        }
+        order_with_work(core, "Радиоприёмник", "замена АККУМУЛЯТОРА.").await?;
+        assert_eq!(
+            core.frequent_works(&admin(), " РАДИОПРИЕМНИК ").await?,
+            [
+                "Замена дисплея",
+                "Замена аккумулятора",
+                "Прошивка",
+                "Чистка",
+                "Замена разъёма зарядки",
+            ],
+            "{}",
+            t.label
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn frequent_works_ignores_archives_deleted_orders_other_types_and_free_text()
+-> Result<(), CoreError> {
+    for t in cores().await {
+        let core = &t.core;
+        order_with_work(
+            core,
+            "Телефон",
+            "Прошивка, Чистка платы, Произвольный текст",
+        )
+        .await?;
+        order_with_work(core, "Телефон с кнопками", "Диагностика").await?;
+        let gone = order_with_work(core, "Телефон", "Замена дисплея").await?;
+        delete(core, gone).await;
+        let id = item_id(core, DictionaryKind::WorkDone, "Прошивка").await;
+        core.update_dictionary_item(
+            &admin(),
+            id,
+            DictionaryItemPatch {
+                archived: Some(true),
+                ..Default::default()
+            },
+        )
+        .await?;
+        for ty in ["Телефон", "Ноутбук", "  "] {
+            assert!(
+                core.frequent_works(&admin(), ty).await?.is_empty(),
+                "{}: {ty}",
+                t.label
+            );
+        }
+    }
+    Ok(())
+}
+
+// Многострочные названия и дубли регистра могли попасть в справочник при импорте.
+async fn insert_legacy_work(core: &Core, name: &str) -> Result<(), CoreError> {
+    use sea_orm::{ActiveModelTrait, NotSet, Set};
+    mw_db::entity::dictionary_item::ActiveModel {
+        id: NotSet,
+        kind: Set(DictionaryKind::WorkDone.as_str().to_owned()),
+        value: Set(name.to_owned()),
+        sort_order: Set(100),
+        archived: Set(false),
+    }
+    .insert(core.db())
+    .await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn frequent_works_preserves_legacy_labels_and_deduplicates_names() -> Result<(), CoreError> {
+    for t in cores().await {
+        let core = &t.core;
+        insert_legacy_work(core, "Чистка\nПрошивка").await?;
+        insert_legacy_work(core, "диагностика").await?;
+        order_with_work(core, "Телефон", "чистка\r\nпрошивка, Диагностика.").await?;
+        for permission in [
+            Permission::SettingsManage,
+            Permission::OrdersCreate,
+            Permission::OrdersEdit,
+        ] {
+            assert_eq!(
+                core.frequent_works(&actor_with(&[permission]), "Телефон")
+                    .await?,
+                ["Диагностика", "Чистка\nПрошивка"],
+                "{}: {permission:?}",
+                t.label
+            );
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn frequent_works_matches_the_longest_legacy_work_between_lines() -> Result<(), CoreError> {
+    for t in cores().await {
+        let core = &t.core;
+        let kind = DictionaryKind::WorkDone;
+        insert_legacy_work(core, "Чистка\nПрошивка").await?;
+        insert_legacy_work(core, "Чистка\nПрошивка\nЗамена дисплея").await?;
+        order_with_work(core, "Телефон", "Диагностика\nЧистка\nПрошивка").await?;
+        // У прежнего маршрута статистики только целый пункт между запятыми считается единым.
+        let mut expected = Vec::new();
+        for name in ["Диагностика", "Чистка", "Прошивка"] {
+            expected.push((item_id(core, kind, name).await, 1));
+        }
+        expected.sort();
+        assert_eq!(
+            usage(&core.dictionary_usage(&admin(), kind).await?),
+            expected
+        );
+        assert_eq!(
+            core.frequent_works(&admin(), "Телефон").await?,
+            ["Диагностика", "Чистка\nПрошивка"],
+            "{}",
+            t.label
+        );
+        order_with_work(
+            core,
+            "Планшет",
+            "Диагностика\r\nЧИСТКА\rпрошивка\nЗамена дисплея\nЗамена аккумулятора",
+        )
+        .await?;
+        assert_eq!(
+            core.frequent_works(&admin(), "Планшет").await?,
+            [
+                "Диагностика",
+                "Замена аккумулятора",
+                "Чистка\nПрошивка\nЗамена дисплея"
+            ],
+            "{}",
+            t.label
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn dictionary_usage_counts_clients_for_source() -> Result<(), CoreError> {
     for t in cores().await {
         for (i, source) in ["Интернет", "интернет", "Авито"].into_iter().enumerate()
@@ -423,6 +608,10 @@ async fn usage_counts_need_settings_intake_or_edit() -> Result<(), CoreError> {
             .core
             .dictionary_usage(&actor_with(&others), DictionaryKind::Completeness)
             .await;
+        assert!(matches!(
+            t.core.frequent_works(&actor_with(&others), "Телефон").await,
+            Err(CoreError::Forbidden(Permission::SettingsManage))
+        ));
         assert!(
             matches!(r, Err(CoreError::Forbidden(Permission::SettingsManage))),
             "{}: {r:?}",

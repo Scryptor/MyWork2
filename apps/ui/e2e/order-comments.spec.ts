@@ -25,8 +25,8 @@ test('a note from the panel and a reply from the card keep their authors, times 
 		'href',
 		partUrl
 	);
-	await panel.getByRole('button', { name: 'Открыть карточку' }).click();
-	const card = page.getByRole('main');
+	await panel.getByRole('button', { name: 'Развернуть заказ' }).click();
+	const card = panel;
 	const feed = card.getByRole('region', section);
 	await expect(feed.getByRole('listitem')).toContainText('Проверил разъём');
 	await expect(feed.getByRole('link', { name: partUrl, exact: true })).toHaveAttribute(
@@ -40,6 +40,7 @@ test('a note from the panel and a reply from the card keep their authors, times 
 		'Добавлен комментарий к заказу'
 	);
 	await page.reload();
+	await page.getByRole('gridcell', { name: String(order.id), exact: true }).click();
 	await expect(feed.getByRole('listitem')).toHaveCount(2);
 	await expect(
 		card.getByRole('textbox', { name: 'Комментарий (только для сервиса)', exact: true })

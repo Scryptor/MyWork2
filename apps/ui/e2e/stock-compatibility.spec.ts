@@ -71,8 +71,9 @@ test('Один артикул по дополнительной модели н�
 	await page.goto('/orders?q=' + encodeURIComponent(model) + '&chips=all');
 	await page.getByRole('gridcell', { name: String(order.id), exact: true }).click();
 	const parts = page.getByRole('region', { name: 'Запчасти', exact: true });
-	await parts.getByRole('button', { name: 'Запчасти', expanded: false }).click();
+	// В двух колонках запчасти доступны сразу, без раскрытия секции.
 	const open = parts.getByRole('button', { name: 'Добавить со склада' });
+	await expect(open).toBeVisible();
 	await open.click();
 	const pick = page.getByRole('dialog', { name: 'Запчасть со склада' });
 	const filter = pick.getByRole('radio', { name: 'Для ' + brand + ' ' + model });

@@ -198,14 +198,15 @@ test('старая жалоба до обновления остаётся в с
 	const text = uniq('Снова гаснет');
 	await showOldCases(page, order.id, text);
 	await page.goto(`/orders?q=${encodeURIComponent(order.model)}&chips=all`);
+	const unlock = await holdHistory(page, order.id);
 	await page.getByRole('gridcell', { name: String(order.id), exact: true }).click();
 	const panel = panelOf(page, order.id);
 	await expectComplaint(panel, order.malfunction, text, '15.10.2026');
 	await expect(complaintOf(panel)).toContainText('общий расчёт');
-	const unlock = await holdHistory(page, order.id);
+	const address = page.url();
 	try {
 		await allCases(panel).click();
-		await expect(page).toHaveURL(/#warranty-cases$/);
+		await expect(page).toHaveURL(address);
 		await expect(casesOf(page).getByRole('listitem')).toHaveCount(2);
 	} finally {
 		unlock();
@@ -470,16 +471,41 @@ test('Приёмщик сверяет изменения исходного за
 	await expect(page).toHaveURL(new RegExp(`/orders/${second.id}$`));
 });
 
-test('переход к гарантиям в карточке не добавляет лишний шаг назад', async ({ page, request }) => {
+test('переход к гарантиям в развёрнутой панели не добавляет лишний шаг назад', async ({
+	page,
+	request
+}) => {
 	const model = uniq('Back');
 	const order = await createOrder(request, { model });
 	await showOldCases(page, order.id, uniq('Снова гаснет'));
 	await page.goto(`/orders?q=${model}&chips=all`);
 	await page.getByRole('gridcell', { name: String(order.id), exact: true }).click();
-	await panelOf(page, order.id).getByRole('button', { name: 'Открыть карточку' }).click();
-	const card = page.getByRole('main');
+	await panelOf(page, order.id).getByRole('button', { name: 'Развернуть заказ' }).click();
+	const card = panelOf(page, order.id);
 	await allCases(card).click();
 	await expect(casesOf(page)).toBeInViewport();
-	await card.getByRole('button', { name: 'Назад', exact: true }).click();
+	await card.getByRole('button', { name: 'Закрыть', exact: true }).first().click();
 	await expect(page).toHaveURL(new RegExp(`/orders\\?q=${model}`));
+});
+
+test('ссылка на связанный заказ меняет заказ в развёрнутой панели и сохраняет правки', async ({
+	page,
+	request
+}) => {
+	const model = uniq('Переход');
+	const source = await issuedOrder(request, model);
+	const text = uniq('Шум');
+	const child = await warrantyIntake(request, source.id, text);
+	await page.goto('/orders?q=' + encodeURIComponent(model) + '&chips=all');
+	await page.getByRole('gridcell', { name: String(source.id), exact: true }).click();
+	const panel = panelOf(page, source.id);
+	await panel.getByRole('button', { name: 'Развернуть заказ' }).click();
+	const link = casesOf(page).getByRole('link', { name: '№ ' + child.id, exact: true });
+	await expect(link).toHaveAttribute('href', '/orders/' + child.id);
+	await malfunctionOf(panel).fill('Изменено до перехода');
+	await link.click();
+	const next = panelOf(page, child.id);
+	await expect(malfunctionOf(next)).toHaveValue(text);
+	await expect(next.getByRole('button', { name: 'Свернуть заказ' })).toBeVisible();
+	expect((await fetchOrder(request, source.id)).malfunction).toBe('Изменено до перехода');
 });

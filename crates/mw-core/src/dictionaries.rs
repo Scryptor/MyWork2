@@ -135,7 +135,7 @@ fn value_keys<'a>(values: impl IntoIterator<Item = &'a str>) -> HashSet<String> 
         .collect()
 }
 
-async fn kind_rows(
+pub(crate) async fn kind_rows(
     conn: &impl ConnectionTrait,
     kind: DictionaryKind,
 ) -> Result<Vec<dictionary_item::Model>, CoreError> {
@@ -148,7 +148,9 @@ async fn kind_rows(
 }
 
 /// По `sort_order`, затем по значению — порядок, в котором значения видит `list_dictionary`.
-fn sorted_items(rows: Vec<dictionary_item::Model>) -> Result<Vec<DictionaryItem>, CoreError> {
+pub(crate) fn sorted_items(
+    rows: Vec<dictionary_item::Model>,
+) -> Result<Vec<DictionaryItem>, CoreError> {
     let mut items = rows
         .into_iter()
         .map(to_item)

@@ -913,7 +913,7 @@ test('Esc closes an open menu first, then the panel', async ({ page, request }) 
 	const o = await createOrder(request, { model: m });
 	await openPanel(page, m, o.id);
 	const panel = panelOf(page, o.id);
-	await panel.getByRole('button', { name: 'Ещё действия' }).click();
+	await panel.getByRole('button', { name: 'Разделы' }).click();
 	const menu = page.getByRole('menu');
 	await expect(menu).toBeVisible();
 	await page.keyboard.press('Escape');
@@ -1041,4 +1041,79 @@ test.describe('on a phone', () => {
 		await expect(toastsOf(page)).toContainText(`№ ${o.id} → Диагностика`);
 		expect((await fetchOrder(request, o.id)).status_id).toBe(diag);
 	});
+});
+
+test('разворот заказа сохраняет редактор, список и ширину меню', async ({ page, request }) => {
+	const model = uniq('Панель');
+	const { id } = await createOrder(request, { model });
+	await page.setViewportSize({ width: 2056, height: 1258 });
+	await page.goto('/orders?q=' + encodeURIComponent(model) + '&chips=all');
+	const row = rowOf(page, id);
+	await expect(row).toBeVisible();
+	const bounds = () => Promise.all([row.boundingBox(), gridOf(page).boundingBox()]);
+	const initial = await bounds();
+	await row.getByRole('gridcell').nth(3).click();
+	const panel = panelOf(page, id);
+	const field = panel.getByRole('textbox', { name: 'Модель', exact: true });
+	await expect(field).toHaveValue(model);
+	await expect.poll(async () => (await panel.boundingBox())?.x).toBe(720);
+	expect(await bounds()).toEqual(initial);
+	for (const name of ['Статусы и сроки', 'Файлы', 'Гарантийные случаи', 'История изменений']) {
+		await expect(panel.getByRole('region', { name, exact: true })).toBeVisible();
+	}
+	const position = async (name: string) =>
+		(await panel.getByRole('region', { name, exact: true }).boundingBox())!;
+	const client = await position('Клиент');
+	const repair = await position('Ремонт');
+	const device = await position('Устройство');
+	const deadlines = await position('Статусы и сроки');
+	expect(client.width).toBeGreaterThan(1200);
+	expect(repair.width).toBeGreaterThan(400);
+	expect(device.x).toBeGreaterThan(repair.x + repair.width);
+	expect(deadlines.x).toBeGreaterThan(device.x + device.width);
+	expect(Math.abs(repair.y - deadlines.y)).toBeLessThan(1);
+	const pattern = panel.getByRole('button', { name: 'Графический ключ', exact: true });
+	await pattern.click();
+	const grid = page.getByRole('dialog', { name: 'Графический ключ', exact: true });
+	for (const point of [1, 2, 3, 6])
+		await grid.getByRole('button', { name: 'Точка ' + point, exact: true }).click();
+	await page.setViewportSize({ width: 1280, height: 850 });
+	await expect.poll(async () => (await panel.boundingBox())?.width).toBe(660);
+	await grid.getByRole('button', { name: 'Готово' }).click();
+	await expect(pattern).toBeHidden();
+	await expect(panel.getByRole('button', { name: 'Сведения об устройстве' })).toBeVisible();
+	await page.setViewportSize({ width: 2056, height: 1258 });
+	await expect(pattern).toHaveText('Задан, 4 точки');
+	const original = await field.elementHandle();
+	await field.fill(model + ' 2');
+	await panel.getByRole('button', { name: 'Развернуть заказ' }).click();
+	await expect.poll(async () => (await panel.boundingBox())?.width).toBe(2056);
+	await page.setViewportSize({ width: 1366, height: 850 });
+	await panel.getByRole('button', { name: 'Свернуть заказ' }).click();
+	await expect.poll(async () => (await panel.boundingBox())?.width).toBe(746);
+	await expect(field).toHaveValue(model + ' 2');
+	await panel.getByRole('button', { name: 'Разделы' }).click();
+	await page.getByRole('menuitem', { name: 'Файлы', exact: true }).click();
+	await expect(panel.getByRole('region', { name: 'Файлы', exact: true })).toBeInViewport();
+	expect(await field.evaluate((node, initial) => node === initial, original)).toBe(true);
+	await expect(page).toHaveURL(/\/orders\?/);
+	await panel.getByRole('button', { name: 'Закрыть', exact: true }).first().click();
+	await expect(panel).toBeHidden();
+	expect((await fetchOrder(request, id)).model).toBe(model + ' 2');
+});
+
+test('частые работы для типа устройства есть в панели и при выдаче', async ({ page, request }) => {
+	const type = uniq('Плеер');
+	const previous = await createOrder(request, { device_type: type });
+	await patchOrder(request, previous.id, { work_done: 'Замена аккумулятора' });
+	const order = await createOrder(request, { model: uniq('Аппарат'), device_type: type });
+	await openPanel(page, order.model, order.id);
+	const panel = panelOf(page, order.id);
+	await panel.getByRole('button', { name: 'Типовые работы' }).click();
+	const frequent = page.getByRole('group', { name: 'Частые', exact: true });
+	await expect(frequent.getByRole('button')).toHaveText(['Замена аккумулятора']);
+	await page.keyboard.press('Escape');
+	await panel.getByRole('button', { name: /^Выдать/ }).click();
+	await page.getByRole('button', { name: 'Из справочника' }).click();
+	await expect(frequent.getByRole('button')).toHaveText(['Замена аккумулятора']);
 });

@@ -692,6 +692,8 @@
 							</div>
 							{#if dictionaries.work_done?.length}
 								<IssueWorkPicker
+									orderId={order.id}
+									deviceType={order.device_type}
 									items={dictionaries.work_done}
 									bind:value={() => work, changeWork}
 									bind:open={worksOpen}

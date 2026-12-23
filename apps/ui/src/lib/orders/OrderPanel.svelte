@@ -11,17 +11,12 @@
 	import { tick, untrack } from 'svelte';
 	import { beforeNavigate, goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import { listDictionary } from '#lib/api/catalogs.js';
-	import { listMasters } from '#lib/api/masters.js';
 	import { app } from '#lib/app/context.svelte.js';
 	import { clientHref } from '#lib/clients/view.js';
 	import { dialNumber } from '#lib/format/phone.js';
 	import { ru } from '#lib/i18n/ru.js';
-	import ChecklistButton from '#lib/checklists/ChecklistButton.svelte';
-	import OrderDiagnostics from '#lib/diagnostics/OrderDiagnostics.svelte';
 	import PrintMenu from '#lib/print/PrintMenu.svelte';
 	import Button from '#lib/ui/Button.svelte';
-	import Card from '#lib/ui/Card.svelte';
 	import Callout from '#lib/ui/Callout.svelte';
 	import DropdownMenu, { type MenuItem } from '#lib/ui/DropdownMenu.svelte';
 	import IconButton from '#lib/ui/IconButton.svelte';
@@ -33,23 +28,26 @@
 	import { createOpenOrder } from './open-order.svelte.js';
 	import { dispute } from './dispute.svelte.js';
 	import DeleteOrderButton from './DeleteOrderButton.svelte';
-	import type { MasterList } from './masters.js';
-	import OrderComments from './OrderComments.svelte';
 	import OrderDates from './OrderDates.svelte';
 	import OrderDialogs from './OrderDialogs.svelte';
-	import { createWarrantyCases } from './warranty-cases.svelte.js';
-	import OrderFields from './OrderFields.svelte';
-	import OrderHistory from './OrderHistory.svelte';
-	import { settlementHandler } from './payments.svelte.js';
-	import OrderParts from './OrderParts.svelte';
-	import OrderPhotos from './OrderPhotos.svelte';
 	import { orderPanel } from './panel.svelte.js';
 	import { limitPhotos } from './photos.svelte.js';
 	import SaveIndicator from './SaveIndicator.svelte';
 	import WorkFolder from './WorkFolder.svelte';
 	import { deviceOf } from './view.js';
 
+	import Minimize2 from '@lucide/svelte/icons/minimize-2';
+	import ListFilter from '@lucide/svelte/icons/list-filter';
+	import OrderWorkspace from './OrderWorkspace.svelte';
+	import { createOrderDictionaries } from './order-dictionaries.svelte.js';
+	import { orderPanelLayout } from './panel-layout.js';
+	import Tabs from '#lib/ui/Tabs.svelte';
 	const t = ru.order;
+	let workspace = $state<ReturnType<typeof OrderWorkspace> | null>(null);
+	let expanded = $state(false);
+	const layout = $derived(orderPanelLayout(display.value.layoutWidth, expanded));
+	const catalogs = createOrderDictionaries(() => orderPanel.id !== null);
+	const dictionaries = $derived(catalogs.value);
 
 	const opened = createOpenOrder({
 		busy: () => orderActions.issueOpen || orderActions.returnOpen || orderActions.warrantyOpen,
@@ -69,17 +67,6 @@
 	const parts = $derived(opened.parts);
 	const payments = $derived(opened.payments);
 	let cameraInput = $state<HTMLInputElement | null>(null);
-	let dictionaries = $state.raw<{
-		masters: MasterList;
-		warranty: string[];
-		work_done: string[];
-		client_part: string[];
-	}>({
-		masters: null,
-		client_part: [],
-		work_done: [],
-		warranty: []
-	});
 	let body = $state<HTMLElement | null>(null);
 	/** The field that had focus when the panel moved on: the same field of the next order gets it. */
 	let refocusId: string | null = null;
@@ -91,7 +78,6 @@
 		(id) => orderPanel.open(id)
 	);
 	const order = $derived(editor?.order ?? null);
-	const warrantyCases = createWarrantyCases(() => (orderPanel.id === order?.id ? order : null));
 	const status = $derived(orderActions.status);
 	const issued = $derived(orderActions.issued);
 	const canEdit = $derived(orderActions.canEdit);
@@ -110,36 +96,6 @@
 				: `${t.title(order.id)} · ${deviceOf(order)}`
 	);
 
-	// The masters and the dictionary «Гарантия», asked again at every opening: settings may have changed.
-	// Each on its own: one not read leaves the other.
-	const isOpen = $derived(orderPanel.id !== null);
-	$effect(() => {
-		if (!isOpen) return;
-		let current = true;
-		listMasters().then(
-			(masters) => {
-				if (current) dictionaries = { ...dictionaries, masters };
-			},
-			() => {
-				// Not read: the chosen master keeps its name (an earlier list stays).
-				if (current && dictionaries.masters === null)
-					dictionaries = { ...dictionaries, masters: 'failed' };
-			}
-		);
-		for (const kind of ['warranty', 'work_done', 'client_part'] as const) {
-			void listDictionary(kind)
-				.then((items) => {
-					if (current) dictionaries = { ...dictionaries, [kind]: items.map((d) => d.value) };
-				})
-				.catch(() => {
-					// При недоступном справочнике остаётся ручной ввод.
-				});
-		}
-		return () => {
-			current = false;
-		};
-	});
-
 	$effect(() => {
 		const id = orderPanel.warrantyFor;
 		if (id === null || order?.id !== id || orderPanel.id !== id) return;
@@ -154,7 +110,10 @@
 
 	function load(id: number | null) {
 		orderActions.deleteOpen = false;
-		if (id === null) refocusId = null;
+		if (id === null) {
+			refocusId = null;
+			expanded = false;
+		}
 		return opened.open(id);
 	}
 
@@ -176,6 +135,7 @@
 		orderPanel.guard(async () => {
 			const ed = editor;
 			if (!ed) return true;
+			workspace?.commitDeviceNotes();
 			const active = document.activeElement;
 			const ok = await ed.leave(() => dispute.ask(ed.order.id));
 			if (ok && active instanceof HTMLElement && active.id && body?.contains(active)) {
@@ -187,17 +147,13 @@
 
 	// Closing or reloading the tab while edits wait or failed gets the browser's own question.
 	beforeNavigate((nav) => {
+		if (nav.willUnload) workspace?.commitDeviceNotes();
 		if (nav.willUnload && (editor?.unsaved || hasCommentDrafts())) nav.cancel();
 	});
 
-	/** ⤢ and «все»: the full card; the panel saves and closes first. A click with a modifier opens a tab. */
-	async function openCard(e?: MouseEvent, warranty = false) {
-		if (e && !plainClick(e)) return;
-		e?.preventDefault();
+	async function openCard() {
 		const id = order?.id;
-		if (id === undefined) return;
-		if (!(await orderPanel.close())) return;
-		await goto(resolve(`orders/${id}${warranty ? '#warranty-cases' : ''}`));
+		if (id !== undefined && (await orderPanel.close())) await goto(resolve(`orders/${id}`));
 	}
 
 	/** «открыть» at the client: the panel saves and closes, then «Клиенты» shows the client. */
@@ -234,9 +190,36 @@
 		...(!issued && display.phone && canEdit && !orderActions.pendingWarranty
 			? [{ label: t.issueMenu, onselect: () => orderActions.openIssue() }]
 			: []),
-		{ label: t.openCard, onselect: () => void openCard() },
+		...(display.phone ? [{ label: t.openCard, onselect: () => void openCard() }] : []),
 		...(display.phone && order?.id === orderPanel.id ? orderActions.deleteMenuItems : [])
 	]);
+	const sections = [
+		t.client,
+		t.repair,
+		t.money,
+		t.device,
+		t.service,
+		ru.card.statuses,
+		ru.orderParts.title,
+		ru.card.files,
+		ru.card.photos,
+		ru.card.warrantyCases,
+		ru.card.changes
+	].map((label) => ({
+		label,
+		onselect: () => {
+			requestAnimationFrame(() => {
+				const target = Array.from(
+					body?.querySelectorAll<HTMLElement>('[data-order-section]') ?? []
+				).find((node) => node.dataset.orderSection === label);
+				if (target) {
+					target.tabIndex = -1;
+					target.focus({ preventScroll: true });
+					target.scrollIntoView({ block: 'start' });
+				}
+			});
+		}
+	}));
 </script>
 
 {#snippet moreMenu(variant: 'ghost' | 'secondary')}
@@ -274,6 +257,8 @@
 
 <SlideOver
 	grouped
+	width={layout.width / 16}
+	{expanded}
 	bind:open={() => orderPanel.id !== null, (v) => !v && void orderPanel.close()}
 	{title}
 	onprev={orderPanel.hasNext(-1) ? () => orderPanel.next(-1) : undefined}
@@ -282,14 +267,25 @@
 	{#snippet actions()}
 		{#if order && orderPanel.id === order.id && media}
 			{#key order.id}
-				<WorkFolder kind="order" id={order.id} {order} client={shownClient} {media} />
+				<WorkFolder
+					full={layout.columns > 1}
+					kind="order"
+					id={order.id}
+					{order}
+					client={shownClient}
+					{media}
+				/>
 			{/key}
 		{/if}
 		{#if display.phone}
 			{#if order}{@render printMenu(order, true)}{/if}
 			{@render moreMenu('ghost')}
 		{:else if order}
-			<IconButton label={t.openCard} icon={Maximize2} onclick={() => void openCard()} />
+			<IconButton
+				label={expanded ? t.collapsePanel : t.expandPanel}
+				icon={expanded ? Minimize2 : Maximize2}
+				onclick={() => (expanded = !expanded)}
+			/>
 		{/if}
 	{/snippet}
 	{#snippet header()}
@@ -298,11 +294,15 @@
 			<a class="back" href={orderPanel.back.href} onclick={goBack}>{orderPanel.back.label}</a>
 		{/if}
 		{#if order}
-			<p class="meta num">
-				{#if editor}<OrderDates {editor} {issued} />{/if}
+			<div class="meta num">
+				{#if editor}{#key editor}<OrderDates
+							{editor}
+							{issued}
+							editable={canEdit && app.can('order_dates_edit')}
+						/>{/key}{/if}
 				{#if pointName}<span aria-hidden="true">·</span><span>{pointName}</span>{/if}
 				{#if editor}<span class="save-state"><SaveIndicator {editor} /></span>{/if}
-			</p>
+			</div>
 			{#if !display.phone}{@render statusPicker()}{/if}
 			{#if orderActions.canAcceptWarranty && orderPanel.id === order.id}
 				<Button size="sm" variant="primary" onclick={() => (orderActions.warrantyOpen = true)}
@@ -314,80 +314,19 @@
 
 	<div class="content" bind:this={body}>
 		{#if editor}
-			{@const ed = editor}
-			{#key ed}
-				{#if ed.order.deleted_at}<Callout tone="warning">{t.deletedReadOnly}</Callout>{/if}
-				{#if parts && orderActions.reviewParts}
-					<OrderParts
-						{parts}
-						editor={ed}
-						clientParts={dictionaries.client_part}
-						pointId={ed.order.service_point_id}
-						brand={ed.current.brand}
-						model={ed.current.model}
-						onreviewed={() => orderActions.finishReview()}
+			{#if editor.order.deleted_at}<Callout tone="warning">{t.deletedReadOnly}</Callout>{/if}
+			{#key editor}<Tabs value="order" items={[]} hideList>
+					<OrderWorkspace
+						bind:this={workspace}
+						{editor}
+						{opened}
+						id={orderPanel.id}
+						{dictionaries}
+						{orderActions}
+						columns={layout.columns}
+						onopenclient={openClient}
 					/>
-				{/if}
-				<OrderFields
-					editor={ed}
-					order={ed.order}
-					autosave={ed.autosave}
-					onresolve={settlementHandler(ed)}
-					payments={orderPanel.id === ed.order.id ? payments : null}
-					client={shownClient}
-					{dictionaries}
-					readonly={!canEdit}
-					idPrefix="order-panel"
-					partsTotal={parts?.total ?? 0}
-					conflicts={ed.conflicts}
-					flashed={ed.flashed}
-					onkeep={(f) => ed.keep(f)}
-					ontake={(f) => ed.take(f)}
-					onflashend={(f) => ed.endFlash(f)}
-					onopenclient={openClient}
-					{warrantyCases}
-					onwarranty={(e) => void openCard(e, true)}
-				>
-					{#snippet checklist()}
-						{#if media}<ChecklistButton editor={ed} {media} readonly={!canEdit} />{/if}
-						{#if canEdit && orderPanel.id === ed.order.id}
-							<OrderDiagnostics orderId={ed.order.id} />
-						{/if}
-					{/snippet}
-					{#snippet comments()}
-						<OrderComments
-							orderId={ed.order.id}
-							canPost={canEdit && orderPanel.id === ed.order.id}
-						/>
-					{/snippet}
-				</OrderFields>
-				<Card padding="none">
-					<div class="extras">
-						{#if parts && !orderActions.reviewParts}
-							<div>
-								<OrderParts
-									panel
-									{parts}
-									editor={ed}
-									clientParts={dictionaries.client_part}
-									pointId={ed.order.service_point_id}
-									brand={ed.current.brand}
-									model={ed.current.model}
-								/>
-							</div>
-						{/if}
-						{#if media}<div><OrderPhotos panel {media} readonly={!canEdit} /></div>{/if}
-						<div>
-							<OrderHistory
-								orderId={ed.order.id}
-								version={ed.order.version}
-								refresh={(parts?.revision ?? 0) + (payments?.revision ?? 0)}
-								onall={openCard}
-							/>
-						</div>
-					</div>
-				</Card>
-			{/key}
+				</Tabs>{/key}
 		{:else if opened.notFound}
 			<Callout tone="danger" title={ru.card.notFound(String(orderPanel.id))}>
 				{ru.card.notFoundHint}
@@ -440,7 +379,18 @@
 			<span class="grow"></span>
 			{@render statusPicker()}
 		{:else}
-			{@render moreMenu('secondary')}
+			{#if editor}
+				<DropdownMenu items={sections} label={t.sections}>
+					{#snippet trigger(props)}
+						{#if layout.width < 560}
+							<IconButton {...props} icon={ListFilter} label={t.sections} variant="secondary" />
+						{:else}
+							<Button {...props} icon={ListFilter}>{t.sections}</Button>
+						{/if}
+					{/snippet}
+				</DropdownMenu>
+			{/if}
+			{#if menu.length}{@render moreMenu('secondary')}{/if}
 			{#if order}{@render printMenu(order, false)}{/if}
 			{#if order?.id === orderPanel.id && orderActions.canDelete}
 				<DeleteOrderButton onclick={() => (orderActions.deleteOpen = true)} />
@@ -489,9 +439,6 @@
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-2);
-	}
-	.extras > div + div {
-		border-top: 1px solid var(--border);
 	}
 	.back {
 		align-self: flex-start;

@@ -349,6 +349,42 @@ async fn status_color_outside_the_palette_is_a_validation_error() {
 }
 
 #[tokio::test]
+async fn frequent_works_returns_only_matching_catalog_names_with_usage_access() {
+    let path = "/api/v1/orders/frequent-works?device_type=+Laptop+";
+    for t in apis(Listen::Network).await {
+        let admin = t.admin_token().await;
+        let clerk = t.token_with("intake", &[Permission::OrdersCreate]).await;
+        let stock = t.token_with("stock", &[Permission::StockView]).await;
+        let mut data = new_order("Тестов", "", "Марка", "Модель");
+        data["device_type"] = json!("laptop");
+        let order = create_order(&t, &admin, data).await;
+        let url = format!(
+            "/api/v1/orders/{}?version={}",
+            order["id"], order["version"]
+        );
+        let r = t
+            .send(
+                Method::PATCH,
+                &url,
+                Some(&admin),
+                Some(json!({ "work_done": "чистка.\nЧистка, Особая работа" })),
+            )
+            .await;
+        assert_eq!(r.status, 200, "{}: {}", t.label, r.body);
+        let r = t.get(path, Some(&clerk)).await;
+        assert_eq!((r.status, r.body), (200, json!(["Чистка"])), "{}", t.label);
+        assert_eq!(t.get(path, None).await.status, 401);
+        assert_eq!(t.get(path, Some(&stock)).await.status, 403);
+        for invalid in [
+            "/api/v1/orders/frequent-works",
+            "/api/v1/orders/frequent-works?device_type=laptop&extra=1",
+        ] {
+            assert_eq!(t.get(invalid, Some(&admin)).await.status, 400, "{invalid}");
+        }
+    }
+}
+
+#[tokio::test]
 async fn dictionary_archive_usage_next_number_and_about() {
     for t in apis(Listen::Network).await {
         let admin = t.admin_token().await;

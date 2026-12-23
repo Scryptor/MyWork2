@@ -32,7 +32,7 @@
 	} from '#lib/ui/index.js';
 
 	const MAIN: NavItem[] = [
-		{ id: 'orders', label: 'Заказы', icon: Wrench, href: '#nav-orders', count: 53 },
+		{ id: 'orders', label: 'Заказы', icon: Wrench, href: '#nav-orders', count: 141 },
 		{ id: 'clients', label: 'Клиенты', icon: Users, href: '#nav-clients' },
 		{ id: 'stock', label: 'Склад', icon: Package, href: '#nav-stock' },
 		{ id: 'reports', label: 'Отчёты', icon: Gauge, href: '#nav-reports' }
@@ -93,7 +93,8 @@
 	const BOTTOM: NavItem[] = [MAIN[0]!, MAIN[1]!, MAIN[3]!];
 
 	const CHIPS = [
-		{ id: 'work', label: 'В работе', count: 53 },
+		{ id: 'current', label: ru.orders.current, count: 141 },
+		{ id: 'work', label: ru.orders.inWork, count: 53 },
 		{ id: 'diag', label: 'Диагностика', count: 21, color: 'amber' },
 		{ id: 'ready', label: 'Готов', count: 88, color: 'green' },
 		{ id: 'all', label: 'Все' }
@@ -136,7 +137,7 @@
 	];
 
 	let active = $state('orders');
-	let chips = $state<string[]>(['work']);
+	let chips = $state<string[]>(['current']);
 	let tab = $state('info');
 	let paletteOpen = $state(false);
 	let query = $state('');

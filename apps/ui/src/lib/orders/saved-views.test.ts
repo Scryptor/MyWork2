@@ -10,8 +10,15 @@ afterEach(() => {
 
 describe('saved views', () => {
 	it('старый вид сохраняет колонки, новый запоминает приёмщика и выдающего', () => {
+		localStorage.setItem(
+			SAVED_VIEWS_KEY,
+			JSON.stringify([
+				{ name: 'Старый', search: 'columns=id,master&master_id=2' },
+				{ name: 'Открытые', search: '' },
+				{ name: 'Без выбора', search: 'chips=' }
+			])
+		);
 		const views = createSavedViews();
-		views.add('Старый', 'columns=id,master&master_id=2');
 		const view = {
 			...defaultView(),
 			columns: ['id', 'receiver', 'master', 'issuer'],
@@ -22,9 +29,19 @@ describe('saved views', () => {
 			viewFromSearch(new URLSearchParams(v.search))
 		);
 		expect(restored).toEqual([
-			{ ...defaultView(), columns: ['id', 'master'], filters: { masterId: 2 } },
+			{ ...defaultView(), chips: ['work'], columns: ['id', 'master'], filters: { masterId: 2 } },
+			{ ...defaultView(), chips: ['work'] },
+			{ ...defaultView(), chips: [] },
 			view
 		]);
+	});
+
+	it('при замене прежнего вида запоминает «Текущие», даже если адрес пуст', () => {
+		localStorage.setItem(SAVED_VIEWS_KEY, JSON.stringify([{ name: 'Мои', search: '' }]));
+		const views = createSavedViews();
+		expect(views.list).toEqual([{ name: 'Мои', search: 'chips=work' }]);
+		views.add('Мои', viewToSearch(defaultView()));
+		expect(createSavedViews().list).toEqual([{ name: 'Мои', search: 'chips=current' }]);
 	});
 
 	it('are kept on this device under mw.views', () => {
@@ -35,7 +52,7 @@ describe('saved views', () => {
 		views.add('Звонки', 'attention=call');
 		expect(views.list).toEqual([
 			{ name: 'Готовые Samsung', search: 'chips=3&brand=Samsung' },
-			{ name: 'Звонки', search: 'attention=call' }
+			{ name: 'Звонки', search: 'chips=current&attention=call' }
 		]);
 		expect(JSON.parse(localStorage.getItem('mw.views')!)).toEqual(views.list);
 		expect(createSavedViews().list).toEqual(views.list);
@@ -47,7 +64,7 @@ describe('saved views', () => {
 		views.add('Готовые', 'chips=3');
 		views.add('звонки', 'attention=call&brand=Asus');
 		expect(views.list).toEqual([
-			{ name: 'звонки', search: 'attention=call&brand=Asus' },
+			{ name: 'звонки', search: 'chips=current&attention=call&brand=Asus' },
 			{ name: 'Готовые', search: 'chips=3' }
 		]);
 		views.add('   ', 'chips=all');
@@ -65,10 +82,12 @@ describe('saved views', () => {
 		second.add('Звонки', 'attention=call');
 		expect(createSavedViews().list).toEqual([
 			selected,
-			{ name: 'Звонки', search: 'attention=call' }
+			{ name: 'Звонки', search: 'chips=current&attention=call' }
 		]);
 		first.remove(selected);
-		expect(createSavedViews().list).toEqual([{ name: 'Звонки', search: 'attention=call' }]);
+		expect(createSavedViews().list).toEqual([
+			{ name: 'Звонки', search: 'chips=current&attention=call' }
+		]);
 	});
 
 	it('не удаляет другой вид после смещения строк или замены под прежним именем', () => {

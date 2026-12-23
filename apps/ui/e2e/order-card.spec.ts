@@ -13,7 +13,7 @@ import {
 	statusId,
 	uniq
 } from './support/api';
-import { mod, orderPanel as panelOf } from './support/ui';
+import { mod, openOrderLink, orderPanel as panelOf } from './support/ui';
 
 // The full order card on the server of 4173 (open mode: every permission). Each test makes its own
 // orders with a unique model.
@@ -190,7 +190,10 @@ test('длинный список статусов в карточке можн�
 	await expect(statuses.getByRole('listitem')).toHaveCount(3);
 });
 
-test('full card opens from the panel and shows status history', async ({ page, request }) => {
+test('разворот панели сохраняет историю статусов и положение в списке', async ({
+	page,
+	request
+}) => {
 	const m = uniq('M');
 	const o = await createOrder(request, {
 		model: m,
@@ -202,14 +205,14 @@ test('full card opens from the panel and shows status history', async ({ page, r
 	await rowOf(page, o.id).getByRole('gridcell').nth(3).click();
 	const panel = panelOf(page, o.id);
 	await expect(panel.getByRole('textbox', { name: 'Неисправность' })).toBeVisible();
-	await panel.getByRole('button', { name: 'Открыть карточку' }).click();
+	await panel.getByRole('button', { name: 'Развернуть заказ' }).click();
 
-	await expect(page).toHaveURL(new RegExp(`/orders/${o.id}$`));
-	await expect(panel).toBeHidden();
-	const card = cardOf(page);
-	await expect(card.getByRole('heading', { name: `№ ${o.id}`, level: 1 })).toBeVisible();
-	await expect(card.getByText(`Тест ${m}`)).toBeVisible();
-	const timeline = regionOf(page, 'Статусы и сроки');
+	await expect(panel.getByRole('button', { name: 'Свернуть заказ' })).toBeVisible();
+	const card = panel;
+	await expect(card.getByRole('heading', { name: new RegExp('№ ' + o.id) })).toContainText(
+		'Тест ' + m
+	);
+	const timeline = panel.getByRole('region', { name: 'Статусы и сроки' });
 	await expect(timeline).toContainText('Статус: «Диагностика» → «Готов»');
 	await expect(timeline).toContainText(`Заказ № ${o.id} принят`);
 	await expect(
@@ -225,8 +228,8 @@ test('full card opens from the panel and shows status history', async ({ page, r
 	await expect(toastsOf(page)).toContainText(`№ ${o.id} → Ждёт запчасть`);
 	await expect(timeline).toContainText('Статус: «Готов» → «Ждёт запчасть»');
 
-	// «←» goes back to the list it came from.
-	await card.getByRole('button', { name: 'Назад' }).click();
+	await card.getByRole('button', { name: 'Свернуть заказ' }).click();
+	await panel.getByRole('button', { name: 'Закрыть', exact: true }).first().click();
 	await expect(page).toHaveURL(new RegExp(`/orders\\?q=${m}`));
 	await expect(rowOf(page, o.id)).toContainText('Ждёт запчасть');
 });
@@ -246,8 +249,7 @@ test('«Назад» в браузере сохраняет комплектно
 	const o = await createOrder(request, { model });
 	const list = `/orders?q=${encodeURIComponent(model)}&chips=all`;
 	await page.goto(list);
-	await rowOf(page, o.id).getByRole('gridcell').nth(3).click();
-	await panelOf(page, o.id).getByRole('button', { name: 'Открыть карточку' }).click();
+	await openOrderLink(page, o.id);
 	const input = cardOf(page).getByRole('combobox', { name: 'Комплектность' });
 	await input.fill('Шнур питания');
 	await expect(input).toBeFocused();
@@ -367,7 +369,7 @@ test('the card edits the device and opens from Ctrl F with Ctrl/⌘+Enter', asyn
 	// The header shows the new model.
 	await expect(card.getByText(`Тест ${m}-Pro`)).toBeVisible();
 
-	// The panel keeps the device as text.
+	// В одной колонке остаётся также краткая сводка об устройстве.
 	await page.goto(`/orders?q=${encodeURIComponent(m)}&chips=all`);
 	await rowOf(page, o.id).getByRole('gridcell').nth(3).click();
 	const panel = panelOf(page, o.id);
@@ -380,8 +382,8 @@ test('the card edits the device and opens from Ctrl F with Ctrl/⌘+Enter', asyn
 	await expect(details).toHaveAttribute('aria-expanded', 'true');
 	await expect(panel.getByText('Комплектность: Зарядка, Чехол')).toBeVisible();
 	await expect(panel.getByText('Внешнее состояние: Царапины, скол угла')).toBeVisible();
-	await expect(panel.getByRole('textbox', { name: 'Модель' })).toHaveCount(0);
-	await expect(panel.getByRole('textbox', { name: 'Комплектность' })).toHaveCount(0);
+	await expect(panel.getByRole('textbox', { name: 'Модель' })).toHaveValue(m + '-Pro');
+	await expect(panel.getByRole('combobox', { name: 'Комплектность' })).toBeEditable();
 });
 
 test('the card sets the pattern key with «Готово»; closing without it changes nothing', async ({
@@ -673,8 +675,8 @@ test('срок с выдачи виден в панели и карточке и
 	await rowOf(page, order.id).getByRole('gridcell').nth(3).click();
 	const panel = panelOf(page, order.id);
 	await expect(panel.getByText('6 дней назад', { exact: true })).toBeVisible();
-	await panel.getByRole('button', { name: 'Открыть карточку' }).click();
-	const card = cardOf(page);
+	await panel.getByRole('button', { name: 'Развернуть заказ' }).click();
+	const card = panel;
 	await expect(card.getByText('6 дней назад', { exact: true })).toBeVisible();
 	await card.getByRole('button', { name: 'Изменить даты' }).click();
 	const dates = page.getByRole('dialog', { name: 'Даты заказа' });

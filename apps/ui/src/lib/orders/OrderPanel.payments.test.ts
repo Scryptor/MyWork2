@@ -1,3 +1,4 @@
+import type { AuditEntry } from '$api/AuditEntry';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { Tooltip } from 'bits-ui';
@@ -50,9 +51,20 @@ vi.mock('#lib/app/context.svelte.js', async () => {
 });
 
 beforeEach(() => {
+	vi.stubGlobal(
+		'ResizeObserver',
+		class {
+			observe() {}
+			unobserve() {}
+			disconnect() {}
+		}
+	);
 	request.mockReset();
 });
-afterEach(() => orderPanel.reset());
+afterEach(() => {
+	vi.unstubAllGlobals();
+	orderPanel.reset();
+});
 
 function mockPanelReads(
 	firstPayments: Promise<ReturnType<typeof sums>> | ReturnType<typeof sums>,
@@ -279,9 +291,10 @@ it('даёт повторить чтение гарантийных случае
 	mockPanelReads(sums(), Promise.resolve(order(8)), cases);
 	render(OrderPanel, {}, { wrapper: Tooltip.Provider });
 	await orderPanel.open(7);
-	await screen.findByText('Не удалось загрузить гарантийные случаи');
+	const region = within(await screen.findByRole('region', { name: 'Гарантийные случаи' }));
+	await region.findByText('Не удалось загрузить гарантийные случаи');
 	await userEvent.click(
-		screen.getByRole('button', { name: 'Повторить загрузку гарантийных случаев' })
+		region.getByRole('button', { name: 'Повторить загрузку гарантийных случаев' })
 	);
 	await waitFor(() => expect(cases).toHaveBeenCalledTimes(2));
 	await orderPanel.open(8);
@@ -292,4 +305,37 @@ it('даёт повторить чтение гарантийных случае
 	await late;
 	await tick();
 	expect(screen.queryByText(current.complaint)).toBeNull();
+});
+
+const entry = (id: number, summary: string): AuditEntry => ({
+	id,
+	at: '2026-11-24T10:00:00',
+	user_id: 1,
+	user_name: 'Админ',
+	action: 'order.part_added',
+	order_id: 7,
+	client_id: 3,
+	stock_item_id: 5,
+	summary,
+	details: null
+});
+
+it('статусы и история в панели повторяют один запрос после сбоя', async () => {
+	mockPanelReads(sums());
+	const reads = request.getMockImplementation()!;
+	const history = vi
+		.fn()
+		.mockRejectedValueOnce(new Error())
+		.mockResolvedValue({ items: [entry(7, 'Списали дисплей')], total: 1 });
+	request.mockImplementation((method, path, options) =>
+		path === '/orders/7/history' ? history() : reads(method, path, options)
+	);
+	render(OrderPanel, {}, { wrapper: Tooltip.Provider });
+	await orderPanel.open(7);
+	const journal = within(await screen.findByRole('region', { name: 'История изменений' }));
+	await journal.findByText('Историю не удалось загрузить');
+	await userEvent.click(journal.getByRole('button', { name: 'Повторить загрузку истории' }));
+	expect(await journal.findByText('Списали дисплей')).toBeVisible();
+	expect(screen.queryByText('Историю не удалось загрузить')).toBeNull();
+	expect(history).toHaveBeenCalledTimes(2);
 });

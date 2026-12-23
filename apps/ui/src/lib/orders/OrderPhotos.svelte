@@ -15,6 +15,7 @@
 	import Disclosure from '#lib/ui/Disclosure.svelte';
 	import type { MenuItem } from '#lib/ui/DropdownMenu.svelte';
 	import FileDrop from '#lib/ui/FileDrop.svelte';
+	import Section from '#lib/ui/Section.svelte';
 	import PhotoStrip from '#lib/ui/PhotoStrip.svelte';
 	import PhotoViewer from '#lib/ui/PhotoViewer.svelte';
 	import { limitPhotos, MAX_PHOTOS_PER_ADD, type OrderMedia } from './photos.svelte.js';
@@ -113,8 +114,15 @@
 			{@render strips()}
 			{@render extras()}
 		</Disclosure>
-	{:else if card && readonly && !count && !media.error}
-		<p class="empty">{media.loading ? ru.common.loading : ru.media.noPhotos}</p>
+	{:else if card}
+		<Section title={ru.card.photos} icon={Images} region>
+			{#if readonly && !count && !media.error}
+				<p class="empty">{media.loading ? ru.common.loading : ru.media.noPhotos}</p>
+			{:else}
+				{@render strips()}
+			{/if}
+			{@render extras()}
+		</Section>
 	{:else}
 		{@render strips()}
 	{/if}
@@ -168,7 +176,7 @@
 		</p>
 	{/if}
 {/snippet}
-{#if !panel}{@render extras()}{/if}
+{#if !panel && !card}{@render extras()}{/if}
 
 <PhotoViewer
 	photos={media.photos}

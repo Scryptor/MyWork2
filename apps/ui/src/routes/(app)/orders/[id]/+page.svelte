@@ -1,70 +1,38 @@
-<!-- The full order card (spec 6.3): the fields on the left, statuses, warranty cases and the whole
-     history on the right; narrower than 1024px the two are tabs. Edits save by themselves as in the
-     panel; the status, «Выдать» and ⋯ are the panel's too. -->
 <script lang="ts">
-	import { latestCommentId } from '#lib/orders/comment-drafts.svelte.js';
 	import { display } from '#lib/design/prefs.svelte.js';
 	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
-	import CalendarClock from '@lucide/svelte/icons/calendar-clock';
 	import Ellipsis from '@lucide/svelte/icons/ellipsis';
-	import FolderOpen from '@lucide/svelte/icons/folder-open';
-	import History from '@lucide/svelte/icons/history';
-	import Images from '@lucide/svelte/icons/images';
-	import ShieldCheck from '@lucide/svelte/icons/shield-check';
-	import { tick, untrack } from 'svelte';
+	import { untrack } from 'svelte';
 	import { afterNavigate, goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
-	import { listDictionary, dictionaryUsage } from '#lib/api/catalogs.js';
-	import { loadDictionaries } from '#lib/intake/ranking.js';
-	import { listMasters } from '#lib/api/masters.js';
-	import { serverClock } from '#lib/api/server-clock.svelte.js';
 	import { app } from '#lib/app/context.svelte.js';
 	import { pushRecent } from '#lib/app/recent.js';
-	import { formatDate } from '#lib/format/date.js';
-	import { countLabel } from '#lib/format/plural.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import { leaveGuard } from '#lib/navigation/leave-guard.svelte.js';
 	import { OrderActions, unsavedText } from '#lib/orders/actions.svelte.js';
-	import { createCardHistory } from '#lib/orders/card-history.svelte.js';
 	import type { OrderEditor } from '#lib/orders/editor.svelte.js';
-	import { plainClick } from '#lib/app/plain-click.js';
 	import { createOpenOrder } from '#lib/orders/open-order.svelte.js';
 	import { dispute } from '#lib/orders/dispute.svelte.js';
 	import DeleteOrderButton from '#lib/orders/DeleteOrderButton.svelte';
-	import { createWarrantyCases } from '#lib/orders/warranty-cases.svelte.js';
-	import { historyItems, statusTimeline } from '#lib/orders/history.js';
-	import type { MasterList } from '#lib/orders/masters.js';
-	import OrderComments from '#lib/orders/OrderComments.svelte';
 	import OrderDialogs from '#lib/orders/OrderDialogs.svelte';
-	import OrderFields from '#lib/orders/OrderFields.svelte';
 	import OrderDates from '#lib/orders/OrderDates.svelte';
-	import OrderStatusTimeline from '#lib/orders/OrderStatusTimeline.svelte';
-	import OrderFiles from '#lib/orders/OrderFiles.svelte';
 	import WorkFolder from '#lib/orders/WorkFolder.svelte';
-	import { settlementHandler } from '#lib/orders/payments.svelte.js';
-	import OrderParts from '#lib/orders/OrderParts.svelte';
-	import OrderPhotos from '#lib/orders/OrderPhotos.svelte';
 	import { orderPanel } from '#lib/orders/panel.svelte.js';
 	import SaveIndicator from '#lib/orders/SaveIndicator.svelte';
 	import { deviceOf } from '#lib/orders/view.js';
-	import ChecklistButton from '#lib/checklists/ChecklistButton.svelte';
-	import OrderDiagnostics from '#lib/diagnostics/OrderDiagnostics.svelte';
 	import PrintMenu from '#lib/print/PrintMenu.svelte';
 	import Button from '#lib/ui/Button.svelte';
 	import Callout from '#lib/ui/Callout.svelte';
-	import Card from '#lib/ui/Card.svelte';
 	import DropdownMenu from '#lib/ui/DropdownMenu.svelte';
 	import EmptyState from '#lib/ui/EmptyState.svelte';
 	import IconButton from '#lib/ui/IconButton.svelte';
-	import Section from '#lib/ui/Section.svelte';
 	import Skeleton from '#lib/ui/Skeleton.svelte';
 	import StatusPicker from '#lib/ui/StatusPicker.svelte';
-	import TabPane from '#lib/ui/TabPane.svelte';
 	import Tabs from '#lib/ui/Tabs.svelte';
-	import Timeline from '#lib/ui/Timeline.svelte';
 	import { toast } from '#lib/ui/toast/toast.svelte.js';
-
+	import OrderWorkspace from '#lib/orders/OrderWorkspace.svelte';
+	import { createOrderDictionaries } from '#lib/orders/order-dictionaries.svelte.js';
 	const t = ru.order;
 	const c = ru.card;
 
@@ -87,28 +55,8 @@
 	const media = $derived(opened.media);
 	const parts = $derived(opened.parts);
 	const payments = $derived(opened.payments);
-	let dictionaries = $state.raw<{
-		masters: MasterList;
-		warranty: string[];
-		client_part: string[];
-		work_done: string[];
-		completeness: string[];
-		condition: string[];
-		device_type: string[];
-		brand: string[];
-		color: string[];
-	}>({
-		masters: null,
-		warranty: [],
-		client_part: [],
-		work_done: [],
-		completeness: [],
-		condition: [],
-		device_type: [],
-		brand: [],
-		color: []
-	});
-
+	const catalogs = createOrderDictionaries(() => true);
+	const dictionaries = $derived(catalogs.value);
 	const orderActions = new OrderActions(
 		() => editor,
 		() => payments,
@@ -129,42 +77,6 @@
 			: (app.points.find((p) => p.id === order.service_point_id)?.name ?? '')
 	);
 
-	// The dictionaries of the fields, once per opening of the card: settings may have changed. The masters
-	// on their own: dictionaries not read leave them, and the other way round.
-	$effect(() => {
-		const kinds = [
-			'warranty',
-			'client_part',
-			'work_done',
-			'device_type',
-			'brand',
-			'color',
-			'completeness',
-			'condition'
-		] as const;
-		let current = true;
-		listMasters().then(
-			(masters) => {
-				if (current) dictionaries = { ...dictionaries, masters };
-			},
-			() => {
-				// Not read: the chosen master keeps its name.
-				if (current) dictionaries = { ...dictionaries, masters: 'failed' };
-			}
-		);
-		void loadDictionaries(
-			kinds,
-			['completeness', 'condition'],
-			{ list: (k) => listDictionary(k), usage: dictionaryUsage },
-			(lists) => {
-				if (current) dictionaries = { ...dictionaries, ...lists };
-			}
-		);
-		return () => {
-			current = false;
-		};
-	});
-
 	$effect(() => {
 		const n = id;
 		untrack(() => void opened.open(n));
@@ -175,37 +87,10 @@
 		if (n !== null) return untrack(() => orderPanel.cardShows(n));
 	});
 
-	// The history follows every new version: a status picked here is in «Статусы и сроки» at once.
-	const journal = createCardHistory();
-	let journalHeight = $state(0);
-	let journalContentHeight = $state(0);
-	const journalOverflows = $derived(journalContentHeight > journalHeight);
-	const version = $derived(order?.version);
-	// A part written off or given back does not change the version, but it is an entry of the journal.
-	const partsRevision = $derived(parts?.revision ?? 0);
-	const paymentsRevision = $derived(payments?.revision ?? 0);
-	$effect(() => {
-		const n = order?.id;
-		void version;
-		void partsRevision;
-		void paymentsRevision;
-		if (n !== undefined) {
-			latestCommentId(n);
-			untrack(() => void journal.refresh(n));
-		}
-	});
-	/** «Повторить» of the timeline: the history of the order shown; none while there is no order. */
-	function retryTimeline() {
-		if (order) void journal.refresh(order.id);
-	}
-	const timeline = $derived(order ? statusTimeline(journal.timeline, order) : []);
-	const padding = $derived(display.phone ? 'sm' : 'md');
-	const warrantyCases = createWarrantyCases(() => (order?.id === id ? order : null));
-
-	let orderFields = $state<ReturnType<typeof OrderFields> | null>(null);
+	let workspace = $state<ReturnType<typeof OrderWorkspace> | null>(null);
 	function hasChanges(ed: OrderEditor) {
 		// «Назад» и закрытие вкладки могут не снять фокус с поля до проверки правок.
-		orderFields?.commitDeviceNotes();
+		workspace?.commitDeviceNotes();
 		return ed.unsaved;
 	}
 
@@ -282,32 +167,6 @@
 	}
 
 	let warrantyTarget = $state<number | null>(null);
-	let warrantySection = $state<HTMLElement | null>(null);
-
-	// На узком экране сначала открываем вкладку. Прямая ссылка может прийти до загрузки заказа.
-	function openWarranty(e: MouseEvent) {
-		if (!plainClick(e)) return;
-		e.preventDefault();
-		warrantyTarget = id;
-	}
-
-	$effect(() => {
-		if (warrantyTarget === null || warrantyTarget !== id || order?.id !== id) return;
-		tab = 'history';
-		if (!warrantySection || (!warrantyCases.items && !warrantyCases.failed)) return;
-		// Первая страница журнала задаёт высоту списка статусов над обращениями.
-		if (!journal.failed && !journal.entries.length && journal.hasMore) return;
-		const target = warrantySection;
-		warrantyTarget = null;
-		void tick().then(() => {
-			if (!target.isConnected) return;
-			target.focus({ preventScroll: true });
-			target.scrollIntoView({ block: 'start' });
-		});
-	});
-	$effect(() => {
-		if (orderActions.reviewParts) tab = 'order';
-	});
 	const TABS = [
 		{ value: 'order', label: c.order },
 		{ value: 'history', label: c.history },
@@ -317,223 +176,6 @@
 </script>
 
 <svelte:head><title>{docTitle}</title></svelte:head>
-
-{#snippet partsCard(ed: OrderEditor)}
-	{#if parts && !orderActions.reviewParts}
-		<Card {padding}>
-			<OrderParts
-				{parts}
-				editor={ed}
-				clientParts={dictionaries.client_part}
-				pointId={ed.order.service_point_id}
-				brand={ed.current.brand}
-				model={ed.current.model}
-			/>
-		</Card>
-	{/if}
-{/snippet}
-
-{#snippet fields(ed: OrderEditor)}
-	{#key ed}
-		{#if parts && orderActions.reviewParts}
-			<OrderParts
-				{parts}
-				editor={ed}
-				clientParts={dictionaries.client_part}
-				pointId={ed.order.service_point_id}
-				brand={ed.current.brand}
-				model={ed.current.model}
-				onreviewed={() => orderActions.finishReview()}
-			/>
-		{/if}
-		<OrderFields
-			editor={ed}
-			bind:this={orderFields}
-			order={ed.order}
-			autosave={ed.autosave}
-			onresolve={settlementHandler(ed)}
-			payments={id === ed.order.id ? payments : null}
-			client={shownClient}
-			{dictionaries}
-			readonly={!canEdit}
-			editDevice
-			idPrefix="order-card"
-			{warrantyCases}
-			onwarranty={openWarranty}
-			partsTotal={parts?.total ?? 0}
-			conflicts={ed.conflicts}
-			flashed={ed.flashed}
-			onkeep={(f) => ed.keep(f)}
-			ontake={(f) => ed.take(f)}
-			onflashend={(f) => ed.endFlash(f)}
-		>
-			{#snippet checklist()}
-				{#if media}<ChecklistButton editor={ed} {media} readonly={!canEdit} />{/if}
-				{#if canEdit && id === ed.order.id}
-					<OrderDiagnostics orderId={ed.order.id} />
-				{/if}
-			{/snippet}
-			{#snippet comments()}
-				<OrderComments orderId={ed.order.id} canPost={canEdit && id === ed.order.id} />
-			{/snippet}
-		</OrderFields>
-		{#if !display.cardColumns}{@render partsCard(ed)}{/if}
-	{/key}
-{/snippet}
-
-{#snippet cut()}
-	{#if journal.timelineCut !== null}
-		<p class="muted">{c.timelineCut(countLabel(journal.timelineCut, c.entryForms))}</p>
-	{/if}
-{/snippet}
-
-{#snippet side(ed: OrderEditor)}
-	<div class="side">
-		<TabPane value="history" bare={display.cardColumns}>
-			<div class="group">
-				<div class="statuses">
-					<Card {padding}>
-						<Section title={c.statuses} icon={CalendarClock} region>
-							{#if journal.failed}
-								<p class="muted">{t.historyFailed}</p>
-								<Button size="sm" aria-label={c.retryStatuses} onclick={retryTimeline}
-									>{ru.common.retry}</Button
-								>
-							{:else}
-								{#key ed}
-									<OrderStatusTimeline
-										editor={ed}
-										editable={canEditDates}
-										items={timeline}
-										preview={3}
-									/>
-								{/key}
-								{#if journal.timelineFailed}
-									<p class="muted">{c.timelineFailed}</p>
-									<div>
-										<Button size="sm" onclick={retryTimeline}>{ru.common.retry}</Button>
-									</div>
-								{/if}
-								{@render cut()}
-							{/if}
-						</Section>
-					</Card>
-				</div>
-				<div class="warranty" id="warranty-cases" tabindex="-1" bind:this={warrantySection}>
-					<Card {padding}>
-						<Section
-							title={c.warrantyCases}
-							icon={ShieldCheck}
-							help={ru.help.order.warrantyCases}
-							region
-						>
-							{#if warrantyCases.failed}
-								<p class="muted">{t.warrantyLoadFailed}</p>
-								<div>
-									<Button size="sm" aria-label={t.retryWarrantyCases} onclick={warrantyCases.retry}
-										>{ru.common.retry}</Button
-									>
-								</div>
-							{:else if !warrantyCases.items}
-								<p class="muted">{ru.common.loading}</p>
-							{:else if warrantyCases.items.length === 0}
-								<p class="muted">
-									{order?.device?.warranty_state
-										? 'По этому ремонту повторных обращений пока нет'
-										: c.noWarrantyCases}
-								</p>
-							{:else}
-								<ul class="cases">
-									{#each warrantyCases.items as w (w.order_id ?? -w.id)}
-										<li>
-											<time class="num muted" datetime={w.at}>{formatDate(w.at)}</time>
-											<span
-												>{#if w.order_id}
-													<a href={resolve(`orders/${w.order_id}`)}>№ {w.order_id}</a>
-													{#if w.warranty_state}
-														· {ru.devices[w.warranty_state]}{/if}
-													<br />
-												{/if}{w.complaint}</span
-											>
-										</li>
-									{/each}
-								</ul>
-							{/if}
-						</Section>
-					</Card>
-				</div>
-				<div class="journal">
-					<Card {padding}>
-						<Section title={c.changes} icon={History} region>
-							{#if journal.failed}
-								<p class="muted">{t.historyFailed}</p>
-								<Button size="sm" aria-label={c.retryHistory} onclick={retryTimeline}
-									>{ru.common.retry}</Button
-								>
-							{:else}
-								<!-- Только длинный журнал получает фокус для прокрутки клавишами. -->
-								<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-								<div
-									class="journal-scroll"
-									role="group"
-									aria-label={c.changes}
-									tabindex={journalOverflows ? 0 : undefined}
-									bind:clientHeight={journalHeight}
-								>
-									<div class="journal-content" bind:offsetHeight={journalContentHeight}>
-										<Timeline
-											items={historyItems(journal.entries)}
-											now={serverClock.now()}
-											emptyText={t.historyEmpty}
-										/>
-										{#if journal.moreFailed}
-											<p class="muted">{c.moreFailed}</p>
-										{/if}
-										{#if journal.hasMore}
-											<div>
-												<Button
-													size="sm"
-													busy={journal.loadingMore}
-													onclick={() => void journal.more()}
-													>{journal.moreFailed ? ru.common.retry : c.showMore}</Button
-												>
-											</div>
-										{/if}
-									</div>
-								</div>
-							{/if}
-						</Section>
-					</Card>
-				</div>
-			</div>
-		</TabPane>
-		<TabPane value="files" bare={display.cardColumns}>
-			<div class="group">
-				{#if parts && !orderActions.reviewParts && display.cardColumns}
-					<div class="parts">{@render partsCard(ed)}</div>
-				{/if}
-				{#if media}
-					<div class="photos">
-						<Card {padding}>
-							<Section title={c.photos} icon={Images} region>
-								<OrderPhotos card {media} readonly={!canEdit} />
-							</Section>
-						</Card>
-					</div>
-					<div class="files">
-						<Card {padding}>
-							<Section title={c.files} icon={FolderOpen} region>
-								{#key ed.order.id}
-									<OrderFiles orderId={ed.order.id} {media} readonly={!canEdit} />
-								{/key}
-							</Section>
-						</Card>
-					</div>
-				{/if}
-			</div>
-		</TabPane>
-	</div>
-{/snippet}
 
 {#snippet dates(ed: OrderEditor)}
 	<div class="meta num">
@@ -646,21 +288,20 @@
 					{#if editor.order.deleted_at}
 						<div class="deleted-notice"><Callout tone="warning">{t.deletedReadOnly}</Callout></div>
 					{/if}
-					<div class="layout" class:columns={display.cardColumns}>
-						<TabPane value="order" bare={display.cardColumns}>
-							<div class="fields">
-								{#if !datesInHeader}{@render dates(editor)}{/if}
-								{@render fields(editor)}
-							</div>
-						</TabPane>
-						<div
-							class="aside"
-							role={display.cardColumns ? 'complementary' : undefined}
-							aria-label={display.cardColumns ? c.history : undefined}
-						>
-							{@render side(editor)}
-						</div>
-					</div>
+					<OrderWorkspace
+						bind:this={workspace}
+						{editor}
+						{opened}
+						{id}
+						{dictionaries}
+						{orderActions}
+						bind:tab
+						bind:warrantyTarget
+					>
+						{#snippet beforeFields()}{#if editor && !datesInHeader}{@render dates(
+									editor
+								)}{/if}{/snippet}
+					</OrderWorkspace>
 				</div>
 			</div>
 		</Tabs>
@@ -804,88 +445,6 @@
 	.save-state:not(:has(:global(.save > *))),
 	.save-state :global(.save > [aria-hidden]) {
 		display: none;
-	}
-	.layout.columns {
-		display: grid;
-		grid-template-columns: minmax(0, 1.9fr) minmax(23rem, 1fr);
-		align-items: start;
-		gap: var(--gutter);
-	}
-	.fields,
-	.side,
-	.group {
-		display: flex;
-		flex-direction: column;
-		gap: var(--gutter);
-		min-width: 0;
-	}
-	.aside {
-		min-width: 0;
-		overflow-wrap: anywhere;
-	}
-	/* Wide: the groups of the tabs melt into one column in the order of the sections. */
-	.columns .group {
-		display: contents;
-	}
-	.statuses {
-		order: 1;
-	}
-	.parts {
-		order: 2;
-	}
-	.photos {
-		order: 3;
-	}
-	.files {
-		order: 4;
-	}
-	.warranty {
-		order: 5;
-		border-radius: var(--radius-lg);
-	}
-	.journal {
-		order: 6;
-	}
-	.journal-scroll {
-		max-height: min(50cqh, 26rem);
-		overflow-y: auto;
-		scrollbar-gutter: stable;
-		scroll-padding-block: var(--space-2);
-		border-radius: var(--radius-xs);
-	}
-	.columns .journal-scroll[tabindex='0'] {
-		overscroll-behavior-y: contain;
-	}
-	.journal-content {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-2);
-		padding-inline-end: var(--space-2);
-	}
-	.journal-content > div {
-		padding: var(--space-1);
-	}
-	.cases {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-2);
-		margin: 0;
-		padding: 0;
-		list-style: none;
-	}
-	.cases li span {
-		white-space: pre-wrap;
-	}
-	.cases li {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-0-5);
-		overflow-wrap: anywhere;
-	}
-	.muted {
-		margin: 0;
-		color: var(--text-3);
-		font-size: var(--text-sm);
 	}
 	.loading {
 		display: flex;

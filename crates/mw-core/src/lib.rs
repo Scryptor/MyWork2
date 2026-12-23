@@ -150,6 +150,6 @@ pub use stock::{
     StockSummary, StockTransfer,
 };
 pub use tac::{TacDevice, TacQuery, TacResult, TacSource};
-pub use usage::CatalogUsage;
+pub use usage::{CatalogUsage, FrequentWorksQuery};
 
 pub(crate) use audit::{EditVia, NewAuditEntry, write_audit};

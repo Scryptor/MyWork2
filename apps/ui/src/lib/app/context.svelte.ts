@@ -4,6 +4,7 @@ import type { Permission } from '$api/Permission';
 import type { ServerInfo } from '$api/ServerInfo';
 import type { ServicePoint } from '$api/ServicePoint';
 import type { Status } from '$api/Status';
+import { untrack } from 'svelte';
 import { me, serverInfoWithHeaders } from '#lib/api/auth.js';
 import { getSettings, listServicePoints, listStatuses } from '#lib/api/catalogs.js';
 import { serverClock } from '#lib/api/server-clock.svelte.js';
@@ -43,6 +44,7 @@ function storedPoint(points: ServicePoint[]): number | null {
  */
 class AppContext {
 	#catalogRevision = 0;
+	#statusCheck?: { revision: number; ids: Set<number> };
 	#meRevision = 0;
 	#data = $state.raw<AppData | null>(null);
 	#point = $state<number | null>(null);
@@ -124,6 +126,26 @@ class AppContext {
 		return this.#statuses.get(id);
 	}
 
+	/** При появлении новых статусов запрашиваем только их справочник, один раз на набор номеров. */
+	async ensureStatuses(ids: number[]): Promise<void> {
+		if (!this.#data) return;
+		const missing = ids.filter((id) => !this.#statuses.has(id));
+		if (!missing.length) return;
+		const revision = this.#catalogRevision;
+		const last = this.#statusCheck;
+		if (last?.revision === revision && missing.every((id) => last.ids.has(id))) return;
+		const check = { revision, ids: new Set(missing) };
+		this.#statusCheck = check;
+		try {
+			const statuses = await listStatuses(true);
+			if (this.#statusCheck === check && this.#catalogRevision === revision && this.#data)
+				this.#data = { ...this.#data, statuses };
+		} catch {
+			// После сетевой ошибки следующая сводка сможет повторить запрос.
+			if (this.#statusCheck === check) this.#statusCheck = undefined;
+		}
+	}
+
 	/** Данные сотрудника и справочники обновляются независимо. */
 	async refreshMe(): Promise<void> {
 		const revision = ++this.#meRevision;
@@ -135,6 +157,7 @@ class AppContext {
 	async refreshCatalogs({ syncClock = false }: { syncClock?: boolean } = {}): Promise<void> {
 		// Только последнее чтение текущего сеанса может менять справочники и часы.
 		const revision = ++this.#catalogRevision;
+		const initialStatuses = untrack(() => this.#data?.statuses);
 		const [statuses, points, settings] = await readCatalogs();
 		if (revision !== this.#catalogRevision) return;
 		if (syncClock || settings.timezone !== this.#get().settings.timezone) {
@@ -143,7 +166,14 @@ class AppContext {
 			if (revision !== this.#catalogRevision) return;
 			serverClock.sync(data.server_time, settings.timezone, Date.now(), headers.get('Date'));
 		}
-		this.#data = { ...this.#get(), statuses, points, settings };
+		// Пока загружались остальные справочники, сводка могла обновить статусы отдельно.
+		const current = this.#get();
+		this.#data = {
+			...current,
+			statuses: current.statuses === initialStatuses ? statuses : current.statuses,
+			points,
+			settings
+		};
 		setCurrencySymbol(settings.currency_symbol);
 		if (this.#point !== null && !points.some((p) => p.id === this.#point && !p.archived)) {
 			this.point = null;

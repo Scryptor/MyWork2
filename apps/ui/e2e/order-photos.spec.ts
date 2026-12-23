@@ -80,6 +80,9 @@ test('photos are added in the panel, captioned in the viewer and deleted', async
 	await expect(viewer).toBeVisible();
 	const caption = viewer.getByRole('textbox', { name: 'Подпись' });
 	await caption.fill('царапина');
+	await page.setViewportSize({ width: 1920, height: 1000 });
+	await expect.poll(async () => (await panel.boundingBox())?.width).toBe(1248);
+	await expect(caption).toHaveValue('царапина');
 	await caption.press('Enter');
 	await expect
 		.poll(async () => {
@@ -335,8 +338,8 @@ test('папка заказа открывается при редактиров
 	await expect(files).toBeHidden();
 	await expect(panel.getByRole('textbox', { name: 'Неисправность' })).toHaveValue(marker);
 	await expect(tilesOf(panel)).toHaveCount(0);
-	await panel.getByRole('button', { name: 'Открыть карточку' }).click();
-	const card = cardOf(page);
+	await panel.getByRole('button', { name: 'Развернуть заказ' }).click();
+	const card = panel;
 	await expect(card.getByRole('textbox', { name: 'Неисправность' })).toHaveValue(marker);
 	await expect(card.getByRole('region', { name: 'Файлы' }).getByText('схема.png')).toBeVisible();
 	await card.getByRole('button', { name: 'Открыть папку заказа' }).click();

@@ -6249,6 +6249,55 @@
         ]
       }
     },
+    "/api/v1/orders/frequent-works": {
+      "get": {
+        "tags": [
+          "Заказы"
+        ],
+        "summary": "До пяти частых работ для типа техники по всем неудалённым заказам мастерской.\nНужны права на настройку программы, приём или изменение заказов.",
+        "operationId": "frequent_works",
+        "parameters": [
+          {
+            "name": "device_type",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Активные названия работ по убыванию частоты",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/orders/handoff-people": {
       "get": {
         "tags": [

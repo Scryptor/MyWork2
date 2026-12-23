@@ -5,8 +5,8 @@ use axum::http::StatusCode;
 use mw_core::{
     AppSettings, CatalogUsage, ChecklistDevice, ChecklistTemplateUsage, ChecklistTemplates,
     DictionaryItem, DictionaryItemPatch, DictionaryMerge, DictionaryRename, DictionaryStockPreview,
-    MasterRateChange, MasterRateHistory, NewStatus, RewriteResult, ServicePoint, ServicePointPatch,
-    SettingsPatch, Status, StatusPatch,
+    FrequentWorksQuery, MasterRateChange, MasterRateHistory, NewStatus, RewriteResult,
+    ServicePoint, ServicePointPatch, SettingsPatch, Status, StatusPatch,
 };
 use mw_domain::dictionary::DictionaryKind;
 
@@ -520,6 +520,26 @@ pub(super) async fn dictionary_usage(
     Path(kind): Path<DictionaryKind>,
 ) -> Result<Json<Vec<CatalogUsage>>, ApiError> {
     Ok(Json(state.core.dictionary_usage(&actor, kind).await?))
+}
+
+/// До пяти частых работ для типа техники по всем неудалённым заказам мастерской.
+/// Нужны права на настройку программы, приём или изменение заказов.
+#[utoipa::path(
+    get,
+    path = "/api/v1/orders/frequent-works",
+    tag = "Заказы",
+    security(("bearer" = [])),
+    params(FrequentWorksQuery),
+    responses((status = 200, description = "Активные названия работ по убыванию частоты", body = Vec<String>))
+)]
+pub(super) async fn frequent_works(
+    State(state): State<AppState>,
+    CurrentActor(actor): CurrentActor,
+    Query(q): Query<FrequentWorksQuery>,
+) -> Result<Json<Vec<String>>, ApiError> {
+    Ok(Json(
+        state.core.frequent_works(&actor, &q.device_type).await?,
+    ))
 }
 
 /// Сколько заказов в каждом статусе; пустые статусы не возвращаются (право `settings_manage`).

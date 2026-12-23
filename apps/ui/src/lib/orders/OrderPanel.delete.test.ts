@@ -1,7 +1,7 @@
 import { render, screen, waitFor, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { Tooltip } from 'bits-ui';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { AppSettings } from '$api/AppSettings';
 import type { Order } from '$api/Order';
 import type { OrderPart } from '$api/OrderPart';
@@ -25,7 +25,18 @@ vi.mock('#lib/api/client.js', async (original) => ({
 vi.mock('$app/navigation', () => ({ beforeNavigate: vi.fn(), goto: vi.fn() }));
 vi.mock('$app/paths', () => ({ resolve: (path: string) => '/' + path }));
 
+beforeEach(() => {
+	vi.stubGlobal(
+		'ResizeObserver',
+		class {
+			observe() {}
+			unobserve() {}
+			disconnect() {}
+		}
+	);
+});
 afterEach(() => {
+	vi.unstubAllGlobals();
 	orderPanel.reset();
 	for (const item of toast.items) toast.dismiss(item.id);
 	request.mockReset();

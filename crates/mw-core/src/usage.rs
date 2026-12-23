@@ -2,14 +2,29 @@
 
 use std::collections::{HashMap, HashSet};
 
-use mw_db::entity::dictionary_item;
+use mw_db::entity::{dictionary_item, order};
 use mw_domain::dictionary::{DictionaryKind, list_items};
 use mw_domain::permission::Permission;
 use mw_domain::search::normalize_search;
-use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, Statement};
+use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QuerySelect, Statement};
 use serde::{Deserialize, Serialize};
 
+use crate::dictionaries::{kind_rows, sorted_items};
 use crate::{Actor, Core, CoreError};
+
+const USAGE_PERMISSIONS: &[Permission] = &[
+    Permission::SettingsManage,
+    Permission::OrdersCreate,
+    Permission::OrdersEdit,
+];
+
+/// Отбор частых работ по полному названию типа техники без учёта регистра.
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS, utoipa::ToSchema, utoipa::IntoParams)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
+pub struct FrequentWorksQuery {
+    pub device_type: String,
+}
 
 /// Сколько неудалённых записей используют значение; значения без использования в ответ не попадают.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS, utoipa::ToSchema)]
@@ -85,6 +100,35 @@ pub(crate) fn legacy_multiline_keys(rows: &[dictionary_item::Model]) -> HashSet<
         .collect()
 }
 
+fn work_lines(text: &str) -> Vec<String> {
+    text.replace("\r\n", "\n")
+        .split(['\r', '\n'])
+        .map(normalize_search)
+        .collect()
+}
+
+/// Как в splitWorks редактора, внутри списка побеждает самое длинное совпадение строк.
+/// Перед общим подсчётом оформляем каждую найденную работу как один пункт между запятыми.
+fn group_legacy_works(text: String, labels: &[Vec<String>]) -> String {
+    if labels.is_empty() || !text.contains(['\r', '\n']) {
+        return text;
+    }
+    let mut works = Vec::new();
+    for chunk in text.split(',') {
+        let lines = work_lines(chunk);
+        let mut rest = lines.as_slice();
+        while !rest.is_empty() {
+            let size = labels
+                .iter()
+                .find(|parts| rest.starts_with(parts))
+                .map_or(1, Vec::len);
+            works.push(rest[..size].join(" "));
+            rest = &rest[size..];
+        }
+    }
+    works.join(",")
+}
+
 pub(crate) fn usage_target(kind: DictionaryKind) -> UsageTarget {
     let (table, column, list) = match kind {
         DictionaryKind::DeviceType => ("orders", "device_type", false),
@@ -134,14 +178,50 @@ async fn group_counts<T>(
     Ok(out)
 }
 
-fn sorted(map: HashMap<i64, u64>) -> Vec<CatalogUsage> {
-    let mut out: Vec<CatalogUsage> = map
+fn sorted(counts: impl IntoIterator<Item = (i64, u64)>) -> Vec<CatalogUsage> {
+    let mut out: Vec<CatalogUsage> = counts
         .into_iter()
         .filter(|(_, count)| *count > 0)
         .map(|(id, count)| CatalogUsage { id, count })
         .collect();
     out.sort_by_key(|u| u.id);
     out
+}
+
+/// Считаем каждый пункт один раз за запись, включая совпадения с разным регистром.
+fn dictionary_totals(
+    kind: DictionaryKind,
+    rows: &[dictionary_item::Model],
+    groups: impl IntoIterator<Item = (String, u64)>,
+) -> HashMap<String, u64> {
+    let target = usage_target(kind);
+    let legacy = legacy_multiline_keys(rows);
+    let mut totals: HashMap<_, _> = rows
+        .iter()
+        .map(|row| (normalize_search(&row.value), 0))
+        .collect();
+    for (text, count) in groups {
+        let mut keys: Vec<String> = if multiline(kind) {
+            multiline_lines(&text, &legacy)
+                .into_iter()
+                .flat_map(|(line, _)| line.split(','))
+                .map(|item| multiline_key(item, |key| totals.contains_key(key)).0)
+                .collect()
+        } else if target.list {
+            list_items(&text).map(normalize_search).collect()
+        } else {
+            vec![normalize_search(&text)]
+        };
+        keys.retain(|k| !k.is_empty());
+        keys.sort();
+        keys.dedup();
+        for key in keys {
+            if let Some(total) = totals.get_mut(&key) {
+                *total += count;
+            }
+        }
+    }
+    totals
 }
 
 impl Core {
@@ -153,11 +233,7 @@ impl Core {
         actor: &Actor,
         kind: DictionaryKind,
     ) -> Result<Vec<CatalogUsage>, CoreError> {
-        actor.require_any(&[
-            Permission::SettingsManage,
-            Permission::OrdersCreate,
-            Permission::OrdersEdit,
-        ])?;
+        actor.require_any(USAGE_PERMISSIONS)?;
         // Статья в операции — снимок, не ссылка на текущий справочник.
         if matches!(
             kind,
@@ -166,46 +242,68 @@ impl Core {
             return Ok(Vec::new());
         }
         let target = usage_target(kind);
-        // Повторы с разным регистром (из MyWork 2) — один ключ на несколько значений: счёт у каждого.
-        let mut ids_by_key: HashMap<String, Vec<i64>> = HashMap::new();
-        let rows = dictionary_item::Entity::find()
-            .filter(dictionary_item::Column::Kind.eq(kind.as_str()))
-            .all(&self.db)
-            .await?;
-        let legacy = legacy_multiline_keys(&rows);
-        for m in rows {
-            ids_by_key
-                .entry(normalize_search(&m.value))
-                .or_default()
-                .push(m.id);
-        }
+        let rows = kind_rows(&self.db, kind).await?;
         let groups = group_counts(&self.db, target.table, target.column, |row| {
             row.try_get_by_index::<Option<String>>(0)
         })
         .await?;
-        let mut totals: HashMap<i64, u64> = HashMap::new();
-        for (text, count) in groups {
-            let mut keys: Vec<String> = if multiline(kind) {
-                multiline_lines(&text, &legacy)
-                    .into_iter()
-                    .flat_map(|(line, _)| line.split(','))
-                    .map(|item| multiline_key(item, |key| ids_by_key.contains_key(key)).0)
-                    .collect()
-            } else if target.list {
-                list_items(&text).map(normalize_search).collect()
-            } else {
-                vec![normalize_search(&text)]
-            };
-            keys.retain(|k| !k.is_empty());
-            keys.sort();
-            keys.dedup();
-            for key in keys {
-                for id in ids_by_key.get(&key).into_iter().flatten() {
-                    *totals.entry(*id).or_default() += count;
-                }
-            }
+        let totals = dictionary_totals(kind, &rows, groups);
+        // У дублей из MyWork 2 один ключ на несколько значений, счёт нужен у каждого.
+        let counts = rows.into_iter().filter_map(|row| {
+            let count = totals.get(&normalize_search(&row.value))?;
+            Some((row.id, *count))
+        });
+        Ok(sorted(counts))
+    }
+
+    /// До пяти частых работ по всем точкам мастерской. При равном счёте сохраняем порядок справочника.
+    pub async fn frequent_works(
+        &self,
+        actor: &Actor,
+        device_type: &str,
+    ) -> Result<Vec<String>, CoreError> {
+        actor.require_any(USAGE_PERMISSIONS)?;
+        let key = normalize_search(device_type);
+        if key.is_empty() {
+            return Ok(Vec::new());
         }
-        Ok(sorted(totals))
+        let kind = DictionaryKind::WorkDone;
+        let rows = kind_rows(&self.db, kind).await?;
+        let groups = order::Entity::find()
+            .select_only()
+            .column(order::Column::WorkDone)
+            .column_as(order::Column::Id.count(), "count")
+            .filter(order::Column::DeletedAt.is_null())
+            .filter(order::Column::DeviceTypeKey.eq(key))
+            .filter(order::Column::WorkDone.ne(""))
+            .group_by(order::Column::WorkDone)
+            .into_tuple::<(String, i64)>()
+            .all(&self.db)
+            .await?;
+        let mut labels: Vec<_> = rows
+            .iter()
+            .filter(|row| row.value.trim().contains(['\r', '\n']))
+            .map(|row| work_lines(&row.value))
+            .collect();
+        labels.sort_by_key(|parts| std::cmp::Reverse(parts.len()));
+        let groups = groups.into_iter().map(|(text, count)| {
+            (
+                group_legacy_works(text, &labels),
+                u64::try_from(count).unwrap_or(0),
+            )
+        });
+        let mut totals = dictionary_totals(kind, &rows, groups);
+        // Архивные названия важны при разборе старых записей. Показываем только первое активное совпадение.
+        let mut works: Vec<_> = sorted_items(rows)?
+            .into_iter()
+            .filter(|item| !item.archived)
+            .filter_map(|item| {
+                let count = totals.remove(&normalize_search(&item.value))?;
+                (count > 0).then_some((count, item.value))
+            })
+            .collect();
+        works.sort_by_key(|(count, _)| std::cmp::Reverse(*count));
+        Ok(works.into_iter().take(5).map(|(_, value)| value).collect())
     }
 
     /// Сколько неудалённых заказов в каждом статусе.
@@ -225,7 +323,7 @@ impl Core {
             row.try_get_by_index::<Option<i64>>(0)
         })
         .await?;
-        Ok(sorted(groups.into_iter().collect()))
+        Ok(sorted(groups))
     }
 }
 

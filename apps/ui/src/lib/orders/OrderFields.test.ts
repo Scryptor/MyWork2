@@ -3,7 +3,7 @@ import { render, screen, waitFor, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { Tooltip } from 'bits-ui';
 import { createRawSnippet, type ComponentProps } from 'svelte';
-import { afterEach, beforeAll, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { ApiError } from '#lib/api/client.js';
 import type { Order } from '$api/Order';
 import type { ServicePoint } from '$api/ServicePoint';
@@ -61,7 +61,16 @@ beforeAll(() => {
 	Element.prototype.scrollIntoView ??= () => {};
 });
 
+const requests = vi.fn<(url: string, init: RequestInit) => Promise<Response>>();
+beforeEach(() => {
+	vi.stubGlobal(
+		'fetch',
+		requests.mockReset().mockImplementation(async () => Response.json([]))
+	);
+});
+
 afterEach(() => {
+	vi.unstubAllGlobals();
 	toast.clear();
 	settings.show_partner_order_number = true;
 	permissions.delete('stock_view');
@@ -98,7 +107,7 @@ function show(
 		{ id: 3, display_name: 'Антон', active: true },
 		{ id: 5, display_name: 'Борис', active: true }
 	];
-	render(
+	const { rerender } = render(
 		OrderFields,
 		{
 			order: order(7, { master_user_id: masterId, master, ...values }),
@@ -115,6 +124,7 @@ function show(
 		{ wrapper: Tooltip.Provider }
 	);
 	return {
+		rerender,
 		field: screen.getByRole('combobox', { name: 'Мастер' }),
 		save,
 		pending,
@@ -209,6 +219,109 @@ it.each([true, false])(
 		await waitFor(() => expect(save).toHaveBeenLastCalledWith({ work_done }));
 	}
 );
+
+async function openWorks() {
+	await userEvent.click(screen.getByRole('button', { name: 'Типовые работы' }));
+	return within(await screen.findByRole('dialog', { hidden: true }));
+}
+
+it('показывает пять частых работ из справочника без повторов, а при поиске сохраняет его порядок', async () => {
+	const works = [
+		'Замена кнопки',
+		'Замена экрана',
+		'Чистка',
+		'Осмотр',
+		'Прошивка',
+		'Ремонт',
+		'Пайка'
+	];
+	requests.mockResolvedValueOnce(
+		Response.json([
+			'Чистка',
+			'Чистка',
+			'Чужой текст',
+			'Замена экрана',
+			'Ремонт',
+			'Осмотр',
+			'Пайка',
+			'Прошивка'
+		])
+	);
+	const { save, pending } = show(
+		null,
+		'',
+		false,
+		{ device_type: 'ТВ + звук', work_done: 'чистка' },
+		{ works: [...works, 'ЧИСТКА', 'замена экрана'] }
+	);
+	const popup = await openWorks();
+	const top = within(await popup.findByLabelText('Частые'));
+	expect(requests).toHaveBeenCalledWith(
+		'/api/v1/orders/frequent-works?device_type=' +
+			encodeURIComponent('ТВ') +
+			'+%2B+' +
+			encodeURIComponent('звук'),
+		expect.objectContaining({ method: 'GET' })
+	);
+	expect(
+		top.getAllByRole('button', { hidden: true }).map((button) => button.textContent?.trim())
+	).toEqual(['Чистка', 'Замена экрана', 'Ремонт', 'Осмотр', 'Пайка']);
+	expect(popup.getAllByRole('button', { hidden: true })).toHaveLength(works.length);
+	expect(popup.getByLabelText('Остальные')).toHaveTextContent('Замена кнопки');
+	expect(popup.queryByText('Чужой текст')).toBeNull();
+	expect(top.getByText('Чистка')).toBeDisabled();
+	await userEvent.click(top.getByText('Замена экрана'));
+	expect(top.getByText('Замена экрана')).toBeDisabled();
+	await userEvent.click(top.getByText('Замена экрана'));
+	expect(save).toHaveBeenCalledExactlyOnceWith({ work_done: 'чистка\nЗамена экрана' });
+	const search = popup.getByLabelText('Найти работу');
+	await userEvent.type(search, 'замена');
+	expect(popup.queryByText('Частые')).toBeNull();
+	expect(
+		popup.getAllByRole('button', { hidden: true }).map((button) => button.textContent?.trim())
+	).toEqual(['Замена кнопки', 'Замена экрана']);
+	await userEvent.clear(search);
+	expect(popup.getByText('Частые')).toBeInTheDocument();
+	expect(requests).toHaveBeenCalledTimes(1);
+	pending.resolve();
+});
+
+it('после правки типа берёт ещё не сохранённое значение и игнорирует запоздалый ответ', async () => {
+	const slow = Promise.withResolvers<Response>();
+	requests.mockReturnValueOnce(slow.promise).mockResolvedValueOnce(Response.json(['Осмотр']));
+	const { autosave } = show(null, '', false, {}, { works: ['Пайка', 'Осмотр'] });
+	const popup = await openWorks();
+	expect(popup.getByText('Пайка')).toBeEnabled();
+	autosave.edit('device_type', 'Планшет');
+	expect(await popup.findByLabelText('Частые')).toHaveTextContent('Осмотр');
+	expect(requests.mock.calls[0]?.[1].signal?.aborted).toBe(true);
+	expect(requests.mock.calls[1]?.[0]).toContain(encodeURIComponent('Планшет'));
+	slow.resolve(Response.json(['Пайка']));
+	await userEvent.click(popup.getByLabelText('Найти работу'));
+	expect(popup.getByLabelText('Частые')).toHaveTextContent('Осмотр');
+	autosave.dispose();
+});
+
+it('при переходе между заказами того же типа без истории или на старом сервере остаётся обычный список', async () => {
+	requests
+		.mockResolvedValueOnce(Response.json(['Осмотр']))
+		.mockResolvedValueOnce(Response.json([]))
+		.mockResolvedValueOnce(Response.json(['Пайка']))
+		.mockResolvedValueOnce(new Response(null, { status: 404 }));
+	const { rerender } = show(null, '', false, {}, { works: ['Пайка', 'Осмотр'] });
+	const popup = await openWorks();
+	expect(await popup.findByLabelText('Частые')).toHaveTextContent('Осмотр');
+	await rerender({ order: order(8) });
+	await waitFor(() => expect(popup.queryByText('Частые')).toBeNull());
+	expect(popup.getByText('Осмотр')).toBeEnabled();
+	await rerender({ order: order(9) });
+	expect(await popup.findByLabelText('Частые')).toHaveTextContent('Пайка');
+	await rerender({ order: order(10) });
+	await waitFor(() => expect(popup.queryByText('Частые')).toBeNull());
+	expect(popup.getByText('Пайка')).toBeEnabled();
+	expect(popup.getByText('Осмотр')).toBeEnabled();
+	expect(requests).toHaveBeenCalledTimes(4);
+});
 
 it('первый выбор сразу сохраняется без пустой строки, после правки отметки пересчитываются', async () => {
 	const { save, pending } = show(null, '', false, {}, { works: ['Чистка'] });

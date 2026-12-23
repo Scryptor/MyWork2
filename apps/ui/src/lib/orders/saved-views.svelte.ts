@@ -1,7 +1,7 @@
 import { onSessionReset } from '#lib/app/session-reset.js';
 import { readStorage, writeStorage } from '#lib/design/storage.js';
 import { normalizeSearch } from '#lib/format/search.js';
-import { parseSavedViews, type SavedView } from './view.js';
+import { parseSavedViews, savedViewSearch, type SavedView } from './view.js';
 
 /** «Мои виды» of the orders list, kept on this device. */
 export const SAVED_VIEWS_KEY = 'mw.views';
@@ -42,7 +42,7 @@ export function createSavedViews() {
 			syncFromStorage();
 			const key = normalizeSearch(clean);
 			const at = list.findIndex((v) => normalizeSearch(v.name) === key);
-			const view = { name: clean, search };
+			const view = { name: clean, search: savedViewSearch(search) };
 			commit(at < 0 ? [...list, view] : list.with(at, view));
 		},
 		remove(view: SavedView): void {

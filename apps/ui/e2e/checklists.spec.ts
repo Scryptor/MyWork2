@@ -1,3 +1,4 @@
+import { openOrderLink } from './support/ui';
 import { expect, test, type Page } from '@playwright/test';
 import {
 	createOrder,
@@ -25,13 +26,7 @@ test('«Назад» из карточки сохраняет отметки п�
 }) => {
 	const order = await createOrder(request, { model: uniq('Ноутбук'), device_type: 'Ноутбук' });
 	await page.goto('/orders?client=' + order.client_id);
-	await page
-		.getByRole('row')
-		.filter({ has: page.getByRole('gridcell', { name: String(order.id), exact: true }) })
-		.getByRole('gridcell')
-		.nth(3)
-		.click();
-	await page.getByRole('button', { name: 'Открыть карточку' }).click();
+	await openOrderLink(page, order.id);
 	await expect(page).toHaveURL(new RegExp('/orders/' + order.id + '$'));
 	const address = page.url();
 	await inspect(page);

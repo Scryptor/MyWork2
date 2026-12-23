@@ -5,6 +5,8 @@ import { serverClock } from '#lib/api/server-clock.svelte.js';
 import { formatMoney } from '#lib/format/money.js';
 import { POINTS, STATUSES, user } from './fixtures.test-helper.js';
 import { POINT_KEY, app, readCatalogs, type AppData } from './context.svelte.js';
+import { currentOrderCount, summary, SUMMARY_GAP_MS } from './summary.svelte.js';
+import { quickFilterItems } from '#lib/orders/view.js';
 
 const SERVER: ServerInfo = {
 	stock_operations: true,
@@ -346,6 +348,111 @@ describe('the catalogs of the program', () => {
 		vi.stubGlobal('fetch', fetch);
 		return fetch;
 	}
+
+	it('сводка с новыми статусами один раз запрашивает их и скрывает неполные итоги до ответа', async () => {
+		vi.useFakeTimers();
+		const reply = Promise.withResolvers<Response>();
+		const requests: string[] = [];
+		app.set(data({ me: user({ permissions: [] }) }));
+		vi.stubGlobal('fetch', async (url: string) => {
+			const u = new URL(url, location.origin);
+			if (u.pathname.endsWith('/orders/summary'))
+				return Response.json({
+					by_status: [
+						{ status_id: 1, count: 2 },
+						{ status_id: 9, count: 3 },
+						{ status_id: 10, count: 7 }
+					],
+					need_call: 2,
+					need_parts: 1,
+					overdue_diagnostics: 0,
+					stale_ready: 0
+				});
+			requests.push(u.pathname + u.search);
+			return reply.promise;
+		});
+		const chip = (id: string) =>
+			quickFilterItems(app.statuses, summary.current).main.find((item) => item.id === id)?.count;
+		try {
+			summary.refresh(null);
+			await vi.advanceTimersByTimeAsync(0);
+			expect(summary.current?.need_call).toBe(2);
+			expect(currentOrderCount(summary.current, app.statuses)).toBeUndefined();
+			expect(chip('current')).toBeUndefined();
+			expect(chip('1')).toBe(2);
+			summary.refresh(null);
+			await vi.advanceTimersByTimeAsync(SUMMARY_GAP_MS);
+			expect(requests).toEqual(['/api/v1/statuses?include_archived=true']);
+			reply.resolve(
+				Response.json([
+					...STATUSES,
+					{ ...OLD_STATUS, kind: 'ready' },
+					{ ...OLD_STATUS, id: 10, kind: 'issued' }
+				])
+			);
+			await vi.advanceTimersByTimeAsync(0);
+			expect(currentOrderCount(summary.current, app.statuses)).toBe(5);
+			expect(chip('current')).toBe(5);
+			expect(chip('issued')).toBe(7);
+			expect(chip('work')).toBe(2);
+			summary.refresh(null);
+			await vi.advanceTimersByTimeAsync(SUMMARY_GAP_MS);
+			expect(requests).toHaveLength(1);
+		} finally {
+			summary.reset();
+			app.reset();
+			vi.useRealTimers();
+		}
+	});
+
+	it('сбой сети допускает повтор, но при недоступном статусе не опрашивает справочник на каждую сводку', async () => {
+		app.set(data());
+		const fetch = vi
+			.fn()
+			.mockRejectedValueOnce(new Error('Нет связи'))
+			.mockResolvedValueOnce(Response.json(STATUSES));
+		vi.stubGlobal('fetch', fetch);
+		await app.ensureStatuses([1]);
+		expect(fetch).not.toHaveBeenCalled();
+		await app.ensureStatuses([9]);
+		await app.ensureStatuses([9]);
+		await app.ensureStatuses([9]);
+		expect(fetch).toHaveBeenCalledTimes(2);
+		expect(app.statusById(9)).toBeUndefined();
+	});
+
+	it('запоздавшее общее обновление сохраняет уже полученный по сводке статус', async () => {
+		app.set(data());
+		const settings = Promise.withResolvers<Response>();
+		let reads = 0;
+		vi.stubGlobal('fetch', async (url: string) => {
+			const path = new URL(url, location.origin).pathname;
+			if (path.endsWith('/statuses'))
+				return Response.json(++reads === 1 ? STATUSES : [...STATUSES, OLD_STATUS]);
+			if (path.endsWith('/service-points')) return Response.json(POINTS.slice(0, 1));
+			return settings.promise;
+		});
+		const catalogs = app.refreshCatalogs();
+		await app.ensureStatuses([OLD_STATUS.id]);
+		expect(app.statusById(OLD_STATUS.id)).toEqual(OLD_STATUS);
+
+		settings.resolve(Response.json({ ...SETTINGS, ready_stale_days: 15 }));
+		await catalogs;
+		expect(app.statusById(OLD_STATUS.id)).toEqual(OLD_STATUS);
+		expect(app.settings.ready_stale_days).toBe(15);
+		expect(app.points).toHaveLength(1);
+	});
+
+	it('запоздавший ответ по неизвестному статусу не попадает в другой сеанс', async () => {
+		const response = Promise.withResolvers<Response>();
+		app.set(data());
+		vi.stubGlobal('fetch', () => response.promise);
+		const pending = app.ensureStatuses([OLD_STATUS.id]);
+		app.set(data({ me: user({ user_id: 2 }) }));
+		response.resolve(Response.json([...STATUSES, OLD_STATUS]));
+		await pending;
+		expect(app.statusById(OLD_STATUS.id)).toBeUndefined();
+	});
 
 	it('are read with the archived statuses and points: their orders keep a status and a point', async () => {
 		serverWithArchive();

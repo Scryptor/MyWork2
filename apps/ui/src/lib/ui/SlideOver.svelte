@@ -32,6 +32,8 @@
 		actions,
 		header,
 		grouped = false,
+		width,
+		expanded = false,
 		children,
 		footer,
 		onclose,
@@ -46,6 +48,9 @@
 		header?: Snippet;
 		/** Отступы и фон для панелей с отдельными карточками внутри. */
 		grouped?: boolean;
+		/** Ширина содержимого с учётом масштаба, в rem. */
+		width?: number;
+		expanded?: boolean;
 		children: Snippet;
 		footer?: Snippet;
 		onclose?: () => void;
@@ -143,7 +148,10 @@
 			{@attach lifecycle}
 			class="slide-over"
 			class:grouped
+			style:width={width !== undefined && !display.phone && !expanded ? width + 'rem' : undefined}
+			class:adaptive={width !== undefined}
 			class:phone={display.phone}
+			class:expanded
 			role="dialog"
 			aria-labelledby={titleId}
 			tabindex="-1"
@@ -203,11 +211,16 @@
 		outline: none;
 		animation: slide-in var(--duration-slow) var(--ease-out);
 	}
+	.slide-over.expanded,
 	.slide-over.phone {
 		left: 0;
 		width: auto;
 		border: 0;
 		border-radius: 0;
+	}
+	.adaptive .head {
+		max-height: 48%;
+		overflow: auto;
 	}
 	.head {
 		flex: none;
