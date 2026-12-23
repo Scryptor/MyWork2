@@ -1,6 +1,10 @@
 //! Приём осмотров работает только на основном HTTPS главного компьютера.
 //! В сетевой протокол не входят операции сотрудника и данные карточек.
 mod limits;
+#[cfg(test)]
+pub(super) mod package;
+#[cfg(test)]
+pub(super) mod page;
 mod receive;
 
 use super::discovery;

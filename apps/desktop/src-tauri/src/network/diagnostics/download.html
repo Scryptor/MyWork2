@@ -1,0 +1,27 @@
+<div class="action">
+  <a download="{{filename}}" href="{{href}}">
+    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+      <path d="M12 2v13m-5-5 5 5 5-5M4 15v5h16v-5" />
+    </svg>
+    Скачать для Windows x64
+  </a>
+  <div class="version">Версия {{version}}<span>ZIP, {{size}} МБ</span></div>
+  <p class="notice">{{notice}}</p>
+</div>
+
+<section class="how">
+  <h2>Как запустить</h2>
+  <ol>
+    <li>Сверьте контрольную сумму ZIP с суммой на главном компьютере в MyWork → Настройки → Сеть → Диагностика ПК.</li>
+    <li>Распакуйте всю папку на флешку или диск и запустите <strong>MyWorkDiagnostics.exe</strong>.</li>
+    <li>Выберите нужную проверку или полный осмотр. В конце сохраните файл или нажмите «Отправить в MyWork».</li>
+  </ol>
+</section>
+<section class="check">
+  <h2>Проверка файла</h2>
+  <p>Откройте PowerShell в папке загрузки и выполните команду для скачанного файла.</p>
+  <code>Get-FileHash .\{{filename}}</code>
+  <p>SHA-256 архива на этой странице</p>
+  <code class="digest">{{sha256}}</code>
+  <p>Если сумма отличается от указанной на главном компьютере, не запускайте программу.</p>
+</section>

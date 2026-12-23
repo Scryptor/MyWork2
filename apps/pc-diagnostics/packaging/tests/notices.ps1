@@ -22,3 +22,9 @@ try {
     if ($notice.Files.Count -ne 1 -or $notice.Files[0].Name -cne 'LICENSE.txt') { throw 'Не найден текст условий.' }
     'Уведомления для нового компонента и пакета без текста проверены.'
 } finally { [IO.Directory]::Delete($dir, $true) }
+
+$trial = [IO.File]::ReadAllText((Join-Path (Split-Path $PSScriptRoot) 'notices/TRIAL.txt'))
+foreach ($word in @('без повышения прав', '.NET', 'Сеть', 'Отправить в MyWork', 'квитанц', 'флешк', 'SHA-256')) {
+    if (!$trial.Contains($word)) { throw "Нет инструкции для мастера «$word»." }
+}
+if ($trial -match 'пока недоступна') { throw 'Памятка не учитывает сетевую передачу отчёта.' }

@@ -489,3 +489,6 @@ async fn at_most_two_uploads_recheck_service_before_accepting_the_rest() {
         host.stop().await;
     }
 }
+
+#[path = "diagnostics/page.rs"]
+mod diagnostics_page;
