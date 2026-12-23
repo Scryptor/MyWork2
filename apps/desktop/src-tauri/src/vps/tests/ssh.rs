@@ -6,6 +6,7 @@ use super::super::{
     locked, secrets,
     ssh::{self, SshTarget},
 };
+use super::maintenance_entry::workstation;
 use russh::{Channel, ChannelId};
 use russh::{
     keys::{Algorithm, PrivateKey},
@@ -977,11 +978,72 @@ async fn vps_backup_download_keeps_verified_copy_after_remote_cleanup() {
 }
 
 #[tokio::test]
+async fn vps_maintain_skips_fresh_and_releases_after_denial() {
+    use super::super::{PROFILE, Workstation, vps_maintain};
+    use crate::support::{maintenance, maintenance_profile};
+    use mw_core::Clock;
+    use tauri::Manager;
+
+    let (mut p, remote, server) = active_server().await;
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path();
+    let app = workstation(data).await;
+    let net = app.state::<Arc<Network>>();
+    let state = app.state::<Arc<Controller>>();
+    net.route_vps(p.private_peer(&remote), false).await.unwrap();
+    // Сеанс доступен, поэтому попытку продления до проверки прав увидит сервер.
+    *locked(&state.active) = Some(remote);
+    let maintain = || vps_maintain(app.state(), app.state(), "sample".into());
+    server.api.lock().await.extend([
+        server_info(&p.id),
+        "403 Forbidden\r\nContent-Length: 0\r\n\r\n".into(),
+    ]);
+
+    // У владельца только SSH. Без сертификата проверять права на продление незачем.
+    p.save(data).unwrap();
+    assert_eq!(maintain().await, Ok(false));
+    assert_eq!(server.api.lock().await.len(), 2);
+
+    let now = mw_core::SystemClock.now_utc().timestamp();
+    p.root = Some(b"root".to_vec());
+    p.published = true;
+    p.workstation = Workstation::Ok;
+    p.expires = Some(now + 31 * 86400);
+    p.save(data).unwrap();
+    assert_eq!(maintain().await, Ok(false));
+    assert_eq!(server.api.lock().await.len(), 2);
+
+    p.expires = Some(now + 30 * 86400);
+    assert!(!p.renewal_due(now - 1));
+    assert!(p.renewal_due(now));
+    p.save(data).unwrap();
+    let before = std::fs::read(data.join(PROFILE)).unwrap();
+    let mode = net.change_mode().unwrap();
+    assert_eq!(maintain().await, Err("busy".into()));
+    drop(mode);
+    assert!(state.task.try_lock().is_ok());
+    assert_eq!(server.api.lock().await.len(), 2);
+
+    maintenance(async {
+        assert_eq!(maintain().await, Err("denied".into()));
+        assert_eq!(maintenance_profile().as_deref(), Some(""));
+    })
+    .await;
+    assert_eq!(maintenance_profile(), None);
+    assert!(server.api.lock().await.is_empty());
+    assert_eq!(server.scripts.load(Ordering::SeqCst), 0);
+    assert!(server.renewal.lock().await.steps.is_empty());
+    assert_eq!(std::fs::read(data.join(PROFILE)).unwrap(), before);
+    assert!(state.task.try_lock().is_ok());
+    assert!(net.change_mode().is_ok());
+}
+
+#[tokio::test]
 async fn vps_background_renewal_without_ssh_keeps_the_confirmed_invitation() {
     use super::super::{Workstation, vps_maintain};
     use mw_core::Clock;
     use tauri::Manager;
-    for (days, wrong_server) in [(20, false), (5, false), (20, true)] {
+    for (days, wrong_server) in [(20, false), (8, false), (7, false), (5, false), (20, true)] {
         let (mut p, r, server) = active_server().await;
         let temp = tempfile::tempdir().unwrap();
         let data = temp.path();
@@ -1094,6 +1156,65 @@ async fn vps_background_install_retry_has_its_own_durable_attempt() {
     assert_eq!(saved.support_id, status.support_id);
     assert_eq!(saved.previous_support_id, initial.support_id);
     assert_eq!(saved.attempt, p.attempt);
+}
+
+#[tokio::test]
+async fn vps_status_job_preserves_outer_maintenance_scope() {
+    use super::super::vps_status;
+    use crate::support::{maintenance, maintenance_profile};
+    use tauri::Manager;
+
+    let (mut p, remote, server) = active_server().await;
+    let temp = tempfile::tempdir().unwrap();
+    let app = workstation(temp.path()).await;
+    let net = app.state::<Arc<Network>>();
+    let state = app.state::<Arc<Controller>>();
+    net.route_vps(p.private_peer(&remote), false).await.unwrap();
+    p.ssh_checked = true;
+    p.accept_diagnosis(serde_json::from_value(super::install::examined()).unwrap())
+        .unwrap();
+    p.save(temp.path()).unwrap();
+    *locked(&state.active) = Some(remote);
+
+    let grant = |scope: &str| {
+        let header = format!("x-mw-support-scope: {scope}\r\n");
+        let info = version_info(&p.id, "0.2.8");
+        [
+            info.replace("200 OK\r\n", &format!("200 OK\r\n{header}")),
+            format!("204 No Content\r\n{header}\r\n"),
+        ]
+    };
+    let scope = "ab".repeat(16);
+    let owner = Some("sample");
+    server.api.lock().await.extend(grant(&scope));
+    let offered = maintenance(async {
+        let checked = state.status_job(&net, owner, &p.id).await.unwrap();
+        assert_eq!(checked.id, p.id);
+        assert_eq!(maintenance_profile(), Some(format!("vps-{}-{scope}", p.id)));
+        state.offer(owner, &p).unwrap()
+    })
+    .await;
+    assert!(offered.review_id.is_some());
+    assert!(offered.actions.contains(&"publish"));
+    assert_eq!(maintenance_profile(), None);
+    assert!(server.api.lock().await.is_empty());
+
+    // Самостоятельный опрос должен заново установить контекст до сверки доступных действий.
+    let status = || vps_status(app.state(), app.state(), Some("sample".into()));
+    server.api.lock().await.extend(grant(&scope));
+    let same = status().await.unwrap().unwrap();
+    assert_eq!(same.review_id, offered.review_id);
+    assert!(same.actions.contains(&"publish"));
+    assert!(server.api.lock().await.is_empty());
+    assert_eq!(maintenance_profile(), None);
+
+    server.api.lock().await.extend(grant(&"ba".repeat(16)));
+    let changed = status().await.unwrap().unwrap();
+    assert!(changed.review_id.is_none());
+    assert!(!changed.actions.contains(&"publish"));
+    assert!(locked(&state.review).is_none());
+    assert!(server.api.lock().await.is_empty());
+    assert_eq!(maintenance_profile(), None);
 }
 
 #[tokio::test]

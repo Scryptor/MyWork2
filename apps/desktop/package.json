@@ -1,6 +1,6 @@
 {
 	"name": "mywork-desktop",
-	"version": "0.2.8",
+	"version": "3.0.0",
 	"private": true,
 	"type": "module",
 	"scripts": {

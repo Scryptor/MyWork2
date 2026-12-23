@@ -12,6 +12,7 @@ mod tests {
     mod identity;
     mod install;
     mod keys;
+    mod maintenance_entry;
     mod ssh;
 }
 
@@ -161,11 +162,14 @@ impl Controller {
         token: Option<&str>,
         id: &str,
     ) -> Result<Profile, String> {
+        // При запуске vps_maintain Tauri передаёт вложенные задачи maintenance по значению.
+        // Храним проверку в куче, чтобы не переполнять стек потока окна в Windows.
+        let check = Box::pin(self.authorized_profile(net, token, id));
         if net.vps_core().is_ok() {
-            return self.authorized_profile(net, token, id).await;
+            return check.await;
         }
         crate::support::maintenance(async {
-            let checked = self.authorized_profile(net, token, id).await;
+            let checked = check.await;
             let database = checked
                 .as_ref()
                 .ok()
