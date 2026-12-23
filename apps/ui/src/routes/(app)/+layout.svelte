@@ -85,6 +85,7 @@
 	import { stockCount } from '#lib/stock/summary.svelte.js';
 	import DisputeDialog from '#lib/orders/DisputeDialog.svelte';
 	import OrderPanel from '#lib/orders/OrderPanel.svelte';
+	import DiagnosticInbox from '#lib/diagnostics/Inbox.svelte';
 	import { orderPanel } from '#lib/orders/panel.svelte.js';
 	import DocumentPreview from '#lib/print/DocumentPreview.svelte';
 	import { preview, printDocument } from '#lib/print/print.svelte.js';
@@ -523,6 +524,11 @@
 	</div>
 
 	<OrderPanel />
+	{#if !importing && app.can('orders_edit')}
+		{#key app.me.user_id}
+			<DiagnosticInbox canMove={app.can('orders_delete')} />
+		{/key}
+	{/if}
 	{#if deviceWindow.source}
 		{#key deviceWindow.source}<DeviceHistoryDialog source={deviceWindow.source} />{/key}
 	{/if}

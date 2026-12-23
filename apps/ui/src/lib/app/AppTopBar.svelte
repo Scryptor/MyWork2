@@ -15,6 +15,7 @@
 	import Sun from '@lucide/svelte/icons/sun';
 	import { display, prefs } from '#lib/design/prefs.svelte.js';
 	import { ru } from '#lib/i18n/ru.js';
+	import DiagnosticIndicator from '#lib/diagnostics/Indicator.svelte';
 
 	import Button from '#lib/ui/Button.svelte';
 	import DropdownMenu, { type MenuItem } from '#lib/ui/DropdownMenu.svelte';
@@ -71,6 +72,7 @@
 		</button>
 	{/snippet}
 	{#snippet actions()}
+		<DiagnosticIndicator />
 		{#if display.phone}
 			<IconButton label={ru.scan.open} icon={ScanBarcode} onclick={onscan} />
 		{:else}

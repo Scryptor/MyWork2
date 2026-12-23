@@ -1,0 +1,373 @@
+import { render, screen, waitFor, within, fireEvent } from '@testing-library/svelte';
+import { Tooltip } from 'bits-ui';
+import userEvent from '@testing-library/user-event';
+import { tick } from 'svelte';
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import type { DiagnosticCandidate } from '$api/DiagnosticCandidate';
+import type { DiagnosticPage } from '$api/DiagnosticPage';
+import type { DiagnosticReceipt } from '$api/DiagnosticReceipt';
+import type { DiagnosticTarget } from '$api/DiagnosticTarget';
+import { ApiError } from '#lib/api/client.js';
+import * as api from '#lib/api/diagnostics.js';
+import { app } from '#lib/app/context.svelte.js';
+import { resetSession } from '#lib/app/session-reset.js';
+import { toast } from '#lib/ui/toast/toast.svelte.js';
+import { receipt, report } from './examples.test-helper.js';
+import { inbox, openDiagnostics } from './inbox.svelte.js';
+import Inbox from './Inbox.svelte';
+import OrderDiagnostics from './OrderDiagnostics.svelte';
+import Indicator from './Indicator.svelte';
+
+vi.mock('#lib/api/diagnostics.js', () => ({
+	listDiagnostics: vi.fn(),
+	importDiagnostic: vi.fn(),
+	diagnosticView: vi.fn(),
+	diagnosticTarget: vi.fn(),
+	decideDiagnostic: vi.fn(),
+	diagnosticSeries: vi.fn(),
+	diagnosticOriginal: vi.fn(),
+	compareDiagnostics: vi.fn()
+}));
+
+const card = (id: number): DiagnosticCandidate => ({
+	id,
+	version: id === 1050 ? 10 : 4,
+	model: 'N15',
+	brand: 'Orion',
+	device_type: 'Ноутбук',
+	serial: 'TEST-' + id
+});
+const target = (row: DiagnosticReceipt, id: number | null = 1050): DiagnosticTarget => ({
+	receipt: row,
+	selected: id ? card(id) : null,
+	current_order: row.order_id ? card(row.order_id) : null,
+	matches: [card(1050)],
+	more_matches: false,
+	latest_revision: 1,
+	warnings: ['model_mismatch']
+});
+const entry = (r: DiagnosticReceipt) => ({
+	receipt: r,
+	latest_revision: 1,
+	suggested_order_id: 1050
+});
+const empty: DiagnosticPage = { total: 0, items: [], waiting: [] };
+let current: DiagnosticReceipt;
+const listing = vi.mocked(api.listDiagnostics);
+const decide = vi.mocked(api.decideDiagnostic);
+const loadTarget = vi.mocked(api.diagnosticTarget);
+const upload = vi.mocked(api.importDiagnostic);
+const button = (name: string | RegExp) => screen.getByRole('button', { name });
+const accept = 'Принять в заказ № 1050';
+const checked = () => screen.getByRole('checkbox', { name: 'Сверил устройство и расхождения' });
+const input = () => screen.getByRole('textbox', { name: 'Номер заказа' });
+
+function show(canMove = true) {
+	const view = render(Inbox, { canMove }, { wrapper: Tooltip.Provider });
+	render(Indicator, {}, { wrapper: Tooltip.Provider });
+	return view;
+}
+async function inspect() {
+	show();
+	await waitFor(() => expect(inbox.total).toBe(1));
+	openDiagnostics();
+	await userEvent.click(await screen.findByRole('button', { name: /Открыть отчёт № 3/ }));
+	await screen.findByRole('button', { name: accept });
+}
+beforeAll(() => {
+	Element.prototype.scrollIntoView ??= () => {};
+	Element.prototype.hasPointerCapture ??= () => false;
+});
+beforeEach(() => {
+	vi.resetAllMocks();
+	current = receipt();
+	listing.mockImplementation(async (q = {}) => {
+		const active = current.state === 'pending';
+		if (q.order_id)
+			return {
+				...empty,
+				...(q.order_id === 1050 && active ? { waiting: [entry(current)] } : {}),
+				...(current.order_id && current.order_id === q.order_id
+					? { items: [entry(current)], total: 1 }
+					: {})
+			};
+		return active ? { ...empty, total: 1, items: [entry(current)] } : empty;
+	});
+	loadTarget.mockImplementation(async (_, id) => target(current, id ?? current.order_id ?? 1050));
+	vi.mocked(api.diagnosticView).mockImplementation(async () => ({
+		...report(),
+		receipt: current,
+		channels: []
+	}));
+	decide.mockImplementation(async (_, decision) => {
+		const updated =
+			decision.kind === 'reject'
+				? { ...current, state: 'rejected' as const, summary: null, target: null }
+				: {
+						...current,
+						state: 'accepted' as const,
+						order_id: decision.order_id,
+						note: decision.kind === 'accept' ? decision.note : current.note
+					};
+		current = { ...updated, version: current.version + 1 };
+		return current;
+	});
+});
+afterEach(() => resetSession());
+
+it('показывает счётчик, сверяет заказ, посылает только подтверждённые предупреждения и сворачивает решение', async () => {
+	await inspect();
+	expect(button(accept)).toBeDisabled();
+	expect(screen.getByText('Модель устройства отличается от модели в заказе.')).toBeVisible();
+	await userEvent.type(
+		screen.getByRole('textbox', { name: 'Пояснение к принятию' }),
+		'Оставить для сравнения'
+	);
+	await userEvent.click(checked());
+	expect(button(accept)).toBeEnabled();
+	expect(button(accept)).toHaveAccessibleName(accept);
+	await userEvent.click(button(accept));
+	expect(decide).toHaveBeenCalledWith(3, {
+		kind: 'accept',
+		order_id: 1050,
+		order_version: 10,
+		version: 1,
+		reviewed: ['model_mismatch'],
+		note: 'Оставить для сравнения'
+	});
+	expect(await screen.findByText('Нет входящих отчётов')).toBeVisible();
+	expect(inbox.total).toBe(0);
+});
+
+it('смена номера сбрасывает сверку сразу, старый ответ не получает возможность принять в другой заказ', async () => {
+	await inspect();
+	await userEvent.click(checked());
+	let resolve!: (t: DiagnosticTarget) => void;
+	loadTarget.mockReturnValueOnce(
+		new Promise((done) => {
+			resolve = done;
+		})
+	);
+	await userEvent.clear(input());
+	expect(screen.queryByRole('button', { name: accept })).toBeNull();
+	await userEvent.type(input(), '71');
+	await userEvent.click(button('Сверить'));
+	await userEvent.clear(input());
+	await userEvent.type(input(), '72');
+	await userEvent.click(button('Сверить'));
+	const next = await screen.findByRole('button', { name: 'Принять в заказ № 72' });
+	expect(next).toBeDisabled();
+	resolve(target(current, 71));
+	await tick();
+	expect(screen.queryByText(/TEST-71/)).toBeNull();
+	expect(checked()).not.toBeChecked();
+	await userEvent.click(checked());
+	await userEvent.click(next);
+	expect(decide).toHaveBeenCalledWith(
+		3,
+		expect.objectContaining({ order_id: 72, order_version: 4 })
+	);
+});
+
+it('после конфликта не повторяет решение, даёт перечитать новую версию без потери заметки', async () => {
+	await inspect();
+	await userEvent.click(checked());
+	const note = 'Повторная сверка';
+	await userEvent.type(screen.getByRole('textbox', { name: 'Пояснение к принятию' }), note);
+	decide.mockRejectedValueOnce(new ApiError(409, 'conflict', 'Заказ изменён', null));
+	await userEvent.click(button(accept));
+	expect(await screen.findByText('Заказ изменён')).toBeVisible();
+	expect(button(accept)).toBeDisabled();
+	loadTarget.mockResolvedValueOnce({
+		...target(current),
+		selected: { ...card(1050), version: 15 }
+	});
+	await userEvent.click(button('Обновить данные'));
+	await waitFor(() => expect(checked()).not.toBeChecked());
+	expect(screen.getByRole('textbox', { name: 'Пояснение к принятию' })).toHaveValue(note);
+	expect(decide).toHaveBeenCalledTimes(1);
+	await userEvent.click(checked());
+	await userEvent.click(button(accept));
+	expect(decide).toHaveBeenLastCalledWith(3, expect.objectContaining({ order_version: 15, note }));
+});
+
+it('без номера оставляет входящий без решения, предлагает совпадения штрихкода и запрашивает отдельное подтверждение отказа', async () => {
+	loadTarget.mockResolvedValueOnce({
+		...target(current, null),
+		matches: [card(71), card(72)],
+		more_matches: true,
+		warnings: ['ambiguous_barcode']
+	});
+	show();
+	await waitFor(() => expect(inbox.total).toBe(1));
+	inbox.openReport(3);
+	expect(await screen.findByRole('button', { name: /Выбрать заказ № 71/ })).toBeEnabled();
+	expect(screen.queryByRole('button', { name: /Принять в заказ №/ })).toBeNull();
+	await userEvent.click(button('Отклонить'));
+	const dialog = await screen.findByRole('alertdialog');
+	expect(decide).not.toHaveBeenCalled();
+	await userEvent.click(within(dialog).getByRole('button', { name: 'Отклонить отчёт' }));
+	expect(decide).toHaveBeenCalledWith(3, { kind: 'reject', version: 1 });
+	expect(await screen.findByText('Нет входящих отчётов')).toBeVisible();
+});
+
+it('работает из уже открытой карточки, показывает предложение и принятый отчёт отдельно', async () => {
+	show();
+	render(OrderDiagnostics, { orderId: 1050 }, { wrapper: Tooltip.Provider });
+	await userEvent.click(
+		await screen.findByRole('button', { name: 'Диагностика ПК · заказ № 1050' })
+	);
+	expect(await screen.findByText('Ожидают решения')).toBeVisible();
+	await userEvent.click(button(/Открыть отчёт № 3/));
+	await userEvent.click(
+		await screen.findByRole('checkbox', { name: 'Сверил устройство и расхождения' })
+	);
+	await userEvent.click(button(accept));
+	expect(await screen.findByText('Принятые отчёты')).toBeVisible();
+	expect(screen.queryByText('Ожидают решения')).toBeNull();
+	expect(await screen.findByRole('button', { name: /Открыть отчёт № 3/ })).toBeVisible();
+	expect(inbox.view?.orderId).toBe(1050);
+});
+
+it('при загрузке сохраняет исходный файл и номер, отмена выбора ничего не отправляет, повтор показывает прежний результат', async () => {
+	current = { ...receipt(3, 1050), version: 2 };
+	show();
+	openDiagnostics(1050);
+	const input = await screen.findByLabelText('Выбрать файл .mwdiag');
+	expect(input).toHaveAttribute('accept', '.mwdiag');
+	await fireEvent.change(input, { target: { files: [] } });
+	expect(upload).not.toHaveBeenCalled();
+	const file = new File(['original'], 'sample.mwdiag');
+	upload.mockResolvedValueOnce(current);
+	await userEvent.upload(input, file);
+	await waitFor(() => expect(upload).toHaveBeenCalledWith(file, 1050, expect.any(AbortSignal)));
+	expect(await screen.findByText(/уже принят в заказ № 1050/i)).toBeVisible();
+	expect(screen.queryByRole('button', { name: accept })).toBeNull();
+	expect(decide).not.toHaveBeenCalled();
+});
+it('при отзыве разрешения закрывает просмотр и не показывает поздно загруженный файл следующему сотруднику', async () => {
+	let resolve!: (r: DiagnosticReceipt) => void;
+	upload.mockReturnValueOnce(
+		new Promise((done) => {
+			resolve = done;
+		})
+	);
+	const view = show();
+	openDiagnostics();
+	const file = new File(['report'], 'test.mwdiag');
+	await userEvent.upload(await screen.findByLabelText('Выбрать файл .mwdiag'), file);
+	expect(upload).toHaveBeenCalledWith(file, null, expect.any(AbortSignal));
+	view.unmount();
+	expect(vi.mocked(upload).mock.calls[0]![2]!.aborted).toBe(true);
+	resolve(current);
+	await tick();
+	expect(inbox.view).toBeNull();
+	expect(toast.items).toHaveLength(0);
+});
+
+it('при решении второго сотрудника убирает кнопки и показывает принятую версию', async () => {
+	await inspect();
+	current = { ...receipt(3, 1050), version: 2 };
+	await inbox.refresh();
+	expect(await screen.findByRole('button', { name: 'Перенести в другой заказ' })).toBeVisible();
+	expect(screen.queryByRole('button', { name: accept })).toBeNull();
+	expect(decide).not.toHaveBeenCalled();
+});
+
+it('перенос доступен только с правом удаления, после сверки и указания причины', async () => {
+	current = { ...receipt(3, 1050), version: 2 };
+	const view = show(false);
+	openDiagnostics(1050);
+	await userEvent.click(await screen.findByRole('button', { name: /Открыть отчёт № 3/ }));
+	expect(await screen.findByText('Проверить после чистки')).toBeVisible();
+	expect(screen.queryByRole('button', { name: 'Перенести в другой заказ' })).toBeNull();
+	await view.rerender({ canMove: true });
+	await userEvent.click(button('Перенести в другой заказ'));
+	expect(await screen.findByRole('dialog', { name: 'Перенос отчёта' })).toBeVisible();
+	expect(screen.getByText(/Из заказа № 1050/)).toBeVisible();
+	await userEvent.type(input(), '71');
+	await userEvent.click(button('Сверить'));
+	await userEvent.click(
+		await screen.findByRole('checkbox', { name: 'Сверил устройство и расхождения' })
+	);
+	const move = button('Перенести в заказ № 71');
+	expect(move).toBeDisabled();
+	await userEvent.type(
+		screen.getByRole('textbox', { name: /^Причина переноса/ }),
+		'Перепутаны заказы'
+	);
+	await userEvent.click(move);
+	expect(decide).toHaveBeenCalledWith(3, {
+		kind: 'move',
+		version: 2,
+		from_order_id: 1050,
+		from_order_version: 10,
+		order_id: 71,
+		order_version: 4,
+		reviewed: ['model_mismatch'],
+		reason: 'Перепутаны заказы'
+	});
+	await waitFor(() => expect(inbox.view?.reportId).toBeNull());
+	expect(inbox.view?.orderId).toBe(1050);
+});
+
+it('запрет при загрузке оригинала сразу закрывает результаты и сбрасывает счётчик', async () => {
+	const update = vi.spyOn(app, 'refreshMe').mockResolvedValue();
+	try {
+		vi.mocked(api.diagnosticOriginal).mockRejectedValueOnce(
+			new ApiError(403, 'forbidden', 'Нет права', null)
+		);
+		await inspect();
+		await userEvent.click(button('Сохранить .mwdiag'));
+		await waitFor(() => expect(inbox.view).toBeNull());
+		expect(inbox.total).toBe(0);
+		expect(update).toHaveBeenCalledTimes(1);
+	} finally {
+		update.mockRestore();
+	}
+});
+
+it('не возвращает старое решение в окне после отказа другого сотрудника', async () => {
+	await inspect();
+	current = { ...current, version: 2, state: 'rejected', summary: null };
+	vi.mocked(api.diagnosticView).mockRejectedValueOnce(
+		new ApiError(404, 'not_found', 'Нет отчёта', null)
+	);
+	await inbox.refresh();
+	expect(await screen.findByText(/уже принято решение или истёк срок/i)).toBeVisible();
+	expect(screen.queryByText('Проверить после чистки')).toBeNull();
+	expect(screen.queryByRole('button', { name: accept })).toBeNull();
+	expect(decide).not.toHaveBeenCalled();
+});
+
+it('повторная подача отклонённого файла не создаёт предложения и даёт понять, как поступить', async () => {
+	current = { ...current, version: 2, state: 'rejected', summary: null };
+	upload.mockResolvedValue(current);
+	show();
+	openDiagnostics();
+	await userEvent.upload(
+		await screen.findByLabelText('Выбрать файл .mwdiag'),
+		new File(['test'], 'other.mwdiag')
+	);
+	expect(await screen.findByText(/Эту редакцию уже отклонили/)).toBeVisible();
+	expect(screen.queryByRole('button', { name: accept })).toBeNull();
+	expect(inbox.total).toBe(0);
+});
+
+it('при запрете сервером показа графика больше не показывает сводку этого отчёта', async () => {
+	const update = vi.spyOn(app, 'refreshMe').mockResolvedValue();
+	try {
+		vi.mocked(api.diagnosticView).mockResolvedValueOnce(report());
+		vi.mocked(api.diagnosticSeries).mockRejectedValueOnce(
+			new ApiError(403, 'forbidden', 'Нет права', null)
+		);
+		show();
+		await waitFor(() => expect(inbox.total).toBe(1));
+		inbox.openReport(3);
+		await waitFor(() => expect(inbox.active).toBe(false));
+		expect(screen.queryByText('Проверить после чистки')).toBeNull();
+		expect(update).toHaveBeenCalledTimes(1);
+	} finally {
+		update.mockRestore();
+	}
+});

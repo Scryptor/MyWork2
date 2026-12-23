@@ -1,6 +1,7 @@
 <script lang="ts" generics="T">
 	import type { Snippet } from 'svelte';
 	import { errorReason } from '#lib/api/client.js';
+	import { lostAccess } from './inbox.svelte.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import Callout from '#lib/ui/Callout.svelte';
 	import Button from '#lib/ui/Button.svelte';
@@ -21,7 +22,7 @@
 				if (!signal.aborted) result = { data };
 			},
 			(error) => {
-				if (!signal.aborted) result = { error: errorReason(error) };
+				if (!signal.aborted && !lostAccess(error)) result = { error: errorReason(error) };
 			}
 		);
 		return () => controller.abort();

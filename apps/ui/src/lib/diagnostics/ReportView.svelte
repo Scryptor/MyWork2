@@ -6,6 +6,7 @@
 	import type { DiagnosticReceipt } from '$api/DiagnosticReceipt';
 	import { compareDiagnostics, diagnosticOriginal } from '#lib/api/diagnostics.js';
 	import { errorReason } from '#lib/api/client.js';
+	import { lostAccess } from './inbox.svelte.js';
 	import { downloadBlob } from '#lib/platform/download.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import Button from '#lib/ui/Button.svelte';
@@ -75,7 +76,7 @@
 			if (!controller.signal.aborted)
 				downloadBlob(file.filename ?? `Диагностика-${id}.mwdiag`, file.blob);
 		} catch (e) {
-			if (!controller.signal.aborted) problem = errorReason(e);
+			if (!controller.signal.aborted && !lostAccess(e)) problem = errorReason(e);
 		} finally {
 			if (download === controller) download = null;
 		}

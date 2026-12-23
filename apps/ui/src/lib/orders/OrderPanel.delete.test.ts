@@ -11,6 +11,7 @@ import { ApiError } from '#lib/api/client.js';
 import { app } from '#lib/app/context.svelte.js';
 import { client, order, STATUSES, user } from '#lib/app/fixtures.test-helper.js';
 import { toast } from '#lib/ui/toast/toast.svelte.js';
+import { inbox, startInbox } from '#lib/diagnostics/inbox.svelte.js';
 import { emitOrderChanged, onOrderChanged } from './events.js';
 import { orderPanel } from './panel.svelte.js';
 import { payment, settlement, sums } from './payments.test-helper.js';
@@ -62,6 +63,7 @@ async function setup(permissions: Permission[] = ['orders_delete'], data: Partia
 		failedRead: ''
 	};
 	request.mockImplementation(async (method: string, path: string, options) => {
+		if (path === '/diagnostics') return { items: [], total: 0, waiting: [] };
 		if (method === 'DELETE') return server.remove(path, options);
 		if (method === 'PATCH') return server.save(options.body);
 		if (path === server.failedRead) throw new ApiError(0, 'network', 'Нет связи', null);
@@ -100,6 +102,27 @@ it('панель не предлагает повторять загрузку �
 	await orderPanel.open(8);
 	expect(await screen.findByText('Заказ № 8 не найден')).toBeVisible();
 	expect(screen.queryByRole('button', { name: 'Повторить' })).toBeNull();
+});
+
+it('показывает диагностику только для живого заказа с правом изменения и не закрывает панель при переходе', async () => {
+	const server = await setup(['orders_edit']);
+	const stop = startInbox();
+	try {
+		const action = { name: 'Диагностика ПК · заказ № 7' };
+		await userEvent.click(await screen.findByRole('button', action));
+		expect(inbox.view?.orderId).toBe(7);
+		expect(orderPanel.id).toBe(7);
+		inbox.close();
+		server.order = {
+			...server.order,
+			deleted_at: '2026-12-01T10:00:00',
+			version: server.order.version + 1
+		};
+		emitOrderChanged(server.order);
+		await waitFor(() => expect(screen.queryByRole('button', action)).toBeNull());
+	} finally {
+		stop();
+	}
 });
 
 it('удалённый заказ открывается только для чтения', async () => {

@@ -18,6 +18,7 @@
 	import { dialNumber } from '#lib/format/phone.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import ChecklistButton from '#lib/checklists/ChecklistButton.svelte';
+	import OrderDiagnostics from '#lib/diagnostics/OrderDiagnostics.svelte';
 	import PrintMenu from '#lib/print/PrintMenu.svelte';
 	import Button from '#lib/ui/Button.svelte';
 	import Card from '#lib/ui/Card.svelte';
@@ -349,6 +350,9 @@
 				>
 					{#snippet checklist()}
 						{#if media}<ChecklistButton editor={ed} {media} readonly={!canEdit} />{/if}
+						{#if canEdit && orderPanel.id === ed.order.id}
+							<OrderDiagnostics orderId={ed.order.id} />
+						{/if}
 					{/snippet}
 					{#snippet comments()}
 						<OrderComments
