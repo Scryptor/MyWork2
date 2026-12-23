@@ -109,6 +109,8 @@ pub struct Button {
 
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(super) enum Shape {
+    // В том числе при сворачивании окна кэш не продлевает жизнь кадра.
+    Preview(Rect, std::sync::Weak<crate::checks::media::Preview>),
     Box(Rect, Color, Color, i32),
     Text(Rect, String, i32, Color, bool, Align),
     Icon(Rect, Icon, Color),

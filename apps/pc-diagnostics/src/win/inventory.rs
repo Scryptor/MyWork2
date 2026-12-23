@@ -28,7 +28,7 @@ impl WindowsInventory {
             events::collect(start, deadline)
         });
         collector.set(Group::Sensors, system::sensors);
-        collector.set(Group::Network, system::network);
+        collector.set(Group::Network, super::network::inventory);
         let mut inventory = Self {
             id: session.view().report_id,
             collector,

@@ -282,7 +282,12 @@ pub(super) fn test(s: &mut Scene, view: &ViewState, id: CheckId) {
     let title = active
         .filter(|(_, c)| c.device.is_some())
         .map_or_else(|| label.to_owned(), |(r, c)| summary::check_title(r, c));
-    s.title(b.row(0, 44).part(0, b.w - 194), title);
+    let source_width = if view.instrument.selected.is_some() {
+        (b.w / 3).min(410)
+    } else {
+        0
+    };
+    s.title(b.row(0, 44).part(0, b.w - 194 - source_width), title);
     s.button(
         b.row(4, 36).part(b.w - 184, 184),
         "Этап и заказ",
@@ -290,6 +295,10 @@ pub(super) fn test(s: &mut Scene, view: &ViewState, id: CheckId) {
         Style::Normal,
     );
     let area = b.row(51, b.h - 108);
+    if checks::supported(id) {
+        checks::draw(s, view, id);
+        return;
+    }
     s.block(area, CARD, BORDER, 9);
     let size = if s.compact { 36 } else { 55 };
     s.icon(
@@ -358,26 +367,82 @@ pub(super) fn result(s: &mut Scene, view: &ViewState, index: usize) {
     );
     let (message, color) = summary::check_status(check.status);
     let message_rect = box_rect.part(71, box_rect.w - 93);
-    s.label(
-        message_rect.row(box_rect.h / 2 - 34, 34),
-        message,
-        21,
-        color,
-        true,
-        Align::Left,
-    );
-    s.label(
-        message_rect.row(box_rect.h / 2 + 4, 30),
-        if check.note.is_empty() {
-            "Результат добавлен в текущий осмотр."
+    if let Some((primary, other)) = view.audio_pair
+        && primary == index
+        && let Some(partner) = report.checks.get(other)
+    {
+        let (left, right) = if check.id == AudioLeft {
+            (check, partner)
+        } else {
+            (partner, check)
+        };
+        let swapped = left.details.heard == Some(crate::Heard::Right)
+            && right.details.heard == Some(crate::Heard::Left);
+        let middle = message_rect.h / 2;
+        for (c, offset, channel) in [(left, -50, "Левый"), (right, -15, "Правый")] {
+            let (outcome, color) = summary::check_status(c.status);
+            let line = message_rect.row(middle + offset, 33);
+            s.label(line.part(0, 100), channel, 18, LIGHT, true, Align::Left);
+            s.label(line.part(108, 186), outcome, 18, color, true, Align::Left);
+            s.label(
+                line.part(300, line.w - 300),
+                checks::observation(c),
+                16,
+                SOFT,
+                false,
+                Align::Left,
+            );
+        }
+        let note = if swapped {
+            "Каналы перепутаны"
         } else {
             &check.note
-        },
-        16,
-        SOFT,
-        false,
-        Align::Left,
-    );
+        };
+        s.label(
+            message_rect.row(middle + 24, 28),
+            note,
+            16,
+            if swapped { AMBER } else { SOFT },
+            swapped,
+            Align::Left,
+        );
+    } else {
+        let observation = checks::observation(check);
+        let both = !observation.is_empty() && !check.note.is_empty();
+        let top = box_rect.h / 2 - if both { 48 } else { 34 };
+        s.label(
+            message_rect.row(top, 34),
+            message,
+            21,
+            color,
+            true,
+            Align::Left,
+        );
+        s.label(
+            message_rect.row(top + 38, 30),
+            if !observation.is_empty() {
+                &observation
+            } else if check.note.is_empty() {
+                "Результат добавлен в текущий осмотр."
+            } else {
+                &check.note
+            },
+            16,
+            SOFT,
+            false,
+            Align::Left,
+        );
+        if both {
+            s.label(
+                message_rect.row(top + 68, 28),
+                &check.note,
+                16,
+                SOFT,
+                false,
+                Align::Left,
+            );
+        }
+    }
     let row = b.row(b.h - 49, 42);
     s.button(
         row.column(0, 4, 8),
@@ -426,6 +491,7 @@ pub(super) fn panel(s: &mut Scene, view: &ViewState, panel: Panel) {
     use Panel::*;
     let b = s.body;
     let title = match panel {
+        Peer => "Обмен с известным узлом",
         Settings => "Этап и заказ",
         Note => "Заметка к осмотру",
         CheckNote => "Замечание к проверке",
@@ -468,6 +534,22 @@ pub(super) fn panel(s: &mut Scene, view: &ViewState, panel: Panel) {
         )
     };
     match panel {
+        Peer => {
+            tip(
+                s,
+                0,
+                "Укажите IPv4 испытательного хоста MyWork в подсети выбранного адаптера.",
+                SOFT,
+            );
+            s.field(body.row(34, height + 9));
+            tip(
+                s,
+                92,
+                "Один запрос UDP на порт 37409. Адрес в отчёт не попадёт.",
+                MUTED,
+            );
+            primary(s, "Проверить обмен");
+        }
         Settings => {
             for (i, value) in [Stage::Before, Stage::After, Stage::Standalone]
                 .into_iter()

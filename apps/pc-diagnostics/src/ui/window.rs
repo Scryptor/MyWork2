@@ -41,6 +41,7 @@ thread_local! {
 }
 
 enum Input {
+    Inactive,
     Size,
     Timer,
     Click(i32, i32, bool),
@@ -70,6 +71,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
     unsafe {
         match msg {
             WM_CLOSE => queue(Input::Close),
+            WM_ACTIVATE if wp & 0xffff == WA_INACTIVE as usize => queue(Input::Inactive),
             WM_DESTROY => {
                 PostQuitMessage(0);
                 0
@@ -85,6 +87,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 SetDCBrushColor(wp as HDC, paint::rgb(scene::RAISED));
                 GetStockObject(DC_BRUSH) as LRESULT
             }
+            WM_SIZE if wp == SIZE_MINIMIZED as usize => queue(Input::Inactive),
             WM_SIZE => queue(Input::Size),
             WM_TIMER => queue(Input::Timer),
             WM_LBUTTONDOWN | WM_LBUTTONUP => queue(Input::Click(x, y, msg == WM_LBUTTONDOWN)),
@@ -328,6 +331,7 @@ pub(super) fn launch(mode: LaunchMode) -> Result<(), AppError> {
         }
     }
     FRAME.with_borrow_mut(|f| *f = None);
+    window.view.instrument.stop_stream();
     // В обычном случае последняя запись уже подтверждена. После явного
     // отказа от сохранения или во время чтения не ждём зависший носитель.
     drop(window.file_tx);
@@ -400,6 +404,11 @@ impl Window {
         for effect in reduce(&mut self.view, event) {
             self.effect(effect);
         }
+        if !self.exiting
+            && let Some((request, sender)) = self.view.take_probe()
+        {
+            crate::win::manual::spawn(request, sender);
+        }
         if !self.view.running() {
             self.inventory = None;
         }
@@ -458,10 +467,19 @@ impl Window {
             }
         }
         if let Some(inventory) = &mut self.inventory
-            && let Some(live) = self.view.session_mut()
+            && let Some(live) = self.view.live.as_mut()
         {
             let state = live.view().collection.clone();
-            match inventory.update(live, now, |_| {}) {
+            let selected = self
+                .view
+                .active_check
+                .and_then(|i| live.view().checks.get(i))
+                .and_then(|c| c.device.clone());
+            match inventory.update(live, now, |id| {
+                if Some(id) == selected.as_ref() {
+                    self.view.instrument.stop_stream();
+                }
+            }) {
                 Ok(changes) => {
                     inventory_changed = state != live.view().collection || !changes.is_empty();
                     changed |= inventory_changed;
@@ -487,7 +505,11 @@ impl Window {
             }
         }
         let page = self.view.page;
+        changed |= self.view.probe_pending();
         self.dispatch(UiEvent::Tick(now));
+        if self.view.probe_pending() {
+            self.dispatch(UiEvent::PollProbe);
+        }
         if !self.exiting && (changed || page != self.view.page || pending != self.view.saving()) {
             self.layout();
         }
@@ -583,6 +605,13 @@ impl Window {
 
     fn input(&mut self, input: Input) {
         match input {
+            Input::Inactive => {
+                if let Some(edit) = &self.edit {
+                    self.view.input = edit.text();
+                }
+                self.dispatch(UiEvent::Inactive);
+                self.layout();
+            }
             Input::Size => {
                 if let Some(edit) = &self.edit {
                     self.view.input = edit.text();
@@ -678,6 +707,10 @@ impl Window {
             return true;
         }
         if key == VK_ESCAPE {
+            if self.view.probe_pending() && self.view.panel.is_none() {
+                self.activate(Action::Control(Control::Stop));
+                return true;
+            }
             if self.view.panel.is_some() || self.scene.find(Action::Back).is_some() {
                 self.activate(Action::Back);
             }

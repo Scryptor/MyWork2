@@ -176,7 +176,11 @@ fn check_name(id: CheckId) -> &'static str {
 }
 
 fn attempt(c: &Check, device: Option<(usize, &Device)>) -> String {
-    let mut title = check_name(c.id).to_owned();
+    named_attempt(c, device, check_name(c.id))
+}
+
+fn named_attempt(c: &Check, device: Option<(usize, &Device)>, name: &str) -> String {
+    let mut title = name.to_owned();
     if let Some((number, _)) = device {
         title.push_str(&format!(" №{number}"));
     }
@@ -188,7 +192,7 @@ fn attempt(c: &Check, device: Option<(usize, &Device)>) -> String {
 }
 
 pub(super) fn check_title(r: &Report, c: &Check) -> String {
-    attempt(c, target(r, c))
+    named_attempt(c, target(r, c), start::tool(c.id).0)
 }
 
 fn check_row(c: &Check, index: usize, devices: &HashMap<&str, (usize, &Device)>) -> Row {
@@ -862,6 +866,16 @@ pub(super) fn detail(s: &mut Scene, view: &ViewState, detail: Detail) {
                 SOFT,
             ));
             let device = target(r, c);
+            if checks::supported(c.id) {
+                rows.push(Row::new("Наблюдение", checks::observation(c), SOFT));
+            }
+            if c.id == CheckId::WifiConnection && c.details.connected == Some(true) {
+                rows.push(Row::new(
+                    "Wi-Fi",
+                    checks::wireless_metrics(&c.details, c.details.reason),
+                    SOFT,
+                ));
+            }
             if let Some((number, d)) = device {
                 push_device(&mut rows, number, d);
             }

@@ -236,6 +236,44 @@ fn draw(dc: HDC, frame: &Frame) {
         SetBkMode(dc, TRANSPARENT as i32);
         for shape in &frame.scene.shapes {
             match shape {
+                Shape::Preview(r, image) => {
+                    let Some(image) = image.upgrade() else {
+                        continue;
+                    };
+                    let bound = scale(*r, dpi);
+                    let (w, h) = (image.width as i32, image.height as i32);
+                    let (width, height) = (bound.right - bound.left, bound.bottom - bound.top);
+                    let zoom = (width as f64 / f64::from(w)).min(height as f64 / f64::from(h));
+                    let dw = (zoom * f64::from(w)).round() as i32;
+                    let dh = (zoom * f64::from(h)).round() as i32;
+                    let info = BITMAPINFO {
+                        bmiHeader: BITMAPINFOHEADER {
+                            biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                            biWidth: w,
+                            biHeight: -h,
+                            biPlanes: 1,
+                            biBitCount: 32,
+                            biCompression: BI_RGB,
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    };
+                    StretchDIBits(
+                        dc,
+                        bound.left + (width - dw) / 2,
+                        bound.top + (height - dh) / 2,
+                        dw,
+                        dh,
+                        0,
+                        0,
+                        w,
+                        h,
+                        image.pixels().as_ptr().cast(),
+                        &info,
+                        DIB_RGB_COLORS,
+                        SRCCOPY,
+                    );
+                }
                 Shape::Box(r, fill, stroke, radius) => box_shape(
                     dc,
                     scale(*r, dpi),
@@ -312,5 +350,62 @@ pub(super) fn paint(hwnd: HWND, frame: Option<Frame>) {
             DeleteDC(buffer);
         }
         EndPaint(hwnd, &ps);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        Timestamp,
+        checks::media::Preview,
+        ui::{LaunchMode, ViewState, compose},
+    };
+    use std::{sync::Arc, time::SystemTime};
+
+    #[test]
+    fn owned_preview_draws_top_down_bars_and_preserves_aspect() {
+        let v = ViewState::new(
+            LaunchMode::Inspect,
+            Timestamp {
+                utc: SystemTime::UNIX_EPOCH.into(),
+                monotonic_ms: 0,
+            },
+        );
+        let mut scene = compose(&v, 760, 360);
+        scene.shapes.clear();
+        let image = Arc::new(Preview::rgb32(1, 2, -4, &[255, 0, 0, 0, 0, 0, 255, 0]).unwrap());
+        scene.block(Rect::new(0, 0, 40, 40), BACK, BACK, 0);
+        scene.shapes.push(Shape::Preview(
+            Rect::new(0, 0, 40, 40),
+            Arc::downgrade(&image),
+        ));
+        let frame = Frame {
+            scene: Rc::new(scene),
+            dpi: 96,
+            hover: None,
+            focus: None,
+        };
+        unsafe {
+            let display = GetDC(std::ptr::null_mut());
+            let dc = CreateCompatibleDC(display);
+            let bitmap = CreateCompatibleBitmap(display, 40, 40);
+            let old = SelectObject(dc, bitmap);
+            draw(dc, &frame);
+            let pixels = [
+                GetPixel(dc, 20, 8),
+                GetPixel(dc, 20, 32),
+                GetPixel(dc, 4, 10),
+            ];
+            drop(image);
+            draw(dc, &frame);
+            let cleared = GetPixel(dc, 20, 8);
+            SelectObject(dc, old);
+            DeleteObject(bitmap);
+            DeleteDC(dc);
+            ReleaseDC(std::ptr::null_mut(), display);
+            assert_eq!(pixels, [rgb(0xff0000), rgb(0x0000ff), rgb(BACK)]);
+            assert_eq!(cleared, rgb(BACK));
+        }
     }
 }

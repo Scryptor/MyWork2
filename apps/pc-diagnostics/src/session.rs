@@ -192,6 +192,58 @@ impl Session {
         self.registry.lookup(key)
     }
 
+    /// При открытии инструмента ещё неизвестен выбранный источник. После
+    /// выбора привязываем только эту попытку и заново считаем номер по узлу.
+    pub(crate) fn bind_check(
+        &mut self,
+        index: usize,
+        target: DeviceId,
+    ) -> Result<(), SessionError> {
+        let current = self
+            .report
+            .checks
+            .get(index)
+            .ok_or(SessionError::InvalidTransition)?;
+        if self.report.state != State::Running
+            || current.device.is_some()
+            || current.status != CheckStatus::Running
+            || !self.report.devices.iter().any(|d| {
+                d.id == target
+                    && d.present == Some(true)
+                    && crate::report::fields::check_device(current.id, &d.kind)
+            })
+        {
+            return Err(SessionError::InvalidTransition);
+        }
+        let last = self
+            .report
+            .checks
+            .iter()
+            .enumerate()
+            .rev()
+            .find(|(_, c)| c.id == current.id && c.device.as_ref() == Some(&target));
+        if last.is_some_and(|(i, c)| i >= index || c.status.unfinished()) {
+            return Err(SessionError::InvalidTransition);
+        }
+        let attempt = last.map_or(1, |(_, c)| c.attempt + 1);
+        let check = &mut self.change().checks[index];
+        check.device = Some(target);
+        check.attempt = attempt;
+        Ok(())
+    }
+
+    pub(crate) fn selected_source(&mut self, group: Group) {
+        if self.report.state == State::Running
+            && self.report.collection.mode == CollectionMode::Selected
+            && self.report.collection.groups[&group] == GroupState::NotRequested
+        {
+            self.change()
+                .collection
+                .groups
+                .insert(group, GroupState::Partial);
+        }
+    }
+
     pub fn unmatched_gpu_temperatures(&self) -> &[inventory::GpuAvailability] {
         self.registry.unmatched_gpu_temperatures()
     }

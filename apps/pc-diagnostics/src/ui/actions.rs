@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
-    CheckDetails, CheckStatus, CollectionMode, Event, Group, InterruptReason, Layout, Method,
-    Order, Outcome, RunState, StopReason, Uuid,
+    CheckDetails, CheckStatus, CollectionMode, Event, Group, InterruptReason, Layout, Order,
+    Outcome, RunState, StopReason, Uuid,
     report::{
         CheckpointStatus, CheckpointTrigger, SaveError,
         fields::{check_device, layout_ids},
@@ -16,6 +16,7 @@ pub enum Picker {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Action {
+    Control(Control),
     Full,
     Open,
     Recover,
@@ -55,6 +56,8 @@ pub enum Action {
 }
 
 pub enum UiEvent {
+    PollProbe,
+    Inactive,
     Start,
     Action(Action),
     Tick(Timestamp),
@@ -88,6 +91,7 @@ pub fn reduce(view: &mut ViewState, event: UiEvent) -> Vec<Effect> {
         view.error = Some(message);
         view.close_after_save = false;
     }
+    view.sync_instrument();
     view.milestones(&mut effects);
     if view.close_after_save && !view.saving() && view.current_saved() {
         view.close_after_save = false;
@@ -99,6 +103,8 @@ pub fn reduce(view: &mut ViewState, event: UiEvent) -> Vec<Effect> {
 impl ViewState {
     fn event(&mut self, event: UiEvent, effects: &mut Vec<Effect>) -> Result<(), String> {
         match event {
+            UiEvent::Inactive => self.instrument.stop_stream(),
+            UiEvent::PollProbe => self.poll_probe(effects)?,
             UiEvent::Start if !self.started => {
                 self.started = true;
                 match self.mode.clone() {
@@ -113,6 +119,7 @@ impl ViewState {
                 self.now = now;
                 if self.running() {
                     self.apply(Event::Tick(now))?;
+                    self.expire_probe(effects)?;
                     if let Some(i) = self.active_check
                         && self
                             .report()
@@ -230,7 +237,7 @@ impl ViewState {
         effects.push(Effect::File(FileOp::Read(path)));
     }
 
-    fn apply(&mut self, event: Event) -> Result<(), String> {
+    pub(super) fn apply(&mut self, event: Event) -> Result<(), String> {
         self.live
             .as_mut()
             .ok_or("Нет открытого осмотра")?
@@ -238,7 +245,7 @@ impl ViewState {
             .map_err(|e| e.to_string())
     }
 
-    fn start_check(&mut self, id: CheckId) -> Result<(), String> {
+    pub(super) fn start_check(&mut self, id: CheckId) -> Result<(), String> {
         let session = self.live.get_or_insert_with(|| {
             Session::start(Uuid::new_v4(), self.now, CollectionMode::Selected)
         });
@@ -282,7 +289,7 @@ impl ViewState {
         session
             .apply(Event::RecordCheck {
                 id,
-                method: Method::Manual,
+                method: checks::method(id),
                 device,
                 outcome: Outcome {
                     status: CheckStatus::Running,
@@ -294,6 +301,7 @@ impl ViewState {
         // Сеанс только дополняет список. Последней может оказаться фоновая проверка.
         self.active_check = Some(session.view().checks.len() - 1);
         self.go(Page::Test(id));
+        self.open_tool(id);
         Ok(())
     }
 
@@ -327,7 +335,8 @@ impl ViewState {
         Ok(())
     }
 
-    fn check_finished(&mut self, index: usize, effects: &mut Vec<Effect>) {
+    pub(super) fn check_finished(&mut self, index: usize, effects: &mut Vec<Effect>) {
+        self.audio_pair = self.instrument.pair.map(|other| (index, other));
         self.active_check = None;
         self.page = Page::Result(index);
         self.page_number = 0;
@@ -421,6 +430,7 @@ impl ViewState {
             return self.commit_panel(effects);
         }
         match action {
+            Control(c) if self.panel.is_none() && self.running() => self.control(c, effects)?,
             RetryAccess if inspect && self.access.limited() => self.request(effects),
             Open if self.live.is_none() && idle => self.open(effects),
             Recover if self.live.is_none() && idle => {
@@ -474,6 +484,7 @@ impl ViewState {
                 }
             }
             Skip if matches!(self.page, Page::Test(_)) => {
+                self.skip_pair()?;
                 self.update_check(CheckStatus::Skipped, effects)?
             }
             All if available => self.go(Page::All),
@@ -489,7 +500,7 @@ impl ViewState {
             Tab(tab) if self.report().is_some() && !matches!(self.page, Page::Test(_)) => {
                 self.go(Page::Summary(tab))
             }
-            Detail(detail) if self.report().is_some() => {
+            Detail(detail) if self.report().is_some() && self.active_check.is_none() => {
                 self.previous = (self.page, self.page_number);
                 self.go(Page::Detail(detail));
             }
@@ -600,6 +611,7 @@ impl ViewState {
 
     fn commit_panel(&mut self, effects: &mut Vec<Effect>) -> Result<(), String> {
         match self.panel {
+            Some(Panel::Peer) => self.probe_peer()?,
             Some(Panel::EndRun) => self.finish(effects)?,
             Some(Panel::Folder | Panel::Recover | Panel::Open) => {
                 let path = PathBuf::from(&self.input);

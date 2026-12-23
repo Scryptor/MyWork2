@@ -1,6 +1,7 @@
 //! Состояние окна и маршруты без обращения к Windows, диску или сети.
 //! Сеанс принадлежит потоку окна. Исполнители получают только данные своих команд.
 mod actions;
+mod checks;
 mod files;
 mod scene;
 mod start;
@@ -16,6 +17,7 @@ use crate::{
 };
 
 pub use actions::{Action, Effect, Picker, UiEvent, reduce};
+pub use checks::Control;
 pub use files::{FileOp, Files, SaveSource};
 pub use scene::{Button, Rect, Scene, compose};
 
@@ -126,6 +128,7 @@ pub enum Detail {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Panel {
+    Peer,
     Settings,
     Note,
     CheckNote,
@@ -144,6 +147,7 @@ impl Panel {
         matches!(
             self,
             Self::Settings
+                | Self::Peer
                 | Self::Note
                 | Self::CheckNote
                 | Self::Open
@@ -183,6 +187,9 @@ pub struct ViewState {
     stage: Stage,
     barcode: bool,
     active_check: Option<usize>,
+    audio_pair: Option<(usize, usize)>,
+    endpoint_routes: checks::Routes,
+    instrument: checks::Instrument,
     close_after_save: bool,
     pub notifications_missing: bool,
 }
@@ -214,6 +221,9 @@ impl ViewState {
             stage: Stage::Before,
             barcode: false,
             active_check: None,
+            audio_pair: None,
+            endpoint_routes: Default::default(),
+            instrument: Default::default(),
             close_after_save: false,
             notifications_missing: false,
         }

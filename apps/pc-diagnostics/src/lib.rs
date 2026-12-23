@@ -1,5 +1,6 @@
 //! Переносимое ядро осмотра ПК. Часы и результаты проверок передаёт вызывающая сторона.
 
+pub mod checks;
 pub mod devices;
 pub mod inventory;
 pub mod model;

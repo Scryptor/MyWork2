@@ -353,6 +353,67 @@ impl Drop for DriverKey {
     }
 }
 
+pub(super) struct NetDevice {
+    pub guid: Option<crate::Uuid>,
+    pub instance: String,
+    pub kind: Option<u32>,
+    pub code: Option<u32>,
+    pub caption: String,
+}
+
+/// Только привязка адаптера к PnP. Без WMI, перебора других классов и пакетов.
+pub(super) fn net_devices() -> Read<Vec<NetDevice>> {
+    let set = InfoSet::new(&GUID_DEVCLASS_NET, DIGCF_PRESENT)?;
+    let mut list = vec![];
+    for i in 0..MAX_DEVICES as u32 {
+        let Some(data) = set.item(i)? else {
+            return Ok(list);
+        };
+        let node = Node { set: &set, data };
+        let Some(driver) = DriverKey::open(&node) else {
+            continue;
+        };
+        let guid = driver
+            .property(w!("NetCfgInstanceId"), REG_SZ)
+            .and_then(|v| wide(&v))
+            .and_then(|s| crate::Uuid::parse_str(&s).ok());
+        let kind = driver
+            .property(w!("*IfType"), REG_SZ)
+            .and_then(|v| wide(&v))
+            .and_then(|s| s.parse().ok());
+        let (mut status, mut code) = (0, 0);
+        let cr = unsafe { CM_Get_DevNode_Status(&mut status, &mut code, data.DevInst, 0) };
+        list.push(NetDevice {
+            guid,
+            instance: set.instance(&data)?,
+            kind,
+            code: (cr == CR_SUCCESS && code != 0).then_some(code),
+            caption: node.string(SPDRP_DEVICEDESC).unwrap_or_default(),
+        });
+    }
+    Err(Reason::Error)
+}
+
+pub(super) fn bluetooth_radios() -> Read<Vec<(String, String)>> {
+    use windows_sys::Win32::Devices::Bluetooth::GUID_BTHPORT_DEVICE_INTERFACE;
+    let set = InfoSet::new(
+        &GUID_BTHPORT_DEVICE_INTERFACE,
+        DIGCF_DEVICEINTERFACE | DIGCF_PRESENT,
+    )?;
+    let mut radios = vec![];
+    for i in 0..MAX_DEVICES as u32 {
+        let Some(data) = set.item(i)? else {
+            return Ok(radios);
+        };
+        let node = Node { set: &set, data };
+        radios.push((
+            set.instance(&data)?,
+            node.string(SPDRP_DEVICEDESC).unwrap_or_default(),
+        ));
+    }
+    Err(Reason::Error)
+}
+
 fn compatible(
     handle: HDEVINFO,
     data: &SP_DEVINFO_DATA,
