@@ -8,12 +8,20 @@ use crate::{
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Picker {
+    Compare,
     Open,
     Folder,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Action {
+    Compare,
+    ChooseOther,
+    Swap,
+    ConfirmComparison,
+    CompareTab(CompareTab),
+    CompareDetail(usize),
+    RepeatProfile,
     Charts,
     Disk(DiskAction),
     Chart(ChartAction),
@@ -59,6 +67,7 @@ pub enum Action {
 }
 
 pub enum UiEvent {
+    Compared(Uuid, Result<Box<ComparisonView>, String>),
     DiskList(Uuid, Result<DiskList, DiskError>),
     DiskFinished(Uuid, Result<DiskResult, DiskError>),
     DiskClosed(Uuid),
@@ -88,6 +97,7 @@ pub enum UiEvent {
 }
 
 pub enum Effect {
+    Compare(Box<CompareJob>),
     ListDisks(Uuid, Vec<PathBuf>),
     ReadDisk(Box<DiskJob>),
     CheckLoad(Box<LoadPlan>),
@@ -126,6 +136,7 @@ impl ViewState {
             self.sync_guard()?;
         }
         match event {
+            UiEvent::Compared(token, reply) => self.compared(token, reply)?,
             UiEvent::DiskList(token, reply) => self.disk_list(token, reply)?,
             UiEvent::DiskFinished(token, reply) => self.disk_finished(token, reply, effects)?,
             UiEvent::DiskClosed(token) => self.disk_closed(token),
@@ -177,6 +188,9 @@ impl ViewState {
                 self.picker = None;
                 if let Some(path) = path {
                     match (picker, self.panel) {
+                        (Picker::Compare, Some(Panel::Compare)) => {
+                            self.compare_path(path, effects);
+                        }
                         (Picker::Open, Some(Panel::Open)) => {
                             // Пока диалог открыт, с нижней панели можно начать
                             // запись. Её ошибку нельзя скрывать новым отчётом.
@@ -254,6 +268,7 @@ impl ViewState {
     }
 
     fn install(&mut self, opened: Opened) {
+        self.comparison = Default::default();
         self.files = Default::default();
         self.files.saved = opened.file.clone();
         self.charts = Default::default();
@@ -263,12 +278,12 @@ impl ViewState {
         self.go(Page::Summary(super::Tab::Overview));
     }
 
-    fn request(&mut self, effects: &mut Vec<Effect>) {
+    pub(super) fn request(&mut self, effects: &mut Vec<Effect>) {
         self.access = Access::Requesting;
         effects.push(Effect::RequestAccess);
     }
 
-    fn choose(&mut self, picker: Picker, effects: &mut Vec<Effect>) {
+    pub(super) fn choose(&mut self, picker: Picker, effects: &mut Vec<Effect>) {
         if self.picker.is_none() {
             self.picker = Some(picker);
             effects.push(Effect::Choose(picker));
@@ -468,6 +483,7 @@ impl ViewState {
             return;
         }
         match self.page {
+            Page::Comparison => self.back_from_comparison(),
             Page::Detail(_) => (self.page, self.page_number) = self.previous,
             Page::Test(_) => (),
             _ if self.report().is_some() => self.go(Page::Summary(super::Tab::Overview)),
@@ -541,6 +557,15 @@ impl ViewState {
             return self.commit_panel(effects);
         }
         match action {
+            Compare | ChooseOther | CompareTab(_) | CompareDetail(_) | ConfirmComparison | Swap
+            | RepeatProfile
+                if self.report().is_some() && self.active_check.is_none() =>
+            {
+                if self.panel == Some(Panel::Settings) {
+                    self.commit_panel(effects)?;
+                }
+                self.compare_action(action, effects);
+            }
             Charts if available || self.report().is_some() && self.active_check.is_none() => {
                 self.chart_open()
             }
@@ -646,7 +671,9 @@ impl ViewState {
                 self.input = input;
                 self.panel = Some(Panel::Settings);
             }
-            Stage(stage) if self.panel == Some(Panel::Settings) => self.stage = stage,
+            Stage(stage) if matches!(self.panel, Some(Panel::Settings | Panel::RepeatProfile)) => {
+                self.stage = stage
+            }
             Barcode(barcode) if self.panel == Some(Panel::Settings) => self.barcode = barcode,
             Note if self.running() => {
                 self.input = self.report().unwrap().note.clone();
@@ -661,6 +688,7 @@ impl ViewState {
             Folder if self.report().is_some() => self.folder(effects),
             Browse => match self.panel {
                 Some(Panel::Open) => self.choose(Picker::Open, effects),
+                Some(Panel::Compare) => self.choose(Picker::Compare, effects),
                 Some(Panel::Folder | Panel::Recover) => self.choose(Picker::Folder, effects),
                 _ => (),
             },
@@ -733,6 +761,14 @@ impl ViewState {
 
     fn commit_panel(&mut self, effects: &mut Vec<Effect>) -> Result<(), String> {
         match self.panel {
+            Some(Panel::RepeatProfile) => self.begin_repeat(effects)?,
+            Some(Panel::Compare) => {
+                let path = PathBuf::from(&self.input);
+                if !path.is_absolute() {
+                    return Err("Выберите файл или введите полный путь.".into());
+                }
+                self.compare_path(path, effects);
+            }
             Some(Panel::Location) => {
                 self.add_position()?;
                 self.checkpoint(CheckpointTrigger::Change, effects);

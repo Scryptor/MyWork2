@@ -536,6 +536,8 @@ pub(super) fn panel(s: &mut Scene, view: &ViewState, panel: Panel) {
         Note => "Заметка к осмотру",
         CheckNote => "Замечание к проверке",
         Open => "Открыть отчёт",
+        Compare => "Сравнить с другим отчётом",
+        RepeatProfile => "Повторить профиль",
         Folder => "Папка для отчётов",
         Recover => "Восстановить осмотр",
         Send => "Передача в MyWork",
@@ -634,7 +636,7 @@ pub(super) fn panel(s: &mut Scene, view: &ViewState, panel: Panel) {
                 s,
                 height + gap,
                 if view.stage == Stage::After {
-                    "Заказ необязателен. Сравнение с прежним отчётом пока недоступно."
+                    "Заказ необязателен. Можно открыть предыдущий отчёт для сравнения."
                 } else {
                     "Если заказа нет, оставьте поле пустым."
                 },
@@ -655,6 +657,14 @@ pub(super) fn panel(s: &mut Scene, view: &ViewState, panel: Panel) {
                 );
             }
             s.field(line.part(308, line.w - 308));
+            if view.stage == Stage::After && view.active_check.is_none() {
+                s.button(
+                    row.part(0, 245),
+                    "Сравнить с прежним",
+                    Action::Compare,
+                    Style::Normal,
+                );
+            }
             primary(s, "Применить");
         }
         Note | CheckNote => {
@@ -667,12 +677,13 @@ pub(super) fn panel(s: &mut Scene, view: &ViewState, panel: Panel) {
             s.field(body.row(34, (body.h - 93).min(170)));
             primary(s, "Применить");
         }
-        Folder | Open | Recover => {
+        RepeatProfile => compare::repeat_panel(s, view, body),
+        Folder | Open | Recover | Compare => {
             tip(
                 s,
                 0,
                 match panel {
-                    Open => "Выберите файл .mwdiag или введите полный путь.",
+                    Open | Compare => "Выберите файл .mwdiag или введите полный путь.",
                     Recover => "Выберите папку с рабочими копиями. Проверки не запустятся.",
                     _ => "Укажите папку. После проверки записи здесь сохранится отчёт.",
                 },
@@ -701,6 +712,7 @@ pub(super) fn panel(s: &mut Scene, view: &ViewState, panel: Panel) {
                 s,
                 match panel {
                     Open => "Открыть",
+                    Compare => "Сравнить",
                     Recover => "Найти копии",
                     _ => "Сохранить отчёт",
                 },
@@ -775,6 +787,14 @@ pub(super) fn panel(s: &mut Scene, view: &ViewState, panel: Panel) {
                 }
                 Cleanup => primary(s, "Удалить копию"),
                 Close | Finished => {
+                    if panel == Finished {
+                        s.button(
+                            row.part(258, 156),
+                            "Сравнить",
+                            Action::Compare,
+                            Style::Normal,
+                        );
+                    }
                     if !view.current_saved() || view.saving() || view.running() {
                         s.button(
                             row.part(0, 250),

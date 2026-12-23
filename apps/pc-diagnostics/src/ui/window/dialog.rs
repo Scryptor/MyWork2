@@ -25,11 +25,15 @@ pub(super) fn choose(picker: Picker) -> Option<PathBuf> {
     let mut buffer = vec![0u16; 32768];
     unsafe {
         match picker {
-            Picker::Open => {
+            Picker::Open | Picker::Compare => {
                 let mut dialog = OPENFILENAMEW {
                     lStructSize: size_of::<OPENFILENAMEW>() as u32,
                     lpstrFilter: w!("Отчёты MyWork (*.mwdiag)\0*.mwdiag\0Все файлы\0*.*\0"),
-                    lpstrTitle: w!("Открыть отчёт"),
+                    lpstrTitle: if picker == Picker::Compare {
+                        w!("Выбрать второй отчёт")
+                    } else {
+                        w!("Открыть отчёт")
+                    },
                     lpstrFile: buffer.as_mut_ptr(),
                     nMaxFile: buffer.len() as u32,
                     Flags: OFN_EXPLORER

@@ -3,6 +3,7 @@
 mod actions;
 mod charts;
 mod checks;
+mod compare;
 mod disk;
 mod display;
 mod files;
@@ -24,6 +25,7 @@ use crate::{
 pub use actions::{Action, Effect, Picker, UiEvent, reduce};
 pub use charts::{ChartAction, ChartFrame, CheckedLoad, LoadPlan, SensorGroup};
 pub use checks::Control;
+pub use compare::{CompareJob, CompareTab, ComparisonView};
 pub use disk::{DiskAction, DiskJob, DiskList};
 pub use display::Fill;
 pub use files::{FileOp, Files, SaveSource};
@@ -109,6 +111,7 @@ impl Access {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Page {
+    Comparison,
     Charts,
     Start,
     All,
@@ -139,6 +142,8 @@ pub enum Detail {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Panel {
+    Compare,
+    RepeatProfile,
     Location,
     Verdict,
     Peer,
@@ -164,6 +169,7 @@ impl Panel {
                 | Self::Peer
                 | Self::Note
                 | Self::CheckNote
+                | Self::Compare
                 | Self::Open
                 | Self::Folder
                 | Self::Recover
@@ -191,6 +197,7 @@ pub struct ViewState {
     property: Option<(String, String)>,
     live: Option<Session>,
     opened: Option<Opened>,
+    comparison: compare::Workspace,
     recovery: Vec<Recovery>,
     recovery_folder: Option<PathBuf>,
     recovered_id: Option<crate::Uuid>,
@@ -232,6 +239,7 @@ impl ViewState {
             property: None,
             live: None,
             opened: None,
+            comparison: Default::default(),
             recovery: vec![],
             recovery_folder: None,
             recovered_id: None,

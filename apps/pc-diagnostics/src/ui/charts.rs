@@ -1,6 +1,6 @@
 //! Пока мастер просматривает показания, они не меняют осмотр. При старте
 //! записи фиксируются конкретные экземпляры, метрики, источники и порядок.
-mod draw;
+pub(super) mod draw;
 mod profile;
 use super::*;
 use crate::{
@@ -407,6 +407,7 @@ impl ViewState {
         {
             self.charts
                 .update(frame, self.live.as_ref().unwrap(), complete_gpu_list);
+            self.bind_repeat();
         }
     }
 
@@ -479,11 +480,13 @@ impl ViewState {
                     .draft
                     .targets(self.charts.frame.as_ref(), self.live.as_ref().unwrap());
                 if let Some(item) = targets.into_iter().nth(index) {
+                    self.charts.draft.repeating = None;
                     self.charts.draft.toggle(item);
                 }
             }
             Duration(phase, up) if self.running() && self.charts.profile => {
                 if let Some(next) = self.charts.draft.adjusted(phase, up) {
+                    self.charts.draft.repeating = None;
                     self.charts.draft.durations = next;
                 }
             }

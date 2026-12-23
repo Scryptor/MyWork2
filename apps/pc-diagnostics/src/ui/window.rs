@@ -576,6 +576,21 @@ impl Window {
                     let _ = tx.send(Reply::Event(UiEvent::Suggested(dialog::suggestion())));
                 });
             }
+            Effect::Compare(job) => {
+                let token = job.token;
+                if thread::Builder::new()
+                    .name("mwdiag-compare".into())
+                    .spawn(move || {
+                        let _ = tx.send(Reply::Event(job.execute()));
+                    })
+                    .is_err()
+                {
+                    self.dispatch(UiEvent::Compared(
+                        token,
+                        Err("Не удалось запустить сравнение.".into()),
+                    ));
+                }
+            }
             Effect::File(job) => {
                 if self.file_tx.send(job).is_err() {
                     self.view.write_failed();

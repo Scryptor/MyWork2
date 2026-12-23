@@ -310,6 +310,7 @@ pub fn compose(view: &ViewState, width: i32, height: i32) -> Scene {
         start::panel(&mut scene, view, panel);
     } else {
         match view.page {
+            Page::Comparison => compare::draw(&mut scene, view),
             Page::Charts => charts::draw(&mut scene, view),
             Page::Start => start::home(&mut scene, view),
             Page::All => start::all(&mut scene, view),
@@ -425,6 +426,9 @@ fn status_line(view: &ViewState) -> (String, Color) {
             "Нет сохранённой копии"
         };
         return (format!("{text}   ·   {saved}"), color);
+    }
+    if view.comparing() {
+        return ("Сравниваем отчёты…".into(), MUTED);
     }
     if let Some(notice) = &view.notice {
         return (notice.clone(), AQUA);

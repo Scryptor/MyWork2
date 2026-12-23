@@ -16,6 +16,7 @@ pub(super) struct Target {
 pub(super) struct Draft {
     pub durations: [u32; 3],
     selected: Vec<Target>,
+    pub(super) repeating: Option<Arc<Report>>,
 }
 
 impl Default for Draft {
@@ -23,6 +24,7 @@ impl Default for Draft {
         Self {
             durations: BASE_PHASES,
             selected: vec![],
+            repeating: None,
         }
     }
 }
@@ -204,14 +206,78 @@ impl ViewState {
             }
         }
         let [idle_s, load_s, cooldown_s] = draft.durations;
-        Ok(ProfileRequest {
+        let mut request = ProfileRequest {
             algorithm: algorithm.into(),
             targets,
             requested,
             idle_s,
             load_s,
             cooldown_s,
-        })
+        };
+        if let Some(source) = &draft.repeating {
+            let expected = report::compare::mapped_request(source, session.view())?;
+            // Состав и цели в файле записаны независимо. Сохраняем
+            // исходный порядок нагрузок после проверки полного набора.
+            if expected.requested.len() == request.requested.len()
+                && expected
+                    .requested
+                    .iter()
+                    .all(|w| request.requested.contains(w))
+            {
+                request.requested.clone_from(&expected.requested);
+            }
+            if expected != request {
+                return Err(Refusal::Mapping);
+            }
+        }
+        Ok(request)
+    }
+
+    pub(in crate::ui) fn prepare_repeat(&mut self, source: Arc<Report>) {
+        let request = report::repeat_profile(&source);
+        self.chart_open();
+        self.charts.profile = true;
+        self.charts.draft = Draft {
+            durations: [request.idle_s, request.load_s, request.cooldown_s],
+            repeating: Some(source),
+            selected: vec![],
+        };
+        self.charts.refusal = None;
+        self.bind_repeat();
+    }
+
+    pub(super) fn bind_repeat(&mut self) {
+        let draft = &mut self.charts.draft;
+        let (Some(source), Some(session), Some(frame)) =
+            (&draft.repeating, &self.live, &self.charts.frame)
+        else {
+            return;
+        };
+        if !draft.selected.is_empty() || !self.charts.profile || self.charts.expired {
+            return;
+        }
+        let Ok(request) = report::compare::mapped_request(source, session.view()) else {
+            return;
+        };
+        let items = draft.targets(Some(frame), session);
+        let mut selected = vec![];
+        for id in request.targets {
+            let mut found = items.iter().filter(|t| t.device.as_ref() == Some(&id));
+            let Some(item) = found.next() else {
+                return;
+            };
+            if found.next().is_some() || !request.requested.contains(&item.work) {
+                return;
+            }
+            selected.push(item.clone());
+        }
+        if request
+            .requested
+            .iter()
+            .all(|w| selected.iter().any(|t| t.work == *w))
+        {
+            draft.selected = selected;
+        }
     }
 }
 
@@ -278,7 +344,11 @@ impl ViewState {
         if self.charts.action_base != base || self.charts.review.is_some() {
             return Err(Refusal::Mapping);
         }
-        self.profile_devices()?;
+        if self.charts.draft.repeating.is_some() {
+            self.requested_profile(crate::load::ALGORITHM)?;
+        } else {
+            self.profile_devices()?;
+        }
         let power = self.charts.frame.as_ref().ok_or(Refusal::Device)?.power;
         if power == Power::Unknown {
             return Err(Refusal::Power);

@@ -37,7 +37,7 @@ pub(super) fn check_status(status: CheckStatus) -> (&'static str, Color) {
     }
 }
 
-fn group(g: Group) -> &'static str {
+pub(super) fn group(g: Group) -> &'static str {
     match g {
         Group::System => "Компьютер и Windows",
         Group::Pnp => "Устройства и драйверы",
@@ -49,7 +49,7 @@ fn group(g: Group) -> &'static str {
     }
 }
 
-fn group_status(g: GroupState) -> (&'static str, Color) {
+pub(super) fn group_status(g: GroupState) -> (&'static str, Color) {
     use GroupState::*;
     match g {
         NotRequested => ("Не запрашивалось", MUTED),
@@ -109,7 +109,7 @@ impl Row {
     }
 }
 
-fn device_row(r: &Report, d: &Device, index: usize) -> Row {
+pub(super) fn device_status(r: &Report, d: &Device) -> (String, Color) {
     use DeviceFinding::*;
     let finding = classify_device(d);
     let status = match (finding, d.problem_code) {
@@ -138,10 +138,15 @@ fn device_row(r: &Report, d: &Device, index: usize) -> Row {
         StartFailed | ReportedFailure => RED,
         _ => AMBER,
     };
+    (status, color)
+}
+
+fn device_row(r: &Report, d: &Device, index: usize) -> Row {
+    let (status, color) = device_status(r, d);
     Row::new(device_label(index + 1, d), status, color).link(Action::Detail(Detail::Device(index)))
 }
 
-fn device_label(number: usize, d: &Device) -> String {
+pub(super) fn device_label(number: usize, d: &Device) -> String {
     let mut label = format!("№{number}   {}", d.name);
     if let Some(place) = &d.location {
         label.push_str(&format!(" · {place}"));
@@ -168,7 +173,7 @@ fn target<'a>(r: &'a Report, c: &Check) -> Option<(usize, &'a Device)> {
         .map(|(i, d)| (i + 1, d))
 }
 
-fn check_name(id: CheckId) -> &'static str {
+pub(super) fn check_name(id: CheckId) -> &'static str {
     match id {
         CheckId::AudioLeft => "Звук слева",
         CheckId::AudioRight => "Звук справа",
@@ -509,6 +514,17 @@ pub(super) fn summary(s: &mut Scene, view: &ViewState, tab: Tab) {
             Style::Selected,
         );
     }
+    right -= 116;
+    s.button(
+        top.part(right, 116).inset(1),
+        "Сравнить",
+        Action::Compare,
+        if view.comparing() {
+            Style::Disabled
+        } else {
+            Style::Normal
+        },
+    );
     s.title(top.part(0, right - 8), title);
     let sub = b.row(line, hint);
     let pending = r.collection.groups.values().filter(|g| g.waiting()).count();
@@ -579,6 +595,9 @@ pub(super) fn summary(s: &mut Scene, view: &ViewState, tab: Tab) {
     }
     if view.can_cleanup() {
         actions.push(("Удалить рабочую копию", Action::Cleanup));
+    }
+    if r.run.profile.is_some() && !view.running() {
+        actions.push(("Повторить профиль", Action::RepeatProfile));
     }
     actions.push(("Папка для отчётов", Action::Folder));
     let count = actions.len() as i32;
@@ -1076,7 +1095,7 @@ pub(super) fn recovery(s: &mut Scene, view: &ViewState) {
     table(s, view, b.row(51, b.h - 51), &rows);
 }
 
-fn key(k: &str) -> &str {
+pub(super) fn key(k: &str) -> &str {
     match k {
         "os" => "Система",
         "os_edition" => "Выпуск Windows",
@@ -1148,7 +1167,7 @@ fn key(k: &str) -> &str {
     }
 }
 
-fn value(r: &Report, e: &InventoryEntry) -> String {
+pub(super) fn value(r: &Report, e: &InventoryEntry) -> String {
     if matches!(
         e.key.as_str(),
         "gpu_temperature_available" | "cpu_temperature_available" | "memory_status_available"

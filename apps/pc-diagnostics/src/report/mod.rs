@@ -1,6 +1,7 @@
 //! Один переносимый снимок .mwdiag. Чтение не создаёт сеанс и не обращается к устройствам.
 mod archive;
 mod checkpoint;
+pub mod compare;
 pub mod fields;
 mod json;
 mod recovery;
@@ -10,6 +11,7 @@ pub use archive::{decode, encode};
 pub use checkpoint::{
     CheckpointDelta, CheckpointSchedule, CheckpointStatus, CheckpointStore, CheckpointTrigger,
 };
+pub use compare::{Comparison, compare, repeat_profile};
 pub use recovery::{Recovery, RestoredCheckpoint, cleanup_working_copy, recover};
 pub use store::{ExportMedia, SaveError, SavedRevision, Store, check_storage};
 pub use validate::validate;

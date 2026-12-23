@@ -263,7 +263,7 @@ pub(in crate::ui) fn draw(s: &mut Scene, v: &ViewState) {
     }
 }
 
-fn description(r: &Report, i: usize) -> Option<(Metric, String)> {
+pub(in crate::ui) fn description(r: &Report, i: usize) -> Option<(Metric, String)> {
     let channel = r.channels.get(i)?;
     let (n, d) = r
         .devices
@@ -460,6 +460,14 @@ fn show_live(s: &mut Scene, area: Rect, item: &Live, g: &SensorGroup, editable: 
     );
 }
 
+fn duration(seconds: u32) -> String {
+    if seconds.is_multiple_of(60) {
+        format!("{} мин", seconds / 60)
+    } else {
+        format!("{seconds} с")
+    }
+}
+
 fn profile(s: &mut Scene, v: &ViewState, sub: Rect, pane: Rect) {
     let Some(session) = v.session() else { return };
     let draft = &v.charts.draft;
@@ -505,10 +513,10 @@ fn profile(s: &mut Scene, v: &ViewState, sub: Rect, pane: Rect) {
         s.label(
             sub,
             format!(
-                "Покой {} мин   ·   Нагрузка {} мин   ·   Остывание {} мин   ·   {}",
-                idle / 60,
-                load / 60,
-                cool / 60,
+                "Покой {}   ·   Нагрузка {}   ·   Остывание {}   ·   {}",
+                duration(idle),
+                duration(load),
+                duration(cool),
                 power(review.power)
             ),
             15,
@@ -526,7 +534,15 @@ fn profile(s: &mut Scene, v: &ViewState, sub: Rect, pane: Rect) {
         );
         s.label(
             pane.row(line, line),
-            "Проверьте охлаждение и питание. При опасных признаках сразу остановите тест.",
+            if draft
+                .repeating
+                .as_ref()
+                .is_some_and(|r| r.run.power != review.power)
+            {
+                "Питание изменилось. Проверьте охлаждение. При опасности остановите тест."
+            } else {
+                "Проверьте охлаждение и питание. При опасных признаках сразу остановите тест."
+            },
             15,
             SOFT,
             false,
@@ -600,7 +616,7 @@ fn profile(s: &mut Scene, v: &ViewState, sub: Rect, pane: Rect) {
         }
         s.label(
             group.part(width, group.w - 2 * width),
-            format!("{} {} мин", phase(p), draft.durations[i] / 60),
+            format!("{} {}", phase(p), duration(draft.durations[i])),
             if s.compact { 14 } else { 16 },
             SOFT,
             true,
@@ -612,6 +628,24 @@ fn profile(s: &mut Scene, v: &ViewState, sub: Rect, pane: Rect) {
     let needs = draft.needs_recording(session);
     let status = if needs {
         "Сохраните отчёт. Для другого состава нужен новый связанный осмотр.".into()
+    } else if let Some(source) = &draft.repeating {
+        if source.collection.mode == crate::CollectionMode::Selected {
+            "Для нового допуска выберите цели на этом ПК.".into()
+        } else if source
+            .run
+            .profile
+            .as_ref()
+            .is_some_and(|p| p.algorithm != crate::load::ALGORITHM)
+        {
+            "Алгоритм отличается. Выберите местный профиль или наблюдение.".into()
+        } else if draft.count() == 0 {
+            "Цели не сопоставлены. Проверьте устройства или выберите их заново.".into()
+        } else {
+            format!(
+                "Выбрано {} · Нужны свежие данные и проверенный предел",
+                draft.count()
+            )
+        }
     } else if targets.is_empty() {
         "Проверяем доступность устройств".into()
     } else {
@@ -634,7 +668,15 @@ fn profile(s: &mut Scene, v: &ViewState, sub: Rect, pane: Rect) {
             pane.row(0, h).part(pane.w - width, width),
             "Проверить допуск",
             Action::Chart(ChartAction::Review(v.charts.action_base)),
-            if draft.count() > 0 && !v.charts.expired {
+            if draft.count() > 0
+                && !v.charts.expired
+                && draft.repeating.as_ref().is_none_or(|r| {
+                    r.run
+                        .profile
+                        .as_ref()
+                        .is_some_and(|p| p.algorithm == crate::load::ALGORITHM)
+                })
+            {
                 Style::Primary
             } else {
                 Style::Disabled
@@ -679,7 +721,7 @@ fn profile(s: &mut Scene, v: &ViewState, sub: Rect, pane: Rect) {
     }
 }
 
-fn clock(ms: u64) -> String {
+pub(in crate::ui) fn clock(ms: u64) -> String {
     let total = ms / 1000;
     if total >= 3600 {
         format!("{}:{:02}:{:02}", total / 3600, total / 60 % 60, total % 60)
@@ -688,7 +730,7 @@ fn clock(ms: u64) -> String {
     }
 }
 
-fn power(power: Power) -> &'static str {
+pub(in crate::ui) fn power(power: Power) -> &'static str {
     match power {
         Power::Ac => "Питание от сети",
         Power::Battery => "От батареи",
@@ -696,7 +738,7 @@ fn power(power: Power) -> &'static str {
     }
 }
 
-fn source(key: &str) -> &str {
+pub(in crate::ui) fn source(key: &str) -> &str {
     match key {
         "demo" => "Учебный пример",
         "lhm_wmi" => "WMI · LibreHardwareMonitor",
@@ -710,7 +752,7 @@ fn source(key: &str) -> &str {
     }
 }
 
-fn phase(p: PhaseKind) -> &'static str {
+pub(in crate::ui) fn phase(p: PhaseKind) -> &'static str {
     match p {
         PhaseKind::Idle => "Покой",
         PhaseKind::Load => "Нагрузка",
@@ -719,7 +761,7 @@ fn phase(p: PhaseKind) -> &'static str {
     }
 }
 
-fn unit(u: Unit) -> &'static str {
+pub(in crate::ui) fn unit(u: Unit) -> &'static str {
     match u {
         Unit::DegC => "°C",
         Unit::Percent => "%",
@@ -732,7 +774,7 @@ fn unit(u: Unit) -> &'static str {
     }
 }
 
-fn number(v: f64, u: Unit) -> String {
+pub(in crate::ui) fn number(v: f64, u: Unit) -> String {
     let n = if u == Unit::Bytes {
         v / 1_073_741_824.
     } else {
@@ -1004,7 +1046,7 @@ fn draw_plot(
     }
 }
 
-fn bounds(unit: Unit, min: f64, max: f64) -> (f64, f64) {
+pub(in crate::ui) fn bounds(unit: Unit, min: f64, max: f64) -> (f64, f64) {
     // Малое изменение (например, на одну страницу памяти) не должно
     // превращаться в скачок на всю высоту при одинаковых подписях шкалы.
     let step = match unit {
@@ -1074,6 +1116,15 @@ fn intervals(r: &Report, channel: &Channel, start: u64, end: u64) -> Vec<Interva
         }
     }
     found
+}
+
+pub(in crate::ui) fn throttle(
+    r: &Report,
+    channel: &Channel,
+    start: u64,
+    end: u64,
+) -> Option<String> {
+    annotation(&intervals(r, channel, start, end), start)
 }
 
 fn annotation(limits: &[Interval], start: u64) -> Option<String> {

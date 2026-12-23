@@ -545,6 +545,42 @@ impl Session {
             .insert(group, GroupState::Running);
     }
 
+    /// Временное представление для окна. Номер публичной редакции
+    /// не расходуется и старый номер не приписывается новым данным.
+    pub(crate) fn preview(&self) -> Arc<Report> {
+        if !self.has_changes() {
+            return self.report.clone();
+        }
+        let mut draft = (*self.report).clone();
+        draft.revision = 0;
+        draft.elapsed_ms = self.elapsed_ms();
+        draft.captured_at = self.clock.utc;
+        Arc::new(draft)
+    }
+
+    /// Привязка только по явной команде мастера. Никогда не переписываем
+    /// чужое содержимое, не переносим номер заказа или прежнее согласие.
+    pub(crate) fn link(&mut self, previous: &Report) -> Result<(), SessionError> {
+        let baseline = crate::report::compare::key(previous);
+        if self.report.state != State::Running
+            || self.report.revision >= i32::MAX as u32
+            || self.report.run.mode == RunMode::Stress
+            || previous.report_id == self.report.report_id
+            || previous
+                .baseline
+                .is_some_and(|k| k.report_id == self.report.report_id)
+            || !(1..=i32::MAX as u32).contains(&baseline.revision)
+            || self.report.baseline.is_some_and(|k| k != baseline)
+        {
+            return Err(SessionError::InvalidTransition);
+        }
+        if self.report.baseline.is_none() {
+            self.change().baseline = Some(baseline);
+            self.consent = None;
+        }
+        Ok(())
+    }
+
     pub fn snapshot(&mut self, now: Timestamp) -> Arc<Report> {
         if self.report.state == State::Running
             && self.report.revision < i32::MAX as u32
