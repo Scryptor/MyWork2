@@ -1,5 +1,6 @@
 //! Сводка и просмотр используют одни и те же данные. Статус драйвера,
 //! подтверждение мастера и полнота опроса отображаются независимо.
+pub mod presentation;
 use super::{scene::*, *};
 use crate::{
     Check, CheckId, CheckStatus, CollectionMode, Device, DeviceFinding, Driver, Group, GroupState,
@@ -221,7 +222,7 @@ fn check_row(c: &Check, index: usize, devices: &HashMap<&str, (usize, &Device)>)
     Row::new(attempt(c, device), text, color).link(Action::Detail(Detail::Check(index)))
 }
 
-fn overview(view: &ViewState, r: &Report) -> Vec<Row> {
+fn overview(view: Option<&ViewState>, r: &Report) -> Vec<Row> {
     let mut rows = vec![];
     if r.run.state == RunState::Protected || r.run.state == RunState::Interrupted {
         rows.push(Row::new("Прогон", run(r), AMBER).link(Action::Tab(Tab::File)));
@@ -294,7 +295,7 @@ fn overview(view: &ViewState, r: &Report) -> Vec<Row> {
         }
     }
     if r.collection.mode == CollectionMode::Full {
-        if view.notifications_missing {
+        if view.is_some_and(|v| v.notifications_missing) {
             rows.push(Row::new(
                 "Изменения устройств",
                 "Обновляйте список вручную",
@@ -312,7 +313,7 @@ fn overview(view: &ViewState, r: &Report) -> Vec<Row> {
                 rows.push(device_row(r, d, index));
             }
         }
-        if let Some(session) = view.session()
+        if let Some(session) = view.and_then(ViewState::session)
             && !session.unmatched_gpu_temperatures().is_empty()
         {
             rows.push(Row::new(
@@ -367,7 +368,7 @@ fn overview(view: &ViewState, r: &Report) -> Vec<Row> {
 
 fn rows_for(view: &ViewState, r: &Report, tab: Tab) -> Vec<Row> {
     match tab {
-        Tab::Overview => overview(view, r),
+        Tab::Overview => overview(Some(view), r),
         Tab::Devices => r
             .devices
             .iter()
@@ -425,12 +426,7 @@ fn rows_for(view: &ViewState, r: &Report, tab: Tab) -> Vec<Row> {
             .history
             .iter()
             .map(|entry| {
-                let label = match entry.kind {
-                    HistoryKind::Whea => "WHEA",
-                    HistoryKind::DisplayReset => "Перезапуск видеодрайвера",
-                    HistoryKind::Disk => "Ошибка диска",
-                    HistoryKind::UnexpectedRestart => "Нештатная перезагрузка",
-                };
+                let label = presentation::history(entry.kind);
                 Row::new(
                     format!("{label} · код {} · ×{}", entry.code, entry.count),
                     format!(
@@ -769,12 +765,7 @@ fn push_device(rows: &mut Vec<Row>, number: usize, d: &Device) {
 }
 
 fn driver(rows: &mut Vec<Row>, d: &Driver, label: &str) {
-    let signature = match d.signature {
-        Signature::Signed => "Подписан",
-        Signature::Unsigned => "Без подписи",
-        Signature::Invalid => "Недействительная подпись",
-        Signature::Unknown => "Нет сведений о подписи",
-    };
+    let signature = presentation::signature(d.signature);
     rows.push(Row::new(
         label,
         signature,
@@ -897,6 +888,33 @@ fn manual_details(rows: &mut Vec<Row>, c: &Check) {
     }
 }
 
+fn observations(rows: &mut Vec<Row>, c: &Check) {
+    if checks::supported(c.id)
+        || matches!(
+            c.id,
+            CheckId::StorageRead
+                | CheckId::CpuCompute
+                | CheckId::GpuCompute
+                | CheckId::MemoryPattern
+        )
+    {
+        rows.push(Row::new("Наблюдение", checks::observation(c), SOFT));
+    }
+    if c.id == CheckId::KeyboardKeys {
+        keyboard_details(rows, &c.details);
+    }
+    if crate::checks::manual::supported(c.id) {
+        manual_details(rows, c);
+    }
+    if c.id == CheckId::WifiConnection && c.details.connected == Some(true) {
+        rows.push(Row::new(
+            "Wi-Fi",
+            checks::wireless_metrics(&c.details, c.details.reason),
+            SOFT,
+        ));
+    }
+}
+
 pub(super) fn detail(s: &mut Scene, view: &ViewState, detail: Detail) {
     let Some(r) = view.report() else { return };
     let mut rows = vec![];
@@ -988,15 +1006,7 @@ pub(super) fn detail(s: &mut Scene, view: &ViewState, detail: Detail) {
             let Some(c) = r.checks.get(i) else { return };
             let (label, color) = check_status(c.status);
             rows.push(Row::new(format!("Попытка {}", c.attempt), label, color));
-            rows.push(Row::new(
-                "Способ",
-                match c.method {
-                    Method::Manual => "Мастер",
-                    Method::Assisted => "Вместе с мастером",
-                    Method::Automatic => "Автоматически",
-                },
-                SOFT,
-            ));
+            rows.push(Row::new("Способ", presentation::method(c.method), SOFT));
             if let Some(at) = i64::try_from(c.at_ms)
                 .ok()
                 .and_then(chrono::TimeDelta::try_milliseconds)
@@ -1014,30 +1024,7 @@ pub(super) fn detail(s: &mut Scene, view: &ViewState, detail: Detail) {
                 SOFT,
             ));
             let device = target(r, c);
-            if checks::supported(c.id)
-                || matches!(
-                    c.id,
-                    CheckId::StorageRead
-                        | CheckId::CpuCompute
-                        | CheckId::GpuCompute
-                        | CheckId::MemoryPattern
-                )
-            {
-                rows.push(Row::new("Наблюдение", checks::observation(c), SOFT));
-            }
-            if c.id == CheckId::KeyboardKeys {
-                keyboard_details(&mut rows, &c.details);
-            }
-            if crate::checks::manual::supported(c.id) {
-                manual_details(&mut rows, c);
-            }
-            if c.id == CheckId::WifiConnection && c.details.connected == Some(true) {
-                rows.push(Row::new(
-                    "Wi-Fi",
-                    checks::wireless_metrics(&c.details, c.details.reason),
-                    SOFT,
-                ));
-            }
+            observations(&mut rows, c);
             if let Some((number, d)) = device {
                 push_device(&mut rows, number, d);
             }

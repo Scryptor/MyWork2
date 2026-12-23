@@ -34,6 +34,7 @@ pub use keyboard::KeyboardAction;
 pub use ports::{ManualAction, PointerButton, PointerEvent};
 pub use scene::{Button, Rect, Scene, compose};
 pub use send::{QueueJob, SendAction};
+pub use summary::presentation;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum LaunchMode {

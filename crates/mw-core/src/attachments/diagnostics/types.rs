@@ -124,7 +124,13 @@ impl DiagnosticSummary {
                 .transpose()?,
             model: report.machine.model.clone(),
             serial: report.machine.serial.clone(),
-            demo: report.channels.iter().any(|c| c.source == "demo"),
+            // У отдельной проверки без датчиков в v1 есть только пометка автора.
+            demo: report.channels.iter().any(|c| c.source == "demo")
+                || report
+                    .note
+                    .trim_start()
+                    .strip_prefix("Учебный пример")
+                    .is_some_and(|tail| tail.is_empty() || tail.starts_with(['.', ' ', '\n'])),
             full: report.collection.mode == pcd::CollectionMode::Full,
             protected: report.run.state == pcd::RunState::Protected,
             attempts: report.checks.len() as u32,

@@ -1,11 +1,16 @@
 //! Один и тот же оригинал попадает во входящие с флешки или от настольного хоста.
 //! До решения мастера запись не является частью заказа.
+mod comparison;
 mod decision;
+mod events;
 mod list;
 mod review;
 mod store;
 mod types;
+mod view;
+mod view_types;
 pub use types::*;
+pub use view_types::*;
 
 use crate::{Actor, Core, CoreError, core::read_snapshot};
 use mw_domain::permission::Permission;

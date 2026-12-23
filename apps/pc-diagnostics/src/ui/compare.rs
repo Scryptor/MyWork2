@@ -16,6 +16,33 @@ use crate::{
 pub(super) use draw::draw;
 pub(super) use repeat::repeat_panel;
 
+pub(super) fn explain(issue: Issue) -> &'static str {
+    table::reason(issue)
+}
+
+pub(super) fn export(a: &Report, b: &Report, result: &Comparison) -> presentation::Tables {
+    let tables = table::Tables::new(a, b, result);
+    let rows = |tab| {
+        tables
+            .rows(tab)
+            .iter()
+            .map(|row| presentation::Change {
+                title: row.title.clone(),
+                before: row.before.clone(),
+                after: row.after.clone(),
+                note: row.note.clone(),
+                tone: presentation::tone(row.tone),
+            })
+            .collect()
+    };
+    presentation::Tables {
+        conditions: rows(CompareTab::Conditions),
+        devices: rows(CompareTab::Devices),
+        checks: rows(CompareTab::Checks),
+        smart: rows(CompareTab::Smart),
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum CompareTab {
     Graph,

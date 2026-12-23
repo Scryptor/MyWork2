@@ -32,7 +32,7 @@ pub(super) enum Origin {
     File(Option<i64>),
 }
 
-fn digest(bytes: &[u8]) -> String {
+pub(super) fn digest(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
 }
 

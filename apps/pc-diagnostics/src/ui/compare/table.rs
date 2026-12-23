@@ -137,6 +137,20 @@ impl Tables {
                 note,
                 color,
             ));
+            // Сведения о пакете этой модели не подтверждают, что мастер
+            // повторно проверил именно тот же экземпляр периферии.
+            if pair.status == DeviceStatus::Unknown && pair.driver == DriverChange::Installed {
+                let package = to.and_then(|d| d.driver.as_ref());
+                devices.push(Row::new(
+                    format!("Драйвер модели · {}", d.name),
+                    "Нет драйвера".into(),
+                    package
+                        .and_then(|p| p.version.clone())
+                        .unwrap_or_else(|| "Назначен".into()),
+                    "Драйвер установлен",
+                    AQUA,
+                ));
+            }
             if d.kind == "gpu" {
                 let key = "gpu_temperature_available";
                 let x = from.and_then(|d| left.value(d.id.as_str(), key));
