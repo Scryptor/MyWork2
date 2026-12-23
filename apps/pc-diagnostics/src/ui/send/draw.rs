@@ -67,6 +67,114 @@ fn auto(v: &ViewState) -> Option<&'static str> {
     }
 }
 
+fn verification_button(s: &mut Scene, v: &ViewState, row: Rect, address: SocketAddr) -> Rect {
+    let trust = &v.delivery.trust;
+    let (label, style) = if trust.permit(address).is_some() {
+        ("Код сверен", Style::Selected)
+    } else if trust.checking.is_some_and(|(_, a)| a == address) {
+        ("Проверяем…", Style::Link)
+    } else if trust.error.is_some() {
+        ("Проверить связь", Style::Normal)
+    } else {
+        ("Сверить код", Style::Normal)
+    };
+    let width = if s.compact { 149 } else { 176 };
+    button(
+        s,
+        row.part(row.w - width, width),
+        label,
+        SendAction::Verify,
+        style,
+    );
+    row.part(0, row.w - width - 10)
+}
+
+fn verify(s: &mut Scene, v: &ViewState, b: Rect) {
+    let trust = &v.delivery.trust;
+    let h = ((b.h - 48) / 6).min(52);
+    let row = |i| b.row(i * h, h);
+    let Some(workshop) = v.verification_target() else {
+        line(s, row(0), "Проверьте выбранную мастерскую и заказ.", RED);
+        return;
+    };
+    line(s, row(0), describe(workshop), LIGHT);
+    let next = b.row(b.h - 42, 39);
+    let waiting = trust
+        .checking
+        .is_some_and(|(_, address)| address == workshop.address);
+    button(
+        s,
+        next.column(0, 2, 10),
+        "Проверить заново",
+        SendAction::CheckAgain,
+        if waiting {
+            Style::Disabled
+        } else {
+            Style::Normal
+        },
+    );
+    if let Some(recipient) = trust
+        .candidate
+        .as_ref()
+        .filter(|r| r.address() == workshop.address)
+    {
+        let hash = recipient.fingerprint();
+        line(
+            s,
+            row(1),
+            "Сверьте код на главном компьютере в MyWork → Настройки → Сеть.",
+            SOFT,
+        );
+        let code = b.row(h * 2, h * 2);
+        s.block(code, RAISED, BORDER, 8);
+        s.label(
+            code,
+            recipient.code(),
+            (h + 3).min(38),
+            AQUA,
+            true,
+            Align::Center,
+        );
+        line(s, row(4).part(0, 110), "SHA-256", MUTED);
+        for (i, part) in [&hash[..32], &hash[32..]].into_iter().enumerate() {
+            line(s, row(4 + i as i32).part(112, b.w - 112), part, SOFT);
+        }
+        button(
+            s,
+            next.column(1, 2, 10),
+            "Код совпадает",
+            SendAction::Confirm,
+            Style::Primary,
+        );
+    } else {
+        line(
+            s,
+            row(2),
+            if waiting {
+                "Получаем сертификат мастерской…"
+            } else {
+                trust
+                    .error
+                    .as_deref()
+                    .unwrap_or("Сверьте адрес и повторите проверку.")
+            },
+            AMBER,
+        );
+        line(
+            s,
+            row(4),
+            "Для сверки нужен доступ к MyWork. Файл можно передать позже.",
+            SOFT,
+        );
+        s.button(
+            next.column(1, 2, 10),
+            "Вернуться",
+            Action::Back,
+            Style::Normal,
+        );
+    }
+}
+
 fn home(s: &mut Scene, v: &ViewState, b: Rect) {
     let h = ((b.h - 50) / 4).min(if s.compact { 46 } else { 64 });
     let folder = v
@@ -93,6 +201,13 @@ fn home(s: &mut Scene, v: &ViewState, b: Rect) {
     {
         let row = b.row(i as i32 * h, h - 4);
         button(s, row.part(0, 200), label, action, Style::Normal);
+        let row = if i == 0
+            && let Some(w) = v.delivery.selected()
+        {
+            verification_button(s, v, row, w.address)
+        } else {
+            row
+        };
         line(
             s,
             row.part(216, row.w - 218),
@@ -105,7 +220,14 @@ fn home(s: &mut Scene, v: &ViewState, b: Rect) {
         line(
             s,
             status.part(0, status.w - 190),
-            format!("Автоотправка · {label}"),
+            format!(
+                "{} · {label}",
+                if v.delivery.trust.automatic.is_some() {
+                    "Автоотправка"
+                } else {
+                    "В очередь"
+                }
+            ),
             AQUA,
         );
         button(
@@ -124,7 +246,7 @@ fn home(s: &mut Scene, v: &ViewState, b: Rect) {
             if v.opened.is_some() && v.order().is_none() {
                 "Без заказа · укажите номер для очереди. Файл останется без изменений."
             } else {
-                "Приём пока недоступен. Можно сохранить отчёт и отложить отправку."
+                "Сверьте код мастерской для отправки. Без связи можно сохранить отчёт."
             },
             AMBER,
         );
@@ -348,7 +470,27 @@ fn preview(s: &mut Scene, v: &ViewState, b: Rect) {
     } else {
         "Автоотправка выключена. Можно выбрать одно предстоящее событие."
     };
-    line(s, slot(4), msg, if v.conflict() { RED } else { SOFT });
+    let approved = v
+        .target()
+        .is_some_and(|d| v.delivery.trust.permit(d.workshop.address).is_some());
+    if !v.conflict()
+        && !approved
+        && let Some(w) = v.delivery.selected()
+    {
+        let left = verification_button(s, v, slot(4), w.address);
+        line(
+            s,
+            left,
+            if target {
+                "До сверки снимок останется в очереди."
+            } else {
+                msg
+            },
+            AMBER,
+        );
+    } else {
+        line(s, slot(4), msg, if v.conflict() { RED } else { SOFT });
+    }
     let row = b.row(b.h - 42, 39);
     let can_finish = v.can_arm(Milestone::InspectionCompleted);
     let can_inventory = v.can_arm(Milestone::InventoryReady);
@@ -384,7 +526,9 @@ fn preview(s: &mut Scene, v: &ViewState, b: Rect) {
     button(
         s,
         row.column(index, count, 6),
-        if target {
+        if approved {
+            "Отправить сейчас"
+        } else if target {
             "Отложить сейчас"
         } else {
             "Сохранить только файл"
@@ -488,23 +632,73 @@ fn queue(s: &mut Scene, v: &ViewState, b: Rect) {
                 (None, Some(Ok(rows)))
                     if rows.iter().any(|w| w.address == target.workshop.address) =>
                 {
-                    "Мастерская найдена · Приём пока недоступен"
+                    "Мастерская найдена. Сверьте код для отправки."
                 }
                 (None, Some(Ok(_))) => "Мастерская не ответила. Выбранный адрес сохранён.",
                 (None, Some(Err(_))) => "Не удалось повторить поиск. Выбранный адрес сохранён.",
-                _ => "Повтор проверяет исходный файл. Приём в MyWork пока недоступен.",
+                _ => "Сверьте код для отправки сохранённого файла.",
             };
-            line(s, row(3), msg, AMBER);
+            let progress = &entry.progress;
+            let ready = v.delivery.trust.permit(target.workshop.address).is_some();
+            let rect = if progress.final_status() {
+                row(3)
+            } else {
+                verification_button(s, v, row(3), target.workshop.address)
+            };
+            let message = if let Some(error) = &progress.error {
+                error.as_str()
+            } else if progress.missing_reference {
+                "Квитанция только в этом окне. Проверьте запись на носитель."
+            } else if progress.confirmed.is_some() {
+                "Квитанция MyWork проверена. Оригинал сохранён."
+            } else if ready && progress.hint.is_some() {
+                "Обновление статуса не пересылает архив."
+            } else if ready {
+                "Отправится эта редакция без изменений."
+            } else {
+                msg
+            };
+            line(
+                s,
+                rect,
+                message,
+                if ready && progress.error.is_none() {
+                    SOFT
+                } else {
+                    AMBER
+                },
+            );
         }
     }
     line(s, row(4), file.path.to_string_lossy(), SOFT);
-    if matches!(status, Status::Only(_)) {
+    if matches!(status, Status::Only(_)) || entry.progress.final_status() {
+        return;
+    }
+    let ready = status.destination().is_some_and(|(target, _)| {
+        !v.differs(target) && v.delivery.trust.permit(target.workshop.address).is_some()
+    });
+    if entry.progress.has_receipt() {
+        button(
+            s,
+            b.row(b.h - 42, 39).part(0, 252),
+            "Обновить статус",
+            SendAction::RefreshStatus,
+            if ready && !entry.progress.busy() {
+                Style::Primary
+            } else {
+                Style::Disabled
+            },
+        );
         return;
     }
     button(
         s,
         b.row(b.h - 42, 39).part(0, 252),
-        "Повторить проверку",
+        if ready {
+            "Отправить сейчас"
+        } else {
+            "Повторить проверку"
+        },
         SendAction::Retry,
         if !v.retry_busy(entry) {
             Style::Primary
@@ -529,7 +723,7 @@ pub(in crate::ui) fn draw(s: &mut Scene, v: &ViewState, b: Rect, panel: Panel) {
             line(
                 s,
                 b.row(90, 32),
-                "Адрес используется только для локальной очереди.",
+                "Сначала проверим сертификат. До вашей команды отчёт останется на компьютере.",
                 AMBER,
             );
             s.button(
@@ -540,6 +734,7 @@ pub(in crate::ui) fn draw(s: &mut Scene, v: &ViewState, b: Rect, panel: Panel) {
             );
         }
         Panel::SendPreview => preview(s, v, b),
+        Panel::VerifyWorkshop => verify(s, v, b),
         Panel::Contents => contents(s, v, b),
         Panel::Queue => queue(s, v, b),
         _ => (),

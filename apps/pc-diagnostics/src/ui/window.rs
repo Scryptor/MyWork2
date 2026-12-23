@@ -620,6 +620,40 @@ impl Window {
                     DestroyWindow(self.hwnd);
                 }
             }
+            Effect::Network(job) => {
+                // Сетевые ожидания не занимают поток окна и очередь записи.
+                // Лимит общий для всех осмотров, в том числе уже закрытых.
+                static ACTIVE: std::sync::atomic::AtomicUsize =
+                    std::sync::atomic::AtomicUsize::new(0);
+                use std::sync::atomic::Ordering;
+                struct Slot;
+                impl Drop for Slot {
+                    fn drop(&mut self) {
+                        ACTIVE.fetch_sub(1, Ordering::AcqRel);
+                    }
+                }
+                let refused = job.refused();
+                if ACTIVE
+                    .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+                        (n < 4).then_some(n + 1)
+                    })
+                    .is_err()
+                {
+                    self.dispatch(refused);
+                    return;
+                }
+                let slot = Slot;
+                if thread::Builder::new()
+                    .name("mwdiag-delivery".into())
+                    .spawn(move || {
+                        let _slot = slot;
+                        let _ = tx.send(Reply::Event(job.execute()));
+                    })
+                    .is_err()
+                {
+                    self.dispatch(refused);
+                }
+            }
             Effect::FindWorkshop => {
                 let Some(token) = self.view.discovery_token() else {
                     return;

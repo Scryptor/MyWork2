@@ -3,20 +3,12 @@
 mod http;
 mod tls;
 
+use super::Recipient;
 use super::{
     DeliveryError as Error, DeliveryState, PendingSend, Receipt, Transport, Workshop, reconcile,
     wire::{self, Descriptor, Grant, Offer, Rejection, Reply, Submission},
 };
-use rustls::pki_types::CertificateDer;
-use sha2::{Digest, Sha256};
-use std::{fmt::Write as _, net::SocketAddr};
-
-#[derive(Clone, Debug)]
-pub struct Recipient {
-    address: SocketAddr,
-    socket: SocketAddr,
-    cert: CertificateDer<'static>,
-}
+use std::net::SocketAddr;
 
 /// Проба без HTTP. Перед вызовом send/status мастер сверяет показанный код с MyWork.
 pub fn inspect_recipient(address: SocketAddr) -> Result<Recipient, Error> {
@@ -41,34 +33,11 @@ fn inspect(address: SocketAddr, socket: SocketAddr) -> Result<Recipient, Error> 
     Ok(Recipient {
         address,
         socket,
-        cert,
+        cert: cert.to_vec(),
     })
 }
 
 impl Recipient {
-    pub fn address(&self) -> SocketAddr {
-        self.address
-    }
-
-    pub fn fingerprint(&self) -> String {
-        let mut text = String::with_capacity(64);
-        for b in Sha256::digest(&self.cert) {
-            let _ = write!(text, "{b:02X}");
-        }
-        text
-    }
-
-    pub fn code(&self) -> String {
-        let hash = self.fingerprint();
-        format!(
-            "{} {} {} {}",
-            &hash[..4],
-            &hash[4..8],
-            &hash[8..12],
-            &hash[12..16]
-        )
-    }
-
     pub fn status(&self, receipt: &Receipt) -> Result<Receipt, Error> {
         if receipt.address != self.address {
             return Err(Error::WrongRecipient);
@@ -95,6 +64,20 @@ impl Recipient {
 
 impl Transport for Recipient {
     fn send(&self, item: &PendingSend) -> Result<Receipt, Error> {
+        self.send_while(item, &|| true)
+    }
+}
+
+impl Recipient {
+    /// Не начинаем передачу, если мастер изменил цель во время сверки или записи.
+    pub(crate) fn send_while(
+        &self,
+        item: &PendingSend,
+        allowed: &dyn Fn() -> bool,
+    ) -> Result<Receipt, Error> {
+        if !allowed() {
+            return Err(Error::Cancelled);
+        }
         if item.target.workshop.address != self.address {
             return Err(Error::WrongRecipient);
         }
@@ -110,6 +93,9 @@ impl Transport for Recipient {
             },
         };
         let prefix = submission.prefix()?;
+        if !allowed() {
+            return Err(Error::Cancelled);
+        }
         let grant: Grant = self.json(wire::OFFER, &submission.offer)?;
         if grant.offer != submission.offer {
             return Err(Error::Incompatible);
@@ -117,7 +103,7 @@ impl Transport for Recipient {
         if !grant.valid() {
             return Err(Error::Untrusted);
         }
-        let reply: Reply = self.post(wire::UPLOAD, &prefix, Some((grant.id, &archive)))?;
+        let reply: Reply = self.post(wire::UPLOAD, &prefix, Some((grant.id, &archive)), allowed)?;
         if !reply.proof().valid() || reply.report != submission.report {
             return Err(Error::Unconfirmed);
         }

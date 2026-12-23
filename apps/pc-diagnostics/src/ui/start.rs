@@ -525,7 +525,7 @@ pub(super) fn stage(stage: Stage) -> &'static str {
     match stage {
         Stage::Before => "До ремонта",
         Stage::After => "После ремонта",
-        Stage::Standalone => "Без привязки",
+        Stage::Standalone => "Без привязки к этапу",
     }
 }
 
@@ -546,6 +546,7 @@ pub(super) fn panel(s: &mut Scene, view: &ViewState, panel: Panel) {
         Recover => "Восстановить осмотр",
         Send => "Передача в MyWork",
         SendPreview => "Предпросмотр отчёта",
+        VerifyWorkshop => "Сверка с MyWork",
         Address => "Адрес мастерской",
         Workshops => "Мастерские в локальной сети",
         SendOrder => "Этап и заказ",
@@ -750,7 +751,7 @@ pub(super) fn panel(s: &mut Scene, view: &ViewState, panel: Panel) {
             tip(s, 0, "В отчёт войдут результаты до остановки.", AMBER);
             primary(s, "Остановить и завершить");
         }
-        Send | Workshops | Address | SendPreview | Queue | Contents => {
+        Send | Workshops | Address | SendPreview | Queue | Contents | VerifyWorkshop => {
             send::draw(s, view, body, panel)
         }
         Finished | Close | Cleanup => {

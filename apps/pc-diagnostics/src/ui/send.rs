@@ -1,6 +1,7 @@
 //! Форма передачи работает поверх любой проверки. При подтверждении
 //! окно фиксирует редакцию и адресата. Обе записи выполняются в Files.
 mod draw;
+mod network;
 use super::*;
 use crate::{
     Baseline, CollectionMode, Event, Milestone, Order, Uuid,
@@ -8,6 +9,8 @@ use crate::{
     report::CheckpointTrigger,
 };
 pub(super) use draw::draw;
+pub use network::{NetworkAction, NetworkJob};
+use network::{Progress, Trust};
 use std::net::SocketAddr;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -19,6 +22,10 @@ pub enum SendAction {
     Order,
     Folder,
     Preview,
+    Verify,
+    CheckAgain,
+    Confirm,
+    RefreshStatus,
     Contents,
     Now,
     Auto(Milestone),
@@ -32,7 +39,7 @@ pub enum SendAction {
 pub(super) enum Dispatch {
     Save,
     WithoutTarget,
-    To(Destination, Stage),
+    To(Destination, Stage, Option<Uuid>),
 }
 
 fn same(a: &Destination, b: &Destination) -> bool {
@@ -41,7 +48,7 @@ fn same(a: &Destination, b: &Destination) -> bool {
 
 impl Dispatch {
     pub(super) fn same_recipient(&self, desired: &Destination) -> bool {
-        matches!(self, Self::To(target,_) if same(target,desired))
+        matches!(self, Self::To(target,..) if same(target,desired))
     }
 }
 
@@ -55,6 +62,7 @@ enum Operation {
 #[derive(Clone)]
 pub struct QueueJob {
     token: Uuid,
+    permit: Option<Uuid>,
     entry: Option<u64>,
     snapshot: SavedRevision,
     operation: Operation,
@@ -67,7 +75,11 @@ impl QueueJob {
             Operation::Inspect => PendingSend::open(self.snapshot),
             Operation::Verify(item) => item.read_verified().map(|_| item),
         };
-        UiEvent::QueueDone(self.token, Box::new(result))
+        let reference = match &result {
+            Ok(item) => item.reference(),
+            Err(_) => Ok(None),
+        };
+        UiEvent::QueueDone(self.token, Box::new(result), reference)
     }
 }
 
@@ -104,10 +116,12 @@ impl Status {
 struct Entry {
     id: u64,
     status: Status,
+    progress: Progress,
 }
 
 #[derive(Default)]
 pub(super) struct SendState {
+    trust: Trust,
     pub search: Option<Uuid>,
     results: Option<Result<Vec<Workshop>, ()>>,
     selected: Option<Workshop>,
@@ -121,6 +135,9 @@ pub(super) struct SendState {
 }
 
 impl SendState {
+    pub(super) fn rebind(&mut self) {
+        self.trust.rebind()
+    }
     pub(super) fn at_event(&self, snapshot: &Report, request: Option<SendRequest>) -> Dispatch {
         let (Some(request), Some(order)) = (request, &snapshot.order) else {
             return Dispatch::Save;
@@ -140,6 +157,7 @@ impl SendState {
                 target_order: order.clone(),
             },
             snapshot.stage,
+            self.trust.automatic,
         )
     }
 
@@ -169,6 +187,7 @@ impl SendState {
         let entry = Entry {
             id: self.latest,
             status,
+            progress: Progress::default(),
         };
         if let Some(index) = existing {
             if browsing {
@@ -187,7 +206,7 @@ impl SendState {
     }
 
     fn busy(&self, entry: &Entry) -> bool {
-        self.jobs.iter().any(|job| job.entry == Some(entry.id))
+        entry.progress.busy() || self.jobs.iter().any(|job| job.entry == Some(entry.id))
     }
 
     fn request_check(&mut self) {
@@ -231,7 +250,7 @@ impl SendState {
         }
         // Постановка другой редакции не устраняет прежнюю ошибку.
         let failed = entry.filter(|row| matches!(row.status, Status::Failed(..)));
-        if entry.is_some_and(|row| self.busy(row))
+        if entry.is_some_and(|row| self.jobs.iter().any(|job| job.entry == Some(row.id)))
             || self.jobs.iter().any(|job| {
                 job.entry.is_none() && failed.is_none_or(|row| row.status.file() == &job.snapshot)
             })
@@ -246,14 +265,16 @@ impl SendState {
                 ),
                 SOFT,
             ),
-            Status::Waiting(item) => (
-                format!(
-                    "{} · ред. {} · Приём пока недоступен · файл сохранён",
-                    item.label(),
-                    item.snapshot.key.revision
-                ),
-                AQUA,
-            ),
+            Status::Waiting(item) => entry?.progress.message(item).unwrap_or_else(|| {
+                (
+                    format!(
+                        "{} · ред. {} · Приём пока недоступен · файл сохранён",
+                        item.label(),
+                        item.snapshot.key.revision
+                    ),
+                    AQUA,
+                )
+            }),
             Status::Failed(job, err) => {
                 let label = match (&job.operation, err) {
                     (_, QueueError::OrderConflict | QueueError::DestinationConflict) => {
@@ -277,7 +298,11 @@ impl SendState {
 
 impl ViewState {
     pub(super) fn preparing(&self, key: Baseline, desired: &Destination) -> bool {
-        self.files
+        self.delivery.history.iter().any(|row| {
+            row.status.file().key == key
+                && row.status.destination().is_some_and(|(target, _)| same(target, desired))
+                && (row.progress.busy() || row.progress.confirmed.is_some())
+        }) || self.files
             .exports
             .iter()
             .any(|(k, request)| *k == key && request.same_recipient(desired))
@@ -347,9 +372,16 @@ impl ViewState {
             .is_some_and(|(a, b)| a != b)
     }
 
-    fn select_workshop(&mut self, workshop: Workshop) -> Result<(), String> {
+    fn select_workshop(
+        &mut self,
+        workshop: Workshop,
+        effects: &mut Vec<Effect>,
+    ) -> Result<(), String> {
         if self.running() {
             self.apply(Event::SetDestination(Some(workshop.address)))?;
+        }
+        if self.delivery.trust.permit(workshop.address).is_none() {
+            self.delivery.trust.inspect(workshop.address, effects);
         }
         self.delivery.selected = Some(workshop);
         self.panel = Some(Panel::Send);
@@ -360,7 +392,7 @@ impl ViewState {
         if self.panel == Some(Panel::Address) {
             let address =
                 Workshop::manual(&self.input).ok_or("Введите IPv4 и порт через двоеточие.")?;
-            return self.select_workshop(address);
+            return self.select_workshop(address, effects);
         }
         let order = if self.input.is_empty() {
             None
@@ -385,6 +417,9 @@ impl ViewState {
             self.apply(Event::SetStage(self.stage))?;
             self.checkpoint(CheckpointTrigger::Change, effects);
         } else {
+            if self.order() != order.as_ref() {
+                self.delivery.rebind();
+            }
             self.delivery.proposal = Some(order);
         }
         self.panel = Some(Panel::Send);
@@ -392,6 +427,10 @@ impl ViewState {
     }
 
     pub(super) fn back_from_send(&mut self) -> bool {
+        if self.panel == Some(Panel::VerifyWorkshop) {
+            self.panel = self.delivery.trust.from.take().or(Some(Panel::Send));
+            return true;
+        }
         self.panel = match self.panel {
             Some(Panel::Contents) => Some(Panel::SendPreview),
             Some(Panel::SendFolder) if self.delivery.after_folder.take().is_some() => {
@@ -435,11 +474,25 @@ impl ViewState {
                     | Panel::SendPreview
                     | Panel::Contents
                     | Panel::Queue
+                    | Panel::VerifyWorkshop
             )
         ) {
             return Ok(());
         }
         match action {
+            CheckAgain if self.panel == Some(Panel::VerifyWorkshop) => {
+                self.verify_address(true, effects)?
+            }
+            Confirm if self.panel == Some(Panel::VerifyWorkshop) => self.confirm_address(),
+            _ if self.panel == Some(Panel::VerifyWorkshop) => (),
+            Verify
+                if matches!(
+                    self.panel,
+                    Some(Panel::Queue | Panel::Send | Panel::SendPreview)
+                ) =>
+            {
+                self.verify_address(false, effects)?
+            }
             Workshops => {
                 self.delivery.page = 0;
                 self.panel = Some(Panel::Workshops);
@@ -457,7 +510,7 @@ impl ViewState {
                     .find(|r| r.address == address)
                     .cloned()
                 {
-                    self.select_workshop(row)?;
+                    self.select_workshop(row, effects)?;
                 }
             }
             Address => {
@@ -505,7 +558,10 @@ impl ViewState {
                     }
                 }
             }
-            CancelAuto if self.running() => self.apply(Event::SetConsent(None))?,
+            CancelAuto if self.running() => {
+                self.apply(Event::SetConsent(None))?;
+                self.delivery.trust.automatic = None;
+            }
             Now | Auto(_) if self.panel == Some(Panel::SendPreview) => {
                 if self.conflict() {
                     return Err("Сверьте заказ. Исходный отчёт не изменён.".into());
@@ -523,10 +579,16 @@ impl ViewState {
                 }
                 if let Auto(event) = action {
                     self.apply(Event::SetConsent(Some(event)))?;
+                    self.delivery.trust.automatic = self
+                        .target()
+                        .and_then(|d| self.delivery.trust.permit(d.workshop.address));
                 } else {
                     let dispatch = self
                         .target()
-                        .map(|target| Dispatch::To(target, self.report().unwrap().stage))
+                        .map(|target| {
+                            let permit = self.delivery.trust.permit(target.workshop.address);
+                            Dispatch::To(target, self.report().unwrap().stage, permit)
+                        })
                         .unwrap_or(Dispatch::WithoutTarget);
                     self.save_for(dispatch, effects);
                 }
@@ -543,11 +605,21 @@ impl ViewState {
                 }
                 self.delivery.request_check();
             }
+            RefreshStatus if self.panel == Some(Panel::Queue) => {
+                if let Some(row) = self.delivery.entry()
+                    && !self.delivery.busy(row)
+                    && self.delivery.deferred_check != Some(row.id)
+                    && let Some((target, _)) = row.status.destination()
+                    && let Some(permit) = self.delivery.trust.permit(target.workshop.address)
+                {
+                    self.transfer(row.id, permit, true, effects);
+                }
+            }
             Retry if self.panel == Some(Panel::Queue) => {
                 let Some(row) = self.delivery.entry() else {
                     return Ok(());
                 };
-                if self.retry_busy(row) {
+                if self.retry_busy(row) || row.progress.has_receipt() {
                     return Ok(());
                 }
                 let operation = match &row.status {
@@ -565,10 +637,21 @@ impl ViewState {
                         "Сверьте мастерскую и заказ. Отложенная редакция не перенаправлена.".into(),
                     );
                 }
-                if matches!(operation, Operation::Verify(_)) && self.delivery.search.is_none() {
+                let permit =
+                    original.and_then(|target| self.delivery.trust.permit(target.workshop.address));
+                if permit.is_none()
+                    && matches!(operation, Operation::Verify(_))
+                    && self.delivery.search.is_none()
+                {
                     effects.push(Effect::FindWorkshop);
                 }
-                self.queue_job(row.status.file().clone(), operation, Some(row.id), effects);
+                self.queue_job(
+                    row.status.file().clone(),
+                    operation,
+                    Some(row.id),
+                    permit,
+                    effects,
+                );
             }
             _ => (),
         }
@@ -588,6 +671,9 @@ impl ViewState {
         else {
             return;
         };
+        if row.progress.confirmed.is_some() || row.progress.busy() {
+            return;
+        }
         let operation = match &row.status {
             Status::Only(_) => Operation::Inspect,
             Status::Waiting(item) => Operation::Verify(item.clone()),
@@ -603,7 +689,13 @@ impl ViewState {
             self.delivery.deferred_check = Some(id);
             return;
         }
-        self.queue_job(row.status.file().clone(), operation, Some(row.id), effects);
+        self.queue_job(
+            row.status.file().clone(),
+            operation,
+            Some(row.id),
+            None,
+            effects,
+        );
     }
 
     fn can_arm(&self, event: Milestone) -> bool {
@@ -635,9 +727,15 @@ impl ViewState {
             Dispatch::WithoutTarget => self
                 .delivery
                 .remember(Status::Only(file), self.panel == Some(Panel::Queue)),
-            Dispatch::To(target, stage) => {
+            Dispatch::To(target, stage, permit) => {
                 // Продолжение подтверждённого экспорта использует его же слот.
-                self.queue_job(file, Operation::Prepare(target, stage), None, effects)
+                self.queue_job(
+                    file,
+                    Operation::Prepare(target, stage),
+                    None,
+                    permit,
+                    effects,
+                )
             }
         }
     }
@@ -647,10 +745,12 @@ impl ViewState {
         snapshot: SavedRevision,
         operation: Operation,
         entry: Option<u64>,
+        permit: Option<Uuid>,
         effects: &mut Vec<Effect>,
     ) {
         let job = QueueJob {
             token: Uuid::new_v4(),
+            permit,
             entry,
             snapshot,
             operation,
@@ -660,13 +760,20 @@ impl ViewState {
         effects.push(Effect::File(FileOp::Queue(Box::new(job))));
     }
 
-    pub(super) fn queue_done(&mut self, token: Uuid, result: Result<PendingSend, QueueError>) {
+    pub(super) fn queue_done(
+        &mut self,
+        token: Uuid,
+        result: Result<PendingSend, QueueError>,
+        reference: Result<Option<Uuid>, QueueError>,
+        effects: &mut Vec<Effect>,
+    ) {
         let Some(index) = self.delivery.jobs.iter().position(|j| j.token == token) else {
             return;
         };
         let job = self.delivery.jobs.remove(index);
         self.files.complete_request();
         let entry = job.entry;
+        let permit = job.permit;
         let status = match result {
             Ok(item) => Status::Waiting(item),
             Err(QueueError::NotQueued) if matches!(job.operation, Operation::Inspect) => {
@@ -674,13 +781,31 @@ impl ViewState {
             }
             Err(error) => Status::Failed(job, error),
         };
-        if let Some(id) = entry {
-            if let Some(row) = self.delivery.history.iter_mut().find(|row| row.id == id) {
-                row.status = status;
-            }
+        let id = if let Some(id) = entry {
+            let Some(row) = self.delivery.history.iter_mut().find(|row| row.id == id) else {
+                return;
+            };
+            row.status = status;
+            id
         } else {
             self.delivery
                 .remember(status, self.panel == Some(Panel::Queue));
+            self.delivery.latest
+        };
+        let Some(row) = self.delivery.history.iter_mut().find(|row| row.id == id) else {
+            return;
+        };
+        if !matches!(row.status, Status::Waiting(_)) {
+            return;
+        }
+        match reference {
+            Ok(hint) => {
+                row.progress.hint = hint.filter(|id| Some(*id) != row.progress.expired_hint)
+            }
+            Err(_) => row.progress.error = Some("Не удалось сверить ссылку на квитанцию".into()),
+        }
+        if let Some(permit) = permit {
+            self.transfer(id, permit, false, effects);
         }
     }
 }

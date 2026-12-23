@@ -16,6 +16,8 @@ pub enum DeliveryError {
     InvalidReport(#[from] ReportError),
     #[error("Проверьте выбранную мастерскую")]
     WrongRecipient,
+    #[error("Назначение изменилось. Файл остался в очереди")]
+    Cancelled,
     #[error("Мастерская недоступна. Проверьте адрес и подключение к её сети")]
     Offline,
     #[error("Приём выключен или недоступен из этой сети")]

@@ -92,9 +92,18 @@ pub enum UiEvent {
     Recovered(PathBuf, Result<Vec<Recovery>, SaveError>),
     Saved(Result<SavedRevision, SaveError>),
     Workshops(Uuid, Option<Vec<crate::delivery::Workshop>>),
+    Inspected(
+        Uuid,
+        Result<crate::delivery::Recipient, crate::delivery::DeliveryError>,
+    ),
+    Exchanged(
+        Uuid,
+        Box<Result<(crate::delivery::Receipt, bool), crate::delivery::DeliveryError>>,
+    ),
     QueueDone(
         Uuid,
         Box<Result<crate::delivery::PendingSend, crate::delivery::QueueError>>,
+        Result<Option<Uuid>, crate::delivery::QueueError>,
     ),
     Checkpoint(Result<CheckpointStatus, SaveError>),
     Cleaned(Result<(), SaveError>),
@@ -111,6 +120,7 @@ pub enum Effect {
     RequestAccess,
     StartInventory,
     FindWorkshop,
+    Network(Box<NetworkJob>),
     SuggestFolder,
     Choose(Picker),
     File(FileOp),
@@ -147,7 +157,11 @@ impl ViewState {
         }
         match event {
             UiEvent::Workshops(token, rows) => self.workshops(token, rows),
-            UiEvent::QueueDone(token, result) => self.queue_done(token, *result),
+            UiEvent::Inspected(token, result) => self.inspected(token, result),
+            UiEvent::Exchanged(token, result) => self.exchanged(token, *result)?,
+            UiEvent::QueueDone(token, result, reference) => {
+                self.queue_done(token, *result, reference, effects)
+            }
             UiEvent::Compared(token, reply) => self.compared(token, reply)?,
             UiEvent::DiskList(token, reply) => self.disk_list(token, reply)?,
             UiEvent::DiskFinished(token, reply) => self.disk_finished(token, reply, effects)?,
@@ -326,11 +340,27 @@ impl ViewState {
     }
 
     pub(super) fn apply(&mut self, event: Event) -> Result<(), String> {
-        self.live
-            .as_mut()
-            .ok_or("Нет открытого осмотра")?
-            .apply(event)
-            .map_err(|e| e.to_string())
+        let session = self.live.as_mut().ok_or("Нет открытого осмотра")?;
+        let binding = matches!(
+            event,
+            Event::SetOrder(_) | Event::SetStage(_) | Event::SetDestination(_)
+        );
+        let previous = binding.then(|| {
+            (
+                session.view().order.clone(),
+                session.view().stage,
+                session.destination(),
+            )
+        });
+        session.apply(event).map_err(|e| e.to_string())?;
+        if previous.is_some_and(|(order, stage, dest)| {
+            order != session.view().order
+                || stage != session.view().stage
+                || dest != session.destination()
+        }) {
+            self.delivery.rebind();
+        }
+        Ok(())
     }
 
     fn begin_tool(&mut self, id: CheckId, effects: &mut Vec<Effect>) -> Result<(), String> {

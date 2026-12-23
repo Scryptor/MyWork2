@@ -88,10 +88,11 @@ impl Recipient {
         let config = ClientConfig::builder_with_provider(Arc::new(default_provider()))
             .with_safe_default_protocol_versions()
             .map_err(|_| Error::Untrusted)?
-            .with_root_certificates(roots(&self.cert)?)
+            .with_root_certificates(roots(&CertificateDer::from(self.cert.as_slice()))?)
             .with_no_client_auth();
         let mut tls = open(self.socket, config)?;
-        if !matches!(tls.conn.peer_certificates(),Some([cert]) if cert==&self.cert) {
+        if !matches!(tls.conn.peer_certificates(),Some([cert]) if cert.as_ref()==self.cert.as_slice())
+        {
             return Err(Error::Untrusted);
         }
         tls.sock.deadline = Instant::now() + timeout;

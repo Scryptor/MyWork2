@@ -23,7 +23,7 @@ impl Recipient {
         if metadata.len() > MAX_METADATA {
             return Err(Error::InvalidIntent);
         }
-        self.post(path, &metadata, None)
+        self.post(path, &metadata, None, &|| true)
     }
 
     pub(super) fn post<T: DeserializeOwned>(
@@ -31,6 +31,7 @@ impl Recipient {
         path: &str,
         metadata: &[u8],
         upload: Option<(Uuid, &[u8])>,
+        allowed: &dyn Fn() -> bool,
     ) -> Result<T, Error> {
         let (mime, extra, body, seconds) = match upload {
             Some((grant, bytes)) => (
@@ -42,6 +43,9 @@ impl Recipient {
             None => ("application/json", String::new(), [].as_slice(), 15),
         };
         let mut channel = self.connect(Duration::from_secs(seconds))?;
+        if !allowed() {
+            return Err(Error::Cancelled);
+        }
         let header = format!(
             "POST {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nContent-Type: {mime}\r\n{extra}Content-Length: {}\r\n\r\n",
             self.address,

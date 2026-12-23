@@ -286,7 +286,7 @@ impl ViewState {
             },
             SaveSource::Original(file) => file.key,
         };
-        if let Dispatch::To(target, _) = &dispatch
+        if let Dispatch::To(target, ..) = &dispatch
             && self.preparing(key, target)
         {
             return;

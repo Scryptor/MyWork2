@@ -703,7 +703,11 @@ fn a_ready_file_has_an_explicit_read_only_retry_with_the_original_stage() {
     let jobs = send(&mut v, SendAction::Queue);
     run_files(&mut v, &mut files, jobs);
     let scene = compose(&v, 760, 360);
-    assert!(scene.text().contains("Без привязки"), "{}", scene.text());
+    assert!(
+        scene.text().contains("Без привязки к этапу · № 1050"),
+        "{}",
+        scene.text()
+    );
     assert!(scene.text().contains("№ 1050"));
     assert!(scene.find(Action::Delivery(SendAction::Retry)).is_some());
     let jobs = send(&mut v, SendAction::Retry);
