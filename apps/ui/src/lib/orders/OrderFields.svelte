@@ -1345,6 +1345,8 @@
 		color: var(--text-2);
 	}
 	.inspection {
+		display: grid;
+		gap: var(--space-2);
 		margin-top: var(--space-2);
 	}
 	.fields.panel {

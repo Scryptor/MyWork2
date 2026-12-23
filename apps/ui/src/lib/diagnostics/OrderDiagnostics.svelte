@@ -32,7 +32,6 @@
 {#if inbox.active}
 	<div class="entry">
 		<Button
-			size="sm"
 			icon={MonitorCheck}
 			aria-label={t.forOrder(orderId)}
 			onclick={() => openDiagnostics(orderId)}>{t.title}</Button
@@ -52,7 +51,6 @@
 		flex-wrap: wrap;
 		font-size: var(--text-sm);
 		color: var(--text-2);
-		margin-top: var(--space-2);
 	}
 	strong {
 		color: var(--accent-text);

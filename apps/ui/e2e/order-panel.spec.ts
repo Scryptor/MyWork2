@@ -1183,3 +1183,31 @@ test('в развёрнутом заказе фильтр таблицы нед�
 	await page.keyboard.press('Slash');
 	await expect(filter).toBeFocused();
 });
+
+test('«Чек-лист» и «Диагностика ПК» выровнены в широкой панели и разделены в узкой', async ({
+	page,
+	request
+}) => {
+	const model = uniq('Проверки');
+	const { id } = await createOrder(request, { model });
+	await openPanel(page, model, id);
+	const panel = panelOf(page, id);
+	const checklist = panel.getByRole('button', { name: 'Чек-лист', exact: true });
+	const diagnostics = panel.getByRole('button', { name: 'Диагностика ПК · заказ № ' + id });
+	for (const [width, panelWidth] of [
+		[2056, 1336],
+		[1440, 820],
+		[1280, 660]
+	] as const) {
+		await page.setViewportSize({ width, height: 900 });
+		await expect.poll(async () => (await panel.boundingBox())?.width).toBe(panelWidth);
+		const first = (await checklist.boundingBox())!;
+		const second = (await diagnostics.boundingBox())!;
+		expect(second.height).toBe(first.height);
+		if (width === 1280) {
+			expect(second.y).toBeGreaterThan(first.y + first.height);
+		} else {
+			expect(Math.abs(second.y - first.y)).toBeLessThan(1);
+		}
+	}
+});
