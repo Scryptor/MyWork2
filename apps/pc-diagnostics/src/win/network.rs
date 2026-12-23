@@ -215,18 +215,37 @@ fn enumerate(id: CheckId) -> Result<Vec<Source>, Failure> {
                 }
             });
     }
-    let devices = pnp::net_devices().unwrap_or_default();
-    let mut list = if id == WifiConnection {
+    let rows = if id == WifiConnection {
         wlan::interfaces()?
             .into_iter()
-            .map(|(g, caption, _)| source(id, g, caption, &devices))
-            .collect::<Vec<_>>()
+            .map(|(g, caption, _)| (g, caption))
+            .collect()
     } else {
         adapters(Some(EthernetLink), false)?
             .into_iter()
-            .map(|a| source(id, a.guid, a.caption, &devices))
+            .map(|a| (a.guid, a.caption))
             .collect()
     };
+    adapter_sources(id, rows, pnp::net_devices())
+}
+
+fn adapter_sources(
+    id: CheckId,
+    rows: Vec<(Uuid, String)>,
+    mapping: Result<Vec<NetDevice>, MissingReason>,
+) -> Result<Vec<Source>, Failure> {
+    // Успешный пустой список допустим, например в гостевой ОС. При отказе
+    // SetupAPI неизвестно, как связать GUID с уже проверенными устройствами.
+    let devices = mapping.map_err(|error| match error {
+        MissingReason::Denied => Failure::Denied,
+        MissingReason::Timeout => Failure::Timeout,
+        MissingReason::Unsupported => Failure::Unsupported,
+        MissingReason::Absent | MissingReason::Error => Failure::Error,
+    })?;
+    let mut list: Vec<_> = rows
+        .into_iter()
+        .map(|(guid, caption)| source(id, guid, caption, &devices))
+        .collect();
     let requested = if id == WifiConnection {
         IF_TYPE_IEEE80211
     } else {
@@ -252,7 +271,6 @@ pub(super) fn inventory(deadline: Instant) -> ProbeResult {
     let Ok(mut rows) = adapters(None, false) else {
         return system::network(deadline);
     };
-    let devices = pnp::net_devices().unwrap_or_default();
     let mut state = GroupState::Complete;
     match wlan::interfaces() {
         Ok(interfaces) => {
@@ -282,6 +300,20 @@ pub(super) fn inventory(deadline: Instant) -> ProbeResult {
         }
         Err(_) => state = GroupState::Partial,
     }
+    inventory_rows(rows, state, pnp::net_devices())
+}
+
+fn inventory_rows(
+    rows: Vec<Adapter>,
+    mut state: GroupState,
+    mapping: Result<Vec<NetDevice>, MissingReason>,
+) -> ProbeResult {
+    let devices = match mapping {
+        Ok(devices) => devices,
+        // Полная сверка по временному ключу NET\GUID ошибочно удалит
+        // устройства с известным ранее ключом PnP. Сохраняем прежний снимок.
+        Err(reason) => return super::inventory::failure(Group::Network, reason),
+    };
     if rows.iter().any(|r| {
         r.link.connected.is_none() || r.link.connected == Some(true) && r.link.speed_mbps.is_none()
     }) {
@@ -409,6 +441,113 @@ mod tests {
     use super::wlan::*;
     use super::*;
     use windows_sys::Win32::NetworkManagement::WiFi::*;
+    fn synthetic_adapter() -> Adapter {
+        Adapter {
+            guid: Uuid::from_u128(77),
+            index: 4,
+            kind: EthernetLink,
+            caption: "Виртуальный".into(),
+            link: Link {
+                connected: Some(true),
+                speed_mbps: Some(1000.),
+                errors: None,
+            },
+            ips: vec![],
+        }
+    }
+    fn mapping() -> Vec<NetDevice> {
+        vec![NetDevice {
+            guid: Some(Uuid::from_u128(77)),
+            instance: "LOCAL-77".into(),
+            kind: Some(IF_TYPE_ETHERNET_CSMACD),
+            code: None,
+            caption: String::new(),
+        }]
+    }
+    #[test]
+    fn transient_setup_failure_never_replaces_a_known_guid_or_marks_it_removed() {
+        use crate::{CollectionMode, DeviceKey, Event, Session, Timestamp};
+        let now = Timestamp {
+            utc: std::time::UNIX_EPOCH.into(),
+            monotonic_ms: 0,
+        };
+        let mut session = Session::start(Uuid::from_u128(12), now, CollectionMode::Full);
+        let group = Group::Network;
+        // Пока первичная сводка не готова, Refresh откладывается.
+        for other in Group::ALL {
+            if other != group {
+                session
+                    .merge_probe(
+                        session.poll(other).unwrap(),
+                        ProbeResult::empty(other, GroupState::Complete),
+                        |_| panic!(),
+                    )
+                    .unwrap();
+            }
+        }
+        let probe = inventory_rows(
+            vec![synthetic_adapter()],
+            GroupState::Complete,
+            Ok(mapping()),
+        );
+        session
+            .merge_probe(session.poll(group).unwrap(), probe, |_| panic!())
+            .unwrap();
+        let key = DeviceKey::new("LOCAL-77");
+        let id = session.device_id(&key).unwrap().clone();
+        assert!(session.view().collection.auto_at_ms.is_some());
+        for why in [
+            MissingReason::Denied,
+            MissingReason::Error,
+            MissingReason::Timeout,
+            MissingReason::Absent,
+        ] {
+            session.apply(Event::Refresh(group)).unwrap();
+            let probe = inventory_rows(vec![synthetic_adapter()], GroupState::Complete, Err(why));
+            assert_ne!(probe.state, GroupState::Complete);
+            assert!(probe.devices.is_empty());
+            session
+                .merge_probe(session.poll(group).unwrap(), probe, |_| panic!())
+                .unwrap();
+            assert_eq!(session.view().devices.len(), 1);
+            assert_eq!(session.device_id(&key), Some(&id));
+            assert_eq!(session.view().devices[0].present, Some(true));
+            assert_eq!(session.view().inventory.len(), 2);
+            let rows = adapter_sources(
+                EthernetLink,
+                vec![(Uuid::from_u128(77), String::new())],
+                Err(why),
+            );
+            assert!(matches!(
+                rows,
+                Err(Failure::Denied | Failure::Error | Failure::Timeout | Failure::Unsupported)
+            ));
+        }
+        session.apply(Event::Refresh(group)).unwrap();
+        let probe = inventory_rows(
+            vec![synthetic_adapter()],
+            GroupState::Complete,
+            Ok(mapping()),
+        );
+        session
+            .merge_probe(session.poll(group).unwrap(), probe, |_| panic!())
+            .unwrap();
+        assert_eq!(session.device_id(&key), Some(&id));
+        assert_eq!(session.view().devices.len(), 1);
+    }
+
+    #[test]
+    fn successful_empty_pnp_enumeration_still_allows_guest_ethernet() {
+        let guid = Uuid::from_u128(77);
+        let rows =
+            adapter_sources(EthernetLink, vec![(guid, "Адаптер".into())], Ok(vec![])).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].route, guid.to_string());
+        let probe = inventory_rows(vec![synthetic_adapter()], GroupState::Complete, Ok(vec![]));
+        assert_eq!(probe.devices.len(), 1);
+        assert!(probe.devices[0].key == rows[0].found.key);
+    }
+
     #[test]
     fn radio_uses_verified_count_even_when_less_than_the_maximum_is_returned() {
         let mut state = WLAN_RADIO_STATE {

@@ -15,6 +15,8 @@ pub struct Source {
     pub found: FoundDevice,
     pub route: String,
     pub caption: String,
+    #[cfg(windows)]
+    pub(crate) render_default: Option<String>,
 }
 
 impl Source {
@@ -31,6 +33,8 @@ impl Source {
         };
         Self {
             found: FoundDevice::new(instance, kind, name),
+            #[cfg(windows)]
+            render_default: None,
             route,
             caption: if caption.trim().is_empty() {
                 name.into()
@@ -87,6 +91,7 @@ pub enum Task {
     Ethernet,
     Exchange(Ipv4Addr),
     Play(Option<Side>),
+    VerifyOutput,
     Microphone,
     Camera,
 }
@@ -106,6 +111,7 @@ pub enum Update {
         peak: f32,
     },
     Played,
+    OutputVerified,
     Level {
         current: f32,
         peak: f32,

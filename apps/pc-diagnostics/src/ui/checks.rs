@@ -42,6 +42,7 @@ pub(super) struct Instrument {
     failure: Option<Failure>,
     result: Option<Status>,
     feedback: [Feedback; 2],
+    playback: Option<Source>,
     side: Option<Side>,
     level: f32,
     preview: Option<Arc<Preview>>,
@@ -120,7 +121,7 @@ impl Instrument {
     pub(super) fn stop_stream(&mut self) {
         if matches!(
             self.task(),
-            Some(Task::Play(_) | Task::Camera | Task::Microphone)
+            Some(Task::Play(_) | Task::VerifyOutput | Task::Camera | Task::Microphone)
         ) {
             self.cancel();
         }
@@ -128,7 +129,17 @@ impl Instrument {
 
     fn launch(&mut self, task: Task, now: u64) {
         self.cancel();
-        let source = self.selected.map(|i| self.sources[i].clone());
+        let source = self.selected.map(|i| {
+            if matches!(task, Task::Play(_) | Task::VerifyOutput) {
+                // После обновления списка системный выход уже мог поменяться.
+                // До окончания попытки сверяемся с исходным выбором.
+                self.playback
+                    .get_or_insert_with(|| self.sources[i].clone())
+                    .clone()
+            } else {
+                self.sources[i].clone()
+            }
+        });
         let (owner, sender) = MediaSession::open();
         self.worker = Some((task, owner));
         self.queue = Some((Request { task, source }, sender));
@@ -429,9 +440,8 @@ impl ViewState {
             }
             MicrophoneLevel
                 if self.instrument.task() == Some(Task::Microphone)
-                    && details.peak_percent.is_some()
-                    && (!value
-                        || details.peak_percent.unwrap() > 0. && details.muted != Some(true)) =>
+                    && details.muted != Some(true)
+                    && details.peak_percent.is_some_and(|peak| !value || peak > 0.) =>
             {
                 details.reacts = Some(value)
             }
@@ -472,7 +482,14 @@ impl ViewState {
         }
         use Control::*;
         match control {
-            Done if self.instrument.can_finish(id) => self.complete_tool(effects)?,
+            Done if audio(id)
+                && self.instrument.failure.is_none()
+                && self.instrument.can_finish(id) =>
+            {
+                self.instrument
+                    .launch(Task::VerifyOutput, self.now.monotonic_ms);
+            }
+            Done if self.instrument.can_finish(id) => self.complete_tool(None, effects)?,
             Select(i) if self.instrument.choosing => self.select_source(i)?,
             Reload
                 if self.instrument.worker.is_none()
@@ -491,6 +508,7 @@ impl ViewState {
             }
             _ if self.instrument.choosing || self.instrument.selected.is_none() => (),
             Stop => self.instrument.stop_stream(),
+            _ if self.instrument.task() == Some(Task::VerifyOutput) => (),
             Play(side) if audio(id) && self.instrument.worker.is_none() => self.play(side)?,
             Heard(side, heard) if self.instrument.feedback[side.index()].submitted => {
                 self.instrument.feedback[side.index()].heard = Some(heard);
@@ -553,7 +571,7 @@ impl ViewState {
                     && row.details.connected != Some(true)
                     && self.instrument.can_finish(id) =>
             {
-                self.complete_tool(effects)?;
+                self.complete_tool(None, effects)?;
                 self.start_check(id)?;
             }
             _ => (),
@@ -579,13 +597,20 @@ impl ViewState {
         Ok(())
     }
 
-    fn complete_tool(&mut self, effects: &mut Vec<Effect>) -> Result<(), String> {
+    fn complete_tool(
+        &mut self,
+        interruption: Option<Failure>,
+        effects: &mut Vec<Effect>,
+    ) -> Result<(), String> {
         self.instrument.cancel();
         let index = self.active_check.unwrap();
         for i in [self.instrument.pair, Some(index)].into_iter().flatten() {
             let check = &self.report().unwrap().checks[i];
             let mut details = check.details.clone();
-            let status = if let Some(failure) = self.instrument.failure {
+            let status = if let Some(failure) = interruption {
+                details.reason = failure.result().1.or(Some(CheckReason::Error));
+                Status::Interrupted
+            } else if let Some(failure) = self.instrument.failure {
                 let (status, reason) = failure.result();
                 details.reason = reason;
                 if failure == Failure::Mono {
@@ -616,19 +641,24 @@ impl ViewState {
     }
 
     pub(super) fn expire_probe(&mut self, effects: &mut Vec<Effect>) -> Result<(), String> {
-        if self.probe_pending()
+        if let Some(task) = self.instrument.task()
             && self
                 .now
                 .monotonic_ms
                 .saturating_sub(self.instrument.last_ms)
                 >= 15_000
         {
-            self.fail_probe(Failure::Timeout, effects)?;
+            self.fail_probe(task, Failure::Timeout, effects)?;
         }
         Ok(())
     }
 
-    fn fail_probe(&mut self, failure: Failure, effects: &mut Vec<Effect>) -> Result<(), String> {
+    fn fail_probe(
+        &mut self,
+        task: Task,
+        failure: Failure,
+        effects: &mut Vec<Effect>,
+    ) -> Result<(), String> {
         let Some(row) = self.current_check() else {
             return Ok(());
         };
@@ -643,9 +673,11 @@ impl ViewState {
                 },
             );
         }
-        self.instrument.cancel();
-        self.instrument.failure = Some(failure);
-        if matches!(failure, Failure::Disconnected | Failure::Invalidated) {
+        // Ответы мастера не подтверждают маршрут звука. При сбое повторного
+        // открытия прерываем оба канала, не объявляя устройство удалённым.
+        if task == Task::VerifyOutput
+            || matches!(failure, Failure::Disconnected | Failure::Invalidated)
+        {
             if failure == Failure::Disconnected
                 && let Some(i) = self.instrument.selected
             {
@@ -657,8 +689,10 @@ impl ViewState {
                         .map_err(|e| e.to_string())?;
                 }
             }
-            self.complete_tool(effects)?;
+            self.complete_tool(Some(failure), effects)?;
         } else {
+            self.instrument.cancel();
+            self.instrument.failure = Some(failure);
             let mut details = self.current_check().unwrap().details.clone();
             details.reason = failure.result().1;
             if failure == Failure::Mono {
@@ -696,7 +730,7 @@ impl ViewState {
             self.instrument.cancel();
         }
         match (task, update) {
-            (_, Update::Failed(failure)) => self.fail_probe(failure, effects)?,
+            (_, Update::Failed(failure)) => self.fail_probe(task, failure, effects)?,
             (Task::Enumerate(id), Update::Sources(sources)) => self.sources(id, sources)?,
             (Task::Play(_), Update::Playing { side, peak }) => {
                 self.instrument.side = side;
@@ -710,6 +744,7 @@ impl ViewState {
                 }
                 self.sync_answers()?;
             }
+            (Task::VerifyOutput, Update::OutputVerified) => self.complete_tool(None, effects)?,
             (Task::Camera, Update::Preview(frame, fps)) => {
                 details.width = Some(frame.width);
                 details.height = Some(frame.height);
@@ -774,7 +809,7 @@ impl ViewState {
                 }
                 self.progress(details)?;
             }
-            _ => self.fail_probe(Failure::Error, effects)?,
+            _ => self.fail_probe(task, Failure::Error, effects)?,
         }
         Ok(())
     }

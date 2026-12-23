@@ -74,6 +74,11 @@ fn enumerate(list: &IMMDeviceEnumerator, id: CheckId) -> Result<Update, Failure>
     if count > MAX_DEVICES as u32 {
         return Err(Failure::Error);
     }
+    let default = if flow == eRender {
+        primary(list, flow)
+    } else {
+        None
+    };
     let mut rows = vec![];
     for index in 0..count {
         let device = unsafe { devices.Item(index) }.map_err(status)?;
@@ -81,7 +86,9 @@ fn enumerate(list: &IMMDeviceEnumerator, id: CheckId) -> Result<Update, Failure>
         let instance = property(&device, &PKEY_Device_InstanceId)
             .unwrap_or_else(|| format!("MMDEVAPI\\{route}"));
         let name = property(&device, &PKEY_Device_FriendlyName).unwrap_or_default();
-        rows.push(Source::new(id, &instance, route, name));
+        let mut source = Source::new(id, &instance, route, name);
+        source.render_default = default.clone();
+        rows.push(source);
     }
     Ok(Update::Sources(rows))
 }
@@ -141,19 +148,47 @@ fn primary(list: &IMMDeviceEnumerator, flow: EDataFlow) -> Option<String> {
         .and_then(|d| endpoint_id(&d).ok())
 }
 
+fn verify_output(
+    selected: &Source,
+    route: &str,
+    state: DEVICE_STATE,
+    default: Option<&str>,
+) -> Result<(), Failure> {
+    if selected.route != route
+        || state != DEVICE_STATE_ACTIVE
+        || selected.render_default.as_deref() != default
+    {
+        return Err(Failure::Invalidated);
+    }
+    Ok(())
+}
+
+fn lookup(
+    list: &IMMDeviceEnumerator,
+    selected: &Source,
+    flow: EDataFlow,
+) -> Result<(IMMDevice, Option<String>), Failure> {
+    let id: Vec<u16> = selected.route.encode_utf16().chain([0]).collect();
+    unsafe {
+        let device = list
+            .GetDevice(PCWSTR(id.as_ptr()))
+            .map_err(|_| Failure::Invalidated)?;
+        let route = endpoint_id(&device)?;
+        let state = device.GetState().map_err(status)?;
+        let default = primary(list, flow);
+        if flow == eRender {
+            verify_output(selected, &route, state, default.as_deref())?;
+        } else if route != selected.route || state != DEVICE_STATE_ACTIVE {
+            return Err(Failure::Invalidated);
+        }
+        Ok((device, default))
+    }
+}
+
 impl Stream {
-    fn open(list: IMMDeviceEnumerator, route: &str, flow: EDataFlow) -> Result<Self, Failure> {
-        let id: Vec<u16> = route.encode_utf16().chain([0]).collect();
+    fn open(list: IMMDeviceEnumerator, source: &Source, flow: EDataFlow) -> Result<Self, Failure> {
+        let (device, primary) = lookup(&list, source, flow)?;
         unsafe {
-            let device = list
-                .GetDevice(PCWSTR(id.as_ptr()))
-                .map_err(|_| Failure::Invalidated)?;
-            if endpoint_id(&device)? != route
-                || device.GetState().map_err(status)? != DEVICE_STATE_ACTIVE
-            {
-                return Err(Failure::Invalidated);
-            }
-            let primary = primary(&list, flow);
             let client: IAudioClient = device.Activate(CLSCTX_ALL, None).map_err(status)?;
             let raw = client.GetMixFormat().map_err(status)?;
             let result = parse_mix(raw).and_then(|mix| {
@@ -368,10 +403,17 @@ pub(super) fn run(request: &Request, sink: &Publisher) -> Result<Update, Failure
     if let Task::Enumerate(id) = request.task {
         return enumerate(&list, id);
     }
-    let route = &request.source.as_ref().ok_or(Failure::Absent)?.route;
+    let source = request.source.as_ref().ok_or(Failure::Absent)?;
     match request.task {
-        Task::Play(side) => Stream::open(list, route, eRender)?.render(side, sink),
-        Task::Microphone => Stream::open(list, route, eCapture)?.capture(sink),
+        Task::Play(side) => Stream::open(list, source, eRender)?.render(side, sink),
+        Task::VerifyOutput => {
+            // Состояние ACTIVE может оставаться в кэше после отключения.
+            // Проверяем возможность инициализировать WASAPI именно на этом
+            // выходе. Не запрашиваем буфер, не подаём сигнал и не вызываем Start.
+            drop(Stream::open(list, source, eRender)?);
+            Ok(Update::OutputVerified)
+        }
+        Task::Microphone => Stream::open(list, source, eCapture)?.capture(sink),
         _ => Err(Failure::Unsupported),
     }
 }
@@ -379,6 +421,31 @@ pub(super) fn run(request: &Request, sink: &Publisher) -> Result<Update, Failure
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn verification_fails_for_an_inactive_or_replaced_output_and_for_a_new_default() {
+        let mut selected = Source::new(
+            CheckId::AudioLeft,
+            "LOCAL-2",
+            "ROUTE-2".into(),
+            "Выход".into(),
+        );
+        selected.render_default = Some("ROUTE-1".into());
+        assert!(verify_output(&selected, "ROUTE-2", DEVICE_STATE_ACTIVE, Some("ROUTE-1")).is_ok());
+        for (route, state, default) in [
+            ("ROUTE-2", DEVICE_STATE_UNPLUGGED, Some("ROUTE-1")),
+            ("ROUTE-2", DEVICE_STATE_NOTPRESENT, Some("ROUTE-1")),
+            ("ROUTE-2", DEVICE_STATE_DISABLED, Some("ROUTE-1")),
+            ("ROUTE-1", DEVICE_STATE_ACTIVE, Some("ROUTE-1")),
+            ("ROUTE-2", DEVICE_STATE_ACTIVE, Some("ROUTE-3")),
+            ("ROUTE-2", DEVICE_STATE_ACTIVE, None),
+        ] {
+            assert_eq!(
+                verify_output(&selected, route, state, default),
+                Err(Failure::Invalidated)
+            );
+        }
+    }
+
     #[test]
     fn extensible_checks_container_guid_mask_and_alignment() {
         let mut f = WAVEFORMATEXTENSIBLE {

@@ -302,6 +302,11 @@ fn reply(v: &mut ViewState, pipe: &Publisher, update: Update) {
     reduce(v, UiEvent::PollProbe);
     assert!(v.error.is_none(), "{:?}", v.error);
 }
+fn confirm_pair(v: &mut ViewState) {
+    control(v, Control::Done);
+    let p = task(v, Task::VerifyOutput);
+    reply(v, &p, Update::OutputVerified);
+}
 fn start(id: CheckId, count: usize) -> ViewState {
     let mut v = ViewState::new(LaunchMode::Inspect, at(0));
     reduce(&mut v, UiEvent::Start);
@@ -393,7 +398,7 @@ fn two_outputs_do_not_share_feedback_or_continue_playing() {
     control(&mut v, Control::Heard(Side::Left, Heard::Right));
     control(&mut v, Control::Heard(Side::Right, Heard::Left));
     assert!(v.reflow(900, 480).text().contains("перепутаны"));
-    control(&mut v, Control::Done);
+    confirm_pair(&mut v);
     assert_eq!(v.page, Page::Result(2));
     let r = saved(&mut v);
     assert_eq!(r.checks.len(), 4);
@@ -424,7 +429,7 @@ fn one_side_repeat_resets_only_that_answer_and_requires_completed_submission() {
     reply(&mut v, &right, Update::Played);
     control(&mut v, Control::Heard(Side::Right, Heard::Right));
     control(&mut v, Control::Distortion(Side::Right));
-    control(&mut v, Control::Done);
+    confirm_pair(&mut v);
     let r = saved(&mut v);
     assert_eq!(r.checks[0].status, CheckStatus::Passed);
     assert_eq!(r.checks[1].status, CheckStatus::Failed);
@@ -729,7 +734,7 @@ fn reordered_choice_keeps_pair_and_existing_answers_on_same_endpoint() {
     reply(&mut v, &list, Update::Sources(rows));
     control(&mut v, Control::Select(1));
     control(&mut v, Control::Heard(Side::Left, Heard::Left));
-    control(&mut v, Control::Done);
+    confirm_pair(&mut v);
     let r = saved(&mut v);
     assert_eq!(r.checks.len(), 2);
     assert!(r.checks.iter().all(|c| c.status == CheckStatus::Passed));
@@ -788,7 +793,7 @@ fn stereo_result_shows_both_outcomes_and_repeat_keeps_the_selected_output() {
         reply(&mut v, &p, Update::Played);
         control(&mut v, Control::Heard(Side::Left, left));
         control(&mut v, Control::Heard(Side::Right, right));
-        control(&mut v, Control::Done);
+        confirm_pair(&mut v);
         let text = v.reflow(760, 360).text();
         assert!(text.contains("Левый") && text.contains("Правый"), "{text}");
         assert_eq!(text.contains("Не работает"), n != 3, "{text}");
@@ -1202,7 +1207,7 @@ fn separate_endpoints_of_same_node_do_not_share_feedback_on_switch_or_repeat() {
     reply(&mut v, &p, Update::Played);
     control(&mut v, Control::Heard(Side::Right, Heard::Right));
     control(&mut v, Control::Heard(Side::Left, Heard::Left));
-    control(&mut v, Control::Done);
+    confirm_pair(&mut v);
     let r = saved(&mut v);
     assert_eq!(r.devices.len(), 2);
     assert_eq!(r.checks[3].device, r.checks[2].device);
@@ -1340,5 +1345,242 @@ fn wrong_local_endpoint_does_not_replace_a_completed_exchange() {
             report.checks[0].status == CheckStatus::Passed,
             prior.is_ok()
         );
+    }
+}
+
+fn played_then_answered() -> ViewState {
+    let mut v = start(CheckId::AudioLeft, 2);
+    control(&mut v, Control::Select(1));
+    control(&mut v, Control::Play(None));
+    let p = task(&mut v, Task::Play(None));
+    reply(&mut v, &p, Update::Played);
+    assert!(p.closed());
+    control(&mut v, Control::Heard(Side::Left, Heard::Left));
+    control(&mut v, Control::Heard(Side::Right, Heard::Right));
+    control(&mut v, Control::Done);
+    v
+}
+
+#[test]
+fn removed_output_after_playback_is_checked_before_both_verdicts() {
+    for loss in [Failure::Invalidated, Failure::Disconnected] {
+        let mut v = played_then_answered();
+        assert!(
+            v.report()
+                .unwrap()
+                .checks
+                .iter()
+                .all(|c| c.status == CheckStatus::Running)
+        );
+        let (request, p) = v
+            .take_probe()
+            .expect("перед записью результата нужен повторный запрос состояния выхода");
+        assert_eq!(request.source.unwrap().route, "ROUTE-1");
+        assert!(
+            v.reflow(760, 360)
+                .text()
+                .contains("Проверяем выбранный выход")
+        );
+        reply(&mut v, &p, Update::Failed(loss));
+        assert!(p.closed());
+        let r = saved(&mut v);
+        assert!(r.checks.iter().all(|c| c.status == CheckStatus::Interrupted
+            && c.details.reason == Some(CheckReason::DeviceLost)));
+        assert_eq!(r.devices[0].present, Some(loss != Failure::Disconnected));
+        assert_eq!(r.checks[0].details.heard, Some(Heard::Left));
+        assert_eq!(r.checks[1].details.heard, Some(Heard::Right));
+        assert_eq!(r.devices.len(), 1);
+    }
+}
+
+#[test]
+fn any_failed_output_recheck_interrupts_both_answers_immediately() {
+    for failure in [
+        Failure::Busy,
+        Failure::Denied,
+        Failure::Absent,
+        Failure::Disabled,
+        Failure::NoDriver,
+        Failure::Unsupported,
+        Failure::Mono,
+        Failure::Muted,
+        Failure::Timeout,
+        Failure::Service,
+        Failure::WrongPeer,
+        Failure::Error,
+    ] {
+        let mut v = played_then_answered();
+        let p = task(&mut v, Task::VerifyOutput);
+        reply(&mut v, &p, Update::Failed(failure));
+        assert!(p.closed());
+        let r = saved(&mut v);
+        assert_eq!(r.checks.len(), 2);
+        for check in &r.checks {
+            assert_eq!(check.status, CheckStatus::Interrupted, "{failure:?}");
+            assert_eq!(
+                check.details.reason,
+                failure.result().1.or(Some(CheckReason::Error))
+            );
+            assert!(check.details.heard.is_some());
+        }
+        assert_eq!(r.devices[0].present, Some(true));
+        assert!(v.reflow(760, 360).text().contains("Выход не подтверждён"));
+    }
+}
+
+#[test]
+fn muted_input_blocks_both_verdicts_even_with_an_earlier_peak() {
+    for confirm in [false, true] {
+        let mut v = start(CheckId::MicrophoneLevel, 1);
+        control(&mut v, Control::Start);
+        let p = task(&mut v, Task::Microphone);
+        reply(
+            &mut v,
+            &p,
+            Update::Level {
+                current: 0.,
+                peak: 45.,
+                muted: Some(true),
+            },
+        );
+        let scene = v.reflow(760, 360);
+        let button = scene
+            .buttons
+            .iter()
+            .find(|b| b.action == Action::Control(Control::Confirm(confirm)))
+            .unwrap();
+        assert!(!button.enabled);
+        control(&mut v, Control::Confirm(confirm));
+        assert!(!p.closed());
+        control(&mut v, Control::Done);
+        let r = saved(&mut v);
+        assert_eq!(r.checks[0].status, CheckStatus::Observed);
+        assert_eq!(r.checks[0].details.muted, Some(true));
+        assert_eq!(r.checks[0].details.reacts, None);
+    }
+}
+
+#[test]
+fn a_mute_update_waiting_at_the_click_cannot_be_a_failed_microphone() {
+    let mut v = start(CheckId::MicrophoneLevel, 1);
+    control(&mut v, Control::Start);
+    let p = task(&mut v, Task::Microphone);
+    reply(
+        &mut v,
+        &p,
+        Update::Level {
+            current: 37.,
+            peak: 43.,
+            muted: Some(false),
+        },
+    );
+    assert!(p.publish(Update::Level {
+        current: 0.,
+        peak: 43.,
+        muted: Some(true)
+    }));
+    control(&mut v, Control::Confirm(false));
+    assert!(!p.closed());
+    reply(
+        &mut v,
+        &p,
+        Update::Level {
+            current: 55.,
+            peak: 55.,
+            muted: Some(false),
+        },
+    );
+    control(&mut v, Control::Confirm(true));
+    control(&mut v, Control::Done);
+    let r = saved(&mut v);
+    assert_eq!(r.checks[0].status, CheckStatus::Passed);
+    assert_eq!(r.checks[0].details.muted, Some(false));
+}
+
+#[test]
+fn stale_or_slow_final_output_probe_cannot_confirm_any_attempt() {
+    for cancel in [Control::Stop, Control::Choose] {
+        let mut v = played_then_answered();
+        let p = task(&mut v, Task::VerifyOutput);
+        control(&mut v, cancel);
+        assert!(p.closed());
+        assert!(!p.publish(Update::OutputVerified));
+        if cancel == Control::Choose {
+            control(&mut v, Control::Select(0));
+            let r = saved(&mut v);
+            assert!(
+                r.checks
+                    .iter()
+                    .take(2)
+                    .all(|c| c.status == CheckStatus::Interrupted)
+            );
+        } else {
+            control(&mut v, Control::Done);
+            let retry = task(&mut v, Task::VerifyOutput);
+            reduce(&mut v, UiEvent::Tick(at(15_000)));
+            assert!(retry.closed());
+            let r = saved(&mut v);
+            assert!(r.checks.iter().all(|c| c.status == CheckStatus::Interrupted
+                && c.details.reason == Some(CheckReason::Timeout)));
+        }
+    }
+}
+
+#[test]
+fn verification_does_not_mutate_feedback_or_restart_playback() {
+    let mut v = played_then_answered();
+    let p = task(&mut v, Task::VerifyOutput);
+    for c in [
+        Control::Play(None),
+        Control::Heard(Side::Right, Heard::None),
+        Control::Distortion(Side::Left),
+        Control::Done,
+    ] {
+        control(&mut v, c);
+    }
+    assert!(v.take_probe().is_none());
+    reply(&mut v, &p, Update::OutputVerified);
+    let r = saved(&mut v);
+    assert!(r.checks.iter().all(|c| c.status == CheckStatus::Passed));
+    assert!(v.take_probe().is_none());
+}
+
+#[test]
+fn failed_network_mapping_preserves_selected_target_and_previous_history() {
+    for id in [CheckId::WifiConnection, CheckId::EthernetLink] {
+        for failure in [Failure::Denied, Failure::Error, Failure::Timeout] {
+            let mut v = start(id, 1);
+            if id == CheckId::WifiConnection {
+                let p = task(&mut v, Task::Wifi);
+                reply(
+                    &mut v,
+                    &p,
+                    Update::Wifi(RadioState::On, ScanResult::Complete(4)),
+                );
+            } else {
+                let p = task(&mut v, Task::Ethernet);
+                reply(
+                    &mut v,
+                    &p,
+                    Update::Ethernet(Link {
+                        connected: Some(true),
+                        speed_mbps: Some(100.),
+                        errors: None,
+                    }),
+                );
+            }
+            control(&mut v, Control::Done);
+            let old = v.report().unwrap().checks[0].clone();
+            act(&mut v, Action::Repeat);
+            let p = task(&mut v, Task::Enumerate(id));
+            reply(&mut v, &p, Update::Failed(failure));
+            control(&mut v, Control::Done);
+            let r = saved(&mut v);
+            assert_eq!(r.checks[0], old);
+            assert_eq!(r.checks[1].device, old.device);
+            assert_eq!(r.checks[1].status, failure.result().0);
+            assert_eq!(r.devices.len(), 1);
+            assert_eq!(r.devices[0].present, Some(true));
+        }
     }
 }

@@ -307,8 +307,24 @@ fn ticks(value: &[u16]) -> Option<u64> {
 }
 
 struct DriverKey(HKEY);
+
+fn key_error(code: WIN32_ERROR) -> Reason {
+    match code {
+        ERROR_FILE_NOT_FOUND
+        | ERROR_PATH_NOT_FOUND
+        | ERROR_KEY_DOES_NOT_EXIST
+        | ERROR_NO_DRIVER_SELECTED => Reason::Absent,
+        ERROR_ACCESS_DENIED => Reason::Denied,
+        ERROR_TIMEOUT | WAIT_TIMEOUT => Reason::Timeout,
+        _ => Reason::Error,
+    }
+}
+
 impl DriverKey {
     fn open(node: &Node<'_>) -> Option<Self> {
+        Self::try_open(node).ok()
+    }
+    fn try_open(node: &Node<'_>) -> Read<Self> {
         let key = unsafe {
             SetupDiOpenDevRegKey(
                 node.set.0,
@@ -319,9 +335,16 @@ impl DriverKey {
                 KEY_QUERY_VALUE,
             )
         };
-        (!key.is_null() && key != INVALID_HANDLE_VALUE).then(|| Self(key))
+        if key.is_null() || key == INVALID_HANDLE_VALUE {
+            Err(key_error(unsafe { GetLastError() }))
+        } else {
+            Ok(Self(key))
+        }
     }
     fn property(&self, name: PCWSTR, kind: u32) -> Option<Vec<u16>> {
+        self.read(name, kind).ok()
+    }
+    fn read(&self, name: PCWSTR, kind: u32) -> Read<Vec<u16>> {
         let mut values = vec![0u16; 1024];
         let (mut actual, mut bytes) = (0, (values.len() * 2) as u32);
         let status = unsafe {
@@ -334,15 +357,14 @@ impl DriverKey {
                 &mut bytes,
             )
         };
-        if status != ERROR_SUCCESS
-            || kind != actual
-            || bytes % 2 != 0
-            || bytes as usize > values.len() * 2
-        {
-            return None;
+        if status != ERROR_SUCCESS {
+            return Err(key_error(status));
+        }
+        if kind != actual || bytes % 2 != 0 || bytes as usize > values.len() * 2 {
+            return Err(Reason::Error);
         }
         values.truncate(bytes as usize / 2);
-        Some(values)
+        Ok(values)
     }
 }
 impl Drop for DriverKey {
@@ -360,6 +382,29 @@ pub(super) struct NetDevice {
     pub code: Option<u32>,
     pub caption: String,
 }
+fn net_guid(raw: Read<Vec<u16>>) -> Read<Option<crate::Uuid>> {
+    match raw {
+        Ok(value) => wide(&value)
+            .and_then(|s| crate::Uuid::parse_str(&s).ok())
+            .filter(|id| !id.is_nil())
+            .map(Some)
+            .ok_or(Reason::Error),
+        Err(Reason::Absent) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+#[cfg(test)]
+#[test]
+fn network_key_errors_distinguish_absence_and_failed_reads() {
+    assert_eq!(key_error(ERROR_FILE_NOT_FOUND), Reason::Absent);
+    assert_eq!(key_error(ERROR_KEY_DOES_NOT_EXIST), Reason::Absent);
+    assert_eq!(key_error(ERROR_ACCESS_DENIED), Reason::Denied);
+    assert_eq!(key_error(ERROR_TIMEOUT), Reason::Timeout);
+    assert_eq!(key_error(ERROR_INVALID_DATA), Reason::Error);
+    assert!(net_guid(Ok(vec![1, 0])).is_err());
+    assert_eq!(net_guid(Err(Reason::Denied)), Err(Reason::Denied));
+    assert_eq!(net_guid(Err(Reason::Absent)), Ok(None));
+}
 
 /// Только привязка адаптера к PnP. Без WMI, перебора других классов и пакетов.
 pub(super) fn net_devices() -> Read<Vec<NetDevice>> {
@@ -370,13 +415,12 @@ pub(super) fn net_devices() -> Read<Vec<NetDevice>> {
             return Ok(list);
         };
         let node = Node { set: &set, data };
-        let Some(driver) = DriverKey::open(&node) else {
-            continue;
+        let driver = match DriverKey::try_open(&node) {
+            Ok(driver) => driver,
+            Err(Reason::Absent) => continue,
+            Err(error) => return Err(error),
         };
-        let guid = driver
-            .property(w!("NetCfgInstanceId"), REG_SZ)
-            .and_then(|v| wide(&v))
-            .and_then(|s| crate::Uuid::parse_str(&s).ok());
+        let guid = net_guid(driver.read(w!("NetCfgInstanceId"), REG_SZ))?;
         let kind = driver
             .property(w!("*IfType"), REG_SZ)
             .and_then(|v| wide(&v))

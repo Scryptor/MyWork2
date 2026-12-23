@@ -69,6 +69,10 @@ pub(in crate::ui) fn draw(s: &mut Scene, v: &ViewState, id: CheckId) {
         label(s, r, "Получаем список устройств…", MUTED);
         return;
     }
+    if m.task() == Some(Task::VerifyOutput) {
+        label(s, r, "Проверяем выбранный выход…", MUTED);
+        return;
+    }
     if m.choosing && !m.sources.is_empty() {
         return choices(s, v, r);
     }
@@ -378,12 +382,12 @@ fn capture(s: &mut Scene, m: &Instrument, c: &Check, r: Rect) {
     let got = if camera {
         m.preview.is_some()
     } else {
-        c.details.peak_percent.is_some() && running
+        c.details.peak_percent.is_some() && c.details.muted != Some(true) && running
     };
     let positive = if camera {
         c.details.fps.is_some()
     } else {
-        c.details.peak_percent.is_some_and(|p| p > 0.) && c.details.muted != Some(true)
+        c.details.peak_percent.is_some_and(|p| p > 0.)
     };
     let columns = if camera { 3 } else { 2 };
     command(
@@ -541,6 +545,9 @@ pub(in crate::ui) fn observation(c: &Check) -> String {
     let d = &c.details;
     if d.reason == Some(CheckReason::DeviceLost) {
         return "Потерян выбранный источник. Проверка прервана.".into();
+    }
+    if audio(c.id) && c.status == Status::Interrupted && d.reason.is_some() && d.heard.is_some() {
+        return "Выход не подтверждён".into();
     }
     if d.mono == Some(true) {
         return "Моно · стерео не проверено".into();

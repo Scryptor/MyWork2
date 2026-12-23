@@ -36,6 +36,7 @@ fn execute(request: &Request, sink: &Publisher) -> Result<Update, Failure> {
     match request.task {
         Task::Enumerate(AudioLeft | AudioRight | MicrophoneLevel)
         | Task::Play(_)
+        | Task::VerifyOutput
         | Task::Microphone => super::audio::run(request, sink),
         Task::Enumerate(CameraPreview) | Task::Camera => super::camera::run(request, sink),
         Task::Enumerate(EthernetLink | WifiConnection | BluetoothConnection)
