@@ -1,6 +1,6 @@
 //! Повышенные права получает только проверенный сборщик.
 use super::sensors::{ProbeClient, ProbeLaunch};
-use crate::package::{PROBE, package_hash, pins_match};
+use crate::package::{PROBE, PROBE_FILES, layout_matches, probe_hash, publisher_matches};
 use crate::ui::Access;
 use sha2::{Digest, Sha256};
 use std::{
@@ -27,7 +27,6 @@ use windows_sys::{
             },
             LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW},
             SystemInformation::GetSystemDirectoryW,
-            SystemServices::FILE_READ_ONLY_VOLUME,
             Threading::{GetCurrentProcess, OpenProcessToken, QueryFullProcessImageNameW},
             WindowsProgramming::{DRIVE_FIXED, DRIVE_REMOVABLE},
         },
@@ -57,24 +56,28 @@ impl Drop for Sta {
 }
 
 pub(crate) fn user_context() -> bool {
+    token_elevated(unsafe { GetCurrentProcess() }) == Some(false)
+}
+
+fn token_elevated(process: HANDLE) -> Option<bool> {
     unsafe {
         let mut token = null_mut();
-        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
-            return false;
+        if OpenProcessToken(process, TOKEN_QUERY, &mut token) == 0 {
+            return None;
         }
         let token = OwnedHandle::from_raw_handle(token);
         let mut elevation = TOKEN_ELEVATION::default();
         let size = size_of::<TOKEN_ELEVATION>() as u32;
         let mut written = 0;
-        GetTokenInformation(
+        (GetTokenInformation(
             token.as_raw_handle(),
             TokenElevation,
             (&raw mut elevation).cast(),
             size,
             &mut written,
         ) != 0
-            && written == size
-            && elevation.TokenIsElevated == 0
+            && written == size)
+            .then_some(elevation.TokenIsElevated != 0)
     }
 }
 
@@ -213,53 +216,6 @@ pub(crate) fn local_volume(path: &Path) -> Option<Vec<u16>> {
     .then_some(volume)
 }
 
-/// Запрет записи в уже открытый файл не запрещает добавлять новые DLL
-/// рядом с ним во время показа UAC. До изоляции запуска .NET в переносном
-/// комплекте повышаем права только в защищённом каталоге сборщика.
-fn protected(dir: &Path) -> bool {
-    let Some(volume) = local_volume(dir) else {
-        return false;
-    };
-    let mut flags = 0;
-    if unsafe {
-        GetVolumeInformationW(
-            volume.as_ptr(),
-            null_mut(),
-            0,
-            null_mut(),
-            null_mut(),
-            &mut flags,
-            null_mut(),
-            0,
-        )
-    } == 0
-    {
-        return false;
-    }
-    if flags & FILE_READ_ONLY_VOLUME != 0 {
-        return true;
-    }
-    [
-        FILE_ADD_FILE,
-        FILE_ADD_SUBDIRECTORY,
-        FILE_WRITE_ATTRIBUTES,
-        WRITE_DAC,
-        WRITE_OWNER,
-    ]
-    .into_iter()
-    .all(|right| {
-        let result = OpenOptions::new()
-            .access_mode(right)
-            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
-            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
-            .open(dir);
-        result.is_err_and(|e| {
-            e.raw_os_error()
-                .is_some_and(|n| matches!(n as u32, ERROR_ACCESS_DENIED | ERROR_WRITE_PROTECT))
-        })
-    })
-}
-
 fn local_path(path: &Path) -> Option<PathBuf> {
     let original = path.to_str()?;
     let original = original.strip_prefix(r"\\?\").unwrap_or(original);
@@ -315,67 +271,123 @@ fn file_hash(file: &mut File) -> Option<[u8; 32]> {
     Some(hash.finalize().into())
 }
 
+pub(crate) mod bootstrap;
+
+const SIGNED_BUILD: bool = cfg!(all(
+    feature = "signed-package",
+    target_env = "msvc",
+    target_arch = "x86_64"
+));
+
+const BOOTSTRAP: &str = "probe-bootstrap.exe";
+
+struct ProbeFiles {
+    files: Vec<File>,
+    hashes: Vec<(String, [u8; 32])>,
+}
+
+impl ProbeFiles {
+    fn open(dir: &Path, leaf: [u8; 32], expected: &str) -> Option<Self> {
+        if local_path(dir)? != dir {
+            return None;
+        }
+        let mut names = Vec::new();
+        for entry in fs::read_dir(dir).ok()? {
+            if names.len() >= 1024 {
+                return None;
+            }
+            names.push(entry.ok()?.file_name().into_string().ok()?);
+        }
+        names.sort_unstable();
+        if !names.iter().map(String::as_str).eq(PROBE_FILES.lines()) {
+            return None;
+        }
+        let mut files = vec![];
+        let mut hashes = vec![];
+        let mut bytes = 0u64;
+        for name in names {
+            let path = dir.join(&name);
+            let mut file = locked_file(&path)?;
+            let len = file.metadata().ok()?.len();
+            bytes = bytes.checked_add(len)?;
+            if len == 0 || len > 64 * 1024 * 1024 || bytes > 512 * 1024 * 1024 {
+                return None;
+            }
+            if name == PROBE && signer(&path, &file)? != leaf {
+                return None;
+            }
+            file.rewind().ok()?;
+            hashes.push((name, file_hash(&mut file)?));
+            files.push(file);
+        }
+        if !publisher_matches(expected, probe_hash(&hashes)?) {
+            return None;
+        }
+        Some(Self { files, hashes })
+    }
+}
+
 struct VerifiedProbe {
     path: PathBuf,
     held: Vec<File>,
 }
 
 fn verify_package() -> Option<VerifiedProbe> {
-    // Без пары констант пробная сборка не пытается вызвать runas.
+    // Только штатная сборка MSVC с полным набором привязок.
+    if !SIGNED_BUILD {
+        return None;
+    }
     let publisher = option_env!("MWDIAG_PUBLISHER_SHA256")?;
     let expected = option_env!("MWDIAG_PROBE_SHA256")?;
+    let bootstrap = option_env!("MWDIAG_BOOTSTRAP_SHA256")?;
+    let worker = option_env!("MWDIAG_WORKER_SHA256")?;
+    let marker = option_env!("MWDIAG_LAYOUT_SHA256")?;
     let entry = local_path(&std::env::current_exe().ok()?)?;
     if entry.file_name()? != "MyWorkDiagnostics.exe" {
         return None;
     }
-    let dir = entry.parent()?.join("components").join("probe");
-    let path = dir.join(PROBE);
+    let root = entry.parent()?;
+    let components = root.join("components");
+    let dir = components.join("probe");
+    let path = components.join(BOOTSTRAP);
     let mut held = directory_chain(&dir)?;
-    if !protected(&dir) || local_path(&path)? != path {
+    held.extend(directory_chain(&root.join("notices"))?);
+    let ui = locked_file(&entry)?;
+    let leaf = signer(&entry, &ui)?;
+    if !publisher_matches(publisher, leaf) {
         return None;
     }
-    let ui = locked_file(&entry)?;
-    let ui_signer = signer(&entry, &ui)?;
     held.push(ui);
-    let mut probe_signer = None;
-    let mut files = vec![];
-    let mut bytes = 0u64;
-    for item in fs::read_dir(&dir).ok()? {
-        let item = item.ok()?;
-        let name = item.file_name().into_string().ok()?;
-        let mut file = locked_file(&item.path())?;
-        bytes = bytes.checked_add(file.metadata().ok()?.len())?;
-        if bytes > 512 * 1024 * 1024 || files.len() >= 1024 {
+    let mut native = |image: &Path, pin: &str| {
+        if local_path(image)? != image {
             return None;
         }
-        files.push((name.clone(), file_hash(&mut file)?));
-        if name == PROBE {
-            probe_signer = signer(&path, &file);
+        let mut file = locked_file(image)?;
+        let hash = file_hash(&mut file)?;
+        if !publisher_matches(pin, hash) || signer(image, &file)? != leaf {
+            return None;
         }
         held.push(file);
-    }
-    for required in [
-        "ProbeHost.dll",
-        "ProbeHost.deps.json",
-        "ProbeHost.runtimeconfig.json",
-        "hostfxr.dll",
-        "hostpolicy.dll",
-        "coreclr.dll",
-    ] {
-        if !files.iter().any(|(name, _)| name == required) {
-            return None;
-        }
-    }
-    if !pins_match(
-        Some(publisher),
-        Some(expected),
-        ui_signer,
-        probe_signer?,
-        package_hash(&files)?,
-    ) || !protected(&dir)
-    {
+        Some(hash)
+    };
+    let boot_hash = native(&path, bootstrap)?;
+    let worker_hash = native(&components.join("load-worker.exe"), worker)?;
+    let mut notices = locked_file(&root.join("notices").join("THIRD-PARTY.txt"))?;
+    if notices.metadata().ok()?.len() > 64 * 1024 * 1024 {
         return None;
     }
+    let probe = ProbeFiles::open(&dir, leaf, expected)?;
+    if !layout_matches(
+        Some(marker),
+        &probe.hashes,
+        boot_hash,
+        worker_hash,
+        file_hash(&mut notices)?,
+    ) {
+        return None;
+    }
+    held.push(notices);
+    held.extend(probe.files);
     Some(VerifiedProbe { path, held })
 }
 
@@ -434,7 +446,9 @@ pub(crate) fn request() -> Result<ProbeClient, Access> {
     if !process_matches(&process, &verified.path) {
         return Err(Access::Untrusted);
     }
-    let mut client = launch.connect(process).map_err(|_| Access::Unavailable)?;
+    let mut client = launch
+        .connect_bootstrap(process)
+        .map_err(|_| Access::Unavailable)?;
     client.hold_package(verified.held);
     Ok(client)
 }
@@ -447,6 +461,9 @@ pub(crate) struct WorkerFiles {
 /// Обе стороны запуска сверяют издателя и расположение. В отличие от
 /// ProbeHost исполнитель всегда работает в контексте обычного пользователя.
 pub(crate) fn worker_files(parent: Option<u32>) -> Option<WorkerFiles> {
+    if !SIGNED_BUILD {
+        return None;
+    }
     let publisher = option_env!("MWDIAG_PUBLISHER_SHA256")?;
     let here = local_path(&std::env::current_exe().ok()?)?;
     let root = if parent.is_some() {
@@ -464,7 +481,15 @@ pub(crate) fn worker_files(parent: Option<u32>) -> Option<WorkerFiles> {
     }
     let mut held = directory_chain(worker.parent()?)?;
     let ui = locked_file(&entry)?;
-    let executable = locked_file(&worker)?;
+    let mut executable = locked_file(&worker)?;
+    if parent.is_none()
+        && !publisher_matches(
+            option_env!("MWDIAG_WORKER_SHA256")?,
+            file_hash(&mut executable)?,
+        )
+    {
+        return None;
+    }
     let leaf = signer(&entry, &ui)?;
     if signer(&worker, &executable)? != leaf || !crate::package::publisher_matches(publisher, leaf)
     {
@@ -512,6 +537,33 @@ mod tests {
     use std::io::Write;
 
     #[test]
+    fn trial_cannot_prepare_an_elevation_even_with_a_writable_directory() {
+        assert!(verify_package().is_none());
+        assert!(bootstrap::test_descriptor());
+        let scratch = tempfile::tempdir().unwrap();
+        assert!(ProbeFiles::open(scratch.path(), [0; 32], &"0".repeat(64)).is_none());
+        let env = bootstrap::test_environment();
+        let data = String::from_utf16(&env).unwrap();
+        assert!(data.ends_with("\0\0"));
+        let keys = data
+            .split('\0')
+            .filter_map(|line| line.split_once('=').map(|p| p.0))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            keys,
+            [
+                "DOTNET_EnableDiagnostics",
+                "MWDIAG_PIPE",
+                "PATH",
+                "SystemRoot",
+                "TEMP",
+                "TMP",
+                "WINDIR"
+            ]
+        );
+    }
+
+    #[test]
     fn authentication_is_offline_and_does_not_elevate_the_test_runner() {
         let path = std::env::current_exe().unwrap();
         let file = locked_file(&path).unwrap();
@@ -526,7 +578,6 @@ mod tests {
         let handle = locked_file(&file).unwrap();
         assert!(fs::OpenOptions::new().write(true).open(&file).is_err());
         assert!(fs::rename(&file, dir.path().join("other.dll")).is_err());
-        assert!(!protected(dir.path()));
         drop(handle);
         fs::OpenOptions::new()
             .write(true)

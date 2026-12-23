@@ -34,6 +34,19 @@ impl ProbeLaunch {
     pub fn connect(self, process: OwnedHandle) -> Result<ProbeClient, ProbeError> {
         self.pipe
             .connect(&process, Instant::now() + Duration::from_secs(8))?;
+        self.first_command(process)
+    }
+
+    /// Повторное чтение с USB и сборка защищённой копии предшествуют подключению.
+    /// Ожидание идёт вне окна. Срок ответа на команду остаётся прежним.
+    pub(super) fn connect_bootstrap(self, process: OwnedHandle) -> Result<ProbeClient, ProbeError> {
+        let deadline = Instant::now() + Duration::from_secs(120);
+        self.pipe.connect(&process, deadline)?;
+        self.pipe.wait_ready(deadline)?;
+        self.first_command(process)
+    }
+
+    fn first_command(self, process: OwnedHandle) -> Result<ProbeClient, ProbeError> {
         let mut client = ProbeClient {
             pipe: Some(self.pipe),
             process,

@@ -9,7 +9,7 @@ use windows::core::PCWSTR;
 use windows_sys::Win32::{
     Foundation::{
         ERROR_IO_PENDING, ERROR_PIPE_CONNECTED, GetLastError, HANDLE, INVALID_HANDLE_VALUE,
-        LocalFree, WAIT_TIMEOUT,
+        LocalFree, WAIT_OBJECT_0, WAIT_TIMEOUT,
     },
     Security::{
         Authorization::{
@@ -30,7 +30,8 @@ use windows_sys::Win32::{
         },
         RemoteDesktop::ProcessIdToSessionId,
         Threading::{
-            CreateEventW, GetCurrentProcess, GetProcessId, OpenProcessToken, WaitForSingleObject,
+            CreateEventW, GetCurrentProcess, GetProcessId, OpenProcessToken,
+            WaitForMultipleObjects, WaitForSingleObject,
         },
     },
 };
@@ -121,7 +122,7 @@ impl Pipe {
     }
 
     pub fn connect(&self, process: &OwnedHandle, deadline: Instant) -> Result<(), ProbeError> {
-        self.io(Operation::Connect, deadline)?;
+        self.io(Operation::Connect(process), deadline)?;
         let mut pid = 0;
         let mut session = 0;
         let mut peer_session = 0;
@@ -141,6 +142,17 @@ impl Pipe {
                 peer_session,
             )
         }
+    }
+
+    /// Только для канала, унаследованного от загрузчика. В штатном протоколе
+    /// первым кадром остаётся запрос capabilities с номером 1.
+    pub fn wait_ready(&self, deadline: Instant) -> Result<(), ProbeError> {
+        let mut bytes = [0; 4];
+        self.read_exact(&mut bytes, deadline)?;
+        if &bytes != b"MWR1" {
+            return Err(ProbeError::Peer);
+        }
+        Ok(())
     }
 
     fn handle(&self) -> HANDLE {
@@ -179,7 +191,10 @@ impl Pipe {
             .ok_or(ProbeError::Timeout)?;
         let wait_ms = remaining.as_nanos().div_ceil(1_000_000) as u32;
         let pipe = self.handle();
-        let connecting = matches!(operation, Operation::Connect);
+        let child = match &operation {
+            Operation::Connect(process) => Some(process.as_raw_handle()),
+            _ => None,
+        };
         unsafe {
             let event = CreateEventW(null(), 1, 0, null());
             if event.is_null() {
@@ -193,7 +208,7 @@ impl Pipe {
             // Один запрос за раз. Ни буфер, ни OVERLAPPED не освобождаются до
             // завершения операции (включая подтверждение отмены после тайм-аута).
             let result = match operation {
-                Operation::Connect => ConnectNamedPipe(pipe, &mut ov),
+                Operation::Connect(_) => ConnectNamedPipe(pipe, &mut ov),
                 Operation::Read(b) => {
                     ReadFile(pipe, b.as_mut_ptr(), b.len() as u32, null_mut(), &mut ov)
                 }
@@ -203,12 +218,27 @@ impl Pipe {
             };
             if result == 0 {
                 match GetLastError() {
-                    ERROR_PIPE_CONNECTED if connecting => return Ok(0),
+                    ERROR_PIPE_CONNECTED if child.is_some() => return Ok(0),
                     ERROR_IO_PENDING => {}
                     _ => return Err(ProbeError::Disconnected),
                 }
             }
             let mut transferred = 0;
+            // Если загрузчик отказал до открытия канала, не ждём весь
+            // отведённый на копирование срок. Дожидаемся отмены операции.
+            if let Some(child) = child.filter(|_| result == 0) {
+                let waits = [event.as_raw_handle(), child];
+                let ready = WaitForMultipleObjects(2, waits.as_ptr(), 0, wait_ms);
+                if ready != WAIT_OBJECT_0 {
+                    CancelIoEx(pipe, &ov);
+                    GetOverlappedResult(pipe, &ov, &mut transferred, 1);
+                    return Err(if ready == WAIT_TIMEOUT {
+                        ProbeError::Timeout
+                    } else {
+                        ProbeError::Disconnected
+                    });
+                }
+            }
             if GetOverlappedResultEx(pipe, &ov, &mut transferred, wait_ms, 0) == 0 {
                 let error = GetLastError();
                 CancelIoEx(pipe, &ov);
@@ -222,7 +252,7 @@ impl Pipe {
             if Instant::now() > deadline {
                 return Err(ProbeError::Timeout);
             }
-            if transferred == 0 && !connecting {
+            if transferred == 0 && child.is_none() {
                 return Err(ProbeError::Disconnected);
             }
             Ok(transferred as usize)
@@ -231,7 +261,49 @@ impl Pipe {
 }
 
 enum Operation<'a> {
-    Connect,
+    Connect(&'a OwnedHandle),
     Read(&'a mut [u8]),
     Write(&'a [u8]),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn managed_runtime_must_signal_before_the_first_command() {
+        use std::{fs::OpenOptions, io::Write};
+        for data in [b"MWR1", b"MWR0"] {
+            let session = Uuid::new_v4();
+            let pipe = Pipe::new(session).unwrap();
+            let name = format!(r"\\.\pipe\MyWorkDiagnostics-{}", session.simple());
+            let mut other = OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(name)
+                .unwrap();
+            let raw = unsafe { CreateEventW(null(), 1, 0, null()) };
+            assert!(!raw.is_null());
+            let process = unsafe { OwnedHandle::from_raw_handle(raw) };
+            let deadline = Instant::now() + Duration::from_secs(2);
+            pipe.io(Operation::Connect(&process), deadline).unwrap();
+            other.write_all(data).unwrap();
+            assert_eq!(pipe.wait_ready(deadline).is_ok(), data == b"MWR1");
+        }
+    }
+
+    #[test]
+    fn exited_bootstrap_does_not_spend_the_usb_staging_timeout() {
+        let pipe = Pipe::new(Uuid::new_v4()).unwrap();
+        // Сигнал вместо завершённого процесса. Никакого дочернего запуска.
+        let raw = unsafe { CreateEventW(null(), 1, 1, null()) };
+        assert!(!raw.is_null());
+        let process = unsafe { OwnedHandle::from_raw_handle(raw) };
+        let result = pipe.connect(&process, Instant::now() + Duration::from_secs(1));
+        assert!(
+            matches!(result, Err(ProbeError::Disconnected)),
+            "{result:?}"
+        );
+    }
 }

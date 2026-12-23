@@ -17,3 +17,4 @@ pub mod sensors;
 pub(crate) mod storage;
 mod system;
 pub(crate) mod wmi;
+pub use elevation::bootstrap::start as start_bootstrap;

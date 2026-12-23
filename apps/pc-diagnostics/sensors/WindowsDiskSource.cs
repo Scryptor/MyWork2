@@ -9,6 +9,13 @@ namespace ProbeHost;
 
 internal static class DiskFields
 {
+    internal static string[] ProgramImages(string original, string? staged)
+    {
+        if (!Path.IsPathFullyQualified(original) || staged == null || !Path.IsPathFullyQualified(staged))
+            throw new InvalidDataException();
+        return [original, staged];
+    }
+
     internal static uint UInt(byte[] data, int index) =>
         BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(index, 4));
 
@@ -55,7 +62,7 @@ internal static class DiskFields
 }
 
 [SupportedOSPlatform("windows")]
-internal sealed class WindowsDiskSource : IDiskSource
+internal sealed class WindowsDiskSource(string ownerImage) : IDiskSource
 {
     private const uint QueryProperty = 0x2d1400, Number = 0x2d1080, Length = 0x7405c, Extents = 0x560000;
 
@@ -144,11 +151,11 @@ internal sealed class WindowsDiskSource : IDiskSource
         return row with { Healthy = DiskFields.Healthy(Query(handle, QueryProperty, request, 560, token)) };
     }
 
-    private static HashSet<uint> ProgramMedia(CancellationToken token)
+    private HashSet<uint> ProgramMedia(CancellationToken token)
     {
         var media = new HashSet<uint>();
-        var paths = new[] { Environment.ProcessPath!, Path.GetFullPath(Path.Combine(
-            AppContext.BaseDirectory, "..", "..", "MyWorkDiagnostics.exe")) };
+        // Окно остаётся на исходном носителе, сборщик работает из защищённой копии.
+        var paths = DiskFields.ProgramImages(ownerImage, Environment.ProcessPath);
         foreach (string path in paths)
         {
             var root = new StringBuilder(32768);

@@ -84,3 +84,83 @@ fn managed_runtime_dump_tool_is_an_inert_pinned_dependency() {
     files[2].1 = [4; 32];
     assert_ne!(runtime, package_hash(&files).unwrap());
 }
+
+#[test]
+fn signed_probe_is_exactly_the_portable_runtime() {
+    use pcd::package::{PROBE_FILES, probe_hash};
+    let mut files: Vec<_> = PROBE_FILES
+        .lines()
+        .map(|name| (name.to_owned(), [1; 32]))
+        .collect();
+    assert_eq!(files.len(), 199);
+    let digest = package_hash(&files).unwrap();
+    assert_eq!(probe_hash(&files), Some(digest));
+    files.reverse();
+    assert_eq!(probe_hash(&files), Some(digest));
+    files.retain(|(name, _)| name != "hostfxr.dll");
+    assert_eq!(probe_hash(&files), None);
+    for other in ["HOSTFXR.dll", "unknown.dll", "hostfxr.dll:alias", "NUL.dll"] {
+        files.push((other.to_owned(), [1; 32]));
+        assert_eq!(probe_hash(&files), None);
+        files.pop();
+    }
+}
+
+#[test]
+fn native_bootstrap_only_accepts_a_session_and_owner_pid() {
+    use pcd::package::BootstrapStart;
+    let id = "11b66a62-d823-4097-8132-263c4150d180";
+    let args = BootstrapStart::parse([id, "4242"]).unwrap();
+    assert_eq!(args.session.to_string(), id);
+    assert_eq!(args.owner, 4242);
+    for malformed in [
+        "",
+        "-1",
+        "0",
+        "42 ",
+        "042",
+        "+1",
+        "4294967296",
+        "--read",
+        "a.exe",
+    ] {
+        assert!(BootstrapStart::parse([id, malformed]).is_none());
+    }
+    assert!(BootstrapStart::parse([id, "42", "test"]).is_none());
+    assert!(BootstrapStart::parse([id]).is_none());
+    assert!(BootstrapStart::parse(["00000000-0000-0000-0000-000000000000", "42"]).is_none());
+    assert!(BootstrapStart::parse(["11b66a62-d823-4097-0132-263c4150d180", "42"]).is_none());
+}
+
+#[test]
+fn replacing_a_native_image_or_notice_invalidates_the_signed_layout() {
+    use pcd::package::{PROBE_FILES, layout_matches};
+    use std::collections::BTreeMap;
+    let mut paths = BTreeMap::new();
+    let mut files = vec![];
+    for name in PROBE_FILES.lines() {
+        paths.insert(format!("components/probe/{name}"), 1);
+        files.push((name.to_owned(), [1; 32]));
+    }
+    paths.insert("components/probe-bootstrap.exe".into(), 2);
+    paths.insert("components/load-worker.exe".into(), 3);
+    paths.insert("notices/THIRD-PARTY.txt".into(), 4);
+    let mut text = String::new();
+    for (name, value) in paths {
+        text.push_str(&format!("{}  {name}\n", format!("{value:02x}").repeat(32)));
+    }
+    let hex: String = Sha256::digest(text)
+        .iter()
+        .map(|n| format!("{n:02x}"))
+        .collect();
+    let marker = format!("MWDIAG-layout-v1={hex}");
+    let verify = |pin, boot, worker, notices| {
+        layout_matches(pin, &files, [boot; 32], [worker; 32], [notices; 32])
+    };
+    assert!(verify(Some(&marker), 2, 3, 4));
+    assert!(!verify(None, 2, 3, 4));
+    assert!(!verify(Some("trial"), 2, 3, 4));
+    assert!(!verify(Some(&marker), 5, 3, 4));
+    assert!(!verify(Some(&marker), 2, 5, 4));
+    assert!(!verify(Some(&marker), 2, 3, 5));
+}

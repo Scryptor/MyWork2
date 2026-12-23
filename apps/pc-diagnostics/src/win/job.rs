@@ -178,6 +178,12 @@ fn inheritance() -> SECURITY_ATTRIBUTES {
 
 pub(crate) struct Job(OwnedHandle, std::cell::RefCell<Option<OwnedHandle>>);
 
+impl AsRawHandle for Job {
+    fn as_raw_handle(&self) -> std::os::windows::io::RawHandle {
+        self.0.as_raw_handle()
+    }
+}
+
 impl Job {
     pub fn new() -> Result<Self, LaunchError> {
         let raw = unsafe { CreateJobObjectW(null(), null()) };

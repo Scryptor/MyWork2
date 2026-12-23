@@ -148,14 +148,51 @@ public sealed class CollectorTests
     {
         Assert.True(Launch.TryParse([Session.ToString(), "4242"], out var start));
         string path = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "MyWorkDiagnostics.exe"));
-        Assert.True(start.AllowsPeer(4242, 4, 4, true, path));
-        Assert.False(start.AllowsPeer(2333, 4, 4, true, path));
-        Assert.False(start.AllowsPeer(4242, 3, 4, true, path));
-        Assert.False(start.AllowsPeer(4242, 4, 4, true, "any.exe"));
+        Assert.False(start.AllowsPeer(4242, 4, 4, true, path));
+        Assert.True(start.AllowsPeer(4242, 4, 4, true, path, true));
+        Assert.False(start.AllowsPeer(2333, 4, 4, true, path, true));
+        Assert.False(start.AllowsPeer(4242, 3, 4, true, path, true));
+        Assert.False(start.AllowsPeer(4242, 4, 4, true, "any.exe", true));
         Assert.True(start.AllowsPeer(4242, 4, 4, false, null));
         Assert.False(Launch.TryParse([Session.ToString(), "0"], out _));
         Assert.False(Launch.TryParse([Guid.Empty.ToString(), "4242"], out _));
         Assert.False(Launch.TryParse([Session.ToString(), "4242", "--read"], out _));
+    }
+
+    [Fact]
+    public void ElevatedProbeNeedsAnInheritedChannelInAnIsolatedJob()
+    {
+        string windows = Path.GetFullPath("Windows");
+        string trusted = Path.Combine(windows, $"MyWorkDiagnostics-{Session:N}", "probe");
+        Assert.True(Launch.Channel("328", trusted, windows, true, out var value));
+        Assert.Equal(328, value);
+        Assert.False(Launch.Channel("328", trusted, windows, false, out _));
+        foreach (string? id in new[] { null, "", "0", "-1", "328 read", "+33" })
+            Assert.False(Launch.Channel(id, trusted, windows, true, out _));
+        foreach (string dir in new[] { "probe", Path.Combine(windows, "Temp", "probe"),
+            Path.Combine(windows, "MyWorkDiagnostics-demo", "probe"),
+            Path.Combine(windows, "Temp", $"MyWorkDiagnostics-{Session:N}", "probe") })
+            Assert.False(Launch.Channel("328", dir, windows, true, out _));
+    }
+
+    [Fact]
+    public void DiskReadExcludesBothOriginalAndStagedProgramMedia()
+    {
+        string original = Path.GetFullPath(Path.Combine("USB", "MyWorkDiagnostics.exe"));
+        string staged = Path.GetFullPath(Path.Combine("Windows", "probe", "ProbeHost.exe"));
+        Assert.Equal([original, staged], DiskFields.ProgramImages(original, staged));
+        Assert.Throws<InvalidDataException>(() => DiskFields.ProgramImages("", staged));
+        Assert.Throws<InvalidDataException>(() => DiskFields.ProgramImages(original, "relative.exe"));
+    }
+
+    [Fact]
+    public async Task OnlyTheInheritedChannelAnnouncesRuntimeReadiness()
+    {
+        using var wire = new MemoryStream();
+        await Launch.SignalReadyAsync(wire, false);
+        Assert.Empty(wire.ToArray());
+        await Launch.SignalReadyAsync(wire, true);
+        Assert.Equal("MWR1"u8.ToArray(), wire.ToArray());
     }
 
     [Fact]
