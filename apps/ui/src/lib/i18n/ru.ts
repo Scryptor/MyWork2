@@ -416,6 +416,36 @@ const importExplain: Record<WarningCode, string[]> = {
 };
 
 export const ru = {
+	pcDiagnostics: {
+		title: 'Диагностика ПК',
+		stages: { before: 'До ремонта', after: 'После ремонта', standalone: 'Отдельная проверка' },
+		progress: {
+			running: 'Промежуточный снимок',
+			completed: 'Осмотр завершён',
+			interrupted: 'Осмотр прерван'
+		},
+		modelMissing: 'Модель не указана',
+		serialMissing: 'Серийный номер не указан',
+		demo: 'Демонстрационные данные',
+		protected: 'Сработала защита',
+		partial: 'Выборочный осмотр',
+		file: 'Из файла',
+		lan: 'По локальной сети',
+		order: (id: number) => `Заказ № ${id}`,
+		barcode: (value: string) => `Штрихкод ${value}`,
+		noOrder: 'Без заказа',
+		revision: (n: number) => `Редакция ${n}`,
+		before: 'Исходный',
+		after: 'Текущий',
+		original: 'Сохранить .mwdiag',
+		compare: 'Сравнить с отчётом',
+		noComparison: 'Без сравнения',
+		previousPage: 'Предыдущая страница',
+		nextPage: 'Следующая страница',
+		measurements: 'Показания датчиков',
+		drivers: 'Устройства и драйверы',
+		gap: 'Пропуск'
+	},
 	phoneCountry: {
 		title: 'Телефонный код страны',
 		help: 'Действует для новых номеров клиентов на всех рабочих местах. Код можно поменять прямо в поле телефона. Выберите «Без префикса», чтобы вводить номер как есть.',
