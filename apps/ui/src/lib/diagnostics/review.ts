@@ -20,6 +20,21 @@ export function orderNumber(value: string) {
 	return Number.isSafeInteger(id) && id > 0 ? id : null;
 }
 
+export function sourceChanged(shown: DiagnosticTarget, fresh: DiagnosticTarget) {
+	const from = shown.current_order;
+	const now = fresh.current_order;
+	return (
+		shown.receipt.version !== fresh.receipt.version ||
+		shown.receipt.state !== fresh.receipt.state ||
+		from?.id !== now?.id ||
+		from?.version !== now?.version ||
+		from?.serial !== now?.serial ||
+		from?.device_type !== now?.device_type ||
+		from?.brand !== now?.brand ||
+		from?.model !== now?.model
+	);
+}
+
 export function assignment(
 	receipt: DiagnosticReceipt,
 	target: DiagnosticTarget | null,

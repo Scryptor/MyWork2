@@ -9,10 +9,12 @@ use crate::network::{
 const ADAPTER: Adapter = Adapter {
     ip: LAN,
     mask: MASK,
+    interface_id: Some([1; 32]),
 };
 const OTHER: Adapter = Adapter {
     ip: Ipv4Addr::new(10, 6, 0, 9),
     mask: MASK,
+    interface_id: Some([2; 32]),
 };
 
 async fn new_host(core: &Core, data: &Path) -> Host {
@@ -67,21 +69,27 @@ fn legacy_settings_stay_readable_and_choose_an_interface_only_unambiguously() {
     for adapters in [&[][..], &[ADAPTER, OTHER][..]] {
         assert_eq!(DiagnosticConfig::initial(true, adapters).adapter, None);
     }
-    let network = |ip, netmask| if_addrs::Ifv4Addr {
+    let network = |ip, mask| Adapter {
         ip,
-        netmask,
-        prefixlen: 24,
-        broadcast: None,
+        mask,
+        ..ADAPTER
     };
     let one = network(LAN, MASK);
     let list = vec![
-        one.clone(),
-        one.clone(),
+        one,
+        one,
         network(Ipv4Addr::LOCALHOST, MASK),
         network(Ipv4Addr::new(169, 254, 12, 16), MASK),
         network(OTHER.ip, Ipv4Addr::new(255, 0, 255, 0)),
     ];
     assert_eq!(Adapter::list(&list), [ADAPTER]);
+    let same_address = Adapter {
+        interface_id: OTHER.interface_id,
+        ..ADAPTER
+    };
+    assert!(Adapter::list(&[one, same_address]).is_empty());
+    assert!(Subnet::find(LAN, &[one, same_address]).is_none());
+    assert!(!Subnet::find(LAN, &[one]).unwrap().present(&[same_address]));
     assert!(Adapter::list(&[one, network(LAN, Ipv4Addr::new(255, 255, 0, 0))]).is_empty());
 }
 
@@ -264,6 +272,37 @@ async fn port_conflicts_and_failed_save_preserve_old_page_address_and_grants() {
 }
 
 #[tokio::test]
+async fn address_and_mask_alone_do_not_authorize_an_adapter_on_restart() {
+    let old: Adapter = serde_json::from_value(serde_json::json!({"ip":LAN, "mask":MASK})).unwrap();
+    for (_, db) in mw_db::testing::all_backends().await {
+        let dir = tempfile::tempdir().unwrap();
+        let core = Core::open(db, Arc::new(mw_core::SystemClock), "UTC")
+            .await
+            .unwrap();
+        let token = admin(&core).await;
+        let net = Network::start(
+            dir.path(),
+            dir.path(),
+            Some(core.clone()),
+            Settings::default(),
+        )
+        .await;
+        let host = new_host(&core, dir.path()).await;
+        let port = spare_listener().await.local_addr().unwrap().port();
+        let saved = DiagnosticConfig {
+            adapter: Some(old),
+            port,
+            ..host.diagnostic_defaults(true)
+        };
+        attach(&net, host, saved).await;
+        let status = net.diagnostics_status(&token).await.unwrap();
+        assert!(status.page_url.is_none() && status.receive_address.is_none());
+        assert!(status.problem.is_some() && closed(port).await);
+        net.stop().await;
+    }
+}
+
+#[tokio::test]
 async fn adapter_change_requires_confirmation_even_when_the_address_is_unchanged() {
     for (_, db) in mw_db::testing::all_backends().await {
         let dir = tempfile::tempdir().unwrap();
@@ -292,6 +331,36 @@ async fn adapter_change_requires_confirmation_even_when_the_address_is_unchanged
             ..pending
         };
         net.configure_diagnostics(&token, approved).await.unwrap();
+        let changed_card = Adapter {
+            interface_id: OTHER.interface_id,
+            ..ADAPTER
+        };
+        for interfaces in [&[changed_card][..], &[ADAPTER, changed_card][..]] {
+            net.state
+                .lock()
+                .await
+                .host
+                .as_mut()
+                .unwrap()
+                .distribution
+                .test_network(interfaces);
+            let invalid = net.diagnostics_status(&token).await.unwrap();
+            assert!(invalid.page_url.is_none() && invalid.receive_address.is_none());
+            assert!(invalid.problem.is_some() && closed(port).await);
+            assert!(net.configure_diagnostics(&token, approved).await.is_err());
+            if interfaces.len() > 1 {
+                assert!(invalid.adapters.is_empty());
+            }
+            net.state
+                .lock()
+                .await
+                .host
+                .as_mut()
+                .unwrap()
+                .distribution
+                .test_network(&[ADAPTER]);
+            net.configure_diagnostics(&token, approved).await.unwrap();
+        }
         let moved = Adapter {
             mask: Ipv4Addr::new(255, 255, 0, 0),
             ..ADAPTER

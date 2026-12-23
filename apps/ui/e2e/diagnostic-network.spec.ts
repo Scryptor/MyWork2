@@ -19,7 +19,11 @@ test('настройки диагностики показывают дейст�
 
 	// Настоящие сеанс и интерфейс. Заменяем только команды настольного процесса.
 	await page.evaluate(() => {
-		const adapter = { ip: '192.168.248.19', mask: '255.255.255.0' };
+		const adapter = {
+			ip: '192.168.248.19',
+			mask: '255.255.255.0',
+			interface_id: Array(32).fill(1)
+		};
 		let state = {
 			adapters: [adapter],
 			config: { adapter, port: 37410, share: true, receive: true },

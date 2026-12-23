@@ -223,11 +223,10 @@ async fn strict_host_origin_adapter_and_two_exact_get_routes() {
         }
     }
     server.abort();
-    let other = if_addrs::Ifv4Addr {
+    let other = crate::network::diagnostics::Adapter {
         ip: LAN,
-        netmask: MASK,
-        prefixlen: 24,
-        broadcast: None,
+        mask: MASK,
+        interface_id: Some([1; 32]),
     };
     let (url, server) = serve(catalog, Subnet::find(LAN, &[other]).unwrap()).await;
     let response = client

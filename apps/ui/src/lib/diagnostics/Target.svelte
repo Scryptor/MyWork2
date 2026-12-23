@@ -9,7 +9,7 @@
 	import Button from '#lib/ui/Button.svelte';
 	import Callout from '#lib/ui/Callout.svelte';
 	import Checkbox from '#lib/ui/Checkbox.svelte';
-	import { orderNumber, warnings } from './review.js';
+	import { orderNumber, sourceChanged, warnings } from './review.js';
 	import { destination, serialLabel } from './format.js';
 	import { lostAccess } from './inbox.svelte.js';
 
@@ -62,7 +62,7 @@
 		try {
 			const next = await diagnosticTarget(origin.id, id, signal);
 			if (signal.aborted) return;
-			if (next.receipt.version !== origin.version || next.receipt.state !== origin.state) {
+			if (sourceChanged(initial, next)) {
 				onchanged();
 				return;
 			}

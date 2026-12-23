@@ -5,8 +5,8 @@ use super::{
     store,
 };
 use crate::{NewAuditEntry, error::check_version, orders::live_order, write_audit};
-use mw_db::entity::{diagnostic as d, order};
-use sea_orm::{ActiveModelTrait, DatabaseTransaction, EntityTrait, Set};
+use mw_db::entity::{audit_log, diagnostic as d, order};
+use sea_orm::{ActiveModelTrait, ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter, Set};
 use serde_json::json;
 
 fn explanation(field: &'static str, text: &str) -> Result<Option<String>, CoreError> {
@@ -84,14 +84,47 @@ impl Assignment {
         })
     }
 
-    fn repeated(&self, receipt: &DiagnosticReceipt) -> bool {
-        receipt.order_id == Some(self.order_id)
-            && self.version.checked_add(1) == Some(receipt.version)
-            && if self.previous.is_none() {
-                self.version == 1 && self.note == receipt.note
-            } else {
-                self.version > 1
-            }
+    // Один и тот же заказ назначения ещё не означает повтор переноса.
+    // Идентификатор учитывает сотрудника, обе сверенные версии и причину,
+    // не зависит от формулировки сообщения в истории.
+    fn move_key(&self, id: i64, actor: &Actor, from: &Previous) -> String {
+        let fields = json!([
+            id,
+            self.version,
+            actor.user_id(),
+            actor.name(),
+            from.id,
+            from.version,
+            self.order_id,
+            self.order_version,
+            self.reviewed,
+            from.reason
+        ]);
+        store::digest(fields.to_string().as_bytes())
+    }
+
+    async fn repeated(
+        &self,
+        tx: &DatabaseTransaction,
+        actor: &Actor,
+        receipt: &DiagnosticReceipt,
+    ) -> Result<bool, CoreError> {
+        if receipt.order_id != Some(self.order_id)
+            || self.version.checked_add(1) != Some(receipt.version)
+        {
+            return Ok(false);
+        }
+        let Some(from) = &self.previous else {
+            return Ok(self.version == 1 && self.note == receipt.note);
+        };
+        let key = self.move_key(receipt.id, actor, from);
+        Ok(audit_log::Entity::find()
+            .filter(audit_log::Column::OrderId.eq(self.order_id))
+            .filter(audit_log::Column::Action.eq("order.diagnostic_moved"))
+            .filter(audit_log::Column::Details.contains(&key))
+            .one(tx)
+            .await?
+            .is_some())
     }
 
     fn check(&self, checked: &review::Review) -> Result<(), CoreError> {
@@ -124,6 +157,7 @@ impl Assignment {
         &self,
         receipt: &DiagnosticReceipt,
         card: &order::Model,
+        actor: &Actor,
     ) -> Result<NewAuditEntry, CoreError> {
         let stage = receipt.summary.as_ref().ok_or_else(damaged)?.stage;
         let label = match stage {
@@ -145,17 +179,19 @@ impl Assignment {
                 format!("{report}. Отчёт принят"),
             ),
         };
+        let mut details = json!({"diagnostic_id":receipt.id,"revision":receipt.revision,"stage":stage,
+            "previous_order_id":self.previous.as_ref().map(|p|p.id),"accepted_order_id":self.order_id,
+            "reviewed":self.reviewed});
+        if let Some(from) = &self.previous {
+            details["move_key"] = self.move_key(receipt.id, actor, from).into();
+        }
         Ok(NewAuditEntry {
             action,
             summary,
             order_id: Some(card.id),
             client_id: Some(card.client_id),
             stock_item_id: None,
-            details: Some(
-                json!({"diagnostic_id":receipt.id,"revision":receipt.revision,"stage":stage,
-                "previous_order_id":self.previous.as_ref().map(|p|p.id),"accepted_order_id":self.order_id,
-                "reviewed":self.reviewed}),
-            ),
+            details: Some(details),
         })
     }
 
@@ -178,16 +214,16 @@ impl Assignment {
             ..Default::default()
         };
         if let Some(old) = checked.current.as_ref() {
-            write_audit(tx, at, actor, self.audit(receipt, old)?).await?;
+            write_audit(tx, at, actor, self.audit(receipt, old, actor)?).await?;
         } else {
             row.state = Set("accepted".to_owned());
             row.decided_at = Set(Some(at));
-            row.decided_utc = Set(Some(core.now_utc().naive_utc()));
+            row.decided_utc = Set(Some(store::receipt_utc(core)));
             row.decided_by = Set(Some(actor.name().to_owned()));
             row.note = Set(self.note.clone());
         }
         let selected = checked.selected.as_ref().ok_or_else(damaged)?;
-        write_audit(tx, at, actor, self.audit(receipt, selected)?).await?;
+        write_audit(tx, at, actor, self.audit(receipt, selected, actor)?).await?;
         row.update(tx).await?.try_into()
     }
 }
@@ -236,7 +272,7 @@ impl Core {
             return Err(not_found(id));
         }
         let assignment = Assignment::new(decision)?;
-        if assignment.repeated(&receipt) {
+        if assignment.repeated(&tx, actor, &receipt).await? {
             live_order(&tx, assignment.order_id).await?;
             tx.commit().await?;
             return Ok(receipt);

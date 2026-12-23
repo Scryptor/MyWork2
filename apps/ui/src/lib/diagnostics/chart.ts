@@ -1,4 +1,9 @@
+import type { DiagnosticChannel } from '$api/DiagnosticChannel';
 import type { DiagnosticPoint } from '$api/DiagnosticPoint';
+
+export function channelName(c: DiagnosticChannel) {
+	return [c.label, c.device, c.source].filter(Boolean).join(' · ');
+}
 
 export type Sample = { ms: number; value: number };
 
@@ -42,7 +47,8 @@ export function extent(traces: { points: DiagnosticPoint[]; duration: number }[]
 				high = Math.max(high, value);
 			}
 	}
-	if (!Number.isFinite(low)) return { low: 0, high: 1, duration, labels: [1, 0] };
+	if (!Number.isFinite(low))
+		return { low: 0, high: 1, duration, labels: [1, 0], ticks: ['1', '0'] };
 	// Равномерно округляем лишь деления оси, сохраняя исходные значения
 	// для кривой, курсора и сравнения. Даже на узком экране уместится до 7 делений.
 	const pad = Math.max(
@@ -51,12 +57,27 @@ export function extent(traces: { points: DiagnosticPoint[]; duration: number }[]
 		1e-10
 	);
 	const rough = (high - low + 2 * pad) / 5;
-	const scale = 10 ** Math.floor(Math.log10(rough));
-	const step = ([1, 2, 2.5, 5, 10].find((n) => n * scale >= rough) ?? 10) * scale;
+	const exponent = Math.floor(Math.log10(rough));
+	const scale = 10 ** exponent;
+	const interval = [1, 2, 2.5, 5, 10].find((n) => n * scale >= rough) ?? 10;
+	const step = interval * scale;
 	const first = Math.floor((low - pad) / step);
 	const last = Math.ceil((high + pad) / step);
 	const labels = Array.from({ length: last - first + 1 }, (_, i) => (last - i) * step);
-	return { low: labels.at(-1)!, high: labels[0]!, duration, labels };
+	// Точность определяется шагом делений. В частности, в диапазоне от
+	// 8 до 8,01 ГБ одна дробная цифра сделала бы всю шкалу одинаковой.
+	const decimals = (interval === 2.5 ? 1 : 0) - exponent;
+	const ticks = labels.map((value) => {
+		const magnitude = Math.abs(value);
+		if (!magnitude) return '0';
+		const digits = Math.floor(Math.log10(magnitude)) + decimals;
+		const label =
+			magnitude >= 1e6 || magnitude < 1e-5
+				? value.toExponential(Math.max(1, digits))
+				: value.toFixed(Math.max(0, decimals));
+		return label.replace('.', ',').replace(/^-/, '−');
+	});
+	return { low: labels.at(-1)!, high: labels[0]!, duration, labels, ticks };
 }
 
 /** Для одной экранной колонки оставляем края и оба экстремума в порядке

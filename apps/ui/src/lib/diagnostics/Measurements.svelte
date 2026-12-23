@@ -7,7 +7,7 @@
 	import Chart from './Chart.svelte';
 	import Read from './Read.svelte';
 	import Slice from './Slice.svelte';
-	import { reading } from './chart.js';
+	import { channelName, reading } from './chart.js';
 
 	let {
 		metrics,
@@ -17,9 +17,13 @@
 	const t = ru.pcDiagnostics;
 	const comparing = $derived(beforeId !== null);
 	const channel = (m: DiagnosticMetric) => m.after ?? m.before;
+	const distinct = (a: DiagnosticChannel, b: DiagnosticChannel) =>
+		a.metric !== b.metric || a.unit !== b.unit || channelName(a) !== channelName(b);
 	const title = (m: DiagnosticMetric) => {
+		if (m.before && m.after && distinct(m.before, m.after))
+			return channelName(m.before) + ' → ' + channelName(m.after);
 		const c = channel(m);
-		return c ? [c.label, c.device, c.source].filter(Boolean).join(' · ') : '—';
+		return c ? channelName(c) : '—';
 	};
 	const peak = (c: DiagnosticChannel | null) => (c ? reading(c.max, c.unit) : '—');
 	const options = $derived(metrics.map((m, i) => ({ value: i, label: title(m) })));
@@ -49,13 +53,18 @@
 			<h4>{title(metric)}</h4>
 		{/if}
 		{#key current}
+			{#if metric.reason}<div class="reason">{metric.reason}</div>{/if}
 			<Read {load}>
 				{#snippet children([before, after])}
-					{#if before && after && before.channel.unit !== after.channel.unit}
-						<Chart {before} />
-						<Chart {after} />
+					{#if before && after && (before.channel.metric !== after.channel.metric || before.channel.unit !== after.channel.unit)}
+						<Chart {before} describe />
+						<Chart {after} describe />
 					{:else}
-						<Chart {before} {after} />
+						<Chart
+							{before}
+							{after}
+							describe={!!before && !!after && distinct(before.channel, after.channel)}
+						/>
 					{/if}
 				{/snippet}
 			</Read>
@@ -76,7 +85,13 @@
 								aria-pressed={m === metric}
 								onclick={() => (selected = metrics.indexOf(m))}
 							>
-								{c?.label ?? '—'}<small>{c?.device}</small>
+								{#if m.before && m.after && distinct(m.before, m.after)}
+									{m.before.label} → {m.after.label}
+									<small>{t.before} · {m.before.device} · {m.before.source}</small>
+									<small>{t.after} · {m.after.device} · {m.after.source}</small>
+								{:else}
+									{c?.label ?? '—'}<small>{c?.device}</small>
+								{/if}
 							</button>
 							<span><small>{t.before}</small>{peak(m.before)}</span>
 							<span><small>{t.after}</small>{peak(m.after)}</span>

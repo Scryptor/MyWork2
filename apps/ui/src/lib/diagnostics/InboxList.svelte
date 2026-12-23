@@ -96,18 +96,22 @@
 		{#if failed}
 			<Callout tone="danger"
 				>{failed}
-				{#snippet actions()}<Button size="sm" onclick={retry}>{ru.common.retry}</Button>{/snippet}
+				{#snippet actions()}<Button size="sm" disabled={!!uploading} onclick={retry}
+						>{ru.common.retry}</Button
+					>{/snippet}
 			</Callout>
 		{/if}
 		{#if orderId}
-			<EntryList rows={history.waiting} title={t.suggested} />
-			<EntryList rows={list.rows} title={t.accepted} />
+			<EntryList rows={history.waiting} title={t.suggested} disabled={!!uploading} />
+			<EntryList rows={list.rows} title={t.accepted} disabled={!!uploading} />
 			{#if !list.rows.length && !list.loading && !failed}<p>{t.historyEmpty}</p>{/if}
 			{#if list.rows.length < list.total}
-				<Button busy={list.loading} onclick={() => list.loadMore()}>{t.loadMore}</Button>
+				<Button busy={list.loading} disabled={!!uploading} onclick={() => list.loadMore()}
+					>{t.loadMore}</Button
+				>
 			{/if}
 		{:else}
-			<EntryList rows={inbox.pending} title={t.suggested} />
+			<EntryList rows={inbox.pending} title={t.suggested} disabled={!!uploading} />
 			{#if !inbox.pending.length && !loading && !failed}<p>{t.noReports}</p>{/if}
 		{/if}
 		{#if loading && !failed}<Spinner size="sm" />{/if}

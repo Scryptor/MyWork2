@@ -1,8 +1,9 @@
 //! Исходный ZIP и квитанция должны переноситься без потери нулей и границ частей.
+use chrono::{Duration, SubsecRound};
 use mw_db::entity::{diagnostic, diagnostic_chunk};
 use mw_db::testing::{all_backends, all_backends_up_to};
 use mw_db::transfer::{check_schema, copy_records};
-use sea_orm::{ActiveModelTrait, DbErr, EntityTrait, QueryOrder, Set, TransactionTrait};
+use sea_orm::{ActiveModelTrait, DbBackend, DbErr, EntityTrait, QueryOrder, Set, TransactionTrait};
 
 fn receipt(ticket: &str, revision: i64) -> diagnostic::ActiveModel {
     let at = chrono::DateTime::UNIX_EPOCH.naive_utc();
@@ -66,7 +67,19 @@ async fn diagnostics_schema() -> Result<(), DbErr> {
 async fn diagnostics_transfer() -> Result<(), DbErr> {
     for (source, db) in all_backends().await {
         check_schema(&db).await?;
-        let original = receipt("first", 1).insert(&db).await?;
+        // SQLite сохраняет и остаток наносекунд, полученный с системных часов.
+        let utc = chrono::DateTime::UNIX_EPOCH.naive_utc()
+            + Duration::days(20463)
+            + Duration::nanoseconds(123_456_700);
+        let mut active = receipt("first", 1);
+        active.received_utc = Set(utc);
+        let original = active.insert(&db).await?;
+        let mut rejected = receipt("old", 3);
+        rejected.state = Set("rejected".into());
+        rejected.size = Set(0);
+        rejected.summary = Set(None);
+        rejected.decided_utc = Set(Some(utc + Duration::nanoseconds(98)));
+        let old = rejected.insert(&db).await?;
         diagnostic_chunk::Entity::insert_many((0..131).map(|i| chunk(original.id, i)))
             .exec_without_returning(&db)
             .await?;
@@ -78,7 +91,21 @@ async fn diagnostics_transfer() -> Result<(), DbErr> {
             let got = diagnostic::Entity::find_by_id(original.id)
                 .one(&other)
                 .await?;
-            assert_eq!(got.as_ref(), Some(&original), "{source} → {target}");
+            let mut active = original.clone();
+            let mut expired = old.clone();
+            if other.get_database_backend() == DbBackend::Postgres {
+                active.received_utc = active.received_utc.trunc_subsecs(6);
+                expired.decided_utc = expired.decided_utc.map(|v| v.trunc_subsecs(6));
+            }
+            assert_eq!(got.as_ref(), Some(&active), "{source} → {target}");
+            assert_eq!(
+                diagnostic::Entity::find_by_id(old.id)
+                    .one(&other)
+                    .await?
+                    .as_ref(),
+                Some(&expired),
+                "{source} → {target}"
+            );
             let rows = diagnostic_chunk::Entity::find()
                 .order_by_asc(diagnostic_chunk::Column::Part)
                 .all(&other)

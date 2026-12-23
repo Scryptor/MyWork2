@@ -319,6 +319,42 @@ async fn history(c: &Core, id: i64) -> Vec<mw_core::AuditEntry> {
 }
 
 #[tokio::test]
+async fn diagnostic_receipt_times_have_microsecond_precision() -> Result<(), CoreError> {
+    use chrono::SubsecRound;
+
+    for t in cores().await {
+        let c = &t.core;
+        let a = admin();
+        let order = c.create_order(&a, laptop()).await?;
+        t.clock.advance(Duration::nanoseconds(123_456_700));
+        let received = c.now_utc().naive_utc().trunc_subsecs(6);
+        let first = c.import_diagnostic(&a, Some(order.id), file(1)).await?;
+        let second = c.import_diagnostic(&a, None, file(3)).await?;
+        let third = c.import_diagnostic(&a, None, file(4)).await?;
+        t.clock.advance(Duration::nanoseconds(311_218_173));
+        let decided = c.now_utc().naive_utc().trunc_subsecs(6);
+        let target = c.diagnostic_target(&a, first.id, Some(order.id)).await?;
+        c.decide_diagnostic(&a, first.id, approve(&target)).await?;
+        c.decide_diagnostic(&a, second.id, reject(&second)).await?;
+        t.clock.advance(Duration::days(14));
+        assert_eq!(c.prune_diagnostics().await?, 1);
+        for (id, when) in [
+            (first.id, decided),
+            (second.id, decided),
+            (third.id, decided + Duration::days(14)),
+        ] {
+            let row = diagnostic::Entity::find_by_id(id)
+                .one(c.db())
+                .await?
+                .unwrap();
+            assert_eq!(row.received_utc, received, "{}", t.label);
+            assert_eq!(row.decided_utc, Some(when), "{}", t.label);
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn diagnostic_decisions() -> Result<(), CoreError> {
     for t in cores().await {
         let c = &t.core;
@@ -583,7 +619,26 @@ async fn only_one_employee_decides_then_audited_move_requires_both_rights() -> R
             .await?;
         assert_eq!(moved.order_id, Some(to));
         assert_eq!(moved.note, accepted.note);
-        assert_eq!(c.decide_diagnostic(&a, accepted.id, request).await?, moved);
+        assert_eq!(
+            c.decide_diagnostic(&a, accepted.id, request.clone())
+                .await?,
+            moved
+        );
+        // Оба сотрудника видели одну версию до начала переноса.
+        for wrong in [
+            move_to(old_ver, "Перенос по просьбе клиента"),
+            move_to(old_ver + 1, "Ошиблись при выборе карточки"),
+        ] {
+            assert!(matches!(
+                c.decide_diagnostic(&a, accepted.id, wrong).await,
+                Err(CoreError::Conflict { .. })
+            ));
+        }
+        let colleague = mw_core::Actor::unrestricted("Другой мастер");
+        assert!(matches!(
+            c.decide_diagnostic(&colleague, accepted.id, request).await,
+            Err(CoreError::Conflict { .. })
+        ));
         assert_eq!(c.diagnostics(&a, card(from)).await?.total, 0);
         assert_eq!(c.diagnostics(&a, card(to)).await?.total, 1);
         assert_eq!(c.diagnostic_original(&a, moved.id).await?, file(3));

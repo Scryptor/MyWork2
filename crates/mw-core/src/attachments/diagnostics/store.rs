@@ -4,7 +4,7 @@ use super::{
     MAX_DIAGNOSTIC_BYTES, damaged, invalid, not_found,
 };
 use crate::orders::live_order;
-use chrono::Duration;
+use chrono::{Duration, NaiveDateTime, SubsecRound};
 use mw_db::entity::{diagnostic as d, diagnostic_chunk as part, order};
 use mw_domain::barcode::normalize_scanned;
 use sea_orm::{
@@ -19,6 +19,11 @@ pub(super) const KEEP_REJECTION: Duration = Duration::days(90);
 const CHUNK: usize = 256 * 1024;
 const MAX_PENDING: usize = 100;
 const QUOTA: i64 = 512 * 1024 * 1024;
+
+/// Сроки квитанций должны совпадать после переноса между СУБД.
+pub(super) fn receipt_utc(core: &Core) -> NaiveDateTime {
+    core.now_utc().naive_utc().trunc_subsecs(6)
+}
 
 pub(super) struct Incoming {
     pub report_id: String,
@@ -298,7 +303,7 @@ pub(super) async fn save(
             .transpose()
             .map_err(|_| damaged())?),
         received_at: Set(core.now()),
-        received_utc: Set(core.now_utc().naive_utc()),
+        received_utc: Set(receipt_utc(core)),
         ..Default::default()
     }
     .insert(&tx)
@@ -334,7 +339,7 @@ pub(super) async fn reject(
         target: Set(None),
         note: Set(None),
         decided_at: Set(Some(core.now())),
-        decided_utc: Set(Some(core.now_utc().naive_utc())),
+        decided_utc: Set(Some(receipt_utc(core))),
         version: Set(version + 1),
         ..Default::default()
     }

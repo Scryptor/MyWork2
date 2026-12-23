@@ -288,6 +288,24 @@ test('конфликт устраняется осознанной сверко�
 	await reportButton(history(page, old.id), row.id).click();
 	await btn(accepted(page), 'Перенести в другой заказ').click();
 	const move = page.getByRole('dialog', { name: 'Перенос отчёта', exact: true });
+	await expect(move).toContainText('DEMO-TEST');
+	await move.getByRole('textbox', { name: /Причина переноса/ }).fill('Старая сверка');
+	await box(move).fill(String(fresh.id));
+	const before = await fetchOrder(api, old.id);
+	await expect(
+		await api.patch('/api/v1/orders/' + old.id + '?version=' + before.version, {
+			data: { serial: 'UPDATED-563' }
+		})
+	).toBeOK();
+	// После возвращения в окно MyWork перечитывает версию исходной карточки.
+	await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+	await expect(move).toContainText('UPDATED-563');
+	await expect(move).not.toContainText('DEMO-TEST');
+	await expect(move.getByRole('textbox', { name: /Причина переноса/ })).toHaveValue('');
+	await expect(move).toContainText('Исходный заказ изменился');
+	await expect(btn(move, 'Перенести в заказ № ' + fresh.id)).toHaveCount(0);
+	expect((await list(api, old.id)).total).toBe(1);
+	expect((await list(api, fresh.id)).total).toBe(0);
 	await box(move).fill(String(fresh.id));
 	await btn(move, 'Сверить').click();
 	const send = btn(move, 'Перенести в заказ № ' + fresh.id);

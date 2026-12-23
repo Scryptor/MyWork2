@@ -2,6 +2,7 @@
 //! типизированными параметрами. Работаем только с новой схемой внутри транзакции ядра.
 use std::collections::BTreeSet;
 
+use chrono::SubsecRound;
 use sea_orm::sea_query::{Alias, Expr, Query};
 use sea_orm::{
     ConnectionTrait, DatabaseTransaction, DbBackend, DbErr, EntityTrait, FromQueryResult,
@@ -284,9 +285,20 @@ impl Table {
             // Старые базы SQLite могут содержать NUL. Приёмник сверяем с теми же
             // очищенными строками, которые отправляем в PostgreSQL.
             if to.get_database_backend() == DbBackend::Postgres {
-                for value in rows.iter_mut().flatten() {
-                    if let Value::String(Some(text)) = value {
-                        text.retain(|c| c != '\0');
+                for row in &mut rows {
+                    for (&column, value) in self.columns.iter().zip(row) {
+                        match value {
+                            Value::String(Some(text)) => text.retain(|c| c != '\0'),
+                            // В старых квитанциях SQLite системные часы могли
+                            // записать наносекунды. PostgreSQL хранит микросекунды.
+                            Value::ChronoDateTime(Some(at))
+                                if self.name == "diagnostics"
+                                    && matches!(column, "received_utc" | "decided_utc") =>
+                            {
+                                *at = at.trunc_subsecs(6);
+                            }
+                            _ => {}
+                        }
                     }
                 }
             }

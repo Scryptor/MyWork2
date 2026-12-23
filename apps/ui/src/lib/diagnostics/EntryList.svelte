@@ -7,7 +7,11 @@
 	import { inbox } from './inbox.svelte.js';
 	import { destination, reportTitle, serialLabel } from './format.js';
 
-	let { rows, title }: { rows: DiagnosticEntry[]; title: string } = $props();
+	let {
+		rows,
+		title,
+		disabled = false
+	}: { rows: DiagnosticEntry[]; title: string; disabled?: boolean } = $props();
 	const t = ru.pcDiagnostics;
 </script>
 
@@ -22,6 +26,7 @@
 				<li>
 					<button
 						type="button"
+						{disabled}
 						aria-label="{t.reportNumber(r.id)} · {target
 							? t.order(target)
 							: destination(r.target)} · {reportTitle(r)} · {s?.model || t.modelMissing}"
@@ -83,7 +88,11 @@
 		cursor: pointer;
 		border-radius: var(--radius-sm);
 	}
-	button:hover,
+	button:disabled {
+		cursor: wait;
+		opacity: 0.65;
+	}
+	button:enabled:hover,
 	button:focus-visible {
 		background: var(--surface-2);
 	}

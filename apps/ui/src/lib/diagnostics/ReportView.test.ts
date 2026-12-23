@@ -98,6 +98,61 @@ it('выводит общую шкалу, оба пика и числовой р
 	expect(screen.getByText('Нет нового результата')).toBeVisible();
 });
 
+it('показывает каждый датчик под собственным именем, если измерялись разные температуры', async () => {
+	const old = series(96);
+	const fresh = series(74);
+	Object.assign(old.channel, { metric: 'package', label: 'CPU Package', source: 'Источник A' });
+	Object.assign(fresh.channel, { metric: 'tdie', label: 'CPU Tdie', source: 'Источник B' });
+	const reason = 'Измерялись разные величины';
+	vi.mocked(api.compareDiagnostics).mockResolvedValue({
+		...comparison(),
+		metrics: [{ before: old.channel, after: fresh.channel, delta: null, reason }]
+	});
+	vi.mocked(api.diagnosticSeries).mockImplementation(async (id) => (id === 1 ? old : fresh));
+	render(ReportView, { report: report(), orderId: 1050, accepted });
+	await choose(1);
+	await screen.findByText('Пиковые значения');
+	await waitFor(() => expect(screen.getAllByRole('img')).toHaveLength(2));
+	expect(screen.getByRole('img', { name: /CPU Package/ })).toBeVisible();
+	expect(screen.getByRole('img', { name: /CPU Tdie/ })).toBeVisible();
+	expect(screen.getAllByText(reason)).toHaveLength(2);
+	const label = screen.getByRole('button', { name: /CPU Package/ });
+	expect(label).toHaveTextContent('CPU Tdie');
+	expect(label.parentElement).toHaveTextContent(/96 °C.*74 °C/);
+	expect(screen.queryByText('−22 °C')).toBeNull();
+});
+
+it('при смене источника одной величины обе легенды уточняют датчик', async () => {
+	const old = series(96);
+	const fresh = series(74);
+	old.channel.source = 'Датчик A';
+	fresh.channel.source = 'Датчик B';
+	vi.mocked(api.compareDiagnostics).mockResolvedValue({
+		...comparison(),
+		metrics: [{ before: old.channel, after: fresh.channel, delta: null, reason: 'Другой источник' }]
+	});
+	vi.mocked(api.diagnosticSeries).mockImplementation(async (id) => (id === 1 ? old : fresh));
+	render(ReportView, { report: report(), orderId: 1050, accepted });
+	await choose(1);
+	await screen.findByText('Пиковые значения');
+	await waitFor(() => expect(screen.getAllByRole('img')).toHaveLength(1));
+	expect(screen.getAllByText('96 °C')[0]!.parentElement).toHaveTextContent(/Исходный.*Датчик A/);
+	expect(screen.getAllByText('74 °C')[0]!.parentElement).toHaveTextContent(/Текущий.*Датчик B/);
+});
+
+it.each([
+	[8_000_000_000, 8_010_000_000, /^8,0050?e\+9$/],
+	[1.2, 1.201, '1,20025']
+] as const)('при малом изменении от %s до %s деления сохраняют шаг', async (low, high, middle) => {
+	const data = series(high);
+	data.points[0]!.value = low;
+	data.channel.min = low;
+	vi.mocked(api.diagnosticSeries).mockResolvedValue(data);
+	render(ReportView, { report: report(), orderId: null, accepted: [] });
+	await screen.findByRole('img');
+	expect(screen.getByText(middle)).toBeVisible();
+});
+
 it('при расхождении предупреждает до сравнения, подтверждение действует только на выбранную пару', async () => {
 	vi.mocked(api.compareDiagnostics).mockResolvedValue({
 		...comparison(),

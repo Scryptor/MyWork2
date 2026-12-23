@@ -15,7 +15,7 @@
 	import ConfirmDialog from '#lib/ui/ConfirmDialog.svelte';
 	import Dialog from '#lib/ui/Dialog.svelte';
 	import Textarea from '#lib/ui/Textarea.svelte';
-	import { assignment } from './review.js';
+	import { assignment, sourceChanged } from './review.js';
 	import { inbox, lostAccess } from './inbox.svelte.js';
 	import Target from './Target.svelte';
 	import Preview from './Preview.svelte';
@@ -34,6 +34,7 @@
 	let choice = $state.raw<DiagnosticTarget | null>(null);
 	let confirmed = $state(false);
 	let move = $state(false);
+	let changed = $state(false);
 	let comment = $state('');
 	let reason = $state('');
 	let reject = $state(false);
@@ -57,6 +58,7 @@
 	function switchMode(transfer: boolean) {
 		if (sending) return;
 		move = transfer;
+		changed = false;
 		confirmed = false;
 		problem = '';
 		reason = '';
@@ -66,7 +68,7 @@
 		if (!canMove && move && !sending) untrack(() => switchMode(false));
 	});
 
-	async function reload(suggested: number | null = orderId) {
+	async function reload(suggested: number | null = orderId, refreshSource = false) {
 		if (sending || lifetime.signal.aborted) return;
 		reading?.abort();
 		const controller = (reading = new AbortController());
@@ -74,6 +76,10 @@
 		problem = '';
 		confirmed = false;
 		reject = false;
+		if (move) {
+			reason = '';
+			changed = refreshSource;
+		}
 		choice = null;
 		initial = null;
 		report = null;
@@ -92,7 +98,7 @@
 			if (selection.receipt.state !== 'accepted') move = false;
 			initial = selection;
 			report = { ...data, receipt: selection.receipt };
-			if (!move || selection.selected?.id !== selection.current_order?.id) choice = selection;
+			if (!move) choice = selection;
 		} catch (e) {
 			if (!signal.aborted && !lostAccess(e))
 				problem = e instanceof ApiError && e.status === 404 ? t.receivedElsewhere : errorReason(e);
@@ -121,12 +127,12 @@
 				void untrack(() => reload(null));
 			return;
 		}
-		const version = receipt.version;
+		const shown = initial;
 		const controller = new AbortController();
 		const { signal } = controller;
 		diagnosticTarget(id, null, signal).then(
 			(fresh) => {
-				if (!signal.aborted && fresh.receipt.version !== version) void reload(null);
+				if (!signal.aborted && shown && sourceChanged(shown, fresh)) void reload(null, true);
 			},
 			(e) => {
 				if (!signal.aborted && !lostAccess(e) && e instanceof ApiError && e.status === 404)
@@ -183,13 +189,18 @@
 		<div class="content">
 			{#if initial && report && receipt}
 				{#if waiting || move}
+					{#if move && changed && !choice}
+						<Callout tone="warning"
+							>Исходный заказ изменился. Сверьте обе карточки ещё раз и укажите причину переноса.</Callout
+						>
+					{/if}
 					<Target
 						{initial}
 						{move}
 						{locked}
 						bind:choice
 						bind:confirmed
-						onchanged={() => void reload(null)}
+						onchanged={() => void reload(null, true)}
 					/>
 					{#if move}
 						<Textarea

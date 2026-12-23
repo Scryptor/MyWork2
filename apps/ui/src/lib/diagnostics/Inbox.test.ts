@@ -245,6 +245,32 @@ it('при загрузке сохраняет исходный файл и но
 	expect(screen.queryByRole('button', { name: accept })).toBeNull();
 	expect(decide).not.toHaveBeenCalled();
 });
+it.each([undefined, 1050])(
+	'переход к старому отчёту не прерывает импорт в окне %s',
+	async (orderId) => {
+		let finish!: (r: DiagnosticReceipt) => void;
+		upload.mockReturnValueOnce(
+			new Promise((resolve) => {
+				finish = resolve;
+			})
+		);
+		show();
+		await waitFor(() => expect(inbox.total).toBe(1));
+		openDiagnostics(orderId);
+		const previous = await screen.findByRole('button', { name: /Открыть отчёт № 3/ });
+		await userEvent.upload(
+			screen.getByLabelText('Выбрать файл .mwdiag'),
+			new File(['report'], 'next.mwdiag')
+		);
+		await userEvent.click(previous);
+		expect(upload.mock.calls[0]![2]!.aborted).toBe(false);
+		expect(previous).toBeDisabled();
+		current = receipt(5);
+		finish(current);
+		await waitFor(() => expect(inbox.view?.reportId).toBe(5));
+	}
+);
+
 it('при отзыве разрешения закрывает просмотр и не показывает поздно загруженный файл следующему сотруднику', async () => {
 	let resolve!: (r: DiagnosticReceipt) => void;
 	upload.mockReturnValueOnce(
@@ -309,6 +335,43 @@ it('перенос доступен только с правом удалени�
 	});
 	await waitFor(() => expect(inbox.view?.reportId).toBeNull());
 	expect(inbox.view?.orderId).toBe(1050);
+});
+
+it('при изменении исходного заказа отзывает сверку и требует заново проверить обе карточки', async () => {
+	current = { ...receipt(3, 1050), version: 2 };
+	show();
+	openDiagnostics(1050);
+	await userEvent.click(await screen.findByRole('button', { name: /Открыть отчёт № 3/ }));
+	await userEvent.click(await screen.findByRole('button', { name: 'Перенести в другой заказ' }));
+	const reason = () => screen.getByRole('textbox', { name: /^Причина переноса/ });
+	await userEvent.type(input(), '71');
+	await userEvent.click(button('Сверить'));
+	await userEvent.click(checked());
+	await userEvent.type(reason(), 'По старой карточке');
+	expect(button('Перенести в заказ № 71')).toBeEnabled();
+	loadTarget.mockImplementation(async (_, id) => ({
+		...target(current, id ?? current.order_id),
+		current_order: { ...card(1050), version: 11, serial: 'NEW-774' }
+	}));
+	await userEvent.click(button('Сверить'));
+	await waitFor(() =>
+		expect(screen.getByText(/Из заказа № 1050/).parentElement).toHaveTextContent('NEW-774')
+	);
+	expect(reason()).toHaveValue('');
+	expect(screen.getByText(/Исходный заказ изменился/)).toBeVisible();
+	expect(screen.queryByRole('button', { name: /Перенести в заказ №/ })).toBeNull();
+	expect(decide).not.toHaveBeenCalled();
+	await userEvent.clear(input());
+	await userEvent.type(input(), '71');
+	await userEvent.click(button('Сверить'));
+	expect(checked()).not.toBeChecked();
+	await userEvent.click(checked());
+	await userEvent.type(reason(), 'После сверки');
+	await userEvent.click(button('Перенести в заказ № 71'));
+	expect(decide).toHaveBeenCalledWith(
+		3,
+		expect.objectContaining({ from_order_version: 11, reason: 'После сверки' })
+	);
 });
 
 it('запрет при загрузке оригинала сразу закрывает результаты и сбрасывает счётчик', async () => {

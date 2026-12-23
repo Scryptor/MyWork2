@@ -4,12 +4,17 @@
 	import { ru } from '#lib/i18n/ru.js';
 	import Disclosure from '#lib/ui/Disclosure.svelte';
 	import Slice from './Slice.svelte';
-	import { elapsed, extent, nearest, reading, seriesSegments } from './chart.js';
+	import { channelName, elapsed, extent, nearest, reading, seriesSegments } from './chart.js';
 
 	let {
 		before = null,
-		after = null
-	}: { before?: DiagnosticSeries | null; after?: DiagnosticSeries | null } = $props();
+		after = null,
+		describe = false
+	}: {
+		before?: DiagnosticSeries | null;
+		after?: DiagnosticSeries | null;
+		describe?: boolean;
+	} = $props();
 	const t = ru.pcDiagnostics;
 	const traces = $derived.by(() => {
 		const rows = [];
@@ -30,9 +35,7 @@
 	const size = $derived(width || 600);
 	const x = (value: number) => (value / axes.duration) * 100;
 	const y = (value: number) => ((axes.high - value) / (axes.high - axes.low)) * 100;
-	const tickLabel = (n: number) =>
-		Math.abs(n) >= 1000000 ? n.toExponential(1).replace('.', ',') : reading(n, '');
-	const ticks = $derived(axes.labels);
+	const ticks = $derived(axes.ticks);
 	const curves = $derived.by(() =>
 		traces.map((row) => {
 			const { points, channel } = row.series;
@@ -77,7 +80,8 @@
 		<div class="legend">
 			{#each traces as { series, initial, title } (initial)}
 				<span class:initial
-					><i></i>{title}
+					><i></i>{title}{#if describe}
+						· {channelName(series.channel)}{/if}
 					<strong class="num">{reading(series.channel.max, series.channel.unit)}</strong></span
 				>
 			{/each}
@@ -85,7 +89,7 @@
 		{#if traces.some((row) => row.series.channel.valid > 0)}
 			<div class="graph">
 				<div class="axis num" aria-hidden="true">
-					{#each ticks as value, i (i)}<span>{tickLabel(value)}</span>{/each}
+					{#each ticks as value, i (i)}<span>{value}</span>{/each}
 				</div>
 				<div class="field" bind:clientWidth={width}>
 					<svg
@@ -261,6 +265,12 @@
 		display: inline-flex;
 		align-items: center;
 		gap: var(--space-2);
+		min-width: 0;
+		max-width: 100%;
+	}
+	.legend strong,
+	.legend i {
+		flex-shrink: 0;
 	}
 	.legend i {
 		width: var(--space-5);
@@ -271,7 +281,7 @@
 	}
 	.graph {
 		display: grid;
-		grid-template-columns: max-content minmax(0, 1fr);
+		grid-template-columns: fit-content(45%) minmax(0, 1fr);
 		gap: var(--space-1) var(--space-2);
 		padding-top: var(--space-2);
 		font-size: var(--text-sm);

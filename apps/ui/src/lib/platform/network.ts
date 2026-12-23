@@ -131,6 +131,7 @@ export async function prepareTransfer(): Promise<[string, TransferReport] | null
 export interface DiagnosticAdapter {
 	ip: string;
 	mask: string;
+	interface_id: number[] | null;
 }
 
 export interface DiagnosticConfig {

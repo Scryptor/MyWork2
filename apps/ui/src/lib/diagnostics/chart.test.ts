@@ -61,6 +61,24 @@ it('различает ноль и отсутствие данных, не ск�
 	expect(elapsed(0)).toBe('00:00');
 });
 
+it.each([
+	[8_000_000_000, 8_010_000_000],
+	[8_000_000_000, 8_000_000_058],
+	[1.2, 1.201],
+	[0.00000004, 0.000000045],
+	[-0.00121, -0.00119],
+	[19.8, 24.7],
+	[-1, 1]
+])('подписи шкалы от %s до %s различимы и соответствуют делениям', (low, high) => {
+	const { labels, ticks } = extent([{ points: points(low, high), duration: 2000 }]);
+	expect(new Set(ticks).size).toBe(labels.length);
+	ticks.forEach((text, i) => {
+		const numeric = Number(text.replace(',', '.').replace('−', '-'));
+		const magnitude = Math.abs(labels[i]!) || 1;
+		expect(Math.abs(numeric - labels[i]!) / magnitude).toBeLessThan(1e-14);
+	});
+});
+
 it('шкала температур охватывает пики и имеет округлённые деления с равным шагом', () => {
 	const axes = extent([{ points: points(38.9, 96, 74), duration: 3000 }]);
 	expect(axes.low).toBeLessThan(38.9);

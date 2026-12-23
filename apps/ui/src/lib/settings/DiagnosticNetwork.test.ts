@@ -7,8 +7,8 @@ import { fakeDesktop, leaveDesktop } from '#lib/platform/fake-desktop.js';
 import type { DiagnosticStatus } from '#lib/platform/network.js';
 import Network from './NetworkHarness.test-helper.svelte';
 
-const adapter = { ip: '192.168.248.19', mask: '255.255.255.0' };
-const extra = { ip: '10.1.0.7', mask: '255.255.0.0' };
+const adapter = { ip: '192.168.248.19', mask: '255.255.255.0', interface_id: Array(32).fill(1) };
+const extra = { ip: '10.1.0.7', mask: '255.255.0.0', interface_id: Array(32).fill(2) };
 const host = {
 	mode: 'host',
 	addresses: [adapter.ip + ':8443'],
@@ -141,6 +141,30 @@ it('предлагает выбрать адрес явно, сохраняет 
 	expect(screen.queryByText('Настройки применены')).toBeNull();
 	expect(input()).toBeDisabled();
 	expect(save()).toBeEnabled();
+});
+
+it('после смены адаптера с тем же адресом и маской требует явного выбора', async () => {
+	const replacement = { ...adapter, interface_id: Array(32).fill(3) };
+	const api = show({
+		...enabled,
+		adapters: [replacement],
+		page_url: null,
+		receive_address: null,
+		problem: 'Сеть изменилась.'
+	});
+	await choose();
+	await screen.findByText('Сеть изменилась.');
+	const list = screen.getByRole('combobox', { name: 'Сеть мастерской' });
+	expect(list).not.toHaveTextContent(adapter.ip);
+	expect(save()).toBeDisabled();
+	list.focus();
+	await userEvent.keyboard('{Enter}{Home}{Enter}');
+	expect(save()).toBeEnabled();
+	await userEvent.click(save());
+	expect(api.configure).toHaveBeenCalledWith({
+		token,
+		config: { ...enabled.config, adapter: replacement }
+	});
 });
 
 it('при конфликте сохраняет рабочую ссылку и введённое значение, а выбор ZIP оставляет хосту', async () => {

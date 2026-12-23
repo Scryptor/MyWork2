@@ -36,7 +36,8 @@
 	let receive = $state(false);
 	let active = false;
 
-	const key = (a: DiagnosticAdapter) => a.ip + '/' + a.mask;
+	const key = (a: DiagnosticAdapter) =>
+		a.ip + '/' + a.mask + '/' + (a.interface_id?.join('.') ?? '');
 	const options = $derived(
 		(current?.adapters ?? []).map((a) => ({
 			value: key(a),

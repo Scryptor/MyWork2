@@ -402,11 +402,10 @@ async fn only_main_https_accepts_diagnostics() {
 
 #[test]
 fn adapter_is_exact_and_mask_changes_disable_it() {
-    let mut nic = if_addrs::Ifv4Addr {
+    let mut nic = crate::network::diagnostics::Adapter {
         ip: LAN,
-        netmask: MASK,
-        prefixlen: 24,
-        broadcast: None,
+        mask: MASK,
+        interface_id: Some([1; 32]),
     };
     let scope = Subnet::find(LAN, std::slice::from_ref(&nic)).unwrap();
     assert!(scope.allows(LAN, Ipv4Addr::new(192, 168, 248, 7)));
@@ -419,10 +418,10 @@ fn adapter_is_exact_and_mask_changes_disable_it() {
         assert!(!scope.allows(ip, LAN));
     }
     assert!(scope.present(std::slice::from_ref(&nic)));
-    nic.netmask = Ipv4Addr::new(255, 255, 255, 128);
+    nic.mask = Ipv4Addr::new(255, 255, 255, 128);
     assert!(!scope.present(std::slice::from_ref(&nic)));
     assert!(Subnet::find(Ipv4Addr::LOCALHOST, &[]).is_none());
-    nic.netmask = Ipv4Addr::new(255, 0, 255, 0);
+    nic.mask = Ipv4Addr::new(255, 0, 255, 0);
     assert!(Subnet::find(LAN, &[nic]).is_none());
 }
 

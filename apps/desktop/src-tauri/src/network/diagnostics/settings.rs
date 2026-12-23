@@ -1,16 +1,15 @@
 //! Привязка к одному адресу сети мастерской. Явное изменение сохраняем
 //! только после проверки адреса и резервирования нового порта.
 use super::{
-    Subnet,
+    Adapter, Subnet,
     package::{Catalog, PackageInfo},
     page,
 };
 use crate::network::{
-    Settings, discovery,
+    Settings,
     host::{Host, Serving},
     lan, ports, tls,
 };
-use if_addrs::Ifv4Addr;
 use serde::{Deserialize, Serialize};
 use std::{net::Ipv4Addr, path::Path};
 use tokio::net::TcpListener;
@@ -18,35 +17,7 @@ use tokio_util::sync::CancellationToken;
 
 const DEFAULT_PORT: u16 = 37410;
 const CHOOSE: &str = "Выберите сеть мастерской и примените настройки.";
-const CHANGED: &str =
-    "Адрес или маска сети изменились. Сверьте сеть мастерской и примените настройки.";
-
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, Eq, PartialEq, Ord, PartialOrd)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Adapter {
-    pub ip: Ipv4Addr,
-    pub mask: Ipv4Addr,
-}
-
-impl Adapter {
-    pub fn list(interfaces: &[Ifv4Addr]) -> Vec<Self> {
-        let mut valid: Vec<_> = interfaces
-            .iter()
-            .filter_map(|nic| {
-                Subnet::find(nic.ip, interfaces).map(|s| Self {
-                    ip: s.ip,
-                    mask: s.mask,
-                })
-            })
-            .collect();
-        valid.sort_unstable();
-        valid.dedup();
-        valid
-    }
-    fn matches(self, subnet: Subnet) -> bool {
-        self.ip == subnet.ip && self.mask == subnet.mask
-    }
-}
+const CHANGED: &str = "Не удалось подтвердить сетевой адаптер, адрес или маску. Сверьте сеть мастерской и примените настройки.";
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -125,12 +96,16 @@ impl Distribution {
         self.isolated = Some(adapters.to_vec());
     }
 
-    fn adapters(&self) -> Vec<Adapter> {
+    fn interfaces(&self) -> Vec<Adapter> {
         #[cfg(test)]
         if let Some(adapters) = &self.isolated {
             return adapters.clone();
         }
-        Adapter::list(&discovery::addresses())
+        Adapter::interfaces()
+    }
+
+    fn adapters(&self) -> Vec<Adapter> {
+        Adapter::list(&self.interfaces())
     }
 
     fn selected(&self, config: DiagnosticConfig) -> Result<Option<Subnet>, String> {
@@ -138,17 +113,14 @@ impl Distribution {
             return Ok(None);
         }
         let adapter = config.adapter.ok_or(CHOOSE)?;
-        #[cfg(test)]
-        if let Some(adapters) = &self.isolated {
-            return if adapters.contains(&adapter) {
-                Ok(Some(Subnet::isolated(adapter.ip, adapter.mask)))
-            } else {
-                Err(CHANGED.into())
-            };
-        }
-        let subnet = Subnet::find(adapter.ip, &discovery::addresses())
+        let subnet = Subnet::find(adapter.ip, &self.interfaces())
             .filter(|s| adapter.matches(*s))
             .ok_or(CHANGED)?;
+        #[cfg(test)]
+        let subnet = Subnet {
+            isolated: self.isolated.is_some(),
+            ..subnet
+        };
         Ok(Some(subnet))
     }
 
