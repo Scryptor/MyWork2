@@ -1,5 +1,8 @@
 //! Ограниченный обмен между исполнителем одной проверки и окном.
 pub mod connectivity;
+pub mod key_catalog;
+pub mod keyboard;
+pub mod manual;
 pub mod media;
 
 use crate::{CheckId, CheckReason, CheckStatus, FoundDevice};

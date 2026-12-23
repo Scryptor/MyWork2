@@ -1,11 +1,8 @@
 use super::*;
 use crate::{
-    CheckDetails, CheckStatus, CollectionMode, Event, Group, InterruptReason, Layout, Order,
-    Outcome, RunState, StopReason, Uuid,
-    report::{
-        CheckpointStatus, CheckpointTrigger, SaveError,
-        fields::{check_device, layout_ids},
-    },
+    CheckDetails, CheckStatus, CollectionMode, Event, Group, InterruptReason, Order, Outcome,
+    RunState, StopReason, Uuid,
+    report::{CheckpointStatus, CheckpointTrigger, SaveError, fields::check_device},
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -16,6 +13,8 @@ pub enum Picker {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Action {
+    Keyboard(KeyboardAction),
+    Manual(ManualAction),
     Control(Control),
     Full,
     Open,
@@ -56,6 +55,9 @@ pub enum Action {
 }
 
 pub enum UiEvent {
+    Active,
+    Pointer(PointerEvent),
+    Key(crate::checks::keyboard::KeyEvent),
     PollProbe,
     Inactive,
     Start,
@@ -92,6 +94,7 @@ pub fn reduce(view: &mut ViewState, event: UiEvent) -> Vec<Effect> {
         view.close_after_save = false;
     }
     view.sync_instrument();
+    view.sync_manual();
     view.milestones(&mut effects);
     if view.close_after_save && !view.saving() && view.current_saved() {
         view.close_after_save = false;
@@ -103,7 +106,13 @@ pub fn reduce(view: &mut ViewState, event: UiEvent) -> Vec<Effect> {
 impl ViewState {
     fn event(&mut self, event: UiEvent, effects: &mut Vec<Effect>) -> Result<(), String> {
         match event {
-            UiEvent::Inactive => self.instrument.stop_stream(),
+            UiEvent::Active => self.active = true,
+            UiEvent::Pointer(e) => self.pointer_input(e),
+            UiEvent::Key(input) => self.key_input(input, effects)?,
+            UiEvent::Inactive => {
+                self.active = false;
+                self.instrument.stop_stream()
+            }
             UiEvent::PollProbe => self.poll_probe(effects)?,
             UiEvent::Start if !self.started => {
                 self.started = true;
@@ -272,15 +281,15 @@ impl ViewState {
             return Err("Устройство отключено. Выберите доступное устройство.".into());
         }
         let details = if id == CheckId::KeyboardKeys {
+            self.keys = Default::default();
+            self.keys.result().details()
+        } else if crate::checks::manual::supported(id) {
+            let location = device
+                .as_ref()
+                .and_then(|target| report.devices.iter().find(|d| d.id == *target))
+                .and_then(ports::location);
             CheckDetails {
-                layout: Some(Layout::Full104),
-                passed: Some(vec![]),
-                stuck: Some(vec![]),
-                failed: Some(vec![]),
-                untested: Some(layout_ids(Layout::Full104).map(str::to_owned).collect()),
-                excluded: Some(vec![]),
-                extra: Some(vec![]),
-                unknown_seen: Some(false),
+                location,
                 ..Default::default()
             }
         } else {
@@ -415,6 +424,12 @@ impl ViewState {
             self.error = None;
             self.notice = None;
         }
+        if matches!(action, Save | Send | Close | Finish | RetryAccess) {
+            self.keys.handle(crate::checks::keyboard::KeyEvent::Blur);
+        }
+        if matches!(action, FirstPage | PreviousPage | NextPage | LastPage) {
+            self.follow_key = false;
+        }
         if action == Close {
             self.stop(effects)?;
         }
@@ -430,6 +445,10 @@ impl ViewState {
             return self.commit_panel(effects);
         }
         match action {
+            Keyboard(c) if self.running() => self.keyboard_action(c, effects)?,
+            Manual(c) if self.panel.is_none() && self.running() => {
+                self.manual_action(c, effects)?
+            }
             Control(c) if self.panel.is_none() && self.running() => self.control(c, effects)?,
             RetryAccess if inspect && self.access.limited() => self.request(effects),
             Open if self.live.is_none() && idle => self.open(effects),
@@ -611,6 +630,10 @@ impl ViewState {
 
     fn commit_panel(&mut self, effects: &mut Vec<Effect>) -> Result<(), String> {
         match self.panel {
+            Some(Panel::Location) => {
+                self.add_position()?;
+                self.checkpoint(CheckpointTrigger::Change, effects);
+            }
             Some(Panel::Peer) => self.probe_peer()?,
             Some(Panel::EndRun) => self.finish(effects)?,
             Some(Panel::Folder | Panel::Recover | Panel::Open) => {
@@ -659,6 +682,7 @@ impl ViewState {
             Some(Panel::CheckNote) => {
                 self.update_check(CheckStatus::Running, effects)?;
                 self.panel = None;
+                self.checkpoint(CheckpointTrigger::Change, effects);
             }
             Some(Panel::Cleanup) if self.can_cleanup() => {
                 let (id, folder) = if let Some(id) = self.recovered_id {

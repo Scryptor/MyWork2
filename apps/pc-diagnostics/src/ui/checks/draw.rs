@@ -623,6 +623,7 @@ pub(in crate::ui) fn observation(c: &Check) -> String {
             None => "Соединение не проверено",
         }
         .into(),
+        id if crate::checks::manual::supported(id) => crate::ui::ports::observation(c),
         _ => String::new(),
     };
     if matches!(c.id, WifiConnection | EthernetLink)

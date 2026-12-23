@@ -162,7 +162,7 @@
 
 ## Задача 8. Клавиатура, тачпад, экран, разъёмы и питание
 
-**Файлы** — `data/keyboard.csv`, `src/checks/keyboard.rs`, `src/checks/key_catalog.rs`, `src/checks/manual.rs`, `src/ui/keyboard.rs`, `src/ui/display.rs`, `src/ui/ports.rs`, `tests/manual.rs`, `tests/key_catalog.rs`. Входные данные — [справочник 151 позиции](../specs/2026-12-22-pc-diagnostics-keys.csv) и [правила распознавания](../specs/2026-12-22-pc-diagnostics-keys.md).
+**Файлы** — `data/keyboard.csv`, `src/checks/keyboard.rs`, `src/checks/key_catalog.rs`, `src/checks/manual.rs`, `src/ui/keyboard.rs`, `src/ui/display.rs`, `src/ui/ports.rs`, `tests/manual.rs`, `tests/key_catalog.rs`. Входные данные — [справочник 151 позиции](../../../apps/pc-diagnostics/data/keyboard.csv) и [правила распознавания](../specs/2026-12-22-pc-diagnostics-keys.md).
 
 **Интерфейс** — `resolve_key(signal: KeySignal) -> KeyMatch`, `KeyMap::handle(&mut self, input: KeyEvent)`, `KeyMap::result(&self) -> KeySummary`, `record_attempt(device: Option<DeviceId>, check: CheckId, outcome: Outcome) -> Check`. Для клавиатуры передавать `None`, для каждого разъёма — его собственный ID.
 

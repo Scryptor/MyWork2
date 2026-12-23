@@ -209,7 +209,8 @@ impl Session {
             || current.status != CheckStatus::Running
             || !self.report.devices.iter().any(|d| {
                 d.id == target
-                    && d.present == Some(true)
+                    && (d.present == Some(true)
+                        || d.origin == Origin::Manual && d.present.is_none())
                     && crate::report::fields::check_device(current.id, &d.kind)
             })
         {
@@ -292,6 +293,18 @@ impl Session {
     }
 
     pub fn register_port(&mut self, location: &str) -> Result<DeviceId, SessionError> {
+        self.register_manual("port", location)
+    }
+
+    pub(crate) fn register_manual(
+        &mut self,
+        kind: &str,
+        location: &str,
+    ) -> Result<DeviceId, SessionError> {
+        if !matches!(kind, "port" | "touchpad" | "mouse" | "display") || location.trim().is_empty()
+        {
+            return Err(SessionError::InvalidTransition);
+        }
         if self.report.state != State::Running {
             return Err(SessionError::Closed);
         }
@@ -300,9 +313,12 @@ impl Session {
             return Err(SessionError::Limit);
         }
         self.registry
-            .register("port".into(), location.into(), Origin::Manual);
-        self.copy_registry();
-        Ok(self.report.devices.last().unwrap().id.clone())
+            .register(kind.into(), location.into(), Origin::Manual);
+        // Позиция, добавленная мастером, не означает даже частичного опроса PnP.
+        let row = self.registry.devices().last().unwrap().clone();
+        let id = row.id.clone();
+        self.change().devices.push(row);
+        Ok(id)
     }
 
     fn copy_registry(&mut self) {
@@ -801,14 +817,10 @@ impl Session {
             return Err(SessionError::InvalidTransition);
         }
         let check = Check {
-            id,
-            device,
             attempt: previous.map_or(1, |c| c.attempt + 1),
             method,
-            status: outcome.status,
             at_ms: self.elapsed_ms(),
-            details: outcome.details,
-            note: outcome.note,
+            ..crate::checks::manual::record_attempt(device, id, outcome)
         };
         self.change().checks.push(check);
         Ok(())

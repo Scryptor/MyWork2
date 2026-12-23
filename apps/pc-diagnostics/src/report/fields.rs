@@ -6,8 +6,7 @@ use super::{
 };
 use crate::model::*;
 use crate::telemetry::Metric;
-use std::collections::{BTreeMap, BTreeSet};
-use std::sync::LazyLock;
+use std::collections::BTreeSet;
 
 /// В учебном файле совпадают смысл величины и единица. Источники измерений от него независимы.
 pub fn channel_metric(channel: &Channel, kind: &str) -> Option<Metric> {
@@ -37,29 +36,8 @@ pub fn channel_metric(channel: &Channel, kind: &str) -> Option<Metric> {
     (kind == expected).then_some(metric)
 }
 
-/// До переноса справочника в приложение источник один, в спецификации.
-pub const KEY_CATALOG: &str =
-    include_str!("../../../../docs/superpowers/specs/2026-12-22-pc-diagnostics-keys.csv");
-static KEY_SECTIONS: LazyLock<BTreeMap<&str, &str>> = LazyLock::new(|| {
-    KEY_CATALOG
-        .lines()
-        .skip(1)
-        .map(|row| {
-            let mut fields = row.split(',');
-            (fields.next().unwrap(), fields.nth(1).unwrap())
-        })
-        .collect()
-});
-
-fn in_layout(section: &str, layout: Layout) -> bool {
-    section == "base" || (section == "numpad" && layout == Layout::Full104)
-}
-
-pub fn layout_ids(layout: Layout) -> impl Iterator<Item = &'static str> {
-    KEY_SECTIONS
-        .iter()
-        .filter_map(move |(&id, &section)| in_layout(section, layout).then_some(id))
-}
+use crate::checks::key_catalog::position;
+pub use crate::checks::key_catalog::{KEY_CATALOG, layout_ids};
 
 fn keyboard(check: &Check) -> Result<(), ReportError> {
     if check.device.is_some() {
@@ -96,11 +74,9 @@ fn keyboard(check: &Check) -> Result<(), ReportError> {
     if !remaining.is_empty()
         || d.unknown_seen.is_none()
         || extra.windows(2).any(|w| w[0].id >= w[1].id)
-        || extra.iter().any(|key| {
-            KEY_SECTIONS
-                .get(key.id.as_str())
-                .is_none_or(|section| in_layout(section, layout))
-        })
+        || extra
+            .iter()
+            .any(|key| position(&key.id).is_none_or(|p| p.in_layout(layout)))
     {
         return Err(err);
     }

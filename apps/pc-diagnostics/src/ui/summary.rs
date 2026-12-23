@@ -113,6 +113,7 @@ fn device_row(r: &Report, d: &Device, index: usize) -> Row {
     use DeviceFinding::*;
     let finding = classify_device(d);
     let status = match (finding, d.problem_code) {
+        _ if d.origin == crate::Origin::Manual => "Добавлено мастером".into(),
         (_, Some(code)) if code != 0 => format!("{} · код {code}", finding.label()),
         (DriverBound, _) if d.kind == "bluetooth" => match r
             .last_confirmed(CheckId::BluetoothConnection, Some(&d.id))
@@ -185,7 +186,12 @@ fn named_attempt(c: &Check, device: Option<(usize, &Device)>, name: &str) -> Str
         title.push_str(&format!(" №{number}"));
     }
     title.push_str(&format!(" · Попытка {}", c.attempt));
-    if let Some(place) = device.and_then(|(_, d)| d.location.as_ref()) {
+    if let Some(place) = c
+        .details
+        .location
+        .as_ref()
+        .or_else(|| device.and_then(|(_, d)| d.location.as_ref()))
+    {
         title.push_str(&format!(" · {place}"));
     }
     title
@@ -753,6 +759,75 @@ fn property(rows: &mut Vec<Row>, r: &Report, e: &InventoryEntry) {
     }
 }
 
+fn keyboard_details(rows: &mut Vec<Row>, d: &crate::CheckDetails) {
+    use crate::{ExtraKeyResult as Extra, checks::key_catalog::position};
+    let Some(layout) = d.layout else {
+        return;
+    };
+    let count = |ids: &Option<Vec<String>>| ids.as_ref().map_or(0, Vec::len);
+    let total = fields::layout_ids(layout)
+        .count()
+        .saturating_sub(count(&d.excluded));
+    rows.push(Row::new(
+        "Проверено",
+        format!("{} из {total}", count(&d.passed)),
+        AQUA,
+    ));
+    if d.unknown_seen == Some(true) {
+        rows.push(Row::new("Неизвестная клавиша", "Сигнал получен", AMBER));
+    }
+    let name = |id: &str| position(id).map_or("Неизвестная клавиша", |p| p.label);
+    for extra in d.extra.iter().flatten() {
+        let (result, color) = match extra.result {
+            Extra::Observed => ("Сигнал получен", AMBER),
+            Extra::Passed => ("Проверена", GREEN),
+            Extra::Stuck => ("Залипает", RED),
+            Extra::Failed => ("Нет отклика", RED),
+        };
+        rows.push(Row::new(name(&extra.id), format!("Доп. · {result}"), color));
+    }
+    for (ids, status, color) in [
+        (&d.stuck, "Залипает", RED),
+        (&d.failed, "Нет отклика", RED),
+        (&d.excluded, "Нет на клавиатуре", MUTED),
+        (&d.passed, "Проверена", GREEN),
+        (&d.untested, "Не проверена", MUTED),
+    ] {
+        for id in ids.iter().flatten() {
+            rows.push(Row::new(name(id), status, color));
+        }
+    }
+}
+
+fn manual_details(rows: &mut Vec<Row>, c: &Check) {
+    let d = &c.details;
+    if crate::checks::manual::port(c.id) {
+        let (label, value) = match c.id {
+            CheckId::UsbData => ("Обмен данными", d.transfer_ok),
+            CheckId::UsbPower => ("Питание", d.connected),
+            _ => ("Изображение", d.connected),
+        };
+        if let Some(ok) = value {
+            rows.push(Row::new(
+                label,
+                if ok { "Есть" } else { "Нет" },
+                if ok { GREEN } else { RED },
+            ));
+        }
+    }
+    for &feature in fields::manual_features(c.id) {
+        let contains = |ids: &Option<Vec<String>>| ids.iter().flatten().any(|id| id == feature);
+        let (result, color) = if contains(&d.failed) {
+            ("Сбой", RED)
+        } else if contains(&d.passed) {
+            ("Работает", GREEN)
+        } else {
+            ("Не проверено", MUTED)
+        };
+        rows.push(Row::new(ports::feature_name(feature), result, color));
+    }
+}
+
 pub(super) fn detail(s: &mut Scene, view: &ViewState, detail: Detail) {
     let Some(r) = view.report() else { return };
     let mut rows = vec![];
@@ -868,6 +943,12 @@ pub(super) fn detail(s: &mut Scene, view: &ViewState, detail: Detail) {
             let device = target(r, c);
             if checks::supported(c.id) {
                 rows.push(Row::new("Наблюдение", checks::observation(c), SOFT));
+            }
+            if c.id == CheckId::KeyboardKeys {
+                keyboard_details(&mut rows, &c.details);
+            }
+            if crate::checks::manual::supported(c.id) {
+                manual_details(&mut rows, c);
             }
             if c.id == CheckId::WifiConnection && c.details.connected == Some(true) {
                 rows.push(Row::new(
@@ -1072,12 +1153,22 @@ fn value(r: &Report, e: &InventoryEntry) -> String {
             .into();
         }
         Some(Scalar::Flag(flag)) => if *flag { "Да" } else { "Нет" }.to_owned(),
-        Some(Scalar::Text(t)) => match t.as_str() {
-            "ac" => "От сети",
-            "battery" => "От батареи",
-            "charging" => "Зарядка",
-            "discharging" => "Разряд",
-            "idle" => "Нет зарядки",
+        Some(Scalar::Text(t)) => match (e.scope.as_str(), e.key.as_str(), t.as_str()) {
+            ("system", "power", "ac") => "От сети",
+            ("system", "power", "battery") => "От батареи",
+            ("system", "power", "unknown") => "Источник неизвестен",
+            (_, "direction", direction)
+                if r.devices
+                    .iter()
+                    .any(|d| d.id.as_str() == e.scope && d.kind == "battery") =>
+            {
+                match direction {
+                    "charging" => "Зарядка",
+                    "discharging" => "Разряд",
+                    "idle" => "Нет зарядки",
+                    _ => t,
+                }
+            }
             _ => t,
         }
         .to_owned(),

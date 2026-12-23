@@ -193,11 +193,11 @@ impl ViewState {
         }
     }
 
-    fn current_check(&self) -> Option<&Check> {
+    pub(super) fn current_check(&self) -> Option<&Check> {
         self.report()?.checks.get(self.active_check?)
     }
 
-    fn set_outcome(
+    pub(super) fn set_outcome(
         &mut self,
         index: usize,
         status: Status,
@@ -230,7 +230,7 @@ impl ViewState {
         })
     }
 
-    fn progress(&mut self, details: CheckDetails) -> Result<(), String> {
+    pub(super) fn progress(&mut self, details: CheckDetails) -> Result<(), String> {
         self.set_outcome(self.active_check.unwrap(), Status::Running, details)
     }
 

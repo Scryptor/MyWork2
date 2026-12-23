@@ -2,7 +2,10 @@
 //! Сеанс принадлежит потоку окна. Исполнители получают только данные своих команд.
 mod actions;
 mod checks;
+mod display;
 mod files;
+mod keyboard;
+mod ports;
 mod scene;
 mod start;
 mod summary;
@@ -18,7 +21,10 @@ use crate::{
 
 pub use actions::{Action, Effect, Picker, UiEvent, reduce};
 pub use checks::Control;
+pub use display::Fill;
 pub use files::{FileOp, Files, SaveSource};
+pub use keyboard::KeyboardAction;
+pub use ports::{ManualAction, PointerButton, PointerEvent};
 pub use scene::{Button, Rect, Scene, compose};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -128,6 +134,8 @@ pub enum Detail {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Panel {
+    Location,
+    Verdict,
     Peer,
     Settings,
     Note,
@@ -147,6 +155,7 @@ impl Panel {
         matches!(
             self,
             Self::Settings
+                | Self::Location
                 | Self::Peer
                 | Self::Note
                 | Self::CheckNote
@@ -187,6 +196,11 @@ pub struct ViewState {
     stage: Stage,
     barcode: bool,
     active_check: Option<usize>,
+    keys: crate::checks::keyboard::KeyMap,
+    follow_key: bool,
+    signal_until: u64,
+    active: bool,
+    manual: ports::ManualState,
     audio_pair: Option<(usize, usize)>,
     endpoint_routes: checks::Routes,
     instrument: checks::Instrument,
@@ -221,6 +235,11 @@ impl ViewState {
             stage: Stage::Before,
             barcode: false,
             active_check: None,
+            keys: Default::default(),
+            follow_key: false,
+            signal_until: 0,
+            active: true,
+            manual: Default::default(),
             audio_pair: None,
             endpoint_routes: Default::default(),
             instrument: Default::default(),
@@ -251,7 +270,10 @@ impl ViewState {
     }
 
     pub fn test_owns_keys(&self) -> bool {
-        self.page == Page::Test(CheckId::KeyboardKeys) && self.panel.is_none()
+        self.active
+            && self.page == Page::Test(CheckId::KeyboardKeys)
+            && self.panel.is_none()
+            && self.active_check.is_some()
     }
 
     pub fn saved(&self) -> Option<&SavedRevision> {

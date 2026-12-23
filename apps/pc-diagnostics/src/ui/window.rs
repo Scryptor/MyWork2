@@ -1,16 +1,18 @@
 //! Поток Win32 единолично меняет модель и дерево рисования. Оконная
 //! процедура не заимствует модель повторно во время вызовов Windows.
 mod dialog;
+mod fill;
 mod paint;
 
 use super::*;
 use crate::{
     DeviceChange,
+    checks::keyboard::KeyEvent,
     win::{elevation, inventory::WindowsInventory, sensors::ProbeClient},
 };
 use paint::Frame;
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::VecDeque,
     ptr::{null, null_mut},
     rc::Rc,
@@ -36,11 +38,16 @@ use windows_sys::{
 };
 
 thread_local! {
+    static KEY_AREA:Cell<bool>=const {Cell::new(false)};
     static FRAME:RefCell<Option<Frame>>=const { RefCell::new(None) };
     static INPUT:RefCell<VecDeque<Input>>=const { RefCell::new(VecDeque::new()) };
 }
 
 enum Input {
+    Active,
+    Key(KeyEvent),
+    EndFill,
+    PointerButton(i32, i32, PointerButton, bool),
     Inactive,
     Size,
     Timer,
@@ -65,12 +72,40 @@ fn queue(input: Input) -> LRESULT {
     0
 }
 
+fn key_message(msg: u32, wp: WPARAM, lp: LPARAM) -> Option<KeyEvent> {
+    match msg {
+        WM_KEYDOWN | WM_SYSKEYDOWN | WM_KEYUP | WM_SYSKEYUP => Some(KeyEvent::from_key(
+            wp as u8,
+            lp as u32,
+            matches!(msg, WM_KEYDOWN | WM_SYSKEYDOWN),
+        )),
+        WM_APPCOMMAND => KeyEvent::from_command(lp as u32),
+        _ => None,
+    }
+}
+
 unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     let x = lp as i16 as i32;
     let y = (lp >> 16) as i16 as i32;
     unsafe {
         match msg {
             WM_CLOSE => queue(Input::Close),
+            WM_KILLFOCUS => queue(Input::Inactive),
+            WM_SETFOCUS => queue(Input::Active),
+            WM_SHOWWINDOW if wp == 0 => queue(Input::Inactive),
+            WM_SHOWWINDOW if GetFocus() == hwnd => queue(Input::Active),
+            WM_KEYDOWN | WM_SYSKEYDOWN | WM_KEYUP | WM_SYSKEYUP | WM_APPCOMMAND
+                if KEY_AREA.get()
+                    && GetFocus() == hwnd
+                    && IsWindowVisible(hwnd) != 0
+                    && IsIconic(hwnd) == 0 =>
+            {
+                if let Some(key) = key_message(msg, wp, lp) {
+                    queue(Input::Key(key));
+                    return if msg == WM_APPCOMMAND { 1 } else { 0 };
+                }
+                DefWindowProcW(hwnd, msg, wp, lp)
+            }
             WM_ACTIVATE if wp & 0xffff == WA_INACTIVE as usize => queue(Input::Inactive),
             WM_DESTROY => {
                 PostQuitMessage(0);
@@ -91,6 +126,18 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             WM_SIZE => queue(Input::Size),
             WM_TIMER => queue(Input::Timer),
             WM_LBUTTONDOWN | WM_LBUTTONUP => queue(Input::Click(x, y, msg == WM_LBUTTONDOWN)),
+            WM_RBUTTONDOWN | WM_RBUTTONUP => queue(Input::PointerButton(
+                x,
+                y,
+                PointerButton::Right,
+                msg == WM_RBUTTONDOWN,
+            )),
+            WM_MBUTTONDOWN | WM_MBUTTONUP => queue(Input::PointerButton(
+                x,
+                y,
+                PointerButton::Middle,
+                msg == WM_MBUTTONDOWN,
+            )),
             WM_MOUSEMOVE => queue(Input::Move(x, y)),
             WM_MOUSEWHEEL => queue(Input::Wheel((wp >> 16) as i16)),
             WM_GETMINMAXINFO => {
@@ -247,6 +294,7 @@ struct Window {
     hover: Option<Action>,
     down: Option<Action>,
     edit: Option<Edit>,
+    surface: Option<fill::Surface>,
     inventory: Option<WindowsInventory>,
     client: Option<Arc<Mutex<ProbeClient>>>,
     tx: mpsc::Sender<Reply>,
@@ -285,26 +333,7 @@ pub(super) fn launch(mode: LaunchMode) -> Result<(), AppError> {
             let _ = files.finish();
         })
         .map_err(|_| AppError::Worker)?;
-    let started = Instant::now();
-    let view = ViewState::new(mode, time(started));
-    let scene = Rc::new(compose(&view, 760, 360));
-    let mut window = Window {
-        hwnd,
-        view,
-        scene,
-        started,
-        dpi: dpi(hwnd),
-        focus: None,
-        hover: None,
-        down: None,
-        edit: None,
-        inventory: None,
-        client: None,
-        tx,
-        rx,
-        file_tx,
-        exiting: false,
-    };
+    let mut window = Window::new(hwnd, mode, tx, rx, file_tx);
     window.layout();
     unsafe {
         ShowWindow(hwnd, SW_SHOW);
@@ -318,7 +347,18 @@ pub(super) fn launch(mode: LaunchMode) -> Result<(), AppError> {
             0 => break,
             _ => (),
         }
-        if !(msg.message == WM_KEYDOWN && window.key(msg.wParam as u16, msg.lParam)) {
+        // На схеме не вызываем TranslateMessage и не создаём WM_CHAR.
+        if msg.hwnd == hwnd
+            && window.view.test_owns_keys()
+            && matches!(
+                msg.message,
+                WM_KEYDOWN | WM_SYSKEYDOWN | WM_KEYUP | WM_SYSKEYUP
+            )
+        {
+            unsafe {
+                DispatchMessageW(&msg);
+            }
+        } else if !(msg.message == WM_KEYDOWN && window.key(msg.wParam as u16, msg.lParam)) {
             unsafe {
                 TranslateMessage(&msg);
                 DispatchMessageW(&msg);
@@ -348,6 +388,36 @@ pub(super) fn launch(mode: LaunchMode) -> Result<(), AppError> {
 }
 
 impl Window {
+    fn new(
+        hwnd: HWND,
+        mode: LaunchMode,
+        tx: mpsc::Sender<Reply>,
+        rx: mpsc::Receiver<Reply>,
+        file_tx: mpsc::Sender<FileOp>,
+    ) -> Self {
+        let started = Instant::now();
+        let view = ViewState::new(mode, time(started));
+        let scene = Rc::new(compose(&view, 760, 360));
+        Self {
+            hwnd,
+            view,
+            scene,
+            started,
+            dpi: dpi(hwnd),
+            focus: None,
+            hover: None,
+            down: None,
+            edit: None,
+            surface: None,
+            inventory: None,
+            client: None,
+            tx,
+            rx,
+            file_tx,
+            exiting: false,
+        }
+    }
+
     fn effect(&mut self, effect: Effect) {
         let tx = self.tx.clone();
         match effect {
@@ -390,6 +460,7 @@ impl Window {
             Effect::Exit => {
                 self.exiting = true;
                 self.edit = None;
+                self.surface = None;
                 unsafe {
                     DestroyWindow(self.hwnd);
                 }
@@ -505,8 +576,10 @@ impl Window {
             }
         }
         let page = self.view.page;
+        let signal = self.view.signal_active();
         changed |= self.view.probe_pending();
         self.dispatch(UiEvent::Tick(now));
+        changed |= signal != self.view.signal_active();
         if self.view.probe_pending() {
             self.dispatch(UiEvent::PollProbe);
         }
@@ -516,6 +589,18 @@ impl Window {
     }
 
     fn layout(&mut self) {
+        KEY_AREA.set(self.view.test_owns_keys());
+        if let Some(color) = self.view.fill() {
+            if self.surface.is_none() {
+                self.surface = fill::Surface::show(self.hwnd, color);
+                if self.surface.is_none() {
+                    self.view.manual.fill = None;
+                    self.view.error = Some("Не удалось открыть заливку на этом экране.".into());
+                }
+            }
+        } else {
+            self.surface = None;
+        }
         self.dpi = dpi(self.hwnd);
         let mut r = RECT::default();
         unsafe {
@@ -605,16 +690,31 @@ impl Window {
 
     fn input(&mut self, input: Input) {
         match input {
-            Input::Inactive => {
+            Input::Key(event) => {
+                if self.view.test_owns_keys() {
+                    self.dispatch(UiEvent::Key(event));
+                    self.layout();
+                }
+            }
+            Input::EndFill => self.activate(Action::Manual(ManualAction::EndFill)),
+            Input::PointerButton(x, y, button, down) => {
+                if self.scene.hit(x * 96 / self.dpi, y * 96 / self.dpi)
+                    == Some(Action::Manual(ManualAction::Pad))
+                {
+                    self.dispatch(UiEvent::Pointer(PointerEvent::Button(button, down)));
+                    self.layout();
+                }
+            }
+            Input::Active | Input::Inactive | Input::Size => {
+                // Возврат фокуса из EDIT может опередить таймер и отпускание кнопки мыши.
+                // Сохраняем ввод до перерисовки, иначе layout заменит последние буквы.
                 if let Some(edit) = &self.edit {
                     self.view.input = edit.text();
                 }
-                self.dispatch(UiEvent::Inactive);
-                self.layout();
-            }
-            Input::Size => {
-                if let Some(edit) = &self.edit {
-                    self.view.input = edit.text();
+                match input {
+                    Input::Active => self.dispatch(UiEvent::Active),
+                    Input::Inactive => self.dispatch(UiEvent::Inactive),
+                    _ => (),
                 }
                 self.layout();
             }
@@ -622,14 +722,25 @@ impl Window {
             Input::Close => self.activate(Action::Close),
             Input::Move(x, y) => {
                 let action = self.scene.hit(x * 96 / self.dpi, y * 96 / self.dpi);
-                if self.hover != action {
+                let pad = Some(Action::Manual(ManualAction::Pad));
+                if action == pad || self.hover == pad {
+                    self.hover = action;
+                    self.dispatch(UiEvent::Pointer(if action == pad {
+                        PointerEvent::Move(x * 96 / self.dpi, y * 96 / self.dpi)
+                    } else {
+                        PointerEvent::Leave
+                    }));
+                    self.layout();
+                } else if self.hover != action {
                     self.hover = action;
                     self.repaint();
                 }
                 unsafe {
                     SetCursor(LoadCursorW(
                         null_mut(),
-                        if action.is_some() {
+                        if action == pad {
+                            IDC_CROSS
+                        } else if action.is_some() {
                             IDC_HAND
                         } else {
                             IDC_ARROW
@@ -639,6 +750,15 @@ impl Window {
             }
             Input::Click(x, y, down) => {
                 let action = self.scene.hit(x * 96 / self.dpi, y * 96 / self.dpi);
+                if action == Some(Action::Manual(ManualAction::Pad))
+                    || self.down == Some(Action::Manual(ManualAction::Pad))
+                {
+                    self.dispatch(UiEvent::Pointer(PointerEvent::Button(
+                        PointerButton::Left,
+                        down,
+                    )));
+                    self.layout();
+                }
                 if down {
                     self.down = action;
                     self.focus = None;
@@ -658,6 +778,10 @@ impl Window {
                     }
                 }
             }
+            Input::Wheel(delta) if self.hover == Some(Action::Manual(ManualAction::Pad)) => {
+                self.dispatch(UiEvent::Pointer(PointerEvent::Wheel(delta)));
+                self.layout();
+            }
             Input::Wheel(delta) => {
                 self.page(if delta > 0 {
                     Action::PreviousPage
@@ -669,6 +793,12 @@ impl Window {
     }
 
     fn key(&mut self, key: u16, lp: LPARAM) -> bool {
+        if self.view.fill().is_some() {
+            if key == VK_ESCAPE {
+                self.activate(Action::Manual(ManualAction::EndFill));
+            }
+            return true;
+        }
         if self.view.test_owns_keys() {
             return true;
         }
@@ -747,5 +877,73 @@ impl Window {
             _ => return false,
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::checks::{key_catalog::KeySignal, keyboard::KeyEvent};
+    #[test]
+    fn win32_test_area_only_accepts_physical_messages_and_key_commands() {
+        let key = KeySignal::new(0xe038, VK_MENU as u8);
+        for (msg, lp, expected) in [
+            (WM_KEYDOWN, 0x01380001, KeyEvent::Down(key)),
+            (WM_SYSKEYDOWN, 0x61380001, KeyEvent::Repeat(key)),
+            (WM_KEYUP, 0xc1380001, KeyEvent::Up(key)),
+            (WM_SYSKEYUP, 0xe1380001, KeyEvent::Up(key)),
+        ] {
+            assert_eq!(key_message(msg, VK_MENU as usize, lp), Some(expected));
+        }
+        assert_eq!(
+            key_message(WM_APPCOMMAND, 0, 0x000a0001),
+            Some(KeyEvent::Command(10))
+        );
+        for msg in [
+            WM_CHAR,
+            WM_SYSCHAR,
+            WM_IME_CHAR,
+            WM_APPCOMMAND,
+            WM_MOUSEMOVE,
+        ] {
+            assert_eq!(key_message(msg, 0, 0x800a0001), None);
+        }
+    }
+
+    #[test]
+    fn returning_focus_from_edit_keeps_text_entered_since_last_tick() {
+        // Невидимая родительская форма, без запуска сборщика и чтения устройств.
+        unsafe {
+            let hwnd = CreateWindowExW(
+                0,
+                w!("STATIC"),
+                null(),
+                WS_OVERLAPPEDWINDOW,
+                0,
+                0,
+                1150,
+                720,
+                null_mut(),
+                null_mut(),
+                GetModuleHandleW(null()),
+                null(),
+            );
+            assert!(!hwnd.is_null());
+            let (tx, rx) = mpsc::channel();
+            let (file_tx, _) = mpsc::channel();
+            let mut window = Window::new(hwnd, LaunchMode::Inspect, tx, rx, file_tx);
+            window.view.panel = Some(Panel::Note);
+            window.view.input = "Текст до ввода".into();
+            window.edit = Edit::new(hwnd, Panel::Note, dpi(hwnd));
+            let draft = "Последние буквы";
+            let editor = window.edit.as_ref().unwrap().handle;
+            assert_ne!(SetWindowTextW(editor, wide(draft).as_ptr()), 0);
+            window.input(Input::Active);
+            let current = window.edit.as_ref().unwrap().text();
+            window.edit = None;
+            DestroyWindow(hwnd);
+            FRAME.with_borrow_mut(|f| *f = None);
+            assert_eq!(current, draft);
+        }
     }
 }

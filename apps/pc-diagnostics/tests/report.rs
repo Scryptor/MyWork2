@@ -143,12 +143,11 @@ fn wifi_zero_requires_finished_scan() {
 
 fn keyboard() -> Report {
     let mut session = Session::start(ID, at(0), CollectionMode::Selected);
-    let mut base: Vec<_> =
-        include_str!("../../../docs/superpowers/specs/2026-12-22-pc-diagnostics-keys.csv")
-            .lines()
-            .filter(|row| row.split(',').nth(2) == Some("base"))
-            .map(|row| row.split(',').next().unwrap().to_string())
-            .collect();
+    let mut base: Vec<_> = include_str!("../data/keyboard.csv")
+        .lines()
+        .filter(|row| row.split(',').nth(2) == Some("base"))
+        .map(|row| row.split(',').next().unwrap().to_string())
+        .collect();
     base.sort();
     assert_eq!(base.len(), 87);
     let mut event = check(CheckId::KeyboardKeys, None, CheckStatus::Observed);

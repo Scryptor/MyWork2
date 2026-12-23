@@ -273,6 +273,9 @@ pub(super) fn all(s: &mut Scene) {
 }
 
 pub(super) fn test(s: &mut Scene, view: &ViewState, id: CheckId) {
+    if id == KeyboardKeys {
+        return keyboard::draw(s, view);
+    }
     let b = s.body;
     let (label, icon) = tool(id);
     let active = view.active_check.and_then(|i| {
@@ -295,6 +298,9 @@ pub(super) fn test(s: &mut Scene, view: &ViewState, id: CheckId) {
         Style::Normal,
     );
     let area = b.row(51, b.h - 108);
+    if crate::checks::manual::supported(id) {
+        return ports::draw(s, view, id);
+    }
     if checks::supported(id) {
         checks::draw(s, view, id);
         return;
@@ -367,7 +373,9 @@ pub(super) fn result(s: &mut Scene, view: &ViewState, index: usize) {
     );
     let (message, color) = summary::check_status(check.status);
     let message_rect = box_rect.part(71, box_rect.w - 93);
-    if let Some((primary, other)) = view.audio_pair
+    if check.id == KeyboardKeys {
+        keyboard::result(s, check, message_rect);
+    } else if let Some((primary, other)) = view.audio_pair
         && primary == index
         && let Some(partner) = report.checks.get(other)
     {
@@ -491,6 +499,8 @@ pub(super) fn panel(s: &mut Scene, view: &ViewState, panel: Panel) {
     use Panel::*;
     let b = s.body;
     let title = match panel {
+        Location => "Добавить позицию",
+        Verdict => "Итог проверки клавиатуры",
         Peer => "Обмен с известным узлом",
         Settings => "Этап и заказ",
         Note => "Заметка к осмотру",
@@ -534,6 +544,23 @@ pub(super) fn panel(s: &mut Scene, view: &ViewState, panel: Panel) {
         )
     };
     match panel {
+        Verdict => keyboard::verdict(s, view, body),
+        Location => {
+            tip(
+                s,
+                0,
+                "Укажите расположение, например «USB-C слева у края».",
+                SOFT,
+            );
+            s.field(body.row(34, height + 9));
+            tip(
+                s,
+                92,
+                "Подпись войдёт в отчёт. Не указывайте личные данные.",
+                AMBER,
+            );
+            primary(s, "Добавить");
+        }
         Peer => {
             tip(
                 s,
