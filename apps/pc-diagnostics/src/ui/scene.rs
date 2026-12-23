@@ -277,14 +277,15 @@ pub fn compose(view: &ViewState, width: i32, height: i32) -> Scene {
     );
     let read_only = view.opened.is_some() || matches!(view.mode, LaunchMode::View(_));
     let limited = !read_only && view.access.limited();
+    let show_retry = !read_only && has_file && view.access.can_retry();
     let status = if read_only {
         "Просмотр отчёта"
-    } else if limited {
+    } else if show_retry || limited && !has_file {
         "Ограниченный режим"
     } else {
         view.access.reason()
     };
-    if limited && has_file {
+    if show_retry {
         let retry = bar.part(bar.w - 160, 160).row((top - 32) / 2, 32);
         scene.button(
             retry,
@@ -298,7 +299,7 @@ pub fn compose(view: &ViewState, width: i32, height: i32) -> Scene {
         );
     }
     scene.label(
-        bar.part(278, bar.w - 278 - if limited && has_file { 168 } else { 0 }),
+        bar.part(278, bar.w - 278 - if show_retry { 168 } else { 0 }),
         status,
         15,
         if limited { AMBER } else { MUTED },

@@ -445,6 +445,9 @@ fn process_matches(process: &OwnedHandle, expected: &Path) -> bool {
 }
 
 pub(crate) fn request() -> Result<ProbeClient, Access> {
+    if !SIGNED_BUILD {
+        return Err(Access::Trial);
+    }
     if !user_context() {
         return Err(Access::Unavailable);
     }
@@ -616,6 +619,7 @@ mod tests {
     fn trial_cannot_prepare_an_elevation_even_with_a_writable_directory() {
         if !SIGNED_BUILD {
             assert!(Pins::embedded().is_none());
+            assert!(matches!(request(), Err(Access::Trial)));
         }
         assert!(bootstrap::test_descriptor());
         let scratch = tempfile::tempdir().unwrap();

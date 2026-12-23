@@ -87,7 +87,11 @@ impl SavedRevision {
     }
 
     pub fn open_report(path: &Path) -> Result<(Self, Report), SaveError> {
-        let bytes = read_bounded(path, MAX_ARCHIVE_BYTES)?;
+        let bytes = read_limited(
+            path,
+            MAX_ARCHIVE_BYTES,
+            ReportError::Limit("archive").into(),
+        )?;
         let report = decode(Cursor::new(&bytes))?;
         let saved = Self {
             key: key(&report),
@@ -124,7 +128,7 @@ impl SavedRevision {
     }
 }
 
-pub(super) fn regular(path: &Path, directory: bool) -> Result<(), SaveError> {
+pub(super) fn regular(path: &Path, directory: bool) -> Result<fs::Metadata, SaveError> {
     let meta = fs::symlink_metadata(path)?;
     #[cfg(windows)]
     {
@@ -135,20 +139,26 @@ pub(super) fn regular(path: &Path, directory: bool) -> Result<(), SaveError> {
         }
     }
     if (directory && meta.is_dir()) || (!directory && meta.is_file()) {
-        Ok(())
+        Ok(meta)
     } else {
         Err(SaveError::UnsafePath)
     }
 }
 
 pub(super) fn read_bounded(path: &Path, max: usize) -> Result<Vec<u8>, SaveError> {
-    regular(path, false)?;
+    read_limited(path, max, SaveError::Damaged)
+}
+
+fn read_limited(path: &Path, max: usize, overflow: SaveError) -> Result<Vec<u8>, SaveError> {
+    if regular(path, false)?.len() > max as u64 {
+        return Err(overflow);
+    }
     let mut bytes = Vec::new();
     File::open(path)?
         .take(max as u64 + 1)
         .read_to_end(&mut bytes)?;
     if bytes.len() > max {
-        return Err(SaveError::Damaged);
+        return Err(overflow);
     }
     Ok(bytes)
 }
@@ -187,7 +197,9 @@ impl Owner {
         let dir = root.join(format!(".mwdiag-{id}"));
         match fs::create_dir(&dir) {
             Ok(()) => (),
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => regular(&dir, true)?,
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                regular(&dir, true)?;
+            }
             Err(e) => return Err(e.into()),
         }
         match File::create_new(dir.join("owner.lock")) {

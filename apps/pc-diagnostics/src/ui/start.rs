@@ -222,7 +222,17 @@ pub(super) fn home(s: &mut Scene, view: &ViewState) {
     if let Some(error) = &view.error {
         s.label(banner, error, 15, RED, false, Align::Left);
     } else if view.access.limited() {
-        let message = banner.part(0, b.w - 190);
+        let message = if view.access.can_retry() {
+            s.button(
+                banner.part(b.w - 180, 180).row((banner_h - 38) / 2 + 1, 38),
+                "Повторить запрос",
+                Action::RetryAccess,
+                Style::Normal,
+            );
+            banner.part(0, b.w - 190)
+        } else {
+            banner
+        };
         s.label(
             message.row(4, banner_h / 2),
             view.access.reason(),
@@ -238,12 +248,6 @@ pub(super) fn home(s: &mut Scene, view: &ViewState) {
             SOFT,
             false,
             Align::Left,
-        );
-        s.button(
-            banner.part(b.w - 180, 180).row((banner_h - 38) / 2 + 1, 38),
-            "Повторить запрос",
-            Action::RetryAccess,
-            Style::Normal,
         );
     } else {
         s.label(

@@ -115,7 +115,7 @@ pub(in crate::ui) fn repeat_panel(s: &mut Scene, v: &ViewState, b: Rect) {
     let font = if s.compact { 14 } else { 16 };
     let live = v.running();
     let op = if matches!(v.mode, LaunchMode::View(_)) {
-        "Новый осмотр запросит права, запустит полный опрос ПК и поиск мастерских."
+        "Начнём полный опрос ПК и поиск мастерских. Запрос прав только в подписанной сборке."
     } else if live
         && v.report()
             .is_some_and(|r| r.collection.mode == CollectionMode::Full)

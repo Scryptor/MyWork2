@@ -35,6 +35,29 @@ fn full(effects: &[Effect]) {
 }
 
 #[test]
+fn trial_explains_limited_sensors_without_offering_an_impossible_retry() {
+    for (w, h) in [(760, 360), (1366, 700)] {
+        let mut view = inspect();
+        reduce(&mut view, UiEvent::Access(Access::Trial));
+        let home = compose(&view, w, h);
+        assert!(home.find(Action::RetryAccess).is_none());
+        assert!(home.text().contains("Пробная сборка"));
+        assert!(home.text().contains("датчик"));
+        assert!(act(&mut view, Action::RetryAccess).is_empty());
+        assert_eq!(view.access, Access::Trial);
+        assert!(act(&mut view, Action::Check(CheckId::StorageRead)).is_empty());
+        let disk = compose(&view, w, h);
+        assert!(disk.find(Action::RetryAccess).is_none());
+        assert!(disk.text().contains("Пробная сборка"));
+        assert!(!disk.text().contains("После подключения"));
+        assert!(act(&mut view, Action::RetryAccess).is_empty());
+        assert!(act(&mut view, Action::Skip).is_empty());
+        full(&act(&mut view, Action::Full));
+        assert!(compose(&view, w, h).find(Action::RetryAccess).is_none());
+    }
+}
+
+#[test]
 fn declined_uac_preserves_basic_scan() {
     let mut view = inspect();
     assert!(reduce(&mut view, UiEvent::Start).is_empty());
@@ -42,6 +65,7 @@ fn declined_uac_preserves_basic_scan() {
     assert!(reduce(&mut view, UiEvent::Access(Access::Declined)).is_empty());
     assert_eq!(view.page, Page::Start);
     assert_eq!(view.access, Access::Declined);
+    assert!(compose(&view, 760, 360).find(Action::RetryAccess).is_some());
     assert!(view.report().is_none());
     full(&act(&mut view, Action::Full));
     let report = view.report().unwrap();
@@ -57,6 +81,7 @@ fn declined_uac_preserves_basic_scan() {
     );
     assert_eq!(report.run.mode, RunMode::None);
     assert!(act(&mut view, Action::Full).is_empty());
+    assert!(compose(&view, 760, 360).find(Action::RetryAccess).is_some());
     assert!(matches!(
         act(&mut view, Action::RetryAccess).as_slice(),
         [Effect::RequestAccess]
@@ -140,6 +165,7 @@ fn view_only_has_no_side_effects() {
 fn keyboard_starts_without_probes() {
     for access in [
         Access::Ready,
+        Access::Trial,
         Access::Declined,
         Access::Untrusted,
         Access::Requesting,

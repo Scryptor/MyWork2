@@ -605,7 +605,7 @@ impl ViewState {
                 self.manual_action(c, effects)?
             }
             Control(c) if self.panel.is_none() && self.running() => self.control(c, effects)?,
-            RetryAccess if inspect && self.access.limited() => self.request(effects),
+            RetryAccess if inspect && self.access.can_retry() => self.request(effects),
             Open if self.live.is_none() && idle => self.open(effects),
             Recover if self.live.is_none() && idle => {
                 self.panel = Some(Panel::Recover);

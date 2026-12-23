@@ -421,6 +421,8 @@ pub(super) fn draw(s: &mut Scene, v: &ViewState) {
     let Some(list) = list.filter(|l| !l.targets.is_empty()) else {
         let text = if loading {
             "Проверяем состояние накопителей и расположение отчётов…"
+        } else if v.access == Access::Trial {
+            "В пробной сборке проверка чтения диска недоступна."
         } else if !access {
             "Нет доступа к сборщику. После подключения обновите список."
         } else if list.is_none() {

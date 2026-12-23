@@ -341,7 +341,8 @@ fn receiver_checks_claimed_key_hash_target_stage_and_version_itself() {
 
 #[test]
 fn malformed_archives_never_displace_the_verified_file_or_create_a_receipt() {
-    let dir = tempfile::tempdir().unwrap();
+    let parent = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir_in(parent.path()).unwrap();
     let item = queued(dir.path(), &without_order(), order("1050"));
     let receiver = Receiver::new(workshop());
     let client = receiver.transport();
@@ -391,7 +392,6 @@ fn malformed_archives_never_displace_the_verified_file_or_create_a_receipt() {
                 .is_some_and(|message| !message.is_empty())
         );
         assert_eq!(fs::read(&bad_path).unwrap(), bytes);
-        assert!(!dir.path().join("bad.json").exists());
         let mut claim = Intent::from(&item);
         claim.sha256 = Sha256::digest(&bytes).into();
         assert!(matches!(
@@ -403,6 +403,9 @@ fn malformed_archives_never_displace_the_verified_file_or_create_a_receipt() {
             Err(DeliveryError::InvalidPayload)
         ));
         assert_eq!(receiver.unique_count(), 0);
+        for folder in [parent.path(), dir.path()] {
+            assert!(!folder.join("bad.json").try_exists().unwrap());
+        }
     }
     let oversized = dir.path().join("большой.mwdiag");
     fs::File::create(&oversized)
@@ -413,6 +416,14 @@ fn malformed_archives_never_displace_the_verified_file_or_create_a_receipt() {
         receiver.import(&oversized, &order("1050")),
         Err(DeliveryError::InvalidReport(ReportError::Limit("archive")))
     ));
+    let opened = files.execute(FileOp::Read(oversized));
+    assert!(reduce(&mut viewer, opened).is_empty());
+    assert_eq!(viewer.report(), Some(&good));
+    assert!(
+        viewer.error.as_deref().unwrap().contains("64 МиБ"),
+        "{:?}",
+        viewer.error
+    );
     assert_eq!(receiver.unique_count(), 0);
     assert_eq!(item.read_verified().unwrap(), without_order());
 }

@@ -89,6 +89,7 @@ pub enum Access {
     NotRequested,
     Requesting,
     Ready,
+    Trial,
     Declined,
     Untrusted,
     Unavailable,
@@ -96,6 +97,10 @@ pub enum Access {
 
 impl Access {
     fn limited(self) -> bool {
+        self == Self::Trial || self.can_retry()
+    }
+
+    fn can_retry(self) -> bool {
         matches!(self, Self::Declined | Self::Unavailable | Self::Untrusted)
     }
 
@@ -104,6 +109,7 @@ impl Access {
             Self::NotRequested => "Только просмотр",
             Self::Requesting => "Проверяем сборщик…",
             Self::Ready => "Сборщик подключён",
+            Self::Trial => "Пробная сборка · Без прав администратора",
             Self::Declined => "Запрос прав отменён",
             Self::Untrusted => "Издатель или состав сборщика не подтверждён",
             Self::Unavailable => "Сборщик недоступен",

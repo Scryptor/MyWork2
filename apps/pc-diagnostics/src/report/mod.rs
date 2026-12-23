@@ -36,10 +36,28 @@ pub enum ReportError {
     Json(&'static str),
     #[error("В JSON повторяется имя поля")]
     DuplicateKey,
-    #[error("В отчёте превышено ограничение «{0}»")]
+    #[error("{}", limit_message(.0))]
     Limit(&'static str),
     #[error("Проверьте поле отчёта «{0}»")]
     Invalid(&'static str),
+}
+
+fn limit_message(field: &str) -> String {
+    const MIB: usize = 1024 * 1024;
+    match field {
+        "archive" => format!(
+            "Размер файла отчёта превышает {} МиБ",
+            MAX_ARCHIVE_BYTES / MIB
+        ),
+        "report.json" => format!(
+            "Описание осмотра занимает больше {} МиБ",
+            MAX_REPORT_BYTES / MIB
+        ),
+        "samples.ndjson" => format!("Измерения занимают больше {} МиБ", MAX_SAMPLES_BYTES / MIB),
+        "samples.line" => format!("Строка измерений длиннее {} КиБ", MAX_LINE_BYTES / 1024),
+        "samples.rows" => format!("Слишком много строк измерений. Предел — {MAX_SAMPLE_ROWS}"),
+        _ => format!("В отчёте превышено ограничение «{field}»"),
+    }
 }
 
 pub const MAX_ARCHIVE_BYTES: usize = 64 * 1024 * 1024;

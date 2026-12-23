@@ -1,3 +1,5 @@
+#[path = "report/acceptance.rs"]
+mod acceptance;
 mod support;
 
 use std::io::{Cursor, Read, Write};

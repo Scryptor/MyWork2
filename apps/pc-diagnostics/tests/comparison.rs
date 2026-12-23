@@ -1366,7 +1366,14 @@ mod window {
         assert!(v.session().is_none());
         geometry(&mut v);
         let proposal = v.reflow(1080, 695).text();
-        for hint in ["прав", "опрос", "предел", "нагрузк"] {
+        for hint in [
+            "прав",
+            "только в подписанной сборке",
+            "полный опрос",
+            "поиск мастерских",
+            "предел",
+            "нагрузк",
+        ] {
             assert!(proposal.contains(hint), "{proposal}");
         }
         assert!(act(&mut v, Action::Back).is_empty());
@@ -1432,6 +1439,21 @@ mod window {
             .split_once("Серийный номер\nDefault String\nDefault String\n")
             .unwrap();
         assert!(note.starts_with("Не подтверждён"), "{review}");
+    }
+
+    #[test]
+    fn graph_details_round_the_mean_but_preserve_the_measured_peak() {
+        let (mut a, b) = pair();
+        a.samples[4].values[0] = Some(96.125);
+        let mut v = opened(&a);
+        load(&mut v, tempfile::tempdir().unwrap().path(), &b);
+        act(&mut v, Action::CompareDetail(0));
+        let detail = text(&mut v);
+        for expected in ["Среднее 54,8 °C", "Среднее 52,3 °C", "Пик 96,125 °C"]
+        {
+            assert!(detail.contains(expected), "{expected} → {detail}");
+        }
+        assert_eq!(v.report(), Some(&a));
     }
 
     #[test]

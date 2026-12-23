@@ -64,7 +64,10 @@ fn reading(r: &Report, i: Option<usize>, stats: Option<Coverage>) -> String {
         source(&c.source).into(),
         summary::run(r).into(),
         format!("Минимум {}", measurement(stats.min)),
-        format!("Среднее {}", measurement(stats.mean)),
+        format!(
+            "Среднее {}",
+            stats.mean.map_or_else(|| "—".into(), |n| value(n, c.unit))
+        ),
         format!("Пик {}", measurement(stats.max)),
         format!("Период {}", precise_time(stats.duration_ms)),
         format!("Измерений {}", stats.valid),
