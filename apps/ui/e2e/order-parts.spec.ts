@@ -458,7 +458,8 @@ test('при готовности заказа видны списанные д�
 	const order = await createOrder(request, { model });
 	await writeOff(request, order.id, item.id, 1);
 	const panel = await openPanel(page, model, order.id);
-	await panel.getByRole('radio', { name: 'Готов' }).check();
+	await panel.getByRole('button', { name: /^Ещё \d+$/ }).click();
+	await page.getByRole('menuitem', { name: 'Готов', exact: true }).click();
 	const prompt = panel.getByRole('region', { name: 'Проверьте запчасти' });
 	await expect(prompt.getByRole('listitem')).toContainText('× 1');
 	await prompt.getByRole('button', { name: 'Добавить со склада' }).click();

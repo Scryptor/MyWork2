@@ -29,6 +29,7 @@
 	let {
 		open = $bindable(false),
 		title,
+		titleExtra,
 		actions,
 		header,
 		grouped = false,
@@ -43,6 +44,7 @@
 	}: {
 		open: boolean;
 		title: string;
+		titleExtra?: Snippet;
 		/** Buttons in the top bar after the title, e.g. «⋯» on a phone (spec 6.12). */
 		actions?: Snippet;
 		header?: Snippet;
@@ -157,12 +159,13 @@
 			tabindex="-1"
 			{onkeydown}
 		>
-			<div class="head">
+			<div class="head" class:condensed={!!titleExtra && !display.phone}>
 				<div class="bar">
 					{#if display.phone}
 						<IconButton label={ru.common.back} icon={ArrowLeft} onclick={close} />
 					{/if}
-					<h2 id={titleId}>{title}</h2>
+					<h2 id={titleId} title={titleExtra ? title : undefined}>{title}</h2>
+					{#if titleExtra}<div class="title-extra">{@render titleExtra()}</div>{/if}
 					<div class="tools">
 						{#if onprev || onnext}
 							<IconButton
@@ -232,6 +235,29 @@
 	}
 	.phone .head {
 		padding-left: var(--space-3);
+	}
+	.head.condensed {
+		gap: var(--space-1-5);
+		padding-inline: var(--space-3);
+	}
+	.condensed h2 {
+		flex: 0 1 auto;
+	}
+	@media (pointer: coarse) {
+		.condensed .bar {
+			gap: 0;
+		}
+	}
+	.condensed .title-extra {
+		flex: 1 0 auto;
+		min-width: 0;
+		display: flex;
+		align-items: center;
+	}
+	.phone .title-extra {
+		order: 1;
+		flex-basis: 100%;
+		min-width: 0;
 	}
 	.bar {
 		display: flex;

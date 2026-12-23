@@ -7,6 +7,7 @@
 	import Camera from '@lucide/svelte/icons/camera';
 	import Ellipsis from '@lucide/svelte/icons/ellipsis';
 	import Maximize2 from '@lucide/svelte/icons/maximize-2';
+	import MapPin from '@lucide/svelte/icons/map-pin';
 	import Phone from '@lucide/svelte/icons/phone';
 	import { tick, untrack } from 'svelte';
 	import { beforeNavigate, goto } from '$app/navigation';
@@ -93,7 +94,12 @@
 			? t.title(orderPanel.id ?? 0)
 			: display.phone
 				? t.title(order.id)
-				: `${t.title(order.id)} · ${deviceOf(order)}`
+				: `${t.title(order.id)} · ${deviceOf({ brand: order.brand, model: order.model === '-' ? '' : order.model, device_type: order.device_type })}`
+	);
+	const warranty = $derived(orderActions.canAcceptWarranty && orderPanel.id === order?.id);
+	const inlineWarranty = $derived(!display.phone && layout.width >= 620);
+	const saveProblem = $derived(
+		editor?.lost || editor?.saveState === 'error' || editor?.saveState === 'conflict'
 	);
 
 	$effect(() => {
@@ -245,11 +251,18 @@
 {#snippet statusPicker()}
 	<StatusPicker
 		compact
+		singleRow
 		statuses={orderActions.pickable}
 		value={orderActions.statusValue}
 		disabled={issued || !canEdit || !editor}
 		onchange={(id, previous) => void orderActions.pickStatus(id, previous)}
 	/>
+{/snippet}
+
+{#snippet acceptWarranty()}
+	<Button size="sm" variant="primary" onclick={() => (orderActions.warrantyOpen = true)}
+		>{t.warrantyCase}</Button
+	>
 {/snippet}
 
 <SlideOver
@@ -261,23 +274,50 @@
 	onprev={orderPanel.hasNext(-1) ? () => orderPanel.next(-1) : undefined}
 	onnext={orderPanel.hasNext(1) ? () => orderPanel.next(1) : undefined}
 >
+	{#snippet titleExtra()}
+		{#if editor}
+			<div class="meta num" class:inline={!display.phone}>
+				{#key editor}
+					<OrderDates
+						{editor}
+						{issued}
+						{pointName}
+						compact={!display.phone}
+						iconOnly={layout.width < (warranty ? 740 : 620)}
+						editable={canEdit && app.can('order_dates_edit')}
+					/>
+				{/key}
+				{#if warranty && inlineWarranty}
+					{@render acceptWarranty()}
+				{:else if pointName && display.phone}
+					<span aria-hidden="true">·</span><span>{pointName}</span>
+				{:else if pointName && layout.width >= 690}
+					<span class="point" title={pointName}
+						><MapPin size={14} aria-hidden="true" /><span>{pointName}</span></span
+					>
+				{/if}
+				{#if display.phone || !saveProblem}
+					<span class="save-state"
+						><SaveIndicator
+							{editor}
+							compact={!display.phone && (layout.width < 660 || warranty)}
+						/></span
+					>
+				{/if}
+			</div>
+		{/if}
+	{/snippet}
 	{#snippet actions()}
 		{#if order && orderPanel.id === order.id && media}
 			{#key order.id}
-				<WorkFolder
-					full={layout.columns > 1}
-					kind="order"
-					id={order.id}
-					{order}
-					client={shownClient}
-					{media}
-				/>
+				<WorkFolder kind="order" id={order.id} {order} client={shownClient} {media} />
 			{/key}
 		{/if}
 		{#if display.phone}
 			{#if order}{@render printMenu(order, true)}{/if}
 			{@render moreMenu('ghost')}
 		{:else if order}
+			<span class="divider" aria-hidden="true"></span>
 			<IconButton
 				label={expanded ? t.collapsePanel : t.expandPanel}
 				icon={expanded ? Minimize2 : Maximize2}
@@ -291,21 +331,13 @@
 			<a class="back" href={orderPanel.back.href} onclick={goBack}>{orderPanel.back.label}</a>
 		{/if}
 		{#if order}
-			<div class="meta num">
-				{#if editor}{#key editor}<OrderDates
-							{editor}
-							{issued}
-							editable={canEdit && app.can('order_dates_edit')}
-						/>{/key}{/if}
-				{#if pointName}<span aria-hidden="true">·</span><span>{pointName}</span>{/if}
-				{#if editor}<span class="save-state"><SaveIndicator {editor} /></span>{/if}
-			</div>
-			{#if !display.phone}{@render statusPicker()}{/if}
-			{#if orderActions.canAcceptWarranty && orderPanel.id === order.id}
-				<Button size="sm" variant="primary" onclick={() => (orderActions.warrantyOpen = true)}
-					>{t.warrantyCase}</Button
-				>
+			{#if !display.phone}
+				{@render statusPicker()}
+				{#if editor && saveProblem}
+					<div class="meta"><SaveIndicator {editor} /></div>
+				{/if}
 			{/if}
+			{#if warranty && !inlineWarranty}{@render acceptWarranty()}{/if}
 		{/if}
 	{/snippet}
 
@@ -431,6 +463,41 @@
 		gap: var(--space-1-5);
 		min-inline-size: 8em;
 		min-block-size: 1lh;
+	}
+	.inline {
+		flex: 1 0 auto;
+		min-width: 0;
+		flex-wrap: nowrap;
+		white-space: nowrap;
+	}
+	.divider,
+	.inline::before {
+		content: '';
+		height: 1rem;
+		border-inline-start: 1px solid var(--border);
+		margin-inline: var(--space-1);
+	}
+	.inline .save-state {
+		min-inline-size: 0;
+		flex-wrap: nowrap;
+	}
+	@media (pointer: coarse) {
+		.divider,
+		.inline::before {
+			display: none;
+		}
+	}
+	.point {
+		display: flex;
+		align-items: center;
+		gap: var(--space-1);
+		flex: 1 1 0;
+		width: 0;
+		overflow: hidden;
+	}
+	.point span {
+		text-overflow: ellipsis;
+		overflow: hidden;
 	}
 	.content {
 		display: flex;

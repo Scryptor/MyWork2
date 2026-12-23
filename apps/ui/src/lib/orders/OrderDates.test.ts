@@ -219,3 +219,14 @@ it.each([null, '2026-02-30T12:00:00', '2026-12-13T00:00:00'])(
 		expect(screen.queryByText(/назад|Сегодня/)).toBeNull();
 	}
 );
+
+it('в компактной шапке без права правки открывает сведения, но не изменение дат', async () => {
+	const editor = createOrderEditor(order(7, { issued_at: '2026-12-06T09:05:00' }));
+	render(OrderDates, { editor, issued: true, compact: true, pointName: 'Центр' });
+	expect(screen.queryByText('6 дней назад')).toBeNull();
+	await fireEvent.click(screen.getByRole('button', { name: /Даты и сотрудники/ }));
+	await tick();
+	expect(screen.getByText('6 дней назад')).toBeVisible();
+	expect(screen.getByText('Центр')).toBeVisible();
+	expect(screen.queryByRole('button', { name: 'Изменить даты' })).toBeNull();
+});

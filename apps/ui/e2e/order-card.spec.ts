@@ -674,9 +674,14 @@ test('срок с выдачи виден в панели и карточке и
 	await page.goto(`/orders?q=${encodeURIComponent(model)}&chips=issued`);
 	await rowOf(page, order.id).getByRole('gridcell').nth(3).click();
 	const panel = panelOf(page, order.id);
-	await expect(panel.getByText('6 дней назад', { exact: true })).toBeVisible();
+	const info = panel.getByRole('button', { name: /Даты и сотрудники/ });
+	const card = page.getByRole('dialog', { name: 'Даты и сотрудники', exact: true });
+	await info.click();
+	await expect(card.getByText('6 дней назад', { exact: true })).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(card).toBeHidden();
 	await panel.getByRole('button', { name: 'Развернуть заказ' }).click();
-	const card = panel;
+	await info.click();
 	await expect(card.getByText('6 дней назад', { exact: true })).toBeVisible();
 	await card.getByRole('button', { name: 'Изменить даты' }).click();
 	const dates = page.getByRole('dialog', { name: 'Даты заказа' });
@@ -684,6 +689,7 @@ test('срок с выдачи виден в панели и карточке и
 	await dates.getByRole('textbox', { name: 'Дата выдачи' }).fill(edited);
 	await dates.getByRole('button', { name: 'Сохранить' }).click();
 	await expect(dates).toBeHidden();
+	await info.click();
 	await expect(card.getByText(`выдан ${edited}`, { exact: true })).toBeVisible();
 	await expect(card.getByText('2 дня назад', { exact: true })).toBeVisible();
 });

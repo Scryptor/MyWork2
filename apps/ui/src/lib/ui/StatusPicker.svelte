@@ -10,6 +10,7 @@
 	import Dialog from './Dialog.svelte';
 	import DropdownMenu, { type MenuItem } from './DropdownMenu.svelte';
 	import StatusBadge from './StatusBadge.svelte';
+	import { fitStatuses } from './status-fit.js';
 
 	let {
 		statuses,
@@ -18,6 +19,7 @@
 		disabled = false,
 		max = 7,
 		compact = false,
+		singleRow = false,
 		onchange
 	}: {
 		statuses: { id: number; name: string; color: string }[];
@@ -27,6 +29,8 @@
 		/** Statuses shown as labels; the rest go to the «Ещё» menu. */
 		max?: number;
 		compact?: boolean;
+		/** В панели заказа помещаем в строку выбранный статус и столько остальных, сколько влезет. */
+		singleRow?: boolean;
 		onchange?: (id: number, previous: number) => void;
 	} = $props();
 
@@ -34,13 +38,47 @@
 	const current = $derived(statuses.find((s) => s.id === value));
 	let listOpen = $state(false);
 	let group = $state<HTMLElement | null>(null);
-	const shown = $derived(statuses.slice(0, max));
-	const rest = $derived(statuses.slice(max));
+	let ruler = $state<HTMLDivElement>();
+	let fitted = $state.raw<number[] | null>(null);
+	// Линейка не зависит от того, какие кнопки видимы. Изменение шрифта, масштаба
+	// или ширины панели не вызывает чередования двух раскладок.
+	$effect(() => {
+		const row = ruler;
+		if (!singleRow || !row) return;
+		const container = row.parentElement!;
+		const active = statuses.findIndex((s) => s.id === value);
+		const measure = () => {
+			const widths = Array.from(row.children, (el) => el.getBoundingClientRect().width);
+			const more = widths.pop()!;
+			const digit = row.querySelector('.count')!.getBoundingClientRect().width;
+			const gap = parseFloat(getComputedStyle(container).columnGap);
+			const available = container.getBoundingClientRect().width;
+			if (!available) return;
+			fitted = fitStatuses(
+				widths,
+				active,
+				available,
+				gap,
+				(n) => more + (String(n).length - 1) * digit
+			);
+		};
+		measure();
+		const observer = new ResizeObserver(measure);
+		observer.observe(container);
+		observer.observe(row);
+		return () => observer.disconnect();
+	});
+	const visible = $derived.by(() => {
+		if (!singleRow || !fitted) return statuses.slice(0, max);
+		return statuses.filter((s, i) => s.id === value || fitted!.includes(i));
+	});
+	const rest = $derived(statuses.filter((s) => !visible.includes(s)));
 	/** The chosen status when it is in the «Ещё» menu: the menu button shows it. */
 	const chosenInMenu = $derived(rest.find((s) => s.id === value));
 	const menu = $derived<MenuItem[]>(
 		rest.map((s) => ({
 			label: s.name,
+			dot: singleRow ? statusHue(s.color) : undefined,
 			icon: s.id === value ? Check : undefined,
 			onselect: () => pick(s.id)
 		}))
@@ -123,7 +161,22 @@
 		</ul>
 	</Dialog>
 {:else}
-	<div class="picker" class:disabled class:compact>
+	<div class="picker" class:disabled class:compact class:single={singleRow}>
+		{#if singleRow}
+			<div class="ruler" bind:this={ruler} aria-hidden="true" inert>
+				{#each statuses as s (s.id)}
+					<span class="option" class:on={s.id === value}>
+						{#if s.id === value}<Check size={14} aria-hidden="true" />{/if}
+						<span data-label={s.name}></span>
+					</span>
+				{/each}
+				<span class="option more">
+					<span data-label={ru.common.more}></span>
+					<span class="count" data-label="0"></span>
+					<ChevronDown size={14} aria-hidden="true" />
+				</span>
+			</div>
+		{/if}
 		<div
 			bind:this={group}
 			class="options"
@@ -131,9 +184,13 @@
 			aria-label={label}
 			aria-disabled={disabled ? 'true' : undefined}
 		>
-			{#each shown as s (s.id)}
+			{#each visible as s (s.id)}
 				{@const on = s.id === value}
-				<label class="option st-{statusHue(s.color)}" class:on>
+				<label
+					class="option st-{statusHue(s.color)}"
+					class:on
+					title={singleRow ? s.name : undefined}
+				>
 					<input
 						type="radio"
 						{name}
@@ -145,21 +202,29 @@
 					/>
 					{#if on}
 						<Check size={14} aria-hidden="true" />
-					{:else}
+					{:else if !singleRow}
 						<span class="dot" aria-hidden="true"></span>
 					{/if}
-					<span>{s.name}</span>
+					<span class="caption">{s.name}</span>
 				</label>
 			{/each}
 		</div>
 		{#if rest.length > 0}
-			<DropdownMenu items={menu} label="{label}: {ru.common.more.toLowerCase()}">
+			<DropdownMenu
+				items={menu}
+				align={singleRow ? 'end' : 'start'}
+				label="{label}: {ru.common.more.toLowerCase()}"
+			>
 				{#snippet trigger(props)}
 					<button
 						{...props}
 						type="button"
 						class={chosenInMenu ? `option on st-${statusHue(chosenInMenu.color)}` : 'option more'}
-						aria-label={chosenInMenu ? `${ru.common.more}: ${chosenInMenu.name}` : undefined}
+						aria-label={singleRow
+							? `${ru.common.more} ${rest.length}`
+							: chosenInMenu
+								? `${ru.common.more}: ${chosenInMenu.name}`
+								: undefined}
 						{disabled}
 					>
 						{#if chosenInMenu}
@@ -167,6 +232,7 @@
 							<span>{chosenInMenu.name}</span>
 						{:else}
 							<span>{ru.common.more}</span>
+							{#if singleRow}<span class="count">{rest.length}</span>{/if}
 						{/if}
 						<ChevronDown size={14} aria-hidden="true" />
 					</button>
@@ -259,6 +325,67 @@
 		box-shadow:
 			0 0 0 2px var(--surface),
 			0 0 0 4px var(--st-dot);
+	}
+	.picker.single {
+		position: relative;
+		flex-wrap: nowrap;
+		padding: 0;
+		gap: var(--space-1);
+	}
+	.single .option {
+		flex: 1 0 auto;
+		justify-content: center;
+		white-space: nowrap;
+		gap: var(--space-1);
+		padding-inline: 0.3125rem;
+		border-radius: var(--radius-md);
+		min-height: max(1.625rem, var(--control-sm));
+	}
+	.single .option.on {
+		min-width: 0;
+		flex-shrink: 1;
+		box-shadow: none;
+	}
+	.single .caption {
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	.single .option :global(svg) {
+		flex: none;
+	}
+	.single .option.more {
+		flex: none;
+		padding-inline: 0.4375rem 0.3125rem;
+		border: 1px solid var(--border-strong);
+		background: var(--surface-2);
+		box-shadow: none;
+		color: var(--text);
+	}
+	.single .count {
+		font-variant-numeric: tabular-nums;
+		color: var(--text-2);
+	}
+	.single .more[aria-expanded='true'] {
+		border-color: var(--accent);
+		background: var(--accent-soft);
+		color: var(--accent-text);
+	}
+	.single .more[aria-expanded='true'] :global(svg) {
+		transform: rotate(180deg);
+	}
+	.ruler {
+		position: absolute;
+		visibility: hidden;
+		display: flex;
+		width: max-content;
+		inset-inline-end: 0;
+		pointer-events: none;
+	}
+	.ruler [data-label]::after {
+		content: attr(data-label);
+	}
+	.ruler .option {
+		max-width: none;
 	}
 	.dot {
 		width: 0.5rem;

@@ -1355,6 +1355,8 @@ export const ru = {
 		addNote: 'Добавить…',
 		dates: {
 			title: 'Даты заказа',
+			details: 'Даты и сотрудники',
+			accepted: (when: string) => `Принят ${when.replace(/^(сегодня|вчера) /, '$1, ')}`,
 			edit: 'Изменить даты',
 			received: 'Дата приёма',
 			issued: 'Дата выдачи',

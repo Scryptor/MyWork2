@@ -1,6 +1,9 @@
 <script lang="ts">
 	import type { OrderPatch } from '$api/OrderPatch';
 	import CalendarDays from '@lucide/svelte/icons/calendar-days';
+	import ChevronDown from '@lucide/svelte/icons/chevron-down';
+	import { tick } from 'svelte';
+	import Popover from '#lib/ui/Popover.svelte';
 	import { errorReason } from '#lib/api/client.js';
 	import { serverClock } from '#lib/api/server-clock.svelte.js';
 	import { app } from '#lib/app/context.svelte.js';
@@ -31,13 +34,26 @@
 		editor,
 		issued,
 		editable = false,
+		compact = false,
+		iconOnly = false,
+		pointName = '',
 		open = $bindable(false)
-	}: { editor: OrderEditor; issued: boolean; editable?: boolean; open?: boolean } = $props();
+	}: {
+		editor: OrderEditor;
+		issued: boolean;
+		editable?: boolean;
+		open?: boolean;
+		compact?: boolean;
+		iconOnly?: boolean;
+		pointName?: string;
+	} = $props();
 	const t = ru.order.dates;
+	let details = $state(false);
 	const boughtOut = $derived(editor.order.settlement?.kind === 'buyout');
 	let today = $state(isoDay(serverClock.now()));
 	$effect(() => serverClock.watchDay(app.settings.timezone, (day) => (today = day)));
 	const now = $derived(parseLocalDateTime(today) ?? serverClock.now());
+	const accepted = $derived(formatRelative(editor.order.received_at, now));
 	const issuedAt = $derived(
 		editor.order.issued_at ? parseLocalDateTime(editor.order.issued_at) : null
 	);
@@ -100,31 +116,70 @@
 	}
 </script>
 
-<span>{ru.order.received(formatRelative(editor.order.received_at, now))}</span>
-<span class="person">
-	{handoffLabel(ru.orders.receiver, editor.order.received_by, editor.order.received_at)}
-</span>
-{#if boughtOut}
-	<span>{ru.order.issueOutcomes.buyout}</span>
-{:else if issuedAt}
-	<span class="issued">
-		<time datetime={isoDay(issuedAt)}>{t.issuedOn(formatDay(issuedAt), issued)}</time>
-		{#if elapsed !== null && elapsed >= 0}
-			<Badge tone="accent"
-				>{elapsed === 0
-					? ru.period.today
-					: t.daysAgo(countLabel(elapsed, ru.period.dayForms))}</Badge
-			>
-		{/if}
-	</span>
-{/if}
-{#if !boughtOut}
+{#snippet summary()}
+	<span>{ru.order.received(accepted)}</span>
 	<span class="person">
-		{handoffLabel(ru.orders.issuer, editor.order.issued_by, editor.order.issued_at)}
+		{handoffLabel(ru.orders.receiver, editor.order.received_by, editor.order.received_at)}
 	</span>
+	{#if boughtOut}
+		<span>{ru.order.issueOutcomes.buyout}</span>
+	{:else if issuedAt}
+		<span class="issued">
+			<time datetime={isoDay(issuedAt)}>{t.issuedOn(formatDay(issuedAt), issued)}</time>
+			{#if elapsed !== null && elapsed >= 0}
+				<Badge tone="accent"
+					>{elapsed === 0
+						? ru.period.today
+						: t.daysAgo(countLabel(elapsed, ru.period.dayForms))}</Badge
+				>
+			{/if}
+		</span>
+	{/if}
+	{#if !boughtOut}
+		<span class="person">
+			{handoffLabel(ru.orders.issuer, editor.order.issued_by, editor.order.issued_at)}
+		</span>
+	{/if}
+	{#if editable}
+		<Button
+			size="sm"
+			variant="ghost"
+			icon={CalendarDays}
+			onclick={async () => {
+				if (details) {
+					details = false;
+					await tick();
+				}
+				if (editable) begin();
+			}}>{t.edit}</Button
+		>
+	{/if}
+{/snippet}
+
+{#if compact}
+	<Popover bind:open={details} label={t.details}>
+		{#snippet trigger(props)}
+			<button
+				{...props}
+				type="button"
+				class="date-trigger"
+				title={t.details}
+				aria-label="{t.details} · {t.accepted(accepted)}"
+			>
+				<CalendarDays size={14} aria-hidden="true" />
+				{#if !iconOnly}<span>{t.accepted(accepted)}</span>{/if}
+				<ChevronDown size={14} aria-hidden="true" />
+			</button>
+		{/snippet}
+		<div class="details num">
+			{#if pointName}<strong>{pointName}</strong>{/if}
+			{@render summary()}
+		</div>
+	</Popover>
+{:else}
+	{@render summary()}
 {/if}
 {#if editable}
-	<Button size="sm" variant="ghost" icon={CalendarDays} onclick={begin}>{t.edit}</Button>
 	<Dialog bind:open title={t.title} size="sm" dismissible={!busy}>
 		<div class="dates">
 			<DateInput
@@ -170,6 +225,36 @@
 {/if}
 
 <style>
+	.date-trigger {
+		display: inline-flex;
+		align-items: center;
+		flex: none;
+		gap: var(--space-1);
+		min-height: var(--control-md);
+		padding-inline: var(--space-1-5);
+		border: 0;
+		border-radius: var(--radius-md);
+		font: inherit;
+		color: var(--text-2);
+		background: transparent;
+		white-space: nowrap;
+		cursor: pointer;
+	}
+	.date-trigger:hover,
+	.date-trigger[aria-expanded='true'] {
+		background: var(--surface-3);
+		color: var(--text);
+	}
+	.details {
+		display: flex;
+		flex-direction: column;
+		align-items: flex-start;
+		gap: var(--space-2);
+		max-width: 22rem;
+		max-height: 65vh;
+		overflow-y: auto;
+		overflow-wrap: anywhere;
+	}
 	.person {
 		overflow-wrap: anywhere;
 	}

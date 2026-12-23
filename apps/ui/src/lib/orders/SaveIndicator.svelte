@@ -4,8 +4,11 @@
 <script lang="ts">
 	import type { SaveStatus } from '#lib/app/entity-editor.svelte.js';
 	import { ru } from '#lib/i18n/ru.js';
+	import VisuallyHidden from '#lib/ui/VisuallyHidden.svelte';
+	import Check from '@lucide/svelte/icons/check';
+	import Ellipsis from '@lucide/svelte/icons/ellipsis';
 
-	let { editor }: { editor: SaveStatus } = $props();
+	let { editor, compact = false }: { editor: SaveStatus; compact?: boolean } = $props();
 
 	const saveState = $derived(editor.saveState);
 	const lost = $derived(editor.lost);
@@ -18,6 +21,14 @@
 		<span class="failed">{ru.save.failed}: {lost}</span>
 		<span aria-hidden="true">·</span>
 		<button type="button" class="retry" onclick={() => editor.drop()}>{ru.save.drop}</button>
+	{:else if compact && (saveState === 'saving' || saveState === 'saved')}
+		{@const done = saveState === 'saved'}
+		{@const message = done ? ru.save.saved : ru.save.saving}
+		{@const Icon = done ? Check : Ellipsis}
+		<span class="icon" class:saved={done} title={message}>
+			<Icon size={16} aria-hidden="true" />
+			<VisuallyHidden>{message}</VisuallyHidden>
+		</span>
 	{:else if saveState === 'saving'}
 		<span aria-hidden="true">·</span> <span>{ru.save.saving}</span>
 	{:else if saveState === 'saved'}
@@ -36,6 +47,9 @@
 <style>
 	.save {
 		display: contents;
+	}
+	.icon {
+		display: inline-flex;
 	}
 	.saved {
 		color: var(--success-text);

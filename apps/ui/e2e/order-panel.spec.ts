@@ -428,8 +428,13 @@ test('the point of an order changes from the panel and history says where it wen
 	await select.click();
 	await page.getByRole('option', { name: north.name, exact: true }).click();
 	await expect(select).toHaveText(north.name);
-	// The line under the title: «принят … · <точка>».
-	await expect(panel.getByText(new RegExp(`^принят .*${north.name}`))).toBeVisible();
+	await panel.getByRole('button', { name: /Даты и сотрудники/ }).click();
+	await expect(
+		page
+			.getByRole('dialog', { name: 'Даты и сотрудники', exact: true })
+			.getByText(north.name, { exact: true })
+	).toBeVisible();
+	await page.keyboard.press('Escape');
 	await expect(panel.getByText(`Перемещён: «${center.name}» → «${north.name}»`)).toBeVisible();
 	expect((await fetchOrder(request, o.id)).service_point_id).toBe(north.id);
 
@@ -692,6 +697,7 @@ test('moving on over an undecided dispute asks first: stay, or drop and go', asy
 });
 
 test('status change shows a toast and undo restores it', async ({ page, request }) => {
+	await page.setViewportSize({ width: 1440, height: 900 });
 	const m = uniq('M');
 	const diag = await statusId(request, 'Диагностика');
 	const ready = await statusId(request, 'Готов');
@@ -1210,4 +1216,90 @@ test('«Чек-лист» и «Диагностика ПК» выровнены 
 			expect(Math.abs(second.y - first.y)).toBeLessThan(1);
 		}
 	}
+});
+
+test('компактная шапка оставляет текущий статус в строке и переносит остальные в меню', async ({
+	page,
+	request
+}) => {
+	const model = uniq('Статусы');
+	const ready = await statusId(request, 'Готов');
+	const { id } = await createOrder(request, {
+		model,
+		status_id: await statusId(request, 'Диагностика')
+	});
+	await page.setViewportSize({ width: 1366, height: 768 });
+	await openPanel(page, model, id);
+	const panel = panelOf(page, id);
+	const head = panel.locator('.head').first();
+	const status = statusesOf(page, id);
+	const more = panel.getByRole('button', { name: /^Ещё \d+$/ });
+	const dates = panel.getByRole('button', { name: /Даты и сотрудники/ });
+	await page.evaluate(() => document.fonts.ready);
+	await expect.poll(async () => (await head.boundingBox())!.height).toBeLessThanOrEqual(80);
+	await expect(dates).toBeVisible();
+	await expect(panel.getByRole('button', { name: 'Открыть папку заказа' })).toBeVisible();
+	await page.setViewportSize({ width: 1280, height: 768 });
+	await expect(more).toBeVisible();
+	const height = (await head.boundingBox())!.height;
+	await more.click();
+	const menu = page.getByRole('menu', { name: 'Статус: ещё' });
+	await expect(menu).toBeVisible();
+	await expect(more).toHaveAccessibleName('Ещё ' + (await menu.getByRole('menuitem').count()));
+	await menu.getByRole('menuitem', { name: 'Готов', exact: true }).click();
+	await expect(status.getByRole('radio', { name: 'Готов', exact: true })).toBeChecked();
+	await expect.poll(async () => (await fetchOrder(request, id)).status_id).toBe(ready);
+	expect((await head.boundingBox())!.height).toBe(height);
+	await more.click();
+	await menu.getByRole('menuitem', { name: 'Выдан', exact: true }).click();
+	const issue = page.getByRole('dialog', { name: /^Выдача заказа/ });
+	await expect(issue).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(issue).toBeHidden();
+	await expect(status.getByRole('radio', { name: 'Готов', exact: true })).toBeChecked();
+	await panel.getByRole('button', { name: 'Развернуть заказ' }).click();
+	await expect(more).toBeHidden();
+	await expect(status.getByRole('radio', { name: 'Выдан', exact: true })).toBeVisible();
+	await panel.getByRole('button', { name: 'Свернуть заказ' }).click();
+	await expect(more).toBeVisible();
+	await expect(status.getByRole('radio', { name: 'Готов', exact: true })).toBeChecked();
+});
+
+test('длинное название и сохранение не вытесняют закрытие узкой панели', async ({
+	page,
+	request
+}) => {
+	const model = uniq('Модель с длинным названием в заказе');
+	await createOrder(request, { model });
+	const { id } = await createOrder(request, { model });
+	await openPanel(page, model, id);
+	const panel = panelOf(page, id);
+	await page.setViewportSize({ width: 600, height: 768 });
+	const head = panel.locator('.head').first();
+	const field = panel.getByRole('textbox', { name: 'Неисправность' });
+	await field.fill('Не включается после замены аккумулятора');
+	await field.blur();
+	await expect(head.getByTitle('Сохранено', { exact: true })).toBeVisible();
+	expect(await head.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+	await expect(head.getByRole('button', { name: 'Закрыть', exact: true })).toBeInViewport({
+		ratio: 0.99
+	});
+});
+
+test.describe('Меню статусов на сенсорном экране', () => {
+	test.use({ hasTouch: true, isMobile: true, viewport: { width: 1160, height: 800 } });
+
+	test('у пунктов «Ещё» остаётся место для касания', async ({ page, request }) => {
+		const model = uniq('Касание');
+		const { id } = await createOrder(request, {
+			model,
+			status_id: await statusId(request, 'Диагностика')
+		});
+		await openPanel(page, model, id);
+		const more = panelOf(page, id).getByRole('button', { name: /^Ещё \d+$/ });
+		await more.tap();
+		const item = page.getByRole('menu', { name: 'Статус: ещё' }).getByRole('menuitem').first();
+		await expect(item).toBeVisible();
+		expect((await item.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+	});
 });

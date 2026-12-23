@@ -1,11 +1,13 @@
 <script lang="ts" module>
 	import type { Component } from 'svelte';
+	import type { StatusHue } from '#lib/design/status-colors.js';
 
 	export type MenuItem =
 		| {
 				label: string;
 				description?: string;
 				icon?: Component;
+				dot?: StatusHue;
 				shortcut?: string;
 				/** Пункт с отметкой оставляет меню открытым для следующего действия. */
 				checked?: boolean;
@@ -52,6 +54,7 @@
 		trigger,
 		items,
 		label,
+		align = 'start',
 		submitWithForm = false
 	}: {
 		/** Spread the props onto the trigger element: `<button {...props}>`. */
@@ -59,6 +62,7 @@
 		items: MenuItem[];
 		/** Accessible name of the menu. */
 		label?: string;
+		align?: 'start' | 'end';
 		/** Ctrl/⌘+Enter подтверждает форму, в которой открыто меню. */
 		submitWithForm?: boolean;
 	} = $props();
@@ -111,6 +115,7 @@
 			}}
 		>
 			{#if Icon}<Icon size={18} aria-hidden="true" />{/if}
+			{#if item.dot}<span class="status-dot st-{item.dot}" aria-hidden="true"></span>{/if}
 			<span class="mw-menu-label"
 				>{item.label}{#if item.description}<span class="mw-hint">{item.description}</span
 					>{/if}</span
@@ -129,7 +134,7 @@
 			{onkeydown}
 			class="mw-popup mw-menu"
 			sideOffset={4}
-			align="start"
+			{align}
 			collisionPadding={8}
 			aria-label={label}
 		>
@@ -152,6 +157,21 @@
 </DropdownMenu.Root>
 
 <style>
+	.status-dot {
+		flex: none;
+		width: var(--space-2);
+		height: var(--space-2);
+		border-radius: var(--radius-full);
+		background: var(--st-dot);
+	}
+	:global(.mw-menu:has(.status-dot)) {
+		min-width: min(14rem, calc(100vw - var(--space-4)));
+		max-width: min(24rem, calc(100vw - var(--space-4)));
+	}
+	:global(.mw-menu-item:has(.status-dot)) {
+		min-height: max(var(--space-8), var(--control-sm));
+		overflow-wrap: anywhere;
+	}
 	:global(.mw-menu-item.mw-option) {
 		justify-content: flex-start;
 		gap: var(--space-2);
