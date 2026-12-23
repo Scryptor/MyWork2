@@ -588,3 +588,75 @@ fn reserve_result_slots_before_starting_any_work() {
     ));
     assert_eq!(session.view().run.mode, RunMode::None);
 }
+
+struct HungAfterFirstBlock {
+    issued: Arc<AtomicU64>,
+}
+impl Fleet for HungAfterFirstBlock {
+    fn poll(&mut self, now: u64, stats: &mut [WorkerStats]) -> Result<bool, LaunchError> {
+        if self.issued.load(SeqCst) != 0 {
+            stats[0].started_ms.get_or_insert(now);
+            stats[0].threads = 1;
+            stats[0].verified = 1;
+        }
+        Ok(true)
+    }
+    fn issue(&mut self, deadline: u64) {
+        self.issued.store(deadline, SeqCst);
+    }
+    fn cancel(&mut self) {}
+    fn reap(&mut self, force: bool) -> bool {
+        force
+    }
+}
+
+#[test]
+fn one_verified_block_does_not_hide_a_forced_exit_or_replace_the_original_stop() {
+    for (cooldown_s, manual) in [(1, false), (0, false), (1, true)] {
+        let (mut session, run) = short(cooldown_s);
+        let clock = Arc::new(AtomicU64::new(0));
+        let copy = clock.clone();
+        let deadline = Arc::new(AtomicU64::new(0));
+        let issued = deadline.clone();
+        let workers = Workers::launch_with(
+            run,
+            move || copy.load(SeqCst),
+            move || Ok(HungAfterFirstBlock { issued }),
+        )
+        .unwrap();
+        let signals = workers.signals();
+        session.attach_supervisor(signals.clone());
+        wait(|| workers.progress().stats[0].verified == 1);
+        for ms in [200, 400, 600, 800] {
+            clock.store(ms, SeqCst);
+            signals.heartbeat();
+            wait(|| {
+                signals.confirmed_ms() >= ms && deadline.load(SeqCst) >= (ms + LEASE_MS).min(1_000)
+            });
+        }
+        let earlier = session.snapshot(at(800));
+        if manual {
+            signals.send(GuardEvent::Manual);
+        }
+        clock.store(1_000, SeqCst);
+        signals.heartbeat();
+        wait(|| workers.progress().phase == WorkerPhase::Stopped);
+        clock.store(2_000, SeqCst);
+        signals.heartbeat();
+        wait(|| signals.outcome().is_some());
+        let report = session.snapshot(at(2_000));
+        assert_eq!(
+            report.run.stop_reason,
+            Some(if manual {
+                StopReason::Manual
+            } else {
+                StopReason::WorkerLost
+            })
+        );
+        assert_eq!(workers.progress().error, Some(LaunchError::Worker));
+        assert_eq!(report.checks[0].details.verified_blocks, Some(1));
+        assert_eq!(report.checks[0].status, CheckStatus::Interrupted);
+        assert_eq!(earlier.checks[0].status, CheckStatus::Running);
+        report::encode(&report).unwrap();
+    }
+}

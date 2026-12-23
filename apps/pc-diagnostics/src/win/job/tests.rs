@@ -44,6 +44,9 @@ fn fake_worker_idle() {
         sleep(Duration::from_millis(5));
     }
     slot.test_exit.store(monotonic_ms(), Release);
+    if slot.work.load(Acquire) != 9 {
+        slot.finished.store(true, Release);
+    }
 }
 
 fn start(job: &Job) -> Child {
@@ -97,6 +100,7 @@ fn explicit_stop_is_acknowledged_and_never_renews() {
     child.slot().deadline.store(monotonic_ms() + 600, Release);
     until(|| child.exited());
     assert!(child.slot().test_exit.load(Acquire) > 0);
+    assert!(child.completed());
 }
 
 #[test]
@@ -120,9 +124,12 @@ fn dropping_the_sole_owner_terminates_the_child_without_inheriting_other_handles
         unsafe { WaitForSingleObject(extra.as_raw_handle(), 0) },
         WAIT_TIMEOUT
     );
+    child.slot().deadline.store(monotonic_ms() + 600, Release);
+    until(|| child.slot().verified.load(Acquire) > 0);
     drop(job);
     until(|| child.exited());
     assert_eq!(child.slot().test_exit.load(Acquire), 0);
+    assert!(!child.completed());
 }
 
 #[test]
@@ -154,4 +161,21 @@ fn rejected_job_retains_the_suspended_process_until_termination_is_confirmed() {
     );
     let process = invalid.failed_process().unwrap();
     until(|| unsafe { WaitForSingleObject(process.as_raw_handle(), 0) == WAIT_OBJECT_0 });
+}
+
+#[test]
+fn exit_zero_after_a_block_without_the_final_acknowledgement_is_an_error() {
+    let job = Job::new().unwrap();
+    let child = job
+        .spawn(&std::env::current_exe().unwrap(), CHILD, |slot| {
+            slot.work.store(9, Release);
+        })
+        .unwrap();
+    until(|| child.slot().ready.load(Acquire));
+    child.slot().deadline.store(monotonic_ms() + 600, Release);
+    until(|| child.slot().verified.load(Acquire) > 0);
+    child.cancel();
+    until(|| child.exited());
+    assert!(child.slot().test_exit.load(Acquire) > 0);
+    assert!(!child.completed());
 }

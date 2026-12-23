@@ -257,7 +257,7 @@ pub(super) fn home(s: &mut Scene, view: &ViewState) {
     }
 }
 
-pub(super) fn all(s: &mut Scene) {
+pub(super) fn all(s: &mut Scene, view: &ViewState) {
     let b = s.body;
     let top = if s.compact { 44 } else { 63 };
     s.title(b.row(0, top).part(0, b.w - 316), "Все проверки");
@@ -265,7 +265,11 @@ pub(super) fn all(s: &mut Scene) {
         b.row(2, top - 6).part(b.w - 302, 184),
         "Чтение диска",
         Action::Check(StorageRead),
-        Style::Normal,
+        if view.disk_busy() {
+            Style::Disabled
+        } else {
+            Style::Normal
+        },
     );
     s.button(
         b.row(2, top - 6).part(b.w - 108, 108),
@@ -478,7 +482,11 @@ pub(super) fn result(s: &mut Scene, view: &ViewState, index: usize) {
         row.column(0, 4, 8),
         "Повторить",
         Action::Repeat,
-        Style::Normal,
+        if check.id == StorageRead && view.disk_busy() {
+            Style::Disabled
+        } else {
+            Style::Normal
+        },
     );
     s.button(
         row.column(1, 4, 8),

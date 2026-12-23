@@ -110,6 +110,9 @@ pub(super) struct SaveState {
     pub folder: Option<PathBuf>,
     pub folders: Vec<PathBuf>,
     pub saved: Option<SavedRevision>,
+    // Последний сохранённый файл может относиться к другой папке
+    // или предшествовать отказу записи на этом же носителе.
+    pub verified_export: bool,
     pub saved_at: Option<chrono::DateTime<chrono::Utc>>,
     pub pending: usize,
     pub point_ms: Option<u64>,
@@ -122,6 +125,7 @@ pub(super) struct SaveState {
 impl SaveState {
     pub(super) fn select(&mut self, folder: &Path) {
         if self.folder.as_deref() != Some(folder) {
+            self.verified_export = false;
             self.submitted = 0;
             self.confirmed = 0;
             self.point_ms = None;
@@ -156,6 +160,15 @@ impl SaveState {
 }
 
 impl ViewState {
+    pub(super) fn write_failed(&mut self) {
+        self.files.verified_export = false;
+        // Отзываем и видимое подтверждение, и уже начатую проверку.
+        // Повторная ошибка требует нового решения даже после отказа.
+        if self.charts.review.is_some() {
+            self.refuse_load(crate::load::Refusal::ReportWrite);
+        }
+    }
+
     pub(super) fn checkpoint(&mut self, trigger: CheckpointTrigger, effects: &mut Vec<Effect>) {
         let (Some(folder), Some(live)) = (&self.files.folder, &self.live) else {
             return;
@@ -172,6 +185,7 @@ impl ViewState {
             self.files
                 .schedule
                 .due(live.elapsed_ms(), CheckpointTrigger::Change);
+            self.write_failed();
             self.error = Some(SaveError::QueueFull.to_string());
             return;
         }
@@ -184,7 +198,10 @@ impl ViewState {
                     Box::new(delta),
                 )));
             }
-            Err(e) => self.error = Some(e.to_string()),
+            Err(e) => {
+                self.write_failed();
+                self.error = Some(e.to_string());
+            }
         }
     }
 
@@ -193,6 +210,7 @@ impl ViewState {
             return;
         };
         if self.files.pending >= limit {
+            self.write_failed();
             self.error = Some(SaveError::QueueFull.to_string());
             return;
         }

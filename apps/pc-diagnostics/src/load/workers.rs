@@ -91,6 +91,27 @@ pub struct WorkerProgress {
     pub error: Option<LaunchError>,
 }
 
+impl WorkerProgress {
+    /// Проверенный блок сохраняется в счётчике даже при сбое следующего.
+    /// Для результата требуется также штатное завершение группы.
+    pub fn check_status(&self, stat: &WorkerStats, interrupted: bool) -> crate::CheckStatus {
+        use crate::CheckStatus;
+        if stat.error == Some(LaunchError::Calculation) {
+            CheckStatus::Failed
+        } else if stat.error.is_some() {
+            CheckStatus::Error
+        } else if interrupted || self.error.is_some() || self.phase == WorkerPhase::Unconfirmed {
+            CheckStatus::Interrupted
+        } else if self.phase != WorkerPhase::Stopped {
+            CheckStatus::Running
+        } else if stat.verified == 0 {
+            CheckStatus::Unavailable
+        } else {
+            CheckStatus::Observed
+        }
+    }
+}
+
 #[derive(Clone)]
 pub(super) struct Progress(Arc<Mutex<WorkerProgress>>);
 impl Progress {

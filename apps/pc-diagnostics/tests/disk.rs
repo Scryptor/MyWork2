@@ -299,3 +299,140 @@ fn selected_disk_remains_explicit_after_an_attempt_begins() {
     act(&mut v, Action::Stop);
     assert!(job.cancel.load(Ordering::Acquire));
 }
+
+#[test]
+fn waiting_for_an_old_disk_request_does_not_block_independent_checks_or_their_repeats() {
+    let mut v = state(Access::Ready);
+    let job = begin(&mut v);
+    reduce(
+        &mut v,
+        UiEvent::DiskFinished(job.token, Err(DiskError::Unconfirmed)),
+    );
+    for check in [CheckId::KeyboardKeys, CheckId::CameraPreview] {
+        assert!(act(&mut v, Action::Check(check)).is_empty());
+        assert_eq!(v.page, Page::Test(check));
+        act(&mut v, Action::Skip);
+        assert!(act(&mut v, Action::Repeat).is_empty());
+        assert_eq!(v.page, Page::Test(check));
+        act(&mut v, Action::Skip);
+    }
+    assert!(act(&mut v, Action::Check(CheckId::StorageRead)).is_empty());
+    assert_eq!(v.report().unwrap().checks.len(), 5);
+    assert_eq!(v.report().unwrap().checks[0].status, CheckStatus::Error);
+    assert!(show(&mut v).text().contains("не подтверждена"));
+}
+
+#[test]
+fn a_late_closure_is_bound_to_the_failed_attempt_and_prompts_for_access_once() {
+    let mut v = state(Access::Ready);
+    let mut stale = Uuid::new_v4();
+    for index in 0..2 {
+        let job = begin(&mut v);
+        reduce(&mut v, UiEvent::DiskClosed(stale));
+        reduce(
+            &mut v,
+            UiEvent::DiskFinished(
+                job.token,
+                Ok(DiskResult {
+                    id: job.id,
+                    code: DiskCode::Running,
+                    bytes: 4096,
+                    duration_ms: 40,
+                }),
+            ),
+        );
+        reduce(
+            &mut v,
+            UiEvent::DiskFinished(job.token, Err(DiskError::Unconfirmed)),
+        );
+        let saved_check = v.report().unwrap().checks[index].clone();
+        assert_eq!(saved_check.details.tested_bytes, Some(4096));
+        assert_eq!(saved_check.status, CheckStatus::Error);
+        assert!(reduce(&mut v, UiEvent::DiskClosed(stale)).is_empty());
+        assert!(!enabled(&mut v, Action::RetryAccess));
+        assert!(!enabled(&mut v, Action::Repeat));
+        assert!(act(&mut v, Action::RetryAccess).is_empty());
+        assert!(act(&mut v, Action::Repeat).is_empty());
+        assert_eq!(v.page, Page::Result(index));
+        assert!(reduce(&mut v, UiEvent::DiskClosed(job.token)).is_empty());
+        assert!(show(&mut v).text().contains("Повторите запрос"));
+        assert_eq!(v.access, Access::Unavailable);
+        assert!(enabled(&mut v, Action::RetryAccess));
+        assert!(matches!(
+            act(&mut v, Action::RetryAccess).as_slice(),
+            [Effect::RequestAccess]
+        ));
+        assert!(reduce(&mut v, UiEvent::DiskClosed(job.token)).is_empty());
+        assert_eq!(v.access, Access::Requesting);
+        reduce(&mut v, UiEvent::Access(Access::Ready));
+        assert_eq!(v.report().unwrap().checks[index], saved_check);
+        stale = job.token;
+    }
+    assert!(matches!(
+        act(&mut v, Action::Repeat).as_slice(),
+        [Effect::ListDisks(..)]
+    ));
+    assert_eq!(v.report().unwrap().checks.len(), 3);
+}
+
+#[test]
+fn late_disk_exit_allows_changing_the_report_folder_and_starting_another_inspection() {
+    let mut v = state(Access::Ready);
+    let temp = tempfile::tempdir().unwrap();
+    let mut files = Files::default();
+    let mut finish = |v: &mut ViewState, effects: Vec<Effect>| {
+        let mut jobs: std::collections::VecDeque<_> = effects.into();
+        while let Some(Effect::File(job)) = jobs.pop_front() {
+            jobs.extend(reduce(v, files.execute(job)));
+        }
+        assert!(!v.saving());
+    };
+    act(&mut v, Action::Check(CheckId::KeyboardKeys));
+    act(&mut v, Action::Skip);
+    act(&mut v, Action::Folder);
+    v.input = temp.path().join("до").to_string_lossy().to_string();
+    let jobs = act(&mut v, Action::Apply);
+    finish(&mut v, jobs);
+    let job = begin(&mut v);
+    let jobs = reduce(
+        &mut v,
+        UiEvent::DiskFinished(job.token, Err(DiskError::Unconfirmed)),
+    );
+    finish(&mut v, jobs);
+    let jobs = act(&mut v, Action::Save);
+    assert!(matches!(jobs.first(), Some(Effect::File(FileOp::Save(..)))));
+    finish(&mut v, jobs);
+    let earlier = v.saved().unwrap().clone();
+    assert_eq!(
+        earlier.read_report().unwrap().checks[1].status,
+        CheckStatus::Error
+    );
+    let jobs = act(&mut v, Action::Finish);
+    finish(&mut v, jobs);
+    act(&mut v, Action::Back);
+    let id = v.report().unwrap().report_id;
+    assert!(act(&mut v, Action::New).is_empty());
+    assert_eq!(v.report().unwrap().report_id, id);
+    act(&mut v, Action::Folder);
+    v.input = temp.path().join("после").to_string_lossy().to_string();
+    assert!(act(&mut v, Action::Apply).is_empty());
+    assert_eq!(v.panel, Some(Panel::Folder));
+    reduce(&mut v, UiEvent::DiskClosed(job.token));
+    assert!(show(&mut v).text().contains("Повторите запрос"));
+    assert!(v.error.is_none());
+    let jobs = act(&mut v, Action::Apply);
+    assert!(matches!(jobs.first(), Some(Effect::File(FileOp::Save(..)))));
+    finish(&mut v, jobs);
+    assert_eq!(
+        v.saved().unwrap().path.parent().unwrap(),
+        temp.path().join("после")
+    );
+    assert!(earlier.read_verified().is_ok());
+    assert!(matches!(
+        act(&mut v, Action::New).as_slice(),
+        [Effect::File(FileOp::Release)]
+    ));
+    assert!(v.report().is_none());
+    assert!(enabled(&mut v, Action::RetryAccess));
+    files.finish().unwrap();
+}

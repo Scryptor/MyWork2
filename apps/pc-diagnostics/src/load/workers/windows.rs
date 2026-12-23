@@ -148,6 +148,7 @@ impl Fleet for WindowsFleet {
         let mut ready = true;
         let mut failure = None;
         for (child, stat) in self.children.iter().zip(stats) {
+            let unexpected = child.exited() && (!self.cancelled || !child.completed());
             let slot = child.slot();
             ready &= slot.ready.load(Acquire);
             let start = slot.started.load(Acquire);
@@ -167,7 +168,7 @@ impl Fleet for WindowsFleet {
                 4 => Some(LaunchError::Power),
                 _ => Some(LaunchError::Worker),
             };
-            if !self.cancelled && child.exited() && stat.error.is_none() {
+            if unexpected && stat.error.is_none() {
                 stat.error = Some(LaunchError::Worker);
             }
             if stat.error.is_some() {
@@ -223,7 +224,8 @@ pub(super) fn worker() -> Result<(), LaunchError> {
     let mut permit = Permit::default();
     while !slot.permits(&mut permit) {
         if permit.ended() || slot.cancelled.load(Acquire) {
-            return Err(LaunchError::Revoked);
+            slot.finished.store(true, Release);
+            return Ok(());
         }
         thread::sleep(Duration::from_millis(5));
     }
@@ -240,9 +242,15 @@ pub(super) fn worker() -> Result<(), LaunchError> {
             1 => crate::load::cpu::run(slot, permit),
             2 => crate::load::memory::run(slot, permit),
             3 => crate::load::gpu::run(slot, permit, decode_adapter(slot)?),
-            _ => Err(LaunchError::Revoked),
+            _ => Err(LaunchError::Worker),
         }
     };
+    // Штатный отзыв завершает работу только после возврата из ядра,
+    // освобождения его ресурсов и выхода всех его потоков.
+    if matches!(result, Ok(()) | Err(LaunchError::Revoked)) {
+        slot.finished.store(true, Release);
+        return Ok(());
+    }
     if let Err(error) = result {
         slot.error.store(
             match error {
@@ -250,7 +258,6 @@ pub(super) fn worker() -> Result<(), LaunchError> {
                 LaunchError::Device => 2,
                 LaunchError::Memory => 3,
                 LaunchError::Power => 4,
-                LaunchError::Revoked => 0,
                 _ => 5,
             },
             Release,

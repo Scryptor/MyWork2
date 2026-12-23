@@ -485,13 +485,29 @@ impl Window {
                 if thread::Builder::new()
                     .name("pc-read".into())
                     .spawn(move || {
-                        let reply = client.ok_or(DiskError::Disconnected).and_then(|c| {
-                            crate::win::storage::read_disk(&c, *job, |status| {
-                                let _ =
-                                    tx.send(Reply::Event(UiEvent::DiskFinished(token, Ok(status))));
-                            })
-                        });
+                        use windows_sys::Win32::System::Threading::INFINITE;
+                        let reply = client
+                            .as_ref()
+                            .ok_or(DiskError::Disconnected)
+                            .and_then(|c| {
+                                crate::win::storage::read_disk(c, *job, |status| {
+                                    let _ = tx.send(Reply::Event(UiEvent::DiskFinished(
+                                        token,
+                                        Ok(status),
+                                    )));
+                                })
+                            });
                         let _ = tx.send(Reply::Event(UiEvent::DiskFinished(token, reply)));
+                        // Окно уже знает об ошибке. Пока операция не завершилась,
+                        // оставляем дескриптор и блокировки пакета в этом потоке.
+                        if reply == Err(DiskError::Unconfirmed)
+                            && let Some(client) = client
+                            && client
+                                .lock()
+                                .is_ok_and(|probe| probe.wait_disk_shutdown(INFINITE))
+                        {
+                            let _ = tx.send(Reply::Event(UiEvent::DiskClosed(token)));
+                        }
                     })
                     .is_err()
                 {
@@ -562,6 +578,7 @@ impl Window {
             }
             Effect::File(job) => {
                 if self.file_tx.send(job).is_err() {
+                    self.view.write_failed();
                     self.view.error = Some(AppError::Worker.to_string());
                     self.view.files.pending = 0;
                     self.view.reading = false;

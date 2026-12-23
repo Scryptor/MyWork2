@@ -334,3 +334,33 @@ fn volume_extents_use_all_disks_or_fail_closed() {
     bytes[0] = 0;
     assert_eq!(volume_disks(&bytes), None);
 }
+
+#[test]
+fn the_previous_gpu_block_is_not_an_acknowledgement_of_a_clean_exit() {
+    use pcd::{CheckStatus, Workload};
+    let mut progress = WorkerProgress {
+        phase: WorkerPhase::Stopping,
+        error: None,
+        stats: vec![WorkerStats {
+            work: Workload::Gpu,
+            started_ms: Some(0),
+            threads: 1,
+            allocated: 0,
+            tested: 0,
+            verified: 1,
+            error: None,
+        }],
+    };
+    let status = |p: &WorkerProgress| p.check_status(&p.stats[0], false);
+    assert_eq!(status(&progress), CheckStatus::Running);
+    progress.phase = WorkerPhase::Unconfirmed;
+    assert_eq!(status(&progress), CheckStatus::Interrupted);
+    progress.phase = WorkerPhase::Stopped;
+    progress.error = Some(LaunchError::Worker);
+    assert_eq!(status(&progress), CheckStatus::Interrupted);
+    progress.stats[0].error = Some(LaunchError::Worker);
+    assert_eq!(status(&progress), CheckStatus::Error);
+    progress.error = None;
+    progress.stats[0].error = None;
+    assert_eq!(status(&progress), CheckStatus::Observed);
+}

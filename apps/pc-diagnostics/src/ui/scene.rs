@@ -286,7 +286,16 @@ pub fn compose(view: &ViewState, width: i32, height: i32) -> Scene {
     };
     if limited && has_file {
         let retry = bar.part(bar.w - 160, 160).row((top - 32) / 2, 32);
-        scene.button(retry, "Повторить запрос", Action::RetryAccess, Style::Link);
+        scene.button(
+            retry,
+            "Повторить запрос",
+            Action::RetryAccess,
+            if view.disk_busy() {
+                Style::Disabled
+            } else {
+                Style::Link
+            },
+        );
     }
     scene.label(
         bar.part(278, bar.w - 278 - if limited && has_file { 168 } else { 0 }),
@@ -303,7 +312,7 @@ pub fn compose(view: &ViewState, width: i32, height: i32) -> Scene {
         match view.page {
             Page::Charts => charts::draw(&mut scene, view),
             Page::Start => start::home(&mut scene, view),
-            Page::All => start::all(&mut scene),
+            Page::All => start::all(&mut scene, view),
             Page::Test(id) => start::test(&mut scene, view, id),
             Page::Result(index) => start::result(&mut scene, view, index),
             Page::Summary(tab) => summary::summary(&mut scene, view, tab),
@@ -380,7 +389,11 @@ pub fn compose(view: &ViewState, width: i32, height: i32) -> Scene {
                 } else {
                     Action::New
                 },
-                Style::Primary,
+                if view.disk_busy() {
+                    Style::Disabled
+                } else {
+                    Style::Primary
+                },
             );
         } else {
             scene.button(block(3), "Закрыть", Action::Close, Style::Normal);
@@ -398,7 +411,7 @@ fn status_line(view: &ViewState) -> (String, Color) {
     if let Some(error) = &view.error {
         return (format!("{saved_at}{error}"), RED);
     }
-    if view.disk.unconfirmed {
+    if view.disk.unconfirmed.is_some() {
         return (crate::checks::disk::DiskError::Unconfirmed.to_string(), RED);
     }
     if let Some((text, color)) = stress_line(view) {

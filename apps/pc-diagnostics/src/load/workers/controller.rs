@@ -77,7 +77,15 @@ impl<C: Fn() -> u64> Controller<C> {
             }
         }
         self.last_poll(&mut fleet);
-        while !fleet.reap(since.elapsed() >= Duration::from_millis(150)) {
+        let mut forced = false;
+        while !fleet.reap(forced) {
+            if !forced && since.elapsed() >= Duration::from_millis(150) {
+                // Проверили обычное завершение прежде, чем закрыть Job.
+                // Даже немедленная реакция на принудительную остановку
+                // уже не подтверждает штатный результат всей группы.
+                forced = true;
+                continue;
+            }
             if since.elapsed() >= Duration::from_secs(1)
                 && self.current.phase != WorkerPhase::Unconfirmed
             {
@@ -88,12 +96,13 @@ impl<C: Fn() -> u64> Controller<C> {
             thread::sleep(Duration::from_millis(10));
         }
         self.last_poll(&mut fleet);
-        if self.signals.outcome().is_none_or(|o| o.reason.is_none())
-            && self
-                .current
-                .stats
-                .iter()
-                .any(|s| s.started_ms.is_none() || s.verified == 0)
+        if forced
+            || self.signals.outcome().is_none_or(|o| o.reason.is_none())
+                && self
+                    .current
+                    .stats
+                    .iter()
+                    .any(|s| s.started_ms.is_none() || s.verified == 0)
         {
             self.fail(LaunchError::Worker);
         }

@@ -944,3 +944,103 @@ fn a_combined_profile_needs_enough_slots_to_record_each_target() {
     ));
     assert_eq!(v.report().unwrap().checks.len(), MAX_CHECKS - 1);
 }
+
+#[test]
+fn report_write_failure_revokes_the_visible_or_submitted_confirmation_even_on_an_unsafe_retry() {
+    for pending in [false, true] {
+        for failure in ["export", "checkpoint", "retry"] {
+            let temp = tempfile::tempdir().unwrap();
+            let mut files = Files::default();
+            let mut v = inspect();
+            send(&mut v, 0, 40.);
+            act(&mut v, Action::Chart(ChartAction::Profile));
+            act(&mut v, Action::Chart(ChartAction::Target(0)));
+            act(&mut v, Action::Folder);
+            v.input = temp.path().to_string_lossy().to_string();
+            let mut jobs = act(&mut v, Action::Apply).into_iter();
+            let Some(Effect::File(job @ FileOp::Save(..))) = jobs.next() else {
+                panic!()
+            };
+            reduce(&mut v, files.execute(job));
+            let original = v.saved().unwrap().clone();
+            let Some(Effect::File(checkpoint @ FileOp::Checkpoint(..))) = jobs.next() else {
+                panic!()
+            };
+            if failure != "checkpoint" {
+                reduce(&mut v, files.execute(checkpoint));
+                if failure == "retry" {
+                    assert!(matches!(
+                        act(&mut v, Action::Save).as_slice(),
+                        [Effect::File(FileOp::Save(..))]
+                    ));
+                    reduce(&mut v, UiEvent::Saved(Err(report::SaveError::Denied)));
+                }
+                assert!(matches!(
+                    act(&mut v, Action::Save).as_slice(),
+                    [Effect::File(FileOp::Save(..))]
+                ));
+            }
+            let old = confirmation(&mut v);
+            let Action::Chart(ChartAction::Confirm(token)) = old else {
+                panic!()
+            };
+            let text = show(&mut v, 760, 360).text();
+            assert_eq!(
+                text.contains("Запустить без сохранения"),
+                failure == "retry",
+                "{text}"
+            );
+            if pending {
+                assert!(matches!(
+                    act(&mut v, old).as_slice(),
+                    [Effect::CheckLoad(_)]
+                ));
+            }
+            let failed = if failure == "checkpoint" {
+                UiEvent::Checkpoint(Err(report::SaveError::Denied))
+            } else {
+                UiEvent::Saved(Err(report::SaveError::Denied))
+            };
+            reduce(&mut v, failed);
+            if failure == "export" {
+                // В очереди окна остался старый ответ после обрыва канала.
+                assert!(!v.saving());
+                reduce(&mut v, UiEvent::Saved(Ok(original.clone())));
+            }
+            assert!(
+                show(&mut v, 760, 360)
+                    .text()
+                    .contains("Нагрузка не запущена"),
+                "{pending}/{failure}"
+            );
+            assert!(
+                v.error
+                    .as_ref()
+                    .unwrap()
+                    .contains(&report::SaveError::Denied.to_string())
+            );
+            assert!(act(&mut v, old).is_empty());
+            let next = confirmation(&mut v);
+            assert_ne!(old, next);
+            assert!(
+                show(&mut v, 760, 360)
+                    .text()
+                    .contains("Запустить без сохранения")
+            );
+            assert!(
+                reduce(
+                    &mut v,
+                    UiEvent::LoadChecked(token, Err(pcd::load::Refusal::Memory))
+                )
+                .is_empty()
+            );
+            assert!(matches!(
+                act(&mut v, next).as_slice(),
+                [Effect::CheckLoad(_)]
+            ));
+            assert_eq!(v.saved(), Some(&original));
+            assert_eq!(v.report().unwrap().run.mode, RunMode::None);
+            files.finish().unwrap();
+        }
+    }
+}

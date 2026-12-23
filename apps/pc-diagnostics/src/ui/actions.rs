@@ -61,6 +61,7 @@ pub enum Action {
 pub enum UiEvent {
     DiskList(Uuid, Result<DiskList, DiskError>),
     DiskFinished(Uuid, Result<DiskResult, DiskError>),
+    DiskClosed(Uuid),
     LoadChecked(Uuid, Result<CheckedLoad, crate::load::Refusal>),
     /// Оба перечисления GPU, PnP и DXGI, завершились успешно.
     Readings(ChartFrame),
@@ -127,6 +128,7 @@ impl ViewState {
         match event {
             UiEvent::DiskList(token, reply) => self.disk_list(token, reply)?,
             UiEvent::DiskFinished(token, reply) => self.disk_finished(token, reply, effects)?,
+            UiEvent::DiskClosed(token) => self.disk_closed(token),
             UiEvent::LoadChecked(token, result) => match self.checked_load(token, result) {
                 Ok(Some(run)) => {
                     effects.push(Effect::Launch(Box::new(run)));
@@ -219,14 +221,32 @@ impl ViewState {
                 self.recovery_folder = Some(dir);
                 self.go(Page::Recovery);
             }
+            // Обрыв канала снимает ожидание всех работ. Поздний ответ
+            // на прежнюю запись не должен отменять отказ или менять счётчик.
+            UiEvent::Saved(_) | UiEvent::Checkpoint(_) | UiEvent::Cleaned(_) if !self.saving() => {}
             UiEvent::Saved(result) => {
                 self.files.pending -= 1;
-                self.files.saved = Some(result.map_err(|e| e.to_string())?);
+                let saved = result.map_err(|e| {
+                    self.write_failed();
+                    e.to_string()
+                })?;
+                if saved.path.parent() == self.files.folder.as_deref()
+                    && self.files.folder.is_some()
+                    && self
+                        .report()
+                        .is_some_and(|r| r.report_id == saved.key.report_id)
+                {
+                    self.files.verified_export = true;
+                } else {
+                    self.write_failed();
+                }
+                self.files.saved = Some(saved);
                 self.files.saved_at = Some(self.now.utc);
                 self.notice = None;
             }
             UiEvent::Checkpoint(result) => {
                 if let Err(e) = self.files.confirmed(result) {
+                    self.write_failed();
                     self.checkpoint(CheckpointTrigger::Change, effects);
                     return Err(format!("Рабочая копия не обновлена. {e}"));
                 }
@@ -288,6 +308,9 @@ impl ViewState {
     }
 
     fn begin_tool(&mut self, id: CheckId, effects: &mut Vec<Effect>) -> Result<(), String> {
+        if id == CheckId::StorageRead && self.disk.unconfirmed.is_some() {
+            return Err(DiskError::Unconfirmed.to_string());
+        }
         if matches!(
             id,
             CheckId::CpuCompute | CheckId::GpuCompute | CheckId::MemoryPattern
@@ -506,7 +529,9 @@ impl ViewState {
             if self.stress_busy() {
                 return Err(DiskError::Busy.to_string());
             }
-            if self.disk.unconfirmed {
+            if self.disk.unconfirmed.is_some()
+                && matches!(action, New | Full | Refresh | RetryAccess)
+            {
                 return Err(DiskError::Unconfirmed.to_string());
             }
             if self.disk.reading() {
@@ -742,7 +767,10 @@ impl ViewState {
                     }
                     _ => {
                         if self.files.folder.as_ref() != Some(&path) {
-                            if self.disk_busy() {
+                            if self.disk.unconfirmed.is_some() {
+                                return Err(DiskError::Unconfirmed.to_string());
+                            }
+                            if self.disk.reading() {
                                 return Err("Дождитесь остановки чтения перед сменой папки.".into());
                             }
                             self.disk.invalidate();

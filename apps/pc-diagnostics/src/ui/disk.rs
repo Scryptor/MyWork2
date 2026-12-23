@@ -113,7 +113,7 @@ pub(super) struct DiskState {
     list: Option<DiskList>,
     selected: Option<Uuid>,
     running: Option<Reading>,
-    pub unconfirmed: bool,
+    pub unconfirmed: Option<Uuid>,
 }
 impl DiskState {
     pub fn cancel(&self) {
@@ -148,7 +148,7 @@ impl ViewState {
     }
 
     pub(super) fn disk_busy(&self) -> bool {
-        self.disk.unconfirmed || self.disk.reading()
+        self.disk.unconfirmed.is_some() || self.disk.reading()
     }
 
     pub(super) fn sync_disk(&mut self) {
@@ -265,6 +265,17 @@ impl ViewState {
         Ok(())
     }
 
+    pub(super) fn disk_closed(&mut self, token: Uuid) {
+        if self.disk.unconfirmed != Some(token) {
+            return;
+        }
+        self.disk.unconfirmed = None;
+        if self.error.as_deref() == Some(&DiskError::Unconfirmed.to_string()) {
+            self.error = None;
+        }
+        self.notice = Some("Чтение остановлено. Повторите запрос доступа к сборщику.".into());
+    }
+
     pub(super) fn disk_finished(
         &mut self,
         token: Uuid,
@@ -297,8 +308,8 @@ impl ViewState {
                 }
             }
             Err(error) => {
-                self.disk.unconfirmed = error == DiskError::Unconfirmed;
-                if error == DiskError::Disconnected {
+                self.disk.unconfirmed = (error == DiskError::Unconfirmed).then_some(token);
+                if matches!(error, DiskError::Disconnected | DiskError::Unconfirmed) {
                     self.access = Access::Unavailable;
                 }
                 self.error = Some(error.to_string());

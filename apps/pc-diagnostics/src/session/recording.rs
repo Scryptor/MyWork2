@@ -476,7 +476,7 @@ impl Session {
         through: u64,
         terminal: bool,
     ) -> Result<(), SessionError> {
-        use crate::load::{LaunchError, WorkerPhase};
+        use crate::load::WorkerPhase;
         let stopped = progress.phase == WorkerPhase::Stopped;
         if (stopped || terminal || progress.phase == WorkerPhase::Unconfirmed)
             && !self.report.events.iter().any(|e| {
@@ -505,7 +505,7 @@ impl Session {
         };
         let begin = phase.start_ms;
         let end = phase.end_ms.unwrap_or(through).min(through);
-        for stat in progress.stats {
+        for stat in &progress.stats {
             let Some(start) = stat.started_ms.filter(|&t| t >= begin && t <= end) else {
                 continue;
             };
@@ -538,19 +538,7 @@ impl Session {
                 .as_ref()
                 .and_then(|s| s.outcome())
                 .is_some_and(|o| o.reason.is_some());
-            let status = if stat.error == Some(LaunchError::Calculation) {
-                CheckStatus::Failed
-            } else if stat.error.is_some() {
-                CheckStatus::Error
-            } else if interrupted || terminal && !stopped {
-                CheckStatus::Interrupted
-            } else if !stopped {
-                CheckStatus::Running
-            } else if stat.verified == 0 {
-                CheckStatus::Unavailable
-            } else {
-                CheckStatus::Observed
-            };
+            let status = progress.check_status(stat, interrupted || terminal && !stopped);
             let details = CheckDetails {
                 verified_blocks: Some(stat.verified),
                 errors: Some(u64::from(stat.error.is_some())),

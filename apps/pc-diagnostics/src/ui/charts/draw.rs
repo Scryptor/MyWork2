@@ -534,8 +534,10 @@ fn profile(s: &mut Scene, v: &ViewState, sub: Rect, pane: Rect) {
         );
         s.label(
             pane.row(2 * line, line),
-            if v.files.folder.is_some() {
+            if v.files.verified_export {
                 "Проверьте место и сохранение отчёта. При сбое записи возможна потеря данных."
+            } else if v.files.folder.is_some() {
+                "В этой папке сохранение не подтверждено. При сбое возможна потеря данных."
             } else {
                 "Папка не выбрана. Без сохранения при сбое возможна потеря данных."
             },
@@ -563,7 +565,7 @@ fn profile(s: &mut Scene, v: &ViewState, sub: Rect, pane: Rect) {
             buttons.column(1, 2, 10),
             if review.pending() {
                 "Проверяем допуск…"
-            } else if v.files.folder.is_none() {
+            } else if !v.files.verified_export {
                 "Запустить без сохранения"
             } else {
                 "Запустить нагрузку"

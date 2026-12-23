@@ -235,12 +235,47 @@ impl ProbeClient {
         // Разрыв канала прерывает и сборщик. При неизвестной судьбе
         // незавершённого запроса нельзя выдавать разрешение на новую работу.
         self.pipe.take();
-        if unsafe { WaitForSingleObject(self.process.as_raw_handle(), RESPONSE_TIMEOUT_MS as u32) }
-            == WAIT_OBJECT_0
-        {
+        if self.wait_disk_shutdown(RESPONSE_TIMEOUT_MS as u32) {
             Err(DiskError::Disconnected)
         } else {
             Err(DiskError::Unconfirmed)
         }
+    }
+
+    /// После разрыва канала ждём именно исходный процесс, даже если его
+    /// номер уже выдан другому сборщику. Вызывать только в потоке чтения.
+    pub(crate) fn wait_disk_shutdown(&self, timeout_ms: u32) -> bool {
+        self.pipe.is_none()
+            && unsafe { WaitForSingleObject(self.process.as_raw_handle(), timeout_ms) }
+                == WAIT_OBJECT_0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{os::windows::io::FromRawHandle, ptr::null};
+    use windows_sys::Win32::System::Threading::{CreateEventW, INFINITE, SetEvent};
+
+    #[test]
+    fn disk_timeout_keeps_waiting_on_the_original_handle_until_it_is_signalled() {
+        // Имитируем сигнал завершения событием, не запуская сборщик.
+        let raw = unsafe { CreateEventW(null(), 1, 0, null()) };
+        assert!(!raw.is_null());
+        let event = unsafe { OwnedHandle::from_raw_handle(raw) };
+        let session = Uuid::new_v4();
+        let client = ProbeClient {
+            pipe: None,
+            process: event.try_clone().unwrap(),
+            package: vec![],
+            session,
+            seq: 0,
+            origin: Instant::now(),
+            tracker: SampleTracker::new(session),
+        };
+        assert!(!client.wait_disk_shutdown(0));
+        let waiting = std::thread::spawn(move || client.wait_disk_shutdown(INFINITE));
+        assert_ne!(unsafe { SetEvent(raw) }, 0);
+        assert!(waiting.join().unwrap());
     }
 }

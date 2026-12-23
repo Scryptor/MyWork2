@@ -26,7 +26,7 @@ use windows_sys::Win32::{
 };
 
 const CHANNEL: &str = "MWDIAG_SECTION";
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 
 pub(crate) fn monotonic_ms() -> u64 {
     let (mut value, mut frequency) = (0, 0);
@@ -54,6 +54,7 @@ pub(crate) struct Slot {
     pub deadline: AtomicU64,
     pub cancelled: AtomicBool,
     pub ready: AtomicBool,
+    pub finished: AtomicBool,
     pub started: AtomicU64,
     pub threads: AtomicU32,
     pub allocated: AtomicU64,
@@ -116,6 +117,7 @@ impl Mailbox {
             || slot.version.load(Acquire) != VERSION
             || slot.owner.load(Acquire) == 0
             || slot.ready.load(Acquire)
+            || slot.finished.load(Acquire)
             || slot.deadline.load(Acquire) != 0
             || slot.cancelled.load(Acquire)
         {
@@ -148,6 +150,13 @@ impl Child {
     }
     pub fn exited(&self) -> bool {
         unsafe { WaitForSingleObject(self.process.as_raw_handle(), 0) == WAIT_OBJECT_0 }
+    }
+    pub fn completed(&self) -> bool {
+        let mut code = 0;
+        self.exited()
+            && self.slot().finished.load(Acquire)
+            && unsafe { GetExitCodeProcess(self.process.as_raw_handle(), &mut code) } != 0
+            && code == 0
     }
     pub fn cancel(&self) {
         self.slot().cancelled.store(true, Release);

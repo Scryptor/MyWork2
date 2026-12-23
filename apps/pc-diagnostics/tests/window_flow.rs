@@ -1189,3 +1189,69 @@ fn the_same_gpu_property_in_another_scope_cannot_replace_the_open_system_fact() 
     assert!(scene.text().contains("недоступно"), "{}", scene.text());
     assert!(!scene.text().contains("Графический адаптер"));
 }
+
+#[test]
+fn a_new_or_failed_folder_requires_risk_confirmation_until_an_export_there_succeeds() {
+    use pcd::telemetry::Metric;
+    let temp = tempfile::tempdir().unwrap();
+    let mut files = Files::default();
+    let mut v = inspect();
+    act(&mut v, Action::Charts);
+    let report_id = v.report().unwrap().report_id;
+    reduce(
+        &mut v,
+        UiEvent::Readings(ChartFrame {
+            report_id,
+            at_ms: 0,
+            power: Power::Ac,
+            groups: vec![SensorGroup::new(
+                FoundDevice::new("cpu:CPU0", "cpu", "CPU"),
+                vec![Metric::CpuUsage.display(1.)],
+            )],
+        }),
+    );
+    act(&mut v, Action::Chart(ChartAction::Profile));
+    act(&mut v, Action::Chart(ChartAction::Target(0)));
+    let risk = |v: &mut ViewState, expected: bool| {
+        act(v, Action::Chart(ChartAction::Review(0)));
+        let text = v.reflow(896, 420).text();
+        assert_eq!(
+            text.contains("Запустить без сохранения"),
+            expected,
+            "{text}"
+        );
+        assert_eq!(text.contains("Запустить нагрузку"), !expected, "{text}");
+        act(v, Action::Chart(ChartAction::EditProfile));
+    };
+    let jobs = save_to(&mut v, &temp.path().join("первая"));
+    assert!(v.saving());
+    risk(&mut v, true);
+    disk(&mut v, &mut files, jobs);
+    risk(&mut v, false);
+    let original = v.saved().unwrap().clone();
+    let destination = temp.path().join("вторая");
+    let jobs = save_to(&mut v, &destination);
+    assert!(v.saving());
+    risk(&mut v, true);
+    for job in jobs {
+        match job {
+            Effect::File(FileOp::Save(..)) => {
+                reduce(&mut v, UiEvent::Saved(Err(report::SaveError::Denied)));
+            }
+            Effect::File(op @ FileOp::Checkpoint(..)) => {
+                reduce(&mut v, files.execute(op));
+            }
+            _ => panic!(),
+        }
+    }
+    assert_eq!(v.saved(), Some(&original));
+    risk(&mut v, true);
+    let retry = act(&mut v, Action::Save);
+    disk(&mut v, &mut files, retry);
+    assert_eq!(
+        v.saved().unwrap().path.parent(),
+        Some(destination.as_path())
+    );
+    risk(&mut v, false);
+    files.finish().unwrap();
+}
