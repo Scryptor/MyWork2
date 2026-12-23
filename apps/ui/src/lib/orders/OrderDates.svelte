@@ -159,8 +159,10 @@
 {#if compact}
 	<Popover bind:open={details} label={t.details}>
 		{#snippet trigger(props)}
+			<!-- В WebKit клик не фокусирует кнопку. Сохраняем её для возврата после сведений и правки. -->
 			<button
 				{...props}
+				onclickcapture={(event) => event.currentTarget.focus({ preventScroll: true })}
 				type="button"
 				class="date-trigger"
 				title={t.details}

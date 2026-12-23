@@ -167,6 +167,10 @@
 	:global(.mw-menu:has(.status-dot)) {
 		min-width: min(14rem, calc(100vw - var(--space-4)));
 		max-width: min(24rem, calc(100vw - var(--space-4)));
+		max-height: min(
+			var(--popup-max-height),
+			var(--bits-dropdown-menu-content-available-height, var(--popup-max-height))
+		);
 	}
 	:global(.mw-menu-item:has(.status-dot)) {
 		min-height: max(var(--space-8), var(--control-sm));

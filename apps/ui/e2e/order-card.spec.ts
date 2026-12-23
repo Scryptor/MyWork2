@@ -680,6 +680,7 @@ test('срок с выдачи виден в панели и карточке и
 	await expect(card.getByText('6 дней назад', { exact: true })).toBeVisible();
 	await page.keyboard.press('Escape');
 	await expect(card).toBeHidden();
+	await expect.soft(info).toBeFocused();
 	await panel.getByRole('button', { name: 'Развернуть заказ' }).click();
 	await info.click();
 	await expect(card.getByText('6 дней назад', { exact: true })).toBeVisible();
@@ -689,6 +690,7 @@ test('срок с выдачи виден в панели и карточке и
 	await dates.getByRole('textbox', { name: 'Дата выдачи' }).fill(edited);
 	await dates.getByRole('button', { name: 'Сохранить' }).click();
 	await expect(dates).toBeHidden();
+	await expect.soft(info).toBeFocused();
 	await info.click();
 	await expect(card.getByText(`выдан ${edited}`, { exact: true })).toBeVisible();
 	await expect(card.getByText('2 дня назад', { exact: true })).toBeVisible();

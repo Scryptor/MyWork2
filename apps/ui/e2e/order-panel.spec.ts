@@ -1297,9 +1297,13 @@ test.describe('Меню статусов на сенсорном экране', 
 		});
 		await openPanel(page, model, id);
 		const more = panelOf(page, id).getByRole('button', { name: /^Ещё \d+$/ });
+		await page.setViewportSize({ width: 800, height: 280 });
 		await more.tap();
-		const item = page.getByRole('menu', { name: 'Статус: ещё' }).getByRole('menuitem').first();
+		const menu = page.getByRole('menu', { name: 'Статус: ещё' });
+		const item = menu.getByRole('menuitem').first();
 		await expect(item).toBeVisible();
 		expect((await item.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+		await menu.evaluate((el) => (el.scrollTop = el.scrollHeight));
+		await expect(menu.getByRole('menuitem').last()).toBeInViewport({ ratio: 0.99 });
 	});
 });
