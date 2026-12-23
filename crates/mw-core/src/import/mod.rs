@@ -58,6 +58,8 @@ pub struct ImportTarget {
     pub assignments: u64,
     /// Непустые закреплённые объявления.
     pub assignment_notices: u64,
+    /// В том числе входящие, у которых ещё нет заказа.
+    pub diagnostics: u64,
 }
 
 impl ImportTarget {
@@ -72,6 +74,7 @@ impl ImportTarget {
             && self.stock_offers == 0
             && self.assignments == 0
             && self.assignment_notices == 0
+            && self.diagnostics == 0
     }
 }
 

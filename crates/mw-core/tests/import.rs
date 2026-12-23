@@ -12,6 +12,69 @@ use mw_domain::warranty::WarrantyTerm;
 use sea_orm::{ActiveModelTrait, EntityTrait, PaginatorTrait};
 
 #[tokio::test]
+async fn pending_diagnostic_blocks_empty_target_and_is_backed_up_before_replace()
+-> Result<(), CoreError> {
+    use mw_db::entity::{diagnostic, diagnostic_chunk};
+    use sea_orm::Set;
+    for t in cores().await {
+        let dir = tempfile::tempdir().unwrap();
+        let core = if t.core.database_kind() == mw_core::DatabaseKind::Sqlite {
+            file_sqlite_core(&dir.path().join("mywork.db")).await
+        } else {
+            t.core
+        };
+        let row = diagnostic::ActiveModel {
+            receipt: Set("вымышленный".into()),
+            report_id: Set("12ac347e-9fd9-45f1-b236-000000000001".into()),
+            revision: Set(1),
+            sha256: Set("7d".repeat(32)),
+            target_hash: Set("ee".repeat(32)),
+            source: Set("file".into()),
+            state: Set("pending".into()),
+            size: Set(3),
+            summary: Set(Some("{}".into())),
+            received_at: Set(core.now()),
+            received_utc: Set(core.now_utc().naive_utc()),
+            ..Default::default()
+        }
+        .insert(core.db())
+        .await?;
+        let part = diagnostic_chunk::ActiveModel {
+            diagnostic_id: Set(row.id),
+            part: Set(0),
+            bytes: Set(vec![0, 255, 1]),
+        }
+        .insert(core.db())
+        .await?;
+        assert!(!core.import_target_state().await?.is_empty());
+        assert_validation(
+            core.import_bundle(&admin(), sample_bundle(), ImportMode::IntoEmpty)
+                .await,
+            &[("database", "not_empty")],
+        );
+        let backup = dir.path().join("backups/before");
+        core.import_bundle(
+            &admin(),
+            sample_bundle(),
+            ImportMode::Replace {
+                backup_dir: backup.clone(),
+                attachments_dir: dir.path().join("attachments"),
+            },
+        )
+        .await?;
+        assert_eq!(diagnostic::Entity::find().count(core.db()).await?, 0);
+        assert_eq!(diagnostic_chunk::Entity::find().count(core.db()).await?, 0);
+        let saved = file_sqlite_core(&backup.join("mywork.db")).await;
+        assert_eq!(diagnostic::Entity::find().all(saved.db()).await?, [row]);
+        assert_eq!(
+            diagnostic_chunk::Entity::find().all(saved.db()).await?,
+            [part]
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn catalog_replace() -> Result<(), CoreError> {
     use mw_db::entity::{stock_entry_request, stock_offer};
 

@@ -3,11 +3,12 @@
 use std::collections::{HashMap, HashSet};
 
 use mw_db::entity::{
-    assignment, assignment_notice, attachment, audit_log, client, client_phone, dictionary_item,
-    legacy_import, legacy_row, order, order_comment, order_event_time, order_handoff, order_part,
-    order_payment, order_rate_source, order_tracking, payment_request, returned_part_request, role,
-    service_point, session, setting, status, stock_balance, stock_category, stock_compatibility,
-    stock_entry_request, stock_item, stock_offer, stock_place, stock_rack, user,
+    assignment, assignment_notice, attachment, audit_log, client, client_phone, diagnostic,
+    dictionary_item, legacy_import, legacy_row, order, order_comment, order_event_time,
+    order_handoff, order_part, order_payment, order_rate_source, order_tracking, payment_request,
+    returned_part_request, role, service_point, session, setting, status, stock_balance,
+    stock_category, stock_compatibility, stock_entry_request, stock_item, stock_offer, stock_place,
+    stock_rack, user,
 };
 use mw_db::ids::{IdTable, set_next_id};
 use mw_domain::dictionary::{DEFAULT_DICTIONARY, DictionaryKind};
@@ -305,6 +306,7 @@ async fn target_state(conn: &impl ConnectionTrait) -> Result<ImportTarget, CoreE
         stock_items: stock_item::Entity::find().count(conn).await?,
         stock_offers: stock_offer::Entity::find().count(conn).await?,
         assignments: assignment::Entity::find().count(conn).await?,
+        diagnostics: diagnostic::Entity::find().count(conn).await?,
         assignment_notices: assignment_notice::Entity::find()
             .filter(assignment_notice::Column::Text.ne(""))
             .count(conn)
@@ -338,6 +340,8 @@ async fn wipe(conn: &impl ConnectionTrait) -> Result<(), CoreError> {
     use sea_orm::sea_query::{Expr, ExprTrait};
 
     session::Entity::delete_many().exec(conn).await?;
+    // Удаление квитанции очищает её двоичные части по внешнему ключу.
+    diagnostic::Entity::delete_many().exec(conn).await?;
     attachment::Entity::delete_many().exec(conn).await?;
     legacy_row::Entity::delete_many().exec(conn).await?;
     legacy_import::Entity::delete_many().exec(conn).await?;

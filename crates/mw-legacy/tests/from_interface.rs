@@ -18,6 +18,31 @@ use tokio_util::sync::CancellationToken;
 type Res = Result<(), Box<dyn std::error::Error>>;
 
 #[tokio::test]
+async fn diagnostics_are_explained_when_the_target_has_no_orders() -> Res {
+    use sea_orm::ConnectionTrait;
+    for t in cores().await {
+        t.core.db().execute_unprepared(
+            "INSERT INTO diagnostics(receipt,report_id,revision,sha256,target_hash,source,state,size,
+               summary,received_at,received_utc)
+             VALUES ('demo','test',1,'abc','def','file','pending',3,'{}',
+                     '2026-12-23 13:15:00','2026-12-23 10:15:00')"
+        ).await?;
+        let problem = mw_legacy::check_target(&t.core, false)
+            .await?
+            .and_then(|check| check.problem)
+            .unwrap_or_default();
+        assert!(problem.contains("отчёты диагностики: 1"), "{problem}");
+        let target = t.core.import_target_state().await?;
+        assert!(
+            LegacyError::TargetNotEmpty(target)
+                .to_string()
+                .contains("отчёты диагностики: 1")
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn check_folder_counts_match_the_import() -> Res {
     for t in cores().await {
         let (src, outer) = (fixture_dir(V32).await, tempfile::tempdir()?);

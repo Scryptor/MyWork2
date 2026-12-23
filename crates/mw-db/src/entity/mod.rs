@@ -10,6 +10,8 @@ pub mod client;
 pub mod client_phone;
 pub mod device;
 pub mod device_serial;
+pub mod diagnostic;
+pub mod diagnostic_chunk;
 pub mod dictionary_item;
 pub mod document_template;
 pub mod legacy_import;

@@ -89,6 +89,7 @@ fn existing(target: &ImportTarget) -> String {
         ("предложения поставщиков", target.stock_offers),
         ("поручения", target.assignments),
         ("закреплённые объявления", target.assignment_notices),
+        ("отчёты диагностики", target.diagnostics),
     ]
     .into_iter()
     .filter(|(_, count)| *count > 0)

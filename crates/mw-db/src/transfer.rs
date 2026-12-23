@@ -66,6 +66,8 @@ fn tables() -> Vec<Table> {
         table(returned_part_request::Entity),
         table(order_tracking::Entity),
         table(attachment::Entity),
+        table(diagnostic::Entity),
+        table(diagnostic_chunk::Entity),
         table(document_template::Entity),
         table(assignment::Entity),
         table(assignment_assignee::Entity),
@@ -228,7 +230,13 @@ impl Table {
         query
             .columns(self.columns.iter().copied().map(Alias::new))
             .from(Alias::new(self.name))
-            .limit(128);
+            // Двоичные части могут занимать по 256 КиБ. В памяти одновременно
+            // находятся исходная порция, параметры записи и результат сверки.
+            .limit(if self.name == "diagnostic_chunks" {
+                8
+            } else {
+                128
+            });
         if self.name == "attachments" {
             query.and_where(Expr::cust("(draft_key IS NULL OR order_id IS NOT NULL)"));
         }
