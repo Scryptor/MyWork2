@@ -4,7 +4,7 @@ use pcd::{
         key_catalog::*,
         keyboard::{
             KeyEvent::{self, *},
-            KeyMap, Mark,
+            KeyMap, KeyState, Mark,
         },
     },
     report::fields::layout_ids,
@@ -211,5 +211,55 @@ fn hidden_numeric_results_move_without_duplicates() {
         assert_eq!(s.stuck, ["Numpad1"]);
         assert_eq!(s.excluded, ["ContextMenu", "Numpad2"]);
         assert_eq!(s.extra.len(), 1);
+    }
+}
+
+#[test]
+fn excluded_numpad_signal_survives_layout_changes_until_an_explicit_mark() {
+    let id = "NumpadAdd";
+    let plus = KeySignal::new(0x4e, 0x6b);
+    for (mark, expected) in [
+        (Mark::Retry, Result::Observed),
+        (Mark::Failed, Result::Failed),
+        (Mark::Stuck, Result::Stuck),
+    ] {
+        let mut keys = KeyMap::default();
+        keys.mark(id, Mark::Excluded);
+        keys.set_layout(Layout::Compact87);
+        keys.handle(Repeat(plus));
+        assert!(keys.tiles().is_empty());
+        keys.handle(Down(plus));
+        assert!(keys.held.contains(id));
+        assert_eq!(keys.tiles(), [KeyMatch::Known(id)]);
+        keys.handle(Up(plus));
+        keys.handle(Blur);
+        keys.set_layout(Layout::Full104);
+        assert_eq!(keys.result().excluded, [id]);
+        assert_eq!(keys.result().denominator(), 103);
+        assert!(keys.tiles().is_empty());
+        keys.set_layout(Layout::Compact87);
+        assert_eq!(keys.selected, Some(KeyMatch::Known(id)));
+        assert_eq!(keys.state(id), KeyState::Excluded);
+        assert_eq!(keys.result().extra[0].result, Result::Observed);
+        assert_eq!(keys.result().denominator(), 87);
+        keys.handle(Down(plus));
+        keys.mark(id, mark);
+        assert!(keys.held.is_empty());
+        keys.handle(Up(plus));
+        assert_eq!(keys.result().extra[0].result, expected);
+        pair(&mut keys, 0x4e, 0x6b);
+        assert_eq!(
+            keys.result().extra[0].result,
+            if mark == Mark::Retry {
+                Result::Passed
+            } else {
+                expected
+            }
+        );
+        keys.set_layout(Layout::Full104);
+        assert!(keys.result().excluded.is_empty());
+        keys.mark(id, Mark::Excluded);
+        keys.set_layout(Layout::Compact87);
+        assert!(keys.tiles().is_empty());
     }
 }

@@ -176,6 +176,78 @@ fn saved(v: &mut ViewState) -> Report {
     read
 }
 
+fn keyboard_enabled(scene: &Scene, action: KeyboardAction) -> bool {
+    scene
+        .buttons
+        .iter()
+        .any(|b| b.action == Action::Keyboard(action) && b.enabled)
+}
+
+fn assert_single_extra_pass(scan: u16, id: &str, layout: Layout, count: usize) {
+    let mut v = start(CheckId::KeyboardKeys);
+    press(&mut v, scan);
+    if layout == Layout::Compact87 {
+        cmd(&mut v, KeyboardAction::Layout(layout));
+    }
+    cmd(&mut v, KeyboardAction::Finish);
+    let pass = KeyboardAction::Verdict(CheckStatus::Passed);
+    assert!(
+        keyboard_enabled(&v.reflow(860, 430), pass),
+        "{id} {layout:?}"
+    );
+    cmd(&mut v, pass);
+    assert_eq!(v.page, Page::Result(0));
+    let r = saved(&mut v);
+    let c = &r.checks[0];
+    assert_eq!(c.status, CheckStatus::Passed);
+    assert_eq!(c.device, None);
+    assert_eq!(c.details.layout, Some(layout));
+    assert!(c.details.passed.as_ref().unwrap().is_empty());
+    assert_eq!(c.details.untested.as_ref().unwrap().len(), count);
+    assert_eq!(
+        c.details.extra.as_ref().unwrap(),
+        &[ExtraKey {
+            id: id.into(),
+            result: ExtraKeyResult::Passed,
+        }]
+    );
+}
+
+#[test]
+fn hidden_numpad_enter_can_be_the_only_confirmed_key() {
+    assert_single_extra_pass(0xe01c, "NumpadEnter", Layout::Compact87, 87);
+}
+
+#[test]
+fn f13_can_be_the_only_confirmed_key_on_either_layout() {
+    assert_single_extra_pass(0x64, "F13", Layout::Full104, 104);
+    assert_single_extra_pass(0x64, "F13", Layout::Compact87, 87);
+}
+
+#[test]
+fn a_signal_alone_or_a_defect_still_blocks_a_pass_with_extra_keys() {
+    for defect in [
+        None,
+        Some(("Enter", Mark::Failed)),
+        Some(("Enter", Mark::Stuck)),
+        Some(("AudioVolumeUp", Mark::Failed)),
+        Some(("AudioVolumeUp", Mark::Stuck)),
+    ] {
+        let mut v = start(CheckId::KeyboardKeys);
+        key(&mut v, Command(10));
+        if let Some((id, mark)) = defect {
+            press(&mut v, 0x64);
+            cmd(&mut v, KeyboardAction::Select(KeyMatch::Known(id)));
+            cmd(&mut v, KeyboardAction::Mark(mark));
+        }
+        cmd(&mut v, KeyboardAction::Finish);
+        let pass = KeyboardAction::Verdict(CheckStatus::Passed);
+        assert!(!keyboard_enabled(&v.reflow(860, 430), pass), "{defect:?}");
+        cmd(&mut v, pass);
+        assert_eq!(v.panel, Some(Panel::Verdict), "{defect:?}");
+    }
+}
+
 #[test]
 fn test_area_owns_keys() {
     let mut v = start(CheckId::KeyboardKeys);
@@ -795,14 +867,15 @@ fn same_location_visible_on_position_selection_test_and_result() {
 
 #[test]
 fn hiding_an_untested_numpad_position_clears_its_unavailable_actions() {
-    let mut v = start(CheckId::KeyboardKeys);
+    let select = KeyboardAction::Select(KeyMatch::Known("NumpadAdd"));
     for mark in [
         None,
         Some(Mark::Skipped),
         Some(Mark::Retry),
         Some(Mark::Excluded),
     ] {
-        cmd(&mut v, KeyboardAction::Select(KeyMatch::Known("NumpadAdd")));
+        let mut v = start(CheckId::KeyboardKeys);
+        cmd(&mut v, select);
         if let Some(mark) = mark {
             cmd(&mut v, KeyboardAction::Mark(mark));
         }
@@ -821,6 +894,42 @@ fn hiding_an_untested_numpad_position_clears_its_unavailable_actions() {
                 .unwrap()
                 .is_empty()
         );
-        cmd(&mut v, KeyboardAction::Layout(Layout::Full104));
+
+        press(&mut v, 0x4e);
+        let scene = v.reflow(860, 430);
+        let retry = KeyboardAction::Mark(Mark::Retry);
+        assert!(keyboard_enabled(&scene, select));
+        assert!(keyboard_enabled(&scene, retry));
+        let r = saved(&mut v);
+        let d = &r.checks[0].details;
+        assert!(d.excluded.as_ref().unwrap().is_empty());
+        assert_eq!(
+            d.extra.as_ref().unwrap(),
+            &[ExtraKey {
+                id: "NumpadAdd".into(),
+                result: if mark == Some(Mark::Excluded) {
+                    ExtraKeyResult::Observed
+                } else {
+                    ExtraKeyResult::Passed
+                },
+            }]
+        );
+        if mark == Some(Mark::Excluded) {
+            assert!(scene.text().contains("Сигнал") && scene.text().contains("исключена"));
+            cmd(&mut v, KeyboardAction::Layout(Layout::Full104));
+            let r = saved(&mut v);
+            let d = &r.checks[0].details;
+            assert_eq!(d.excluded.as_ref().unwrap(), &["NumpadAdd"]);
+            assert!(d.extra.as_ref().unwrap().is_empty());
+            cmd(&mut v, KeyboardAction::Layout(Layout::Compact87));
+            cmd(&mut v, select);
+            cmd(&mut v, retry);
+            press(&mut v, 0x4e);
+            let r = saved(&mut v);
+            assert_eq!(
+                r.checks[0].details.extra.as_ref().unwrap()[0].result,
+                ExtraKeyResult::Passed
+            );
+        }
     }
 }

@@ -58,23 +58,12 @@ pub enum KeyState {
     Excluded,
 }
 
-impl KeyState {
-    fn extra(self) -> Option<Extra> {
-        match self {
-            Self::Passed => Some(Extra::Passed),
-            Self::Signal => Some(Extra::Observed),
-            Self::Failed => Some(Extra::Failed),
-            Self::Stuck => Some(Extra::Stuck),
-            _ => None,
-        }
-    }
-}
-
 pub struct KeyMap {
     pub held: BTreeSet<&'static str>,
     pub selected: Option<KeyMatch>,
     layout: Layout,
     states: BTreeMap<&'static str, KeyState>,
+    excluded_signals: BTreeSet<&'static str>,
     unknown: BTreeMap<KeyCode, KeyMatch>,
 }
 
@@ -85,6 +74,7 @@ impl Default for KeyMap {
             selected: None,
             layout: Layout::Full104,
             states: BTreeMap::new(),
+            excluded_signals: BTreeSet::new(),
             unknown: BTreeMap::new(),
         }
     }
@@ -98,7 +88,7 @@ impl KeyMap {
     pub fn set_layout(&mut self, layout: Layout) {
         self.layout = layout;
         if let Some(KeyMatch::Known(id)) = self.selected
-            && self.state(id).extra().is_none()
+            && self.extra(id).is_none()
             && !position(id).is_some_and(|p| p.in_layout(layout))
         {
             self.selected = None;
@@ -109,17 +99,29 @@ impl KeyMap {
         self.states.get(id).copied().unwrap_or_default()
     }
 
+    fn extra(&self, id: &str) -> Option<Extra> {
+        match self.state(id) {
+            KeyState::Passed => Some(Extra::Passed),
+            KeyState::Signal => Some(Extra::Observed),
+            // Вне схемы v1 хранит только сам сигнал. На схеме остаётся отметка мастера.
+            KeyState::Excluded if self.excluded_signals.contains(id) => Some(Extra::Observed),
+            KeyState::Failed => Some(Extra::Failed),
+            KeyState::Stuck => Some(Extra::Stuck),
+            _ => None,
+        }
+    }
+
     pub fn mark(&mut self, id: &str, mark: Mark) {
         let Some(p) = position(id) else {
             return;
         };
         let on_board = p.in_layout(self.layout);
-        if !on_board
-            && (self.state(id).extra().is_none() || matches!(mark, Mark::Skipped | Mark::Excluded))
+        if !on_board && (self.extra(id).is_none() || matches!(mark, Mark::Skipped | Mark::Excluded))
         {
             return;
         }
         self.held.remove(p.id);
+        self.excluded_signals.remove(p.id);
         self.states.insert(
             p.id,
             match mark {
@@ -154,6 +156,8 @@ impl KeyMap {
                 let state = self.states.entry(id).or_default();
                 if matches!(*state, KeyState::Untested | KeyState::Skipped) {
                     *state = KeyState::Signal;
+                } else if *state == KeyState::Excluded {
+                    self.excluded_signals.insert(id);
                 }
                 // Отметки мастера снимаются только явным повтором.
                 match input {
@@ -175,7 +179,7 @@ impl KeyMap {
     pub fn tiles(&self) -> Vec<KeyMatch> {
         catalog()
             .iter()
-            .filter(|p| !p.in_layout(self.layout) && self.state(p.id).extra().is_some())
+            .filter(|p| !p.in_layout(self.layout) && self.extra(p.id).is_some())
             .map(|p| KeyMatch::Known(p.id))
             .chain(self.unknown.values().copied())
             .collect()
@@ -202,9 +206,9 @@ impl KeyMap {
             };
             group.push(id.to_owned());
         }
-        for (&id, state) in &self.states {
-            if let Some(outcome) = state.extra()
-                && !position(id).unwrap().in_layout(self.layout)
+        for &id in self.states.keys() {
+            if !position(id).unwrap().in_layout(self.layout)
+                && let Some(outcome) = self.extra(id)
             {
                 result.extra.push(ExtraKey {
                     id: id.into(),

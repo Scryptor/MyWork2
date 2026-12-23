@@ -101,7 +101,7 @@ fn allowed(keys: &KeyMap, status: CheckStatus) -> bool {
         CheckStatus::Observed | CheckStatus::Failed => true,
         CheckStatus::Passed => {
             let r = keys.result();
-            !r.passed.is_empty()
+            (!r.passed.is_empty() || r.extra.iter().any(|e| e.result == ExtraKeyResult::Passed))
                 && r.failed.is_empty()
                 && r.stuck.is_empty()
                 && !r
@@ -319,6 +319,9 @@ fn state(keys: &KeyMap, key: KeyMatch) -> (&'static str, Color, Color) {
         KeyState::Failed => ("Нет отклика", 0x592923, RED),
         KeyState::Stuck => ("Залипает", 0x572d19, AMBER),
         KeyState::Skipped => ("Пропущена", 0x34312e, SOFT),
+        KeyState::Excluded if !position(id).unwrap().in_layout(keys.layout()) => {
+            ("Сигнал · исключена", BACK, AMBER)
+        }
         KeyState::Excluded => ("Нет на клавиатуре", BACK, MUTED),
     }
 }
