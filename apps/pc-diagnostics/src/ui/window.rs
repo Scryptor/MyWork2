@@ -596,6 +596,8 @@ impl Window {
                     self.view.write_failed();
                     self.view.error = Some(AppError::Worker.to_string());
                     self.view.files.pending = 0;
+                    self.view.files.exports.clear();
+                    self.view.delivery.jobs.clear();
                     self.view.reading = false;
                     self.view.close_after_save = false;
                 }
@@ -618,8 +620,21 @@ impl Window {
                     DestroyWindow(self.hwnd);
                 }
             }
-            // Поиск мастерской подключается в задаче 12.
-            Effect::FindWorkshop => (),
+            Effect::FindWorkshop => {
+                let Some(token) = self.view.discovery_token() else {
+                    return;
+                };
+                if thread::Builder::new()
+                    .name("mwdiag-discovery".into())
+                    .spawn(move || {
+                        let result = crate::delivery::discovery::discover().ok();
+                        let _ = tx.send(Reply::Event(UiEvent::Workshops(token, result)));
+                    })
+                    .is_err()
+                {
+                    self.dispatch(UiEvent::Workshops(token, None));
+                }
+            }
             Effect::StopRun => {
                 if let Some(workers) = &mut self.workers {
                     workers.stop(crate::StopReason::Manual);

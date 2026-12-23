@@ -180,7 +180,7 @@ fn signer(path: &Path, file: &File) -> Option<[u8; 32]> {
     }
 }
 
-fn locked_file(path: &Path) -> Option<File> {
+pub(crate) fn locked_file(path: &Path) -> Option<File> {
     let file = OpenOptions::new()
         .read(true)
         .share_mode(FILE_SHARE_READ)
@@ -197,7 +197,7 @@ fn locked_file(path: &Path) -> Option<File> {
     Some(file)
 }
 
-fn local_volume(path: &Path) -> Option<Vec<u16>> {
+pub(crate) fn local_volume(path: &Path) -> Option<Vec<u16>> {
     let Component::Prefix(prefix) = path.components().next()? else {
         return None;
     };
@@ -276,7 +276,7 @@ fn local_path(path: &Path) -> Option<PathBuf> {
     Some(resolved.into())
 }
 
-fn directory_chain(dir: &Path) -> Option<Vec<File>> {
+pub(crate) fn directory_chain(dir: &Path) -> Option<Vec<File>> {
     let mut held = Vec::new();
     let mut path = PathBuf::new();
     for component in dir.components() {

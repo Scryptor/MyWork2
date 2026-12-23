@@ -10,6 +10,7 @@ mod files;
 mod keyboard;
 mod ports;
 mod scene;
+mod send;
 mod start;
 mod summary;
 #[cfg(windows)]
@@ -32,6 +33,7 @@ pub use files::{FileOp, Files, SaveSource};
 pub use keyboard::KeyboardAction;
 pub use ports::{ManualAction, PointerButton, PointerEvent};
 pub use scene::{Button, Rect, Scene, compose};
+pub use send::{QueueJob, SendAction};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum LaunchMode {
@@ -154,6 +156,13 @@ pub enum Panel {
     Folder,
     Recover,
     Send,
+    SendOrder,
+    SendFolder,
+    Workshops,
+    Address,
+    SendPreview,
+    Contents,
+    Queue,
     Close,
     EndRun,
     Finished,
@@ -165,6 +174,9 @@ impl Panel {
         matches!(
             self,
             Self::Settings
+                | Self::SendOrder
+                | Self::SendFolder
+                | Self::Address
                 | Self::Location
                 | Self::Peer
                 | Self::Note
@@ -202,6 +214,7 @@ pub struct ViewState {
     recovery_folder: Option<PathBuf>,
     recovered_id: Option<crate::Uuid>,
     files: files::SaveState,
+    delivery: send::SendState,
     disk: disk::DiskState,
     reading: bool,
     picker: Option<Picker>,
@@ -244,6 +257,7 @@ impl ViewState {
             recovery_folder: None,
             recovered_id: None,
             files: Default::default(),
+            delivery: Default::default(),
             disk: Default::default(),
             reading: false,
             picker: None,

@@ -792,6 +792,52 @@ mod supervised_recording {
     }
 
     #[test]
+    fn choosing_the_folder_or_order_keeps_a_real_guard_live_only_with_window_heartbeats() {
+        for order in [false, true] {
+            for hung in [false, true] {
+                let mut window = Window::new(0, 0, 10);
+                let mut action = |a| reduce(&mut window.view, UiEvent::Action(a));
+                if order {
+                    action(Action::Send);
+                    action(Action::Delivery(SendAction::Order));
+                } else {
+                    action(Action::Save);
+                    action(Action::Browse);
+                }
+                for now in (200..=2000).step_by(200) {
+                    window.pulse(now, now + 600);
+                    reduce(&mut window.view, UiEvent::Tick(at(now)));
+                    assert!(window.supervisor.lease().permits(now));
+                    let scene = compose(&window.view, 760, 360);
+                    assert!(
+                        scene
+                            .buttons
+                            .iter()
+                            .any(|b| b.action == Action::Stop && b.enabled)
+                    );
+                }
+                assert_eq!(window.view.report().unwrap().run.state, RunState::Running);
+                if hung {
+                    window.clock.store(2700, Ordering::Release);
+                    wait_for_guard(|| window.supervisor.signals().outcome().is_some());
+                    assert!(window.supervisor.lease().revoked());
+                    assert_eq!(
+                        window.supervisor.signals().outcome().unwrap().reason,
+                        Some(StopReason::WindowTimeout)
+                    );
+                } else {
+                    reduce(&mut window.view, UiEvent::Action(Action::Stop));
+                    assert!(window.supervisor.lease().revoked());
+                    assert_eq!(
+                        window.view.report().unwrap().run.stop_reason,
+                        Some(StopReason::Manual)
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn a_partial_gpu_enumeration_is_not_proof_of_removal_or_fresh_control() {
         let mut window = Window::new(0, 0, 10);
         let frame = window.frame(10, false);

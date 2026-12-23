@@ -8,7 +8,7 @@ pub(crate) mod job;
 pub(crate) mod manual;
 pub(crate) mod monitor;
 pub(crate) mod native;
-mod network;
+pub(crate) mod network;
 mod notifications;
 mod pipe;
 mod pnp;

@@ -1338,3 +1338,34 @@ fn queued_or_misdirected_exports_cannot_prove_recovery_after_a_write_failure() {
         files.finish().unwrap();
     }
 }
+
+#[test]
+fn parent_component_in_selected_folder_confirms_the_same_export_for_live_and_viewer() {
+    let dir = tempfile::tempdir().unwrap();
+    let nested = dir.path().join("раздел");
+    std::fs::create_dir(&nested).unwrap();
+    let mut files = Files::default();
+    let mut live = inspect();
+    act(&mut live, Action::Check(CheckId::KeyboardKeys));
+    let jobs = save_to(&mut live, &nested.join("..").join("копия"));
+    disk(&mut live, &mut files, jobs);
+    assert!(live.error.is_none(), "{:?}", live.error);
+    let source = live.saved().unwrap();
+    let mut viewer = ViewState::new(LaunchMode::View(Some(source.path.clone())), at(0));
+    let jobs = reduce(&mut viewer, UiEvent::Start);
+    disk(&mut viewer, &mut files, jobs);
+    let folder = nested.join("..").join("архив");
+    let jobs = save_to(&mut viewer, &folder);
+    disk(&mut viewer, &mut files, jobs);
+    assert!(viewer.error.is_none(), "{:?}", viewer.error);
+    let copy = viewer.saved().unwrap();
+    assert_eq!(
+        copy.path.parent().unwrap(),
+        std::path::absolute(folder).unwrap()
+    );
+    assert_eq!(
+        copy.read_verified().unwrap(),
+        source.read_verified().unwrap()
+    );
+    files.finish().unwrap();
+}

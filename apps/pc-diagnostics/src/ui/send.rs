@@ -1,0 +1,551 @@
+//! Форма передачи работает поверх любой проверки. При подтверждении
+//! окно фиксирует редакцию и адресата. Обе записи выполняются в Files.
+mod draw;
+use super::*;
+use crate::{
+    Baseline, CollectionMode, Event, Milestone, Order, Uuid,
+    delivery::{Destination, PendingSend, QueueError, SendRequest, Workshop, prepare},
+    report::CheckpointTrigger,
+};
+pub(super) use draw::draw;
+use std::net::SocketAddr;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SendAction {
+    Workshops,
+    Discover,
+    Choose(SocketAddr),
+    Address,
+    Order,
+    Folder,
+    Preview,
+    Contents,
+    Now,
+    Auto(Milestone),
+    CancelAuto,
+    Queue,
+    Retry,
+    Previous,
+    Next,
+}
+
+pub(super) enum Dispatch {
+    Save,
+    WithoutTarget,
+    To(Destination, Stage),
+}
+
+fn same(a: &Destination, b: &Destination) -> bool {
+    a.workshop.address == b.workshop.address && a.target_order == b.target_order
+}
+
+impl Dispatch {
+    pub(super) fn same_recipient(&self, desired: &Destination) -> bool {
+        matches!(self, Self::To(target,_) if same(target,desired))
+    }
+}
+
+#[derive(Clone)]
+enum Operation {
+    Prepare(Destination, Stage),
+    Inspect,
+    Retry(PendingSend),
+}
+
+#[derive(Clone)]
+pub struct QueueJob {
+    token: Uuid,
+    snapshot: SavedRevision,
+    operation: Operation,
+}
+
+impl QueueJob {
+    pub(super) fn execute(self) -> UiEvent {
+        let result = match self.operation {
+            Operation::Prepare(target, _) => prepare(self.snapshot, target),
+            Operation::Inspect => PendingSend::open(self.snapshot),
+            Operation::Retry(item) => item.read_verified().map(|_| item),
+        };
+        UiEvent::QueueDone(self.token, Box::new(result))
+    }
+}
+
+enum Status {
+    Only(SavedRevision),
+    Waiting(PendingSend),
+    Failed(QueueJob, QueueError),
+}
+
+impl Status {
+    fn file(&self) -> &SavedRevision {
+        match self {
+            Self::Only(file) => file,
+            Self::Waiting(item) => &item.snapshot,
+            Self::Failed(job, _) => &job.snapshot,
+        }
+    }
+
+    fn destination(&self) -> Option<(&Destination, Stage)> {
+        match self {
+            Self::Waiting(item) => Some((&item.target, item.stage)),
+            Self::Failed(job, _) => match &job.operation {
+                Operation::Prepare(target, stage) => Some((target, *stage)),
+                Operation::Retry(item) => Some((&item.target, item.stage)),
+                Operation::Inspect => None,
+            },
+            Self::Only(_) => None,
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct SendState {
+    pub search: Option<Uuid>,
+    results: Option<Result<Vec<Workshop>, ()>>,
+    selected: Option<Workshop>,
+    proposal: Option<Option<Order>>,
+    page: usize,
+    after_folder: Option<SendAction>,
+    pub jobs: Vec<QueueJob>,
+    history: Vec<Status>,
+}
+
+impl SendState {
+    pub(super) fn preparing(&self, key: Baseline, desired: &Destination) -> bool {
+        self.jobs.iter().any(|job| {
+            job.snapshot.key == key
+                && matches!(&job.operation,Operation::Prepare(target,_) if same(target,desired))
+        })
+    }
+
+    pub(super) fn at_event(&self, snapshot: &Report, request: Option<SendRequest>) -> Dispatch {
+        let (Some(request), Some(order)) = (request, &snapshot.order) else {
+            return Dispatch::Save;
+        };
+        let workshop = self
+            .selected
+            .as_ref()
+            .filter(|w| w.address == request.address)
+            .cloned()
+            .unwrap_or(Workshop {
+                address: request.address,
+                name: String::new(),
+            });
+        Dispatch::To(
+            Destination {
+                workshop,
+                target_order: order.clone(),
+            },
+            snapshot.stage,
+        )
+    }
+
+    fn workshops(&self) -> &[Workshop] {
+        self.results
+            .as_ref()
+            .and_then(|r| r.as_ref().ok())
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+    }
+
+    // Не скрываем ошибку раннего снимка после успеха следующего.
+    // В памяти остаются только реквизиты. Файл каждый раз проверяется заново.
+    fn remember(&mut self, status: Status) {
+        self.history.retain(|prior| {
+            prior.file() != status.file()
+                || match (prior.destination(), status.destination()) {
+                    (Some((before, _)), Some((after, _))) => !same(before, after),
+                    (Some(_), None) => true,
+                    _ => false,
+                }
+        });
+        let index = if matches!(status, Status::Failed(..)) {
+            0
+        } else {
+            self.history
+                .partition_point(|s| matches!(s, Status::Failed(..)))
+        };
+        self.history.insert(index, status);
+    }
+
+    fn entry(&self) -> Option<&Status> {
+        self.history
+            .get(self.page.min(self.history.len().saturating_sub(1)))
+    }
+
+    pub(super) fn selected(&self) -> Option<&Workshop> {
+        self.selected.as_ref()
+    }
+
+    pub(super) fn current(&self, file: Option<&SavedRevision>) -> bool {
+        self.history.first().is_some_and(|s| Some(s.file()) == file)
+    }
+
+    pub(super) fn status(&self) -> Option<(String, scene::Color)> {
+        self.message(self.history.first())
+    }
+
+    fn message(&self, status: Option<&Status>) -> Option<(String, scene::Color)> {
+        use scene::*;
+        if !self.jobs.is_empty() {
+            return Some(("Проверяем файл и очередь…".into(), MUTED));
+        }
+        Some(match status? {
+            Status::Only(file) => (
+                format!(
+                    "Файл сохранён · ред. {}. Выберите мастерскую и заказ позже.",
+                    file.key.revision
+                ),
+                SOFT,
+            ),
+            Status::Waiting(item) => (
+                format!(
+                    "Ждёт отправки · ред. {} · Приём пока недоступен · файл сохранён",
+                    item.snapshot.key.revision
+                ),
+                AQUA,
+            ),
+            Status::Failed(job, err) => {
+                let label = match (&job.operation, err) {
+                    (_, QueueError::OrderConflict | QueueError::DestinationConflict) => {
+                        "Сверьте привязку"
+                    }
+                    (
+                        _,
+                        QueueError::ChangedFile
+                        | QueueError::MissingFile
+                        | QueueError::Uncertain
+                        | QueueError::InvalidRecord,
+                    ) => "Повтор остановлен",
+                    (Operation::Prepare(..), _) => "Файл сохранён · очереди нет",
+                    _ => "Очередь не подтверждена",
+                };
+                (format!("{label} · {err}"), RED)
+            }
+        })
+    }
+}
+
+impl ViewState {
+    pub fn discovery_token(&self) -> Option<Uuid> {
+        self.delivery.search
+    }
+
+    pub(super) fn workshops(&mut self, token: Uuid, rows: Option<Vec<Workshop>>) {
+        if self.delivery.search != Some(token) {
+            return;
+        }
+        self.delivery.search = None;
+        self.delivery.results = Some(rows.ok_or(()));
+        if self.panel == Some(Panel::Workshops) {
+            self.delivery.page = 0;
+        }
+    }
+
+    pub(super) fn open_send(&mut self, effects: &mut Vec<Effect>) {
+        self.close_after_save = false;
+        self.panel = Some(Panel::Send);
+        if self
+            .live
+            .as_ref()
+            .is_some_and(|s| s.view().collection.mode == CollectionMode::Selected)
+            && self.delivery.search.is_none()
+        {
+            effects.push(Effect::FindWorkshop);
+        }
+    }
+
+    fn order(&self) -> Option<&Order> {
+        self.delivery
+            .proposal
+            .as_ref()
+            .unwrap_or(&self.report()?.order)
+            .as_ref()
+    }
+
+    fn target(&self) -> Option<Destination> {
+        Some(Destination {
+            workshop: self.delivery.selected.clone()?,
+            target_order: self.order()?.clone(),
+        })
+    }
+
+    fn conflict(&self) -> bool {
+        self.report()
+            .and_then(|r| r.order.as_ref())
+            .zip(self.order())
+            .is_some_and(|(a, b)| a != b)
+    }
+
+    fn select_workshop(&mut self, workshop: Workshop) -> Result<(), String> {
+        if self.running() {
+            self.apply(Event::SetDestination(Some(workshop.address)))?;
+        }
+        self.delivery.selected = Some(workshop);
+        self.panel = Some(Panel::Send);
+        Ok(())
+    }
+
+    pub(super) fn apply_send_input(&mut self, effects: &mut Vec<Effect>) -> Result<(), String> {
+        if self.panel == Some(Panel::Address) {
+            let address =
+                Workshop::manual(&self.input).ok_or("Введите IPv4 и порт через двоеточие.")?;
+            return self.select_workshop(address);
+        }
+        let order = if self.input.is_empty() {
+            None
+        } else if self.barcode {
+            let value = self
+                .input
+                .strip_suffix("\r\n")
+                .or_else(|| self.input.strip_suffix(['\r', '\n']))
+                .unwrap_or(&self.input);
+            Some(Order::Barcode(value.into()))
+        } else {
+            Some(Order::Number(self.input.clone()))
+        };
+        if order
+            .as_ref()
+            .is_some_and(|o| !crate::delivery::intent::valid_order(o))
+        {
+            return Err(crate::SessionError::InvalidOrder.to_string());
+        }
+        if self.running() {
+            self.apply(Event::SetOrder(order))?;
+            self.apply(Event::SetStage(self.stage))?;
+            self.checkpoint(CheckpointTrigger::Change, effects);
+        } else {
+            self.delivery.proposal = Some(order);
+        }
+        self.panel = Some(Panel::Send);
+        Ok(())
+    }
+
+    pub(super) fn back_from_send(&mut self) -> bool {
+        self.panel = match self.panel {
+            Some(Panel::Contents) => Some(Panel::SendPreview),
+            Some(Panel::SendFolder) if self.delivery.after_folder.take().is_some() => {
+                Some(Panel::SendPreview)
+            }
+            Some(
+                Panel::Address
+                | Panel::SendOrder
+                | Panel::SendFolder
+                | Panel::SendPreview
+                | Panel::Queue
+                | Panel::Workshops,
+            ) => Some(Panel::Send),
+            _ => return false,
+        };
+        self.delivery.page = 0;
+        true
+    }
+
+    pub(super) fn send_folder_chosen(&mut self, effects: &mut Vec<Effect>) -> Result<(), String> {
+        if let Some(action) = self.delivery.after_folder.take() {
+            self.panel = Some(Panel::SendPreview);
+            self.send_action(action, effects)
+        } else {
+            self.panel = Some(Panel::Send);
+            Ok(())
+        }
+    }
+
+    pub(super) fn send_action(
+        &mut self,
+        action: SendAction,
+        effects: &mut Vec<Effect>,
+    ) -> Result<(), String> {
+        use SendAction::*;
+        if !matches!(
+            self.panel,
+            Some(
+                Panel::Send
+                    | Panel::Workshops
+                    | Panel::SendPreview
+                    | Panel::Contents
+                    | Panel::Queue
+            )
+        ) {
+            return Ok(());
+        }
+        match action {
+            Workshops => {
+                self.delivery.page = 0;
+                self.panel = Some(Panel::Workshops);
+            }
+            Discover if self.delivery.search.is_none() => {
+                self.delivery.page = 0;
+                self.panel = Some(Panel::Workshops);
+                effects.push(Effect::FindWorkshop);
+            }
+            Choose(address) if self.panel == Some(Panel::Workshops) => {
+                if let Some(row) = self
+                    .delivery
+                    .workshops()
+                    .iter()
+                    .find(|r| r.address == address)
+                    .cloned()
+                {
+                    self.select_workshop(row)?;
+                }
+            }
+            Address => {
+                self.input = self
+                    .delivery
+                    .selected
+                    .as_ref()
+                    .map(|w| w.address.to_string())
+                    .unwrap_or_default();
+                self.panel = Some(Panel::Address);
+            }
+            Order => {
+                self.stage = self.report().unwrap().stage;
+                self.barcode = matches!(self.order(), Some(crate::Order::Barcode(_)));
+                self.input = match self.order() {
+                    Some(crate::Order::Number(s) | crate::Order::Barcode(s)) => s.clone(),
+                    None => String::new(),
+                };
+                self.panel = Some(Panel::SendOrder);
+            }
+            Folder => {
+                self.delivery.after_folder = None;
+                self.folder(effects);
+                self.panel = Some(Panel::SendFolder);
+            }
+            Preview => self.panel = Some(Panel::SendPreview),
+            Contents => {
+                self.delivery.page = 0;
+                self.panel = Some(Panel::Contents);
+            }
+            Previous => self.delivery.page = self.delivery.page.saturating_sub(1),
+            Next => self.delivery.page = self.delivery.page.saturating_add(1),
+            CancelAuto if self.running() => self.apply(Event::SetConsent(None))?,
+            Now | Auto(_) if self.panel == Some(Panel::SendPreview) => {
+                if self.conflict() {
+                    return Err("Сверьте заказ. Исходный отчёт не изменён.".into());
+                }
+                if let Auto(event) = action
+                    && (self.target().is_none() || !self.can_arm(event))
+                {
+                    return Err("Для этого события автоотправка недоступна. Проверьте адресата и отложите снимок по кнопке.".into());
+                }
+                if self.files.folder.is_none() {
+                    self.delivery.after_folder = Some(action);
+                    self.folder(effects);
+                    self.panel = Some(Panel::SendFolder);
+                    return Ok(());
+                }
+                if let Auto(event) = action {
+                    self.apply(Event::SetConsent(Some(event)))?;
+                } else {
+                    let dispatch = self
+                        .target()
+                        .map(|target| Dispatch::To(target, self.report().unwrap().stage))
+                        .unwrap_or(Dispatch::WithoutTarget);
+                    self.save_for(dispatch, effects);
+                }
+                self.panel = Some(Panel::Send);
+            }
+            Queue => {
+                self.panel = Some(Panel::Queue);
+                self.delivery.page = 0;
+                if self.delivery.history.is_empty()
+                    && self.delivery.jobs.is_empty()
+                    && let Some(file) = self.saved().cloned()
+                {
+                    self.queue_job(file, Operation::Inspect, effects);
+                }
+            }
+            Retry if self.panel == Some(Panel::Queue) && self.delivery.jobs.is_empty() => {
+                let (snapshot, operation) = match self.delivery.entry() {
+                    Some(Status::Failed(job, _)) => (job.snapshot.clone(), job.operation.clone()),
+                    Some(Status::Waiting(item)) => {
+                        (item.snapshot.clone(), Operation::Retry(item.clone()))
+                    }
+                    _ => return Err("Откройте сохранённый файл для проверки очереди.".into()),
+                };
+                let original = match &operation {
+                    Operation::Inspect => None,
+                    Operation::Prepare(target, _) => Some(target),
+                    Operation::Retry(item) => Some(&item.target),
+                };
+                if original.is_some_and(|target| self.differs(target)) {
+                    return Err(
+                        "Сверьте мастерскую и заказ. Отложенная редакция не перенаправлена.".into(),
+                    );
+                }
+                if matches!(operation, Operation::Retry(_)) && self.delivery.search.is_none() {
+                    effects.push(Effect::FindWorkshop);
+                }
+                self.queue_job(snapshot, operation, effects);
+            }
+            _ => (),
+        }
+        Ok(())
+    }
+
+    fn can_arm(&self, event: Milestone) -> bool {
+        self.running()
+            && match event {
+                Milestone::InspectionCompleted => true,
+                Milestone::InventoryReady => self.report().is_some_and(|r| {
+                    r.collection.mode == CollectionMode::Full && r.collection.auto_at_ms.is_none()
+                }),
+                Milestone::RunEnded => false,
+            }
+    }
+
+    fn differs(&self, target: &Destination) -> bool {
+        self.delivery
+            .selected
+            .as_ref()
+            .is_some_and(|s| s.address != target.workshop.address)
+            || self.order().is_some_and(|o| *o != target.target_order)
+            || self.running() && self.order().is_none()
+    }
+
+    pub(super) fn exported(&mut self, dispatch: Dispatch, effects: &mut Vec<Effect>) {
+        let Some(file) = self.saved().cloned() else {
+            return;
+        };
+        match dispatch {
+            Dispatch::Save => (),
+            Dispatch::WithoutTarget => self.delivery.remember(Status::Only(file)),
+            Dispatch::To(target, stage) => {
+                self.queue_job(file, Operation::Prepare(target, stage), effects)
+            }
+        }
+    }
+
+    fn queue_job(
+        &mut self,
+        snapshot: SavedRevision,
+        operation: Operation,
+        effects: &mut Vec<Effect>,
+    ) {
+        let job = QueueJob {
+            token: Uuid::new_v4(),
+            snapshot,
+            operation,
+        };
+        self.delivery.jobs.push(job.clone());
+        self.files.pending += 1;
+        effects.push(Effect::File(FileOp::Queue(Box::new(job))));
+    }
+
+    pub(super) fn queue_done(&mut self, token: Uuid, result: Result<PendingSend, QueueError>) {
+        let Some(index) = self.delivery.jobs.iter().position(|j| j.token == token) else {
+            return;
+        };
+        let job = self.delivery.jobs.remove(index);
+        self.files.complete_request();
+        if self.panel == Some(Panel::Queue) {
+            self.delivery.page = 0;
+        }
+        self.delivery.remember(match result {
+            Ok(item) => Status::Waiting(item),
+            Err(error) => Status::Failed(job, error),
+        });
+    }
+}

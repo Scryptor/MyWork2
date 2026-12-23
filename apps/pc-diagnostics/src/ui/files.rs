@@ -1,8 +1,8 @@
 //! Единственный фоновый владелец Store. Очередь команд и счётчик ожидающих
 //! результатов у окна ограничены. Запись завершается до освобождения блокировки.
-use super::{Effect, Opened, UiEvent, ViewState};
+use super::{Effect, Opened, QueueJob, UiEvent, ViewState, send::Dispatch};
 use crate::{
-    Report, State, Uuid,
+    Baseline, Report, State, Uuid,
     report::{
         self, CheckpointDelta, CheckpointSchedule, CheckpointStatus, CheckpointTrigger, SaveError,
         SavedRevision, Store,
@@ -30,6 +30,7 @@ pub enum FileOp {
     Save(PathBuf, SaveSource),
     Checkpoint(PathBuf, Box<CheckpointDelta>),
     Cleanup(PathBuf, Uuid, SavedRevision),
+    Queue(Box<QueueJob>),
     Release,
 }
 
@@ -82,8 +83,11 @@ impl Files {
     /// Вызывать только в выделенном потоке ввода-вывода.
     pub fn execute(&mut self, job: FileOp) -> UiEvent {
         match job {
+            FileOp::Queue(job) => job.execute(),
             FileOp::Read(path) => UiEvent::Opened(
-                SavedRevision::open_report(&path)
+                std::path::absolute(path)
+                    .map_err(SaveError::from)
+                    .and_then(|path| SavedRevision::open_report(&path))
                     .map(|(file, report)| Opened {
                         file: Some(file),
                         report: Arc::new(report),
@@ -124,6 +128,7 @@ pub(super) struct SaveState {
     before_failure: usize,
     pub saved_at: Option<chrono::DateTime<chrono::Utc>>,
     pub pending: usize,
+    pub exports: std::collections::VecDeque<(Baseline, Dispatch)>,
     pub point_ms: Option<u64>,
     pub cleaned: bool,
     submitted: usize,
@@ -151,7 +156,7 @@ impl SaveState {
         self.proof == WriteProof::Stored
     }
 
-    fn complete_request(&mut self) -> bool {
+    pub(super) fn complete_request(&mut self) -> bool {
         self.pending -= 1;
         // Единственная очередь Files сохраняет порядок ответов. Папку
         // и осмотр можно сменить только после её опустошения. Работы,
@@ -167,14 +172,14 @@ impl SaveState {
     pub(super) fn confirm_export(
         &mut self,
         result: Result<SavedRevision, SaveError>,
-        report_id: Option<Uuid>,
+        expected: Option<Baseline>,
         at: chrono::DateTime<chrono::Utc>,
     ) -> Result<(), String> {
         let fresh = self.complete_request();
         let saved = result.map_err(|e| e.to_string())?;
         if self.folder.is_none()
             || saved.path.parent() != self.folder.as_deref()
-            || report_id != Some(saved.key.report_id)
+            || expected != Some(saved.key)
         {
             return Err("Полученная копия относится к другой папке или осмотру.".into());
         }
@@ -260,31 +265,67 @@ impl ViewState {
         }
     }
 
-    fn export(&mut self, source: SaveSource, limit: usize, effects: &mut Vec<Effect>) {
+    fn export(
+        &mut self,
+        source: SaveSource,
+        dispatch: Dispatch,
+        limit: usize,
+        effects: &mut Vec<Effect>,
+    ) {
         let Some(folder) = self.files.folder.as_ref() else {
             return;
         };
+        let key = match &source {
+            SaveSource::Snapshot(r) => Baseline {
+                report_id: r.report_id,
+                revision: r.revision,
+            },
+            SaveSource::Original(file) => file.key,
+        };
+        if let Dispatch::To(target, _) = &dispatch
+            && (self
+                .files
+                .exports
+                .iter()
+                .any(|(k, request)| *k == key && request.same_recipient(target))
+                || self.delivery.preparing(key, target))
+        {
+            return;
+        }
         if self.files.pending >= limit {
             self.write_failed();
             self.error = Some(SaveError::QueueFull.to_string());
             return;
         }
         self.files.pending += 1;
+        self.files.exports.push_back((key, dispatch));
         effects.push(Effect::File(FileOp::Save(folder.clone(), source)));
     }
 
     pub(super) fn milestones(&mut self, effects: &mut Vec<Effect>) {
-        while let Some((_kind, snapshot)) =
-            self.live.as_mut().and_then(crate::Session::take_milestone)
+        while let Some((_kind, snapshot, request)) = self
+            .live
+            .as_mut()
+            .and_then(crate::Session::take_milestone_with_request)
         {
             if self.files.folder.is_some() {
-                self.export(SaveSource::Snapshot(snapshot), WITH_MILESTONES, effects);
+                let dispatch = self.delivery.at_event(&snapshot, request);
+                self.export(
+                    SaveSource::Snapshot(snapshot),
+                    dispatch,
+                    WITH_MILESTONES,
+                    effects,
+                );
                 self.checkpoint(CheckpointTrigger::PhaseChanged, effects);
             }
         }
     }
 
     pub(super) fn save(&mut self, effects: &mut Vec<Effect>) {
+        self.save_for(Dispatch::Save, effects);
+    }
+
+    pub(super) fn save_for(&mut self, dispatch: Dispatch, effects: &mut Vec<Effect>) {
         let source = if let Some(live) = &mut self.live {
             SaveSource::Snapshot(live.snapshot(self.now))
         } else if let Some(opened) = &self.opened {
@@ -295,7 +336,7 @@ impl ViewState {
         } else {
             return;
         };
-        self.export(source, MANUAL_LIMIT, effects);
+        self.export(source, dispatch, MANUAL_LIMIT, effects);
         if self
             .live
             .as_ref()

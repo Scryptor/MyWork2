@@ -198,6 +198,18 @@ fn adapters(only: Option<CheckId>, addresses: bool) -> Result<Vec<Adapter>, Fail
     Err(Failure::Error)
 }
 
+/// Явный поиск мастерской. Адреса нужны только на время обмена UDP.
+pub(crate) fn discovery_interfaces() -> std::io::Result<Vec<(Ipv4Addr, u8)>> {
+    adapters(None, true)
+        .map(|rows| {
+            rows.into_iter()
+                .filter(|a| a.link.connected != Some(false))
+                .flat_map(|a| a.ips)
+                .collect()
+        })
+        .map_err(|_| std::io::Error::other("Не удалось получить адреса сетевых адаптеров"))
+}
+
 fn enumerate(id: CheckId) -> Result<Vec<Source>, Failure> {
     if id == BluetoothConnection {
         return pnp::bluetooth_radios()

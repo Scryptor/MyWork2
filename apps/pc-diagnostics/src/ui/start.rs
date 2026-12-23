@@ -541,6 +541,13 @@ pub(super) fn panel(s: &mut Scene, view: &ViewState, panel: Panel) {
         Folder => "Папка для отчётов",
         Recover => "Восстановить осмотр",
         Send => "Передача в MyWork",
+        SendPreview => "Предпросмотр отчёта",
+        Address => "Адрес мастерской",
+        Workshops => "Мастерские в локальной сети",
+        SendOrder => "Этап и заказ",
+        SendFolder => "Папка для отчёта и очереди",
+        Contents => "Состав отчёта и замечания",
+        Queue => "Очередь отправки",
         Close => "Закрыть программу?",
         EndRun
             if view
@@ -616,26 +623,41 @@ pub(super) fn panel(s: &mut Scene, view: &ViewState, panel: Panel) {
             );
             primary(s, "Проверить обмен");
         }
-        Settings => {
-            for (i, value) in [Stage::Before, Stage::After, Stage::Standalone]
-                .into_iter()
-                .enumerate()
-            {
-                s.button(
-                    body.row(0, height).column(i as i32, 3, 8),
-                    stage(value),
-                    Action::Stage(value),
-                    if view.stage == value {
-                        Style::Selected
-                    } else {
-                        Style::Normal
-                    },
+        Settings | SendOrder => {
+            if view.running() {
+                for (i, value) in [Stage::Before, Stage::After, Stage::Standalone]
+                    .into_iter()
+                    .enumerate()
+                {
+                    s.button(
+                        body.row(0, height).column(i as i32, 3, 8),
+                        stage(value),
+                        Action::Stage(value),
+                        if view.stage == value {
+                            Style::Selected
+                        } else {
+                            Style::Normal
+                        },
+                    );
+                }
+            } else {
+                tip(
+                    s,
+                    0,
+                    &format!(
+                        "{} · {}",
+                        stage(view.stage),
+                        summary::order(view.report().unwrap())
+                    ),
+                    LIGHT,
                 );
             }
             tip(
                 s,
                 height + gap,
-                if view.stage == Stage::After {
+                if !view.running() {
+                    "Предлагаемый заказ останется в очереди. Исходный файл не изменится."
+                } else if view.stage == Stage::After {
                     "Заказ необязателен. Можно открыть предыдущий отчёт для сравнения."
                 } else {
                     "Если заказа нет, оставьте поле пустым."
@@ -657,7 +679,7 @@ pub(super) fn panel(s: &mut Scene, view: &ViewState, panel: Panel) {
                 );
             }
             s.field(line.part(308, line.w - 308));
-            if view.stage == Stage::After && view.active_check.is_none() {
+            if panel == Settings && view.stage == Stage::After && view.active_check.is_none() {
                 s.button(
                     row.part(0, 245),
                     "Сравнить с прежним",
@@ -678,13 +700,14 @@ pub(super) fn panel(s: &mut Scene, view: &ViewState, panel: Panel) {
             primary(s, "Применить");
         }
         RepeatProfile => compare::repeat_panel(s, view, body),
-        Folder | Open | Recover | Compare => {
+        Folder | SendFolder | Open | Recover | Compare => {
             tip(
                 s,
                 0,
                 match panel {
                     Open | Compare => "Выберите файл .mwdiag или введите полный путь.",
                     Recover => "Выберите папку с рабочими копиями. Проверки не запустятся.",
+                    SendFolder => "Выберите локальную папку или введите полный путь.",
                     _ => "Укажите папку. После проверки записи здесь сохранится отчёт.",
                 },
                 SOFT,
@@ -714,6 +737,7 @@ pub(super) fn panel(s: &mut Scene, view: &ViewState, panel: Panel) {
                     Open => "Открыть",
                     Compare => "Сравнить",
                     Recover => "Найти копии",
+                    SendFolder => "Подтвердить",
                     _ => "Сохранить отчёт",
                 },
             );
@@ -722,16 +746,12 @@ pub(super) fn panel(s: &mut Scene, view: &ViewState, panel: Panel) {
             tip(s, 0, "В отчёт войдут результаты до остановки.", AMBER);
             primary(s, "Остановить и завершить");
         }
-        Send | Finished | Close | Cleanup => {
+        Send | Workshops | Address | SendPreview | Queue | Contents => {
+            send::draw(s, view, body, panel)
+        }
+        Finished | Close | Cleanup => {
             let file = view.saved();
             let text = match panel {
-                Send => {
-                    if view.current_saved() {
-                        "Приём пока недоступен · файл сохранён"
-                    } else {
-                        "Приём пока недоступен. Сохраните отчёт для переноса."
-                    }
-                }
                 Close if view.saving() => {
                     "Запись ещё идёт. Дождитесь результата или закройте без сохранения."
                 }
@@ -768,23 +788,17 @@ pub(super) fn panel(s: &mut Scene, view: &ViewState, panel: Panel) {
             } else {
                 tip(s, 68, "Нет сохранённой копии", MUTED);
             }
+            if panel == Finished
+                && let Some(workshop) = view.delivery.selected()
+            {
+                tip(
+                    s,
+                    102,
+                    &format!("Мастерская · {} · {}", workshop.address, workshop.label()),
+                    SOFT,
+                );
+            }
             match panel {
-                Send => {
-                    s.button(
-                        row.part(0, 202),
-                        "Выбрать папку",
-                        Action::Folder,
-                        Style::Normal,
-                    );
-                    if view.running() {
-                        s.button(
-                            row.part(214, 190),
-                            "Этап и заказ",
-                            Action::Settings,
-                            Style::Normal,
-                        );
-                    }
-                }
                 Cleanup => primary(s, "Удалить копию"),
                 Close | Finished => {
                     if panel == Finished {

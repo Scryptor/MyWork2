@@ -5,7 +5,7 @@ pub mod compare;
 pub mod fields;
 mod json;
 mod recovery;
-mod store;
+pub(crate) mod store;
 mod validate;
 pub use archive::{decode, encode};
 pub use checkpoint::{

@@ -415,6 +415,9 @@ fn status_line(view: &ViewState) -> (String, Color) {
     if view.disk.unconfirmed.is_some() {
         return (crate::checks::disk::DiskError::Unconfirmed.to_string(), RED);
     }
+    if let Some((text, RED)) = view.delivery.status() {
+        return (text, RED);
+    }
     if let Some((text, color)) = stress_line(view) {
         let saved = if view.saving() {
             "Идёт запись…"
@@ -444,6 +447,12 @@ fn status_line(view: &ViewState) -> (String, Color) {
             .unwrap_or_default();
         return (format!("{saved_at}Идёт запись…{time}"), AMBER);
     }
+    if view.current_saved()
+        && view.delivery.current(view.saved())
+        && let Some(status) = view.delivery.status()
+    {
+        return status;
+    }
     if let Some(saved) = view.saved() {
         let name = if !view.current_saved() {
             "Есть изменения"
@@ -462,7 +471,12 @@ fn status_line(view: &ViewState) -> (String, Color) {
         )
     } else {
         (
-            "Нет сохранённой копии   ·   Выберите папку для отчётов".into(),
+            if view.files.folder.is_some() {
+                "Нет сохранённой копии   ·   Папка выбрана"
+            } else {
+                "Нет сохранённой копии   ·   Выберите папку для отчётов"
+            }
+            .into(),
             AMBER,
         )
     }

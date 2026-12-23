@@ -229,6 +229,8 @@ struct State {
     revoked: AtomicBool,
     expires: AtomicU64,
     confirmed: AtomicU64,
+    #[cfg(test)]
+    confirmed_heartbeat: AtomicU64,
     outcome: OnceLock<RunOutcome>,
 }
 
@@ -334,6 +336,11 @@ impl Signals {
     pub fn confirmed_ms(&self) -> u64 {
         self.state.confirmed.load(Ordering::Acquire)
     }
+
+    #[cfg(test)]
+    pub(super) fn confirmed_heartbeat_ms(&self) -> u64 {
+        self.state.confirmed_heartbeat.load(Ordering::Acquire)
+    }
 }
 
 pub struct Supervisor {
@@ -411,6 +418,10 @@ impl Supervisor {
                         break;
                     }
                     state.confirmed.store(now, Ordering::Release);
+                    #[cfg(test)]
+                    state
+                        .confirmed_heartbeat
+                        .store(guard.beat, Ordering::Release);
                     event = match receiver.recv_timeout(POLL) {
                         Ok(next) => next,
                         Err(RecvTimeoutError::Timeout) => GuardEvent::Timer,

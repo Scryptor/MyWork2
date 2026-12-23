@@ -172,7 +172,9 @@ fn controlled_profile_records_actual_workers_and_partial_memory_after_device_los
             signals.send(GuardEvent::Measurement(sample));
         }
         signals.heartbeat();
-        wait(|| signals.confirmed_ms() >= now);
+        // Первая проверка в этом такте может относиться к измерению.
+        // Переводим часы только после обработки последнего события такта.
+        wait(|| signals.confirmed_heartbeat_ms() == now);
     }
     wait(|| workers.progress().stats.iter().all(|s| s.verified > 0));
     reduce(&mut v, UiEvent::Tick(at(120000)));

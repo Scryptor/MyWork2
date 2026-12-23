@@ -58,6 +58,7 @@ pub enum Action {
     Back,
     Save,
     Send,
+    Delivery(SendAction),
     Cleanup,
     Close,
     Suspend,
@@ -90,6 +91,11 @@ pub enum UiEvent {
     Opened(Result<Opened, String>),
     Recovered(PathBuf, Result<Vec<Recovery>, SaveError>),
     Saved(Result<SavedRevision, SaveError>),
+    Workshops(Uuid, Option<Vec<crate::delivery::Workshop>>),
+    QueueDone(
+        Uuid,
+        Box<Result<crate::delivery::PendingSend, crate::delivery::QueueError>>,
+    ),
     Checkpoint(Result<CheckpointStatus, SaveError>),
     Cleaned(Result<(), SaveError>),
     Released(Result<(), SaveError>),
@@ -123,6 +129,9 @@ pub fn reduce(view: &mut ViewState, event: UiEvent) -> Vec<Effect> {
     view.sync_instrument();
     view.sync_manual();
     view.milestones(&mut effects);
+    if effects.iter().any(|e| matches!(e, Effect::FindWorkshop)) {
+        view.delivery.search = Some(Uuid::new_v4());
+    }
     if view.close_after_save && !view.saving() && view.current_saved() {
         view.close_after_save = false;
         effects.push(Effect::Exit);
@@ -136,6 +145,8 @@ impl ViewState {
             self.sync_guard()?;
         }
         match event {
+            UiEvent::Workshops(token, rows) => self.workshops(token, rows),
+            UiEvent::QueueDone(token, result) => self.queue_done(token, *result),
             UiEvent::Compared(token, reply) => self.compared(token, reply)?,
             UiEvent::DiskList(token, reply) => self.disk_list(token, reply)?,
             UiEvent::DiskFinished(token, reply) => self.disk_finished(token, reply, effects)?,
@@ -200,7 +211,10 @@ impl ViewState {
                                 self.read(path, effects);
                             }
                         }
-                        (Picker::Folder, Some(Panel::Folder | Panel::Recover)) => {
+                        (
+                            Picker::Folder,
+                            Some(Panel::Folder | Panel::SendFolder | Panel::Recover),
+                        ) => {
                             self.input = path.to_string_lossy().into();
                         }
                         _ => (),
@@ -208,7 +222,7 @@ impl ViewState {
                 }
             }
             UiEvent::Suggested(path) => {
-                if self.panel == Some(Panel::Folder)
+                if matches!(self.panel, Some(Panel::Folder | Panel::SendFolder))
                     && self.input.is_empty()
                     && let Some(suggested) = &path
                 {
@@ -239,12 +253,19 @@ impl ViewState {
             // на прежнюю запись не должен отменять отказ или менять счётчик.
             UiEvent::Saved(_) | UiEvent::Checkpoint(_) | UiEvent::Cleaned(_) if !self.saving() => {}
             UiEvent::Saved(result) => {
-                let report_id = self.report().map(|r| r.report_id);
-                if let Err(message) = self.files.confirm_export(result, report_id, self.now.utc) {
+                let Some((key, dispatch)) = self.files.exports.pop_front() else {
+                    return Ok(());
+                };
+                let expected = self
+                    .report()
+                    .is_some_and(|r| r.report_id == key.report_id)
+                    .then_some(key);
+                if let Err(message) = self.files.confirm_export(result, expected, self.now.utc) {
                     self.write_failed();
                     return Err(message);
                 }
                 self.notice = None;
+                self.exported(dispatch, effects);
             }
             UiEvent::Checkpoint(result) => {
                 if let Err(e) = self.files.confirmed(result) {
@@ -270,6 +291,7 @@ impl ViewState {
     fn install(&mut self, opened: Opened) {
         self.comparison = Default::default();
         self.files = Default::default();
+        self.delivery = Default::default();
         self.files.saved = opened.file.clone();
         self.charts = Default::default();
         self.opened = Some(opened);
@@ -451,13 +473,14 @@ impl ViewState {
     fn finish(&mut self, effects: &mut Vec<Effect>) -> Result<(), String> {
         self.stop(effects)?;
         self.apply(Event::Complete)?;
+        self.delivery.search = None;
         self.active_check = None;
         self.go(Page::Summary(super::Tab::Overview));
         self.panel = Some(Panel::Finished);
         Ok(())
     }
 
-    fn folder(&mut self, effects: &mut Vec<Effect>) {
+    pub(super) fn folder(&mut self, effects: &mut Vec<Effect>) {
         if self.files.folder.is_none()
             && self.suggestion.is_none()
             && self
@@ -478,6 +501,9 @@ impl ViewState {
     }
 
     fn back(&mut self) {
+        if self.back_from_send() {
+            return;
+        }
         if self.panel.take().is_some() {
             self.close_after_save = false;
             return;
@@ -548,7 +574,7 @@ impl ViewState {
         if matches!(action, Save | Send | Finish | Close)
             && matches!(
                 self.panel,
-                Some(Panel::Settings | Panel::Note | Panel::CheckNote)
+                Some(Panel::Settings | Panel::SendOrder | Panel::Note | Panel::CheckNote)
             )
         {
             self.commit_panel(effects)?;
@@ -671,10 +697,15 @@ impl ViewState {
                 self.input = input;
                 self.panel = Some(Panel::Settings);
             }
-            Stage(stage) if matches!(self.panel, Some(Panel::Settings | Panel::RepeatProfile)) => {
+            Stage(stage)
+                if matches!(self.panel, Some(Panel::Settings | Panel::RepeatProfile))
+                    || self.panel == Some(Panel::SendOrder) && self.running() =>
+            {
                 self.stage = stage
             }
-            Barcode(barcode) if self.panel == Some(Panel::Settings) => self.barcode = barcode,
+            Barcode(barcode) if matches!(self.panel, Some(Panel::Settings | Panel::SendOrder)) => {
+                self.barcode = barcode
+            }
             Note if self.running() => {
                 self.input = self.report().unwrap().note.clone();
                 self.panel = Some(Panel::Note);
@@ -689,7 +720,9 @@ impl ViewState {
             Browse => match self.panel {
                 Some(Panel::Open) => self.choose(Picker::Open, effects),
                 Some(Panel::Compare) => self.choose(Picker::Compare, effects),
-                Some(Panel::Folder | Panel::Recover) => self.choose(Picker::Folder, effects),
+                Some(Panel::Folder | Panel::SendFolder | Panel::Recover) => {
+                    self.choose(Picker::Folder, effects)
+                }
                 _ => (),
             },
             Apply => self.commit_panel(effects)?,
@@ -701,7 +734,9 @@ impl ViewState {
                     self.folder(effects)
                 }
             }
-            Send if self.report().is_some() => self.panel = Some(Panel::Send),
+            Send if self.report().is_some() => self.open_send(effects),
+            Delivery(a) if self.report().is_some() => self.send_action(a, effects)?,
+
             Finish if self.running() && self.report().unwrap().run.state == RunState::Running => {
                 self.panel = Some(Panel::EndRun)
             }
@@ -775,7 +810,8 @@ impl ViewState {
             }
             Some(Panel::Peer) => self.probe_peer()?,
             Some(Panel::EndRun) => self.finish(effects)?,
-            Some(Panel::Folder | Panel::Recover | Panel::Open) => {
+            Some(Panel::Address | Panel::SendOrder) => self.apply_send_input(effects)?,
+            Some(Panel::Folder | Panel::SendFolder | Panel::Recover | Panel::Open) => {
                 let path = PathBuf::from(&self.input);
                 if !path.is_absolute() {
                     return Err("Выберите путь или введите его полностью.".into());
@@ -790,6 +826,10 @@ impl ViewState {
                         effects.push(Effect::File(FileOp::Recover(path)));
                     }
                     _ => {
+                        // Ту же нормализацию применяет Store. На Windows она
+                        // сворачивает .. без обращения к носителю.
+                        let path = std::path::absolute(path)
+                            .map_err(|_| "Не удалось определить путь к папке.")?;
                         if self.files.folder.as_ref() != Some(&path) {
                             if self.disk.unconfirmed.is_some() {
                                 return Err(DiskError::Unconfirmed.to_string());
@@ -800,6 +840,9 @@ impl ViewState {
                             self.disk.invalidate();
                         }
                         self.files.select(&path);
+                        if self.panel == Some(Panel::SendFolder) {
+                            return self.send_folder_chosen(effects);
+                        }
                         self.panel = None;
                         if self.close_after_save {
                             self.interrupt_and_save(effects)?;

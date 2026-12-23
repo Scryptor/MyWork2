@@ -105,7 +105,7 @@ impl SavedRevision {
         Ok(bytes)
     }
 
-    fn checked(&self) -> Result<(Report, Vec<u8>), SaveError> {
+    pub(crate) fn checked(&self) -> Result<(Report, Vec<u8>), SaveError> {
         let bytes = self.original()?;
         let report = decode(Cursor::new(&bytes))?;
         if key(&report) != self.key {
@@ -153,7 +153,7 @@ pub(super) fn read_bounded(path: &Path, max: usize) -> Result<Vec<u8>, SaveError
     Ok(bytes)
 }
 
-pub(super) fn stage(dir: &Path, bytes: &[u8]) -> Result<TempPath, SaveError> {
+pub(crate) fn stage(dir: &Path, bytes: &[u8]) -> Result<TempPath, SaveError> {
     let mut file = NamedTempFile::new_in(dir)?;
     file.write_all(bytes)?;
     file.as_file().sync_all()?;

@@ -9,6 +9,7 @@ use thiserror::Error;
 use uuid::Uuid;
 
 use crate::{
+    delivery::{Consent, SendRequest, on_milestone},
     devices::{
         DeviceChange, DeviceId, DeviceKey, DeviceRegistry, FoundDevice, InventoryLimit, Origin,
     },
@@ -122,9 +123,9 @@ pub struct Session {
     generation: u64,
     registry: DeviceRegistry,
     supervisor: Option<crate::load::Signals>,
-    milestones: VecDeque<(Milestone, Arc<Report>)>,
+    milestones: VecDeque<(Milestone, Arc<Report>, Option<SendRequest>)>,
     destination: Option<SocketAddr>,
-    consent: Option<Milestone>,
+    consent: Consent,
 }
 
 impl Session {
@@ -179,7 +180,7 @@ impl Session {
             supervisor: None,
             milestones: VecDeque::new(),
             destination: None,
-            consent: None,
+            consent: Consent::default(),
         };
         if mode == CollectionMode::Full {
             session.begin_full();
@@ -494,10 +495,18 @@ impl Session {
     }
 
     pub fn consent(&self) -> Option<Milestone> {
-        self.consent
+        self.consent.event()
     }
 
     pub fn take_milestone(&mut self) -> Option<(Milestone, Arc<Report>)> {
+        self.take_milestone_with_request()
+            .map(|(event, snapshot, _)| (event, snapshot))
+    }
+
+    /// Отдельный получатель открывается только при явном согласии.
+    pub fn take_milestone_with_request(
+        &mut self,
+    ) -> Option<(Milestone, Arc<Report>, Option<SendRequest>)> {
         self.milestones.pop_front()
     }
 
@@ -576,7 +585,7 @@ impl Session {
         }
         if self.report.baseline.is_none() {
             self.change().baseline = Some(baseline);
-            self.consent = None;
+            self.consent = Consent::default();
         }
         Ok(())
     }
@@ -629,7 +638,8 @@ impl Session {
 
     fn emit(&mut self, milestone: Milestone) {
         let snapshot = self.freeze();
-        self.milestones.push_back((milestone, snapshot));
+        let request = on_milestone(milestone, &mut self.consent);
+        self.milestones.push_back((milestone, snapshot, request));
     }
 
     /// Отметку времени передают через Tick перед очередной серией одновременных действий.
@@ -705,7 +715,7 @@ impl Session {
             Event::SetStage(stage) => {
                 if self.report.stage != stage {
                     Arc::make_mut(&mut self.report).stage = stage;
-                    self.consent = None;
+                    self.consent = Consent::default();
                 }
             }
             Event::SetNote(note) => {
@@ -719,7 +729,7 @@ impl Session {
             Event::SetDestination(address) => {
                 if self.destination != address {
                     self.destination = address;
-                    self.consent = None;
+                    self.consent = Consent::default();
                 }
             }
             Event::SetConsent(target) => {
@@ -736,7 +746,10 @@ impl Session {
                         return Err(SessionError::InvalidConsent);
                     }
                 }
-                self.consent = target;
+                self.consent = target
+                    .zip(self.destination)
+                    .and_then(|(event, address)| Consent::new(event, address))
+                    .unwrap_or_default();
             }
             Event::Complete => self.close(None)?,
             Event::Interrupt(reason) => self.close(Some(reason))?,
@@ -752,12 +765,15 @@ impl Session {
         {
             value.truncate(code.len());
         }
-        if order.as_ref().is_some_and(|o| !o.is_valid()) {
+        if order
+            .as_ref()
+            .is_some_and(|o| !crate::delivery::intent::valid_order(o))
+        {
             return Err(SessionError::InvalidOrder);
         }
         if self.report.order != order {
             Arc::make_mut(&mut self.report).order = order;
-            self.consent = None;
+            self.consent = Consent::default();
         }
         Ok(())
     }
@@ -1067,7 +1083,7 @@ impl Session {
         report.stop_reason = reason;
         if reason.is_some() {
             report.state = State::Interrupted;
-            self.consent = None;
+            self.consent = Consent::default();
         } else {
             report.state = State::Completed;
             self.emit(Milestone::InspectionCompleted);
