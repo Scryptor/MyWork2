@@ -1,13 +1,23 @@
 import type { DiagnosticEntry } from '$api/DiagnosticEntry';
 import { ApiError, errorReason } from '#lib/api/client.js';
 import { listDiagnostics } from '#lib/api/diagnostics.js';
+import { getToken } from '#lib/api/session.js';
 import { watchListChanges } from '#lib/api/order-events.js';
 import { app } from '#lib/app/context.svelte.js';
 import { onSessionReset } from '#lib/app/session-reset.js';
+import { ru } from '#lib/i18n/ru.js';
+import { exportDiagnosticsKit } from '#lib/platform/network.js';
 import { toast } from '#lib/ui/toast/toast.svelte.js';
 
 export const POLL_MS = 15000;
-type WindowState = { orderId: number | null; reportId: number | null; pending: boolean };
+// Исходный заказ нужен только для возврата. В общих входящих не передаём
+// этот номер ни при импорте файла, ни при сверке выбранного отчёта.
+type WindowState = {
+	originId: number | null;
+	orderId: number | null;
+	reportId: number | null;
+	pending: boolean;
+};
 let view = $state.raw<WindowState | null>(null);
 let pending = $state.raw<DiagnosticEntry[]>([]);
 let active = $state(false);
@@ -15,6 +25,10 @@ let total = $state(0);
 let busy = $state(false);
 let error = $state('');
 let sync = $state(0);
+type ExportKind = 'usb' | 'zip';
+type ExportResult = { tone: 'success' | 'danger'; message: string };
+let exporting = $state<ExportKind | null>(null);
+let exportResult = $state.raw<ExportResult | null>(null);
 
 let lifetime: AbortController | undefined;
 let reading: AbortController | undefined;
@@ -36,6 +50,8 @@ function stop() {
 	view = null;
 	pending = [];
 	active = false;
+	exporting = exportResult = null;
+	sync = 0;
 	total = 0;
 	busy = false;
 	error = '';
@@ -49,6 +65,33 @@ export function lostAccess(e: unknown): boolean {
 	if (e.body?.permission !== 'orders_delete') stop();
 	void app.refreshMe().catch(() => {});
 	return true;
+}
+
+// Во время копирования список может обновиться, свернуть инструкцию
+// или перейти к сверке. Результат принадлежит сеансу, начавшему запись.
+async function saveKit(kind: ExportKind) {
+	if (!lifetime || exporting) return;
+	const { signal } = lifetime;
+	const token = getToken();
+	exporting = kind;
+	exportResult = null;
+	let result: ExportResult;
+	try {
+		const unpack = kind === 'usb';
+		const path = await exportDiagnosticsKit(unpack);
+		if (!path) return;
+		result = { tone: 'success', message: ru.pcDiagnostics.saved(path, unpack) };
+	} catch (reason) {
+		result = {
+			tone: 'danger',
+			message: reason instanceof Error ? reason.message : ru.platform.failed
+		};
+	} finally {
+		if (!signal.aborted) exporting = null;
+	}
+	if (signal.aborted || token !== getToken()) return;
+	if (view?.reportId === null) exportResult = result;
+	else toast.show(result);
 }
 
 function announce(row: DiagnosticEntry) {
@@ -141,17 +184,32 @@ export function startInbox() {
 export function openDiagnostics(orderId?: number) {
 	if (!active) return;
 	clearNotice();
-	view = { orderId: orderId ?? null, reportId: null, pending: false };
+	view = { originId: orderId ?? null, orderId: orderId ?? null, reportId: null, pending: false };
 	if (!reading) void refresh(false);
 }
 
 function openReport(id: number, waiting = true) {
 	if (!active) return;
 	clearNotice();
-	view = { orderId: view?.orderId ?? null, reportId: id, pending: waiting };
+	view = {
+		originId: view?.originId ?? null,
+		orderId: view?.orderId ?? null,
+		reportId: id,
+		pending: waiting
+	};
 }
 
 export const inbox = {
+	get exporting() {
+		return exporting;
+	},
+	get exportResult() {
+		return exportResult;
+	},
+	saveKit,
+	clearExportResult() {
+		exportResult = null;
+	},
 	get active() {
 		return active;
 	},
@@ -164,6 +222,9 @@ export const inbox = {
 	get total() {
 		return total;
 	},
+	get count() {
+		return sync && !error ? total : undefined;
+	},
 	get loading() {
 		return busy;
 	},
@@ -174,15 +235,26 @@ export const inbox = {
 		return sync;
 	},
 	refresh,
-	result(message: string) {
+	result(id: number, message: string) {
+		// Решение уже подтверждено сервером. Даже если перечитать очередь
+		// не удастся, этот отчёт больше не нуждается в сверке.
+		if (pending.some((row) => row.receipt.id === id)) {
+			pending = pending.filter((row) => row.receipt.id !== id);
+			total = pending.length;
+		}
 		clearNotice();
 		notice = toast.show({ tone: 'success', message });
 	},
 	openReport,
+	showWorkshop(workshop: boolean) {
+		if (!view?.originId || view.reportId !== null) return;
+		view = { ...view, orderId: workshop ? null : view.originId };
+	},
 	close() {
+		exportResult = null;
 		view = null;
 	},
 	back() {
-		if (view) view = { orderId: view.orderId, reportId: null, pending: false };
+		if (view) view = { ...view, reportId: null, pending: false };
 	}
 };

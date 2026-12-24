@@ -153,8 +153,21 @@ export interface DiagnosticStatus {
 	package_problem: string | null;
 }
 
-export const diagnosticsStatus = () =>
-	desktopCommand<DiagnosticStatus>('diagnostics_status', { token: getToken() ?? '' });
+export async function diagnosticsStatus(): Promise<DiagnosticStatus> {
+	// Пока хост отвечал, в другом окне могла завершиться установка.
+	let installed: DiagnosticKit | undefined;
+	const unsubscribe = onDiagnosticsKitUpdated((kit) => {
+		installed = kit;
+	});
+	try {
+		const value = await desktopCommand<DiagnosticStatus>('diagnostics_status', {
+			token: getToken() ?? ''
+		});
+		return installed ? { ...value, package: installed, package_problem: null } : value;
+	} finally {
+		unsubscribe();
+	}
+}
 export const configureDiagnostics = (config: DiagnosticConfig) =>
 	desktopCommand<DiagnosticStatus>('configure_diagnostics', { token: getToken() ?? '', config });
 export const installDiagnosticsPackage = () =>
@@ -163,3 +176,25 @@ export const installDiagnosticsPackage = () =>
 	});
 export const openDiagnosticsPage = () =>
 	desktopCommand('open_diagnostics_page', { token: getToken() ?? '' });
+
+// Комплект принадлежит рабочему месту и доступен без включения локальной раздачи.
+export type DiagnosticKit = NonNullable<DiagnosticStatus['package']>;
+export const diagnosticsKit = () => desktopCommand<DiagnosticKit | null>('diagnostics_kit');
+export const exportDiagnosticsKit = (unpack: boolean) =>
+	desktopCommand<string | null>('export_diagnostics_kit', { unpack });
+// Установка продолжается при смене вкладки. Открытым окнам передаём
+// только сведения о комплекте, без адресов и параметров сети.
+const kitListeners = new Set<(kit: DiagnosticKit) => void>();
+
+export function onDiagnosticsKitUpdated(listener: (kit: DiagnosticKit) => void) {
+	kitListeners.add(listener);
+	return () => {
+		kitListeners.delete(listener);
+	};
+}
+
+export async function updateDiagnosticsKit() {
+	const installed = await desktopCommand<DiagnosticKit>('update_diagnostics_kit');
+	for (const listener of kitListeners) listener(installed);
+	return installed;
+}

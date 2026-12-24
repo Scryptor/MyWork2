@@ -135,7 +135,7 @@ it('показывает счётчик, сверяет заказ, посыла
 		reviewed: ['model_mismatch'],
 		note: 'Оставить для сравнения'
 	});
-	expect(await screen.findByText('Нет входящих отчётов')).toBeVisible();
+	expect(await screen.findByText('Сейчас нет отчётов на проверку')).toBeVisible();
 	expect(inbox.total).toBe(0);
 });
 
@@ -208,7 +208,7 @@ it('без номера оставляет входящий без решени�
 	expect(decide).not.toHaveBeenCalled();
 	await userEvent.click(within(dialog).getByRole('button', { name: 'Отклонить отчёт' }));
 	expect(decide).toHaveBeenCalledWith(3, { kind: 'reject', version: 1 });
-	expect(await screen.findByText('Нет входящих отчётов')).toBeVisible();
+	expect(await screen.findByText('Сейчас нет отчётов на проверку')).toBeVisible();
 });
 
 it('работает из уже открытой карточки, показывает предложение и принятый отчёт отдельно', async () => {
@@ -439,7 +439,7 @@ it('сообщение о принятии предыдущего отчёта �
 	await inspect();
 	await userEvent.click(checked());
 	await userEvent.click(button(accept));
-	expect(await screen.findByText('Нет входящих отчётов')).toBeVisible();
+	expect(await screen.findByText('Сейчас нет отчётов на проверку')).toBeVisible();
 	expect(toast.items.some((t) => t.message === 'Отчёт принят в заказ № 1050')).toBe(true);
 	current = receipt(7);
 	await inbox.refresh(false);
@@ -447,3 +447,134 @@ it('сообщение о принятии предыдущего отчёта �
 	await screen.findByRole('button', { name: accept });
 	expect(toast.items.some((t) => t.message === 'Отчёт принят в заказ № 1050')).toBe(false);
 });
+
+const workshopTab = () => screen.getByRole('tab', { name: /Входящие всей мастерской/ });
+const orderTab = () => screen.getByRole('tab', { name: 'Этот заказ' });
+
+it('из заказа показывает обе операции и сохраняет возврат после сверки чужого отчёта', async () => {
+	show();
+	openDiagnostics(71);
+	const order = await screen.findByRole('dialog', { name: 'Диагностика ПК · заказ № 71' });
+	expect(orderTab()).toHaveAttribute('aria-selected', 'true');
+	await waitFor(() => expect(workshopTab()).toHaveAccessibleName('Входящие всей мастерской 1'));
+	expect(within(order).getByRole('heading', { name: 'Проверить компьютер' })).toBeVisible();
+	expect(within(order).getByRole('heading', { name: 'Добавить результат' })).toBeVisible();
+	expect(button('Загрузить .mwdiag')).toBeEnabled();
+	expect(screen.queryByRole('button', { name: /Открыть отчёт/ })).toBeNull();
+	await userEvent.click(button('Открыть входящие (1)'));
+	expect(workshopTab()).toHaveAttribute('aria-selected', 'true');
+	expect(workshopTab()).toHaveFocus();
+	await userEvent.click(button(/Открыть отчёт № 3/));
+	await screen.findByRole('button', { name: accept });
+	expect(loadTarget).toHaveBeenCalledWith(3, null, expect.any(AbortSignal));
+	await userEvent.click(button('К списку'));
+	await screen.findByRole('tab', { name: /Входящие всей мастерской/ });
+	expect(workshopTab()).toHaveAttribute('aria-selected', 'true');
+	await userEvent.click(orderTab());
+	expect(orderTab()).toHaveAttribute('aria-selected', 'true');
+	expect(screen.getByRole('dialog')).toHaveAccessibleName('Диагностика ПК · заказ № 71');
+	expect(screen.queryByRole('button', { name: /Открыть отчёт/ })).toBeNull();
+	expect(decide).not.toHaveBeenCalled();
+});
+
+it('при загрузке из общих входящих не предлагает исходный заказ и не меняет вкладку до ответа', async () => {
+	const importing = Promise.withResolvers<DiagnosticReceipt>();
+	upload.mockReturnValueOnce(importing.promise);
+	show();
+	openDiagnostics(71);
+	await userEvent.click(await screen.findByRole('tab', { name: /Входящие всей мастерской/ }));
+	const file = new File(['report'], 'next.mwdiag');
+	await userEvent.upload(screen.getByLabelText('Выбрать файл .mwdiag'), file);
+	expect(upload).toHaveBeenCalledWith(file, null, expect.any(AbortSignal));
+	await userEvent.click(orderTab());
+	expect(workshopTab()).toHaveAttribute('aria-selected', 'true');
+	importing.resolve(current);
+	await screen.findByRole('button', { name: accept });
+	expect(loadTarget).toHaveBeenCalledWith(3, null, expect.any(AbortSignal));
+	await userEvent.click(checked());
+	await userEvent.click(button(accept));
+	await screen.findByText('Сейчас нет отчётов на проверку');
+	expect(workshopTab()).toHaveAttribute('aria-selected', 'true');
+	expect(workshopTab()).toHaveAccessibleName('Входящие всей мастерской 0');
+	await userEvent.click(orderTab());
+	expect(screen.queryByRole('button', { name: /Открыть отчёт/ })).toBeNull();
+});
+
+it('по ожидающему отчёту предлагает сверку без пустого состояния и оставляет доступ к программе', async () => {
+	show();
+	openDiagnostics(1050);
+	const row = await screen.findByRole('button', { name: /Открыть отчёт № 3/ });
+	expect(row).toHaveTextContent('Сверить');
+	expect(screen.queryByText(/пока нет/)).toBeNull();
+	expect(button('Проверить компьютер')).toHaveAttribute('aria-expanded', 'false');
+	expect(button('Загрузить .mwdiag')).toBeEnabled();
+	await userEvent.click(button('Проверить компьютер'));
+	expect(screen.getByRole('link', { name: 'Скачать ZIP' })).toBeVisible();
+});
+
+it('из верхней панели открывает пустую очередь без привязки и позволяет получить программу', async () => {
+	listing.mockResolvedValue(empty);
+	show();
+	await userEvent.click(await screen.findByRole('button', { name: 'Входящие диагностики · 0' }));
+	const queue = await screen.findByRole('dialog', { name: 'Входящие диагностики' });
+	expect(within(queue).queryByRole('tab')).toBeNull();
+	expect(queue).toHaveTextContent('Входящие всей мастерской');
+	expect(queue).toHaveTextContent('Сейчас нет отчётов на проверку');
+	expect(queue).toHaveTextContent('14 дней');
+	expect(button('Загрузить .mwdiag')).toBeEnabled();
+	await userEvent.click(button('Проверить компьютер'));
+	expect(screen.getByRole('link', { name: 'Скачать ZIP' })).toBeVisible();
+});
+
+it('пока ответа нет или он ошибочный, скрывает старый счётчик и не обещает пустую очередь', async () => {
+	const initial = Promise.withResolvers<DiagnosticPage>();
+	listing.mockReturnValueOnce(initial.promise);
+	show();
+	openDiagnostics(71);
+	const queue = await screen.findByRole('tab', { name: 'Входящие всей мастерской' });
+	await userEvent.click(queue);
+	expect(screen.getByText('Загружаем отчёты…')).toBeVisible();
+	expect(screen.queryByText('Сейчас нет отчётов на проверку')).toBeNull();
+	initial.resolve({ ...empty, total: 1, items: [entry(current)] });
+	await waitFor(() => expect(queue).toHaveAccessibleName('Входящие всей мастерской 1'));
+	listing.mockRejectedValueOnce(new ApiError(0, 'network', 'Не удалось подключиться', null));
+	await userEvent.click(button('Обновить'));
+	expect(await screen.findByText(/Не удалось подключиться/)).toBeVisible();
+	expect(queue).toHaveAccessibleName('Входящие всей мастерской');
+	expect(screen.queryByText('Сейчас нет отчётов на проверку')).toBeNull();
+	listing.mockResolvedValue(empty);
+	await userEvent.click(button('Повторить'));
+	await screen.findByText('Сейчас нет отчётов на проверку');
+	expect(queue).toHaveAccessibleName('Входящие всей мастерской 0');
+	await userEvent.click(orderTab());
+	expect(button('Открыть входящие')).toBeEnabled();
+});
+
+it.each(['accept', 'reject'])(
+	'сразу убирает решённый отчёт после %s, даже если обновление очереди не прошло',
+	async (action) => {
+		listing.mockResolvedValue({ ...empty, items: [entry(current), entry(receipt(7))], total: 2 });
+		show();
+		openDiagnostics();
+		await userEvent.click(await screen.findByRole('button', { name: /Открыть отчёт № 3/ }));
+		await screen.findByRole('button', { name: accept });
+		const next = Promise.withResolvers<DiagnosticPage>();
+		listing.mockReturnValueOnce(next.promise);
+		if (action === 'accept') {
+			await userEvent.click(checked());
+			await userEvent.click(button(accept));
+		} else {
+			await userEvent.click(button('Отклонить'));
+			const dialog = await screen.findByRole('alertdialog');
+			await userEvent.click(within(dialog).getByRole('button', { name: 'Отклонить отчёт' }));
+		}
+		await screen.findByRole('button', { name: /Открыть отчёт № 7/ });
+		expect(screen.queryByRole('button', { name: /Открыть отчёт № 3/ })).toBeNull();
+		expect(inbox.count).toBe(1);
+		next.reject(new ApiError(0, 'network', 'Не удалось подключиться', null));
+		await screen.findByText(/Не удалось подключиться/);
+		expect(screen.queryByRole('button', { name: /Открыть отчёт № 3/ })).toBeNull();
+		expect(button(/Открыть отчёт № 7/)).toBeEnabled();
+		expect(inbox.count).toBeUndefined();
+	}
+);

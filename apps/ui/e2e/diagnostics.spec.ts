@@ -123,6 +123,33 @@ test('из карточки принимает оригинал один раз,
 	const { id } = await make(api);
 	expect(id).toBe(1050);
 	await loadCard(page, id);
+	const order = history(page, id);
+	const own = order.getByRole('tab', { name: 'Этот заказ' });
+	const workshop = order.getByRole('tab', { name: 'Входящие всей мастерской 0' });
+	await expect(own).toHaveAttribute('aria-selected', 'true');
+	await expect(order.getByRole('link', { name: 'Скачать ZIP' })).toHaveAttribute(
+		'href',
+		/MyWorkDiagnostics-0.2.0-win-x64-trial.zip$/
+	);
+	await expect(btn(order, 'Загрузить .mwdiag')).toBeVisible();
+	await tidy(page, order, 'первый запуск');
+	await capture(page, 'Start', order);
+	await own.press('ArrowRight');
+	await expect(workshop).toBeFocused();
+	await expect(order.getByText('Сейчас нет отчётов на проверку')).toBeVisible();
+	await capture(page, 'Workshop-empty', order);
+	await page.setViewportSize({ width: 350, height: 710 });
+	await expect(order).toHaveClass(/phone/);
+	await tidy(page, order, 'пустая очередь на телефоне');
+	await workshop.press('ArrowLeft');
+	await expect(own).toBeFocused();
+	await tidy(page, order, 'первый запуск на телефоне');
+	await capture(page, 'Start-mobile', order);
+	await btn(order, 'По сети').click();
+	await expect(order).toContainText('Настройки → Сеть → Диагностика ПК');
+	await tidy(page, order, 'сеть на телефоне');
+	await page.setViewportSize({ width: 1366, height: 900 });
+	await btn(order, 'По сети').click();
 	const first = await receive(page, '01-before');
 	await expect(approve(page, id)).toBeEnabled();
 	await expect(review(page).getByRole('img', { name: /Температура/ })).toBeVisible();
@@ -219,6 +246,23 @@ test('отчёт без номера приходит второму масте�
 		await pending(page).click();
 		const row = await receive(page, '03-keyboard');
 		await expect(review(page).getByText('Серийный номер не указан').first()).toBeVisible();
+		await btn(review(page), 'К списку').click();
+		await expect(reportButton(queue(page), row.id)).toContainText('Сверить');
+		await capture(page, 'Workshop', queue(page));
+		await loadCard(page, id);
+		const historyDialog = history(page, id);
+		await historyDialog.getByRole('tab', { name: 'Входящие всей мастерской 1' }).click();
+		await reportButton(historyDialog, row.id).click();
+		await expect(box(review(page))).toHaveValue('');
+		await btn(review(page), 'К списку').click();
+		await expect(
+			historyDialog.getByRole('tab', { name: 'Входящие всей мастерской 1' })
+		).toHaveAttribute('aria-selected', 'true');
+		await historyDialog.getByRole('tab', { name: 'Этот заказ' }).click();
+		await expect(reportButton(historyDialog, row.id)).toHaveCount(0);
+		await historyDialog.getByRole('tab', { name: 'Входящие всей мастерской 1' }).click();
+		await reportButton(historyDialog, row.id).click();
+		await expect(box(review(page))).toHaveValue('');
 		await expect(approve(page, id)).toHaveCount(0);
 		await coworker.bringToFront();
 		await coworker.evaluate(() => window.dispatchEvent(new Event('focus')));
@@ -235,7 +279,7 @@ test('отчёт без номера приходит второму масте�
 		await chooseOrder(coworker, id);
 		await expect(approve(coworker, id)).toBeEnabled();
 		await approve(coworker, id).click();
-		await expect(queue(coworker).getByText('Нет входящих отчётов')).toBeVisible();
+		await expect(queue(coworker).getByText('Сейчас нет отчётов на проверку')).toBeVisible();
 		await page.bringToFront();
 		await page.evaluate(() => window.dispatchEvent(new Event('focus')));
 		await expect(accepted(page).getByText(/уже принят в заказ/)).toBeVisible();
@@ -316,7 +360,7 @@ test('конфликт устраняется осознанной сверко�
 	await expect(send).toBeEnabled();
 	await capture(page, 'Move', move);
 	await send.click();
-	await expect(history(page, old.id).getByText(/пока нет принятых/)).toBeVisible();
+	await expect(history(page, old.id).getByText(/пока нет отчётов/)).toBeVisible();
 	await btn(history(page, old.id), 'Закрыть').first().click();
 	await expect(panel).toBeVisible();
 	expect((await list(api, old.id)).total).toBe(0);
@@ -385,7 +429,7 @@ test('отклонение и отказ при повреждённом фай�
 	await expect(review(page)).toBeVisible();
 	await btn(review(page), 'Отклонить').click();
 	await btn(page.getByRole('alertdialog'), 'Отклонить отчёт').click();
-	await expect(modal.getByText(/пока нет принятых/)).toBeVisible();
+	await expect(modal.getByText(/пока нет отчётов/)).toBeVisible();
 	const duplicate = await upload(page, sample('07-no-sensors'));
 	expect(duplicate.status()).toBe(200);
 	await expect(modal.getByRole('alert')).toContainText(/уже отклонили/);

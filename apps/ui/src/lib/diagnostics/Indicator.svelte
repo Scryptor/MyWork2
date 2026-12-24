@@ -4,7 +4,12 @@
 	import IconButton from '#lib/ui/IconButton.svelte';
 	import { inbox, openDiagnostics } from './inbox.svelte.js';
 	const label = $derived(
-		ru.pcDiagnostics.incoming + (inbox.error ? ' · не удалось обновить' : ' · ' + inbox.total)
+		ru.pcDiagnostics.incoming +
+			(inbox.error
+				? ' · не удалось обновить'
+				: inbox.count === undefined
+					? ''
+					: ' · ' + inbox.count)
 	);
 </script>
 

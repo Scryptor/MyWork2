@@ -45,6 +45,7 @@ function show(status: DiagnosticStatus = enabled, online: unknown = host, manage
 	fakeDesktop();
 	setToken(token, false, 1);
 	const actions = {
+		update: vi.fn().mockResolvedValue(status.package),
 		configure: vi.fn().mockResolvedValue(status),
 		install: vi.fn().mockResolvedValue(null),
 		open: vi.fn().mockResolvedValue(undefined),
@@ -54,6 +55,8 @@ function show(status: DiagnosticStatus = enabled, online: unknown = host, manage
 		switch (command) {
 			case 'network_status':
 				return online;
+			case 'update_diagnostics_kit':
+				return actions.update();
 			case 'diagnostics_status':
 				return actions.status(args);
 			case 'configure_diagnostics':
@@ -211,4 +214,52 @@ it('показывает ошибку отзыва прав и очищает у
 	expect(await screen.findByText('Войдите как администратор')).toBeVisible();
 	expect(screen.queryByText(enabled.page_url!)).toBeNull();
 	expect(screen.queryByText(enabled.code)).toBeNull();
+});
+
+it('в настройках QR соответствует действующей странице, обновление комплекта сохраняет правки порта', async () => {
+	const api = show();
+	await choose();
+	const qr = await screen.findByRole('img', { name: /QR-код страницы скачивания/ });
+	expect(qr).toBeVisible();
+	await userEvent.clear(input());
+	await userEvent.type(input(), '37411');
+	const changed = { ...enabled.package!, version: '0.2.1', sha256: 'ad'.repeat(32) };
+	api.update.mockResolvedValueOnce(changed);
+	api.status.mockResolvedValueOnce({ ...enabled, package: changed });
+	await userEvent.click(button('Проверить обновления'));
+	await screen.findByText(changed.sha256);
+	expect(screen.getByText(/установлена версия 0.2.1/i)).toBeVisible();
+	expect(input()).toHaveValue('37411');
+	expect(save()).toBeEnabled();
+	api.status.mockResolvedValueOnce({ ...enabled, package: changed, page_url: null });
+	await userEvent.click(button('Обновить состояние'));
+	await waitFor(() => expect(qr).not.toBeInTheDocument());
+	expect(screen.queryByText(enabled.page_url!)).toBeNull();
+	expect(copy()).toBeDisabled();
+});
+
+it('при отзыве разрешения во время обновления убирает прежний QR и код получателя', async () => {
+	const api = show();
+	await choose();
+	await screen.findByText(enabled.page_url!);
+	api.status.mockRejectedValueOnce(new Error('Войдите как администратор'));
+	await userEvent.click(button('Проверить обновления'));
+	await screen.findByText('Войдите как администратор');
+	expect(screen.queryByText(enabled.page_url!)).toBeNull();
+	expect(screen.queryByText(enabled.code)).toBeNull();
+	expect(screen.queryByRole('img', { name: /QR-код страницы скачивания/ })).toBeNull();
+});
+
+it('при ошибке обновления оставляет доступную сборку и сохраняет введённый порт', async () => {
+	const api = show();
+	await choose();
+	await screen.findByText(enabled.page_url!);
+	await userEvent.clear(input());
+	await userEvent.type(input(), '37411');
+	api.update.mockRejectedValueOnce(new Error('Связь с GitHub прервана'));
+	await userEvent.click(button('Проверить обновления'));
+	await screen.findByText('Связь с GitHub прервана');
+	expect(screen.getByText(enabled.package!.sha256)).toBeVisible();
+	expect(input()).toHaveValue('37411');
+	expect(save()).toBeEnabled();
 });

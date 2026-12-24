@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { artifacts, context, downloadAsset, getDraft, id, unpack, verifyNotes } from './release-github.mjs';
 import { check, fingerprint, hash } from './release-inputs.mjs';
-import { fileHash, releaseConfig, repository, signMacArchive, signVps } from './update-release.mjs';
+import { fileHash, releaseConfig, repository, signDiagnostics, signMacArchive, signVps } from './update-release.mjs';
 
 const archive = '90-MyWork.app.tar.gz';
 const imageName = version => 'MyWork-Server_' + version + '_docker_amd64.tar.gz';
@@ -63,10 +63,11 @@ export async function signVerified(folder, { input, draft, imageHash, postgres }
 	check(await digest(image) === imageHash, 'Образ VPS изменился после проверки');
 	const path = join(folder, archive);
 	const mac = await signMacArchive({ path, version, publicKey, sha256: asset.digest.slice(7), env });
+	const diagnostics = await signDiagnostics({ folder, tag, publicKey, env });
 	const vps = await signVps({ image, version, postgres, publicKey, env });
 	check(JSON.parse(vps.payload).sha256 === imageHash, 'Изменился подписываемый образ VPS');
 	return { tag, sha, build, draft: draft.id, run: id(env.GITHUB_RUN_ID), fingerprint: env.MAC_FINGERPRINT,
-		pubDate: new Date().toISOString(), mac, vps };
+		pubDate: new Date().toISOString(), mac, vps, diagnostics };
 }
 
 if (fileURLToPath(import.meta.url) === process.argv[1]) {
@@ -80,6 +81,6 @@ if (fileURLToPath(import.meta.url) === process.argv[1]) {
 		const receipt = JSON.parse(readFileSync(join(folder, 'verified.json'), 'utf8'));
 		const signed = await signVerified(folder, receipt, env);
 		writeFileSync(join(folder, 'signatures.json'), JSON.stringify(signed), { flag: 'wx' });
-		console.log('Подписи пакета обновления и описания VPS проверены для ' + signed.tag);
+		console.log('Подписи пакета обновления, диагностики и описания VPS проверены для ' + signed.tag);
 	}
 }

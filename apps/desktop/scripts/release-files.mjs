@@ -2,7 +2,8 @@
 import { constants, copyFileSync, lstatSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { check, fingerprint, macFiles, serverFiles, verifyDraft } from './release-inputs.mjs';
-import { fileHash, manifestFiles } from './update-release.mjs';
+import { checkedBytes, kit as defaultKit } from './diagnostics-kit.mjs';
+import { fileHash, manifestFiles, verifyDiagnostics } from './update-release.mjs';
 
 const read = path => readFileSync(path, 'utf8');
 const copy = (src, dest) => copyFileSync(src, dest, constants.COPYFILE_EXCL);
@@ -74,7 +75,26 @@ export async function syncDraft(input, id, files, readDraft, upload) {
 	return draft;
 }
 
-export async function assemble(input, mac, signed, root) {
+async function diagnosticFiles(root, input, signed, kit) {
+	const folder = join(root, 'diagnostics');
+	mkdirSync(folder);
+	await verifyDiagnostics({ folder, tag: input.tag, publicKey: input.publicKey, signed, kit });
+	const file = (name, label, data) => {
+		const path = join(folder, name);
+		save(path, data);
+		return { name, label, path };
+	};
+	const { zip, guide } = kit;
+	return [
+		file(zip.name, 'Скачать MyWork Diagnostics ' + kit.version + ' для Windows x64, пробная версия (.zip)',
+			checkedBytes(zip, kit.read(zip))),
+		file(guide.name, 'Памятка мастера по диагностике ПК (.pdf)', checkedBytes(guide, kit.read(guide))),
+		file('diagnostics.json', 'Подписанная опись обновления MyWork Diagnostics',
+			JSON.stringify({ payload: signed.payload, signature: signed.signature }))
+	];
+}
+
+export async function assemble(input, mac, signed, root, kit = defaultKit) {
 	const { version, publicKey, notes } = input;
 	const [dmg, server, archive] = mac;
 	const macDir = join(root, 'mywork-macos-universal');
@@ -96,6 +116,7 @@ export async function assemble(input, mac, signed, root) {
 	const [windows, linux] = serverFiles(version);
 	sources.push({ ...windows, path: join(root, 'mywork-server-windows_x64', windows.name.slice(3)) },
 		{ ...linux, path: join(root, 'mywork-server-linux_x64', linux.name.slice(3)) }, server);
+	sources.push(...await diagnosticFiles(root, input, signed.diagnostics, kit));
 	sources.sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
 
 	const dir = join(root, 'files');
@@ -109,7 +130,7 @@ export async function assemble(input, mac, signed, root) {
 		if (original) check(file.digest === original.digest, 'Локальный пакет изменился — ' + file.name);
 		files.push(file);
 	}
-	check(files.length === 14, 'Не хватает файлов для расчёта контрольных сумм');
+	check(files.length === 17, 'Не хватает файлов для расчёта контрольных сумм');
 	const name = '99-SHA256SUMS.txt';
 	const sums = join(dir, name);
 	save(sums, files.map(f => f.digest.slice(7) + '  ' + f.name + '\n').join(''));

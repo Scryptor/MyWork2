@@ -279,6 +279,8 @@ test('Linux подписывает именно сверенный архив и
 	await assert.rejects(attempt({}, 'замена'));
 	await assert.rejects(attempt({}, archive, 'другой образ'));
 	const signed = await attempt();
+	assert.equal(JSON.parse(signed.diagnostics.payload).tag, tag);
+	assert.equal(JSON.parse(signed.diagnostics.payload).size, 41329608);
 	assert.equal(signed.fingerprint, env.MAC_FINGERPRINT);
 	assert.equal(signed.run, 210);
 	assert.equal(signed.draft, 8);
@@ -292,11 +294,37 @@ test('Linux подписывает именно сверенный архив и
 	assert.ok(!JSON.stringify(signed).includes(env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD));
 });
 
-test('полный выпуск содержит 15 файлов, четыре проверяемых подписи и повторяемый манифест', async () => {
+const testKit = () => {
+	const fixture = (name, value) => ({ name, size: Buffer.byteLength(value),
+		sha256: createHash('sha256').update(value).digest('hex') });
+	return {
+		version: '0.2.0',
+		zip: fixture('MyWorkDiagnostics-0.2.0-win-x64-trial.zip', 'учебный комплект'),
+		guide: fixture('MyWorkDiagnostics-0.2.0-guide.pdf', 'памятка'),
+		read: item => Buffer.from(item.name.endsWith('.zip') ? 'учебный комплект' : 'памятка')
+	};
+};
+
+test('изменённый архив или памятка диагностики останавливают выдачу комплекта', async () => {
+	const { checkedBytes, kit } = await import('./diagnostics-kit.mjs');
+	const sample = testKit();
+	assert.equal(kit.zip.size, 41329608);
+	assert.equal(kit.zip.sha256, 'f5bdc8e8d82fa156e04134c58f7933ca6251fc74b1d0957ca8056d0fdf732682');
+	for (const item of [sample.zip, sample.guide]) {
+		const bytes = sample.read(item);
+		assert.deepEqual(checkedBytes(item, bytes), bytes);
+		assert.throws(() => checkedBytes(item, bytes.subarray(1)));
+		assert.throws(() => checkedBytes(item, Buffer.alloc(bytes.length)));
+	}
+});
+
+test('полный выпуск содержит 18 файлов, проверенные подписи и отдельную опись диагностики', async () => {
 	const { cpSync } = await import('node:fs');
 	const { assemble } = await import('./release-files.mjs');
 	const { hash, macFiles, serverFiles } = await import('./release-inputs.mjs');
-	const { signVps } = await import('./update-release.mjs');
+	const { signVps, signDiagnostics } = await import('./update-release.mjs');
+	const kit = testKit();
+	const diagnostics = await signDiagnostics({ folder: mkdtempSync(join(dir, 'kit-')), kit, tag, publicKey, env: signingEnv });
 	const input = { version, tag, sha: source.sha, build: 108, publicKey, notes: body };
 	const staged = macFiles(version).map(item => {
 		const path = item.name.startsWith('12-') ? join(dir, item.name) : join(root, 'mywork-macos-universal', item.name);
@@ -310,7 +338,7 @@ test('полный выпуск содержит 15 файлов, четыре �
 	const postgres = 'postgres:17-bookworm@sha256:' + 'c'.repeat(64);
 	writeFileSync(image, 'Образ для сервера');
 	const vps = await signVps({ image, version, postgres, publicKey, env: signingEnv });
-	const signed = { mac: readFileSync(paths[2] + '.sig', 'utf8'), vps, pubDate: '2026-12-15T13:02:01.123Z' };
+	const signed = { diagnostics, mac: readFileSync(paths[2] + '.sig', 'utf8'), vps, pubDate: '2026-12-15T13:02:01.123Z' };
 	const attempt = (changes = {}, modify = () => {}) => {
 		const folder = mkdtempSync(join(dir, 'final-'));
 		for (const [i, platform] of ['windows_x64', 'linux_x64'].entries()) {
@@ -324,14 +352,22 @@ test('полный выпуск содержит 15 файлов, четыре �
 		cpSync(image, join(folder, 'mywork-vps', name));
 		writeFileSync(join(folder, 'mywork-vps', 'postgres-image.txt'), postgres + '\n');
 		modify(folder);
-		return assemble(input, staged, { ...signed, ...changes }, folder);
+		return assemble(input, staged, { ...signed, ...changes }, folder, kit);
 	};
 	const packages = await attempt();
-	assert.equal(packages.length, 15);
+	assert.equal(packages.length, 18);
+	const meta = JSON.parse(readFileSync(packages.find(f => f.name === 'diagnostics.json').path, 'utf8'));
+	assert.deepEqual(meta, diagnostics);
+	assert.deepEqual(JSON.parse(meta.payload), { kind: 'mywork-diagnostics-v1', version: kit.version,
+		size: kit.zip.size, sha256: kit.zip.sha256, signed: false, tag, name: kit.zip.name });
+	assert.ok(Buffer.from(meta.signature, 'base64').toString().includes('file:diagnostics-manifest.json\tversion:0.2.0'));
+	await assert.rejects(attempt({ diagnostics: { ...diagnostics, signature: vps.signature } }));
+	await assert.rejects(attempt({ diagnostics: { ...diagnostics, payload: diagnostics.payload.replace(tag, 'v1.0.0') } }));
+	await assert.rejects(attempt({ diagnostics: undefined }));
 	assert.deepEqual(packages.map(f => f.name.slice(0, 2)).sort(),
-		['01','02','03','04','10','11','12','13','90','91','92','93','94','99','la']);
+		['01','02','03','04','10','11','12','13','90','91','92','93','94','99','My','My','di','la']);
 	const sums = readFileSync(packages.find(f => f.name.startsWith('99-')).path, 'utf8');
-	assert.equal(sums.trimEnd().split('\n').length, 14);
+	assert.equal(sums.trimEnd().split('\n').length, 17);
 	for (const file of packages) {
 		assert.equal(basename(file.path), file.name);
 		assert.match(file.label, /[а-яА-Я]/);
@@ -354,7 +390,9 @@ test('клиент от подготовки Mac до дозагрузки то�
 	const { cpSync, readdirSync } = await import('node:fs');
 	const { runRelease } = await import('./mac-release.mjs');
 	const { macFiles, hash, serverFiles } = await import('./release-inputs.mjs');
-	const { signVps } = await import('./update-release.mjs');
+	const { signVps, signDiagnostics } = await import('./update-release.mjs');
+	const kit = testKit();
+	const diagnostics = await signDiagnostics({ folder: mkdtempSync(join(dir, 'kit-')), kit, tag, publicKey, env: signingEnv });
 	const input = { ...source, tools: 'e'.repeat(40), build: 115, run: { id: 115, run_number: 4 }, notes: body, publicKey };
 	const work = mkdtempSync(join(dir, 'cli-'));
 	mkdirSync(join(work, 'source/docs/releases'), { recursive: true });
@@ -378,6 +416,7 @@ test('клиент от подготовки Mac до дозагрузки то�
 	const remote = { ...draft, assets: [] };
 	let signed, failed = false;
 	const github = {
+		kit,
 		localContext(t, b) { assert.equal(t, tag); assert.equal(b, 115); return input; },
 		sameTools(built, head) { assert.equal(head, input.tools); if (built !== head) throw Error('Чужие инструменты'); },
 		findDraft: () => structuredClone(remote),
@@ -428,7 +467,7 @@ test('клиент от подготовки Mac до дозагрузки то�
 	assert.equal(remote.assets.length, 3);
 	assert.equal((await stage()).fingerprint, fingerprint);
 	assert.ok(command.includes('--ref main') && command.includes('draft=8') && command.includes('build=115'));
-	signed = { tag, sha: input.sha, build: 115, draft: 8, run: 116, fingerprint: hash('другой'),
+	signed = { diagnostics, tag, sha: input.sha, build: 115, draft: 8, run: 116, fingerprint: hash('другой'),
 		pubDate: new Date().toISOString(), mac: readFileSync(paths[2] + '.sig', 'utf8'), vps };
 	await assert.rejects(complete());
 	assert.equal(remote.assets.length, 3);
@@ -436,9 +475,9 @@ test('клиент от подготовки Mac до дозагрузки то�
 	await assert.rejects(complete(), /обрыв/);
 	assert.equal(remote.assets.length, 9);
 	const finished = await complete();
-	assert.equal(remote.assets.length, 15);
+	assert.equal(remote.assets.length, 18);
 	assert.deepEqual(finished.draft, remote);
-	assert.equal(readdirSync(join(finished.root, 'files')).length, 15);
+	assert.equal(readdirSync(join(finished.root, 'files')).length, 18);
 	assert.deepEqual((await complete()).draft, remote);
 	await assert.rejects(stage());
 });

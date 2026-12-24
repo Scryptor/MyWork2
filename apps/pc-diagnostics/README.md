@@ -1,5 +1,9 @@
 # MyWork Diagnostics
 
+[Скачать MyWork Diagnostics 0.2.0 для Windows x64, ZIP](https://github.com/Scryptor/MyWork2/releases/download/v3.0.0/MyWorkDiagnostics-0.2.0-win-x64-trial.zip) · [Памятка мастера, PDF](https://github.com/Scryptor/MyWork2/releases/download/v3.0.0/MyWorkDiagnostics-0.2.0-guide.pdf)
+
+В настольной MyWork 3.0.1 откройте **Диагностика ПК** в заказе и нажмите **Сохранить на флешку**. MyWork сама распакует комплект. Для работы в браузере или с версией 3.0.0 используйте ZIP. [Как передать результат в заказ](../../docs/pc-diagnostics.md#как-принять-отчёт).
+
 Распакуйте всю папку `MyWorkDiagnostics` на флешку или локальный диск и откройте **MyWorkDiagnostics.exe** от обычного пользователя. **Устанавливать .NET Framework, .NET, MyWork или PowerShell на компьютере клиента не нужно.** Среда .NET 10 для Windows x64 входит в [автономную поставку](https://learn.microsoft.com/en-us/dotnet/core/deploying/#publish-as-self-contained) отдельного сборщика. Окно написано на Rust. Утилита не устанавливает службы и драйверы.
 
 Цели проверки совместимости — Windows 10 22H2 и Windows 11 x64. У конкретных редакций и сборок ОС разные [сроки поддержки .NET](https://learn.microsoft.com/en-us/dotnet/core/install/windows). Испытания на физических компьютерах ещё предстоят.

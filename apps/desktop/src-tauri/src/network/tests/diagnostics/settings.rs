@@ -534,3 +534,105 @@ async fn first_upgrade_pins_the_adapter_once_and_recovers_when_settings_are_read
         net.stop().await;
     }
 }
+
+#[tokio::test]
+async fn workstation_and_running_host_use_the_local_kit_without_network_changes() {
+    use crate::network::diagnostics::package::fixtures::{FIRST, FIRST_ZIP, KEY};
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+
+    for (_, db) in mw_db::testing::all_backends().await {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path();
+        let workstation = Network::start(data, data, None, Settings::default()).await;
+        let builtin = option_env!("MW_DIAGNOSTICS_ZIP").map(|path| std::fs::read(path).unwrap());
+        assert_eq!(
+            workstation.kit.current().map(|kit| kit.bytes().to_vec()),
+            builtin
+        );
+        assert!(workstation.state.lock().await.host.is_none());
+        assert!(!data.join(FILE).exists());
+        drop(workstation);
+
+        let core = Core::open(db, Arc::new(mw_core::SystemClock), "UTC")
+            .await
+            .unwrap();
+        let token = admin(&core).await;
+        let net = Network::start(data, data, Some(core.clone()), Settings::default()).await;
+        let mut host = Host::start_with_catalog(&core, data, data, 0, true, net.kit.clone())
+            .await
+            .unwrap();
+        host.distribution.test_network(&[ADAPTER]);
+        let port = spare_listener().await.local_addr().unwrap().port();
+        let config = DiagnosticConfig {
+            port,
+            ..host.diagnostic_defaults(true)
+        };
+        attach(&net, host, config).await;
+        let before = net.diagnostics_status(&token).await.unwrap();
+        let fallback = net.kit.current();
+        if let Some(original) = builtin {
+            assert_eq!(
+                address(port, DOWNLOAD).await.bytes().await.unwrap(),
+                original
+            );
+        } else {
+            assert_eq!(
+                address(port, DOWNLOAD).await.status(),
+                StatusCode::NOT_FOUND
+            );
+        }
+
+        let next = STANDARD.decode(FIRST_ZIP).unwrap();
+        let expected = &next;
+        let fetch = |url: String, limit: u64, _| async move {
+            match url.as_str() {
+                "https://github.com/Scryptor/MyWork2/releases/latest/download/diagnostics.json" => {
+                    assert!(limit <= 16384);
+                    Ok(FIRST.as_bytes().to_vec())
+                }
+                "https://github.com/Scryptor/MyWork2/releases/download/v3.0.1/MyWorkDiagnostics-0.2.1-win-x64-trial.zip" =>
+                {
+                    assert_eq!(limit, expected.len() as u64);
+                    Ok(expected.to_vec())
+                }
+                _ => panic!("Неожиданный адрес {url}"),
+            }
+        };
+        net.kit.refresh(data.into(), KEY, fetch).await.unwrap();
+        let shown = net.diagnostics_status(&token).await.unwrap();
+        assert_eq!(shown.package.unwrap().version, "0.2.1");
+        assert_eq!(shown.config, config);
+        assert_eq!(shown.page_url, before.page_url);
+        assert_eq!(shown.receive_address, before.receive_address);
+        assert_eq!(address(port, DOWNLOAD).await.bytes().await.unwrap(), next);
+        let restored = Catalog::restore(data, fallback, KEY).current().unwrap();
+        assert_eq!(restored.bytes(), next);
+        if let Some(original) = option_env!("MW_DIAGNOSTICS_ZIP") {
+            assert!(
+                net.install_diagnostic_file(&token, original.into())
+                    .await
+                    .is_err()
+            );
+        }
+        let same = net
+            .kit
+            .refresh(data.into(), KEY, |url, _, _| async move {
+                assert!(url.ends_with("/diagnostics.json"));
+                Ok(FIRST.as_bytes().to_vec())
+            })
+            .await
+            .unwrap();
+        assert_eq!(same.version, "0.2.1");
+        assert!(
+            net.kit
+                .refresh(data.into(), KEY, |_, _, _| async {
+                    Err("Нет сети".into())
+                })
+                .await
+                .is_err()
+        );
+        assert_eq!(address(port, DOWNLOAD).await.bytes().await.unwrap(), next);
+        assert!(!data.join(FILE).exists());
+        net.stop().await;
+    }
+}

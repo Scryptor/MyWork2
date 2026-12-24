@@ -17,6 +17,7 @@ use crate::vps::Transport;
 pub(crate) use tls::{code, fingerprint};
 pub(crate) use vps::VpsHold;
 
+use diagnostics::package::Catalog;
 use host::{Host, PreparedPhone};
 use lan::{LanHttp, PhoneHttps, PhoneStatus};
 use mw_core::Core;
@@ -224,6 +225,7 @@ impl Settings {
 }
 
 pub(crate) struct Network {
+    kit: Catalog,
     data: PathBuf,
     ui: PathBuf,
     core: Option<Core>,
@@ -321,6 +323,7 @@ impl Network {
         core: Option<Core>,
         settings: Settings,
     ) -> Arc<Self> {
+        let kit = Catalog::open(data).await;
         let mut state = Session {
             settings,
             vps_relay: None,
@@ -329,7 +332,7 @@ impl Network {
             problem: None,
         };
         if let (Some(core), Some(port)) = (&core, state.settings.host) {
-            match Host::start(core, data, ui, port, false).await {
+            match Host::start_with_catalog(core, data, ui, port, false, kit.clone()).await {
                 Ok(mut host) => {
                     if let Some(phone) = &state.settings.phone {
                         match PreparedPhone::https(port, core, data, phone).await {
@@ -347,6 +350,7 @@ impl Network {
             }
         }
         Arc::new(Self {
+            kit,
             data: data.into(),
             ui: ui.into(),
             core,
@@ -605,7 +609,9 @@ impl Network {
             } else {
                 None
             };
-            let mut host = Host::start(core, &self.data, &self.ui, port, false).await?;
+            let mut host =
+                Host::start_with_catalog(core, &self.data, &self.ui, port, false, self.kit.clone())
+                    .await?;
             let config = *settings
                 .diagnostics
                 .get_or_insert_with(|| host.diagnostic_defaults(state.settings.host.is_none()));

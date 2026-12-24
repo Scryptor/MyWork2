@@ -100,7 +100,7 @@ export async function runRelease(args, api = github) {
 	};
 	checkedDraft();
 	await downloadPackages(api, input, entries, cache, root);
-	const files = await assemble(input, mac, signed, root);
+	const files = await assemble(input, mac, signed, root, api.kit);
 	const complete = await syncDraft(input, draft.id, files, checkedDraft, upload);
 	return { draft: complete, root };
 }

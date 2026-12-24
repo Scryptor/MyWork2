@@ -117,6 +117,8 @@ jobs:
       - name: Проверить выпуск с одноразовой тестовой подписью
         if: runner.os == 'Linux'
         run: node --test apps/desktop/scripts/update-release.test.mjs
+      - name: Подготовить проверенный архив MyWork Diagnostics для встраивания
+        run: node apps/desktop/scripts/diagnostics-kit.mjs
       - name: Собрать установщики без механизма обновления
         if: inputs.mode == 'manual'
         working-directory: apps/desktop

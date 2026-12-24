@@ -52,7 +52,10 @@
 								>{/if}
 							{#if r.note}<span class="note">{r.note}</span>{/if}
 						</span>
-						<ChevronRight size={16} aria-hidden="true" />
+						<span class="action">
+							{#if waiting}{t.verify}{/if}
+							<ChevronRight size={16} aria-hidden="true" />
+						</span>
 					</button>
 				</li>
 			{/each}
@@ -125,8 +128,12 @@
 		-webkit-box-orient: vertical;
 		overflow: hidden;
 	}
-	button :global(svg) {
+	.action {
+		display: inline-flex;
+		align-items: center;
+		gap: var(--space-1);
 		flex: none;
-		color: var(--text-2);
+		color: var(--accent-text);
+		font-weight: 500;
 	}
 </style>

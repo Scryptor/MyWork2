@@ -1,6 +1,6 @@
 //! Основной HTTPS для рабочих мест и один необязательный порт для телефона.
 //! У каждого своя остановка подписок, у обоих одна база и общий лимит попыток входа.
-use super::diagnostics::{Distribution, LocalAddress, Receiver};
+use super::diagnostics::{Distribution, LocalAddress, Receiver, package::Catalog};
 use super::{LanHttp, PhoneHttps, PhoneStatus, discovery, lan, pairing::Pairing, phone_tls, tls};
 use axum::{Router, extract::ConnectInfo};
 use hyper_util::rt::{TokioIo, TokioTimer};
@@ -123,12 +123,32 @@ impl PreparedPhone {
 }
 
 impl Host {
+    #[cfg(test)]
     pub async fn start(
         core: &Core,
         data: &Path,
         ui: &Path,
         port: u16,
         local_test: bool,
+    ) -> Result<Self, String> {
+        Self::start_with_catalog(
+            core,
+            data,
+            ui,
+            port,
+            local_test,
+            Catalog::restore(data, None, ""),
+        )
+        .await
+    }
+
+    pub async fn start_with_catalog(
+        core: &Core,
+        data: &Path,
+        ui: &Path,
+        port: u16,
+        local_test: bool,
+        kit: Catalog,
     ) -> Result<Self, String> {
         if core
             .is_open_mode()
@@ -175,7 +195,7 @@ impl Host {
             pin: identity.pin,
             pairing,
             diagnostics,
-            distribution: Distribution::new(data, shutdown.child_token(), local_test).await,
+            distribution: Distribution::new(kit, shutdown.child_token(), local_test),
             discoverable: discovery.is_some(),
             phone_problem: None,
             config,

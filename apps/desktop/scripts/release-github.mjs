@@ -38,6 +38,7 @@ export function sameTools(built, head, read = git) {
 	}
 	// После исправления самой проверки её можно повторить на тех же файлах.
 	check(!paths.includes('apps/desktop/scripts/build-macos.sh') &&
+		!paths.includes('apps/desktop/scripts/diagnostics-kit.mjs') &&
 		!paths.includes('apps/desktop/scripts/package-server.py'), message);
 }
 

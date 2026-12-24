@@ -149,6 +149,7 @@
 			const result = await decideDiagnostic(id, action);
 			if (lifetime.signal.aborted) return;
 			inbox.result(
+				result.id,
 				result.state === 'rejected'
 					? 'Отчёт отклонён'
 					: action.kind === 'move'

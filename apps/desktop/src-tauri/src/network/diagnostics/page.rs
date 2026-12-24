@@ -1,7 +1,7 @@
 //! У страницы нет API, сессии, каталога файлов и доступа к базе.
 use super::{
     LocalAddress, Subnet,
-    package::{Catalog, Package, PackageInfo},
+    package::{Catalog, Package},
 };
 use crate::network::lan;
 use axum::{
@@ -13,11 +13,6 @@ use axum::{
 use std::net::SocketAddr;
 
 pub const DOWNLOAD: &str = "/MyWorkDiagnostics.zip";
-
-fn filename(info: PackageInfo) -> String {
-    let suffix = if info.signed { "" } else { "-trial" };
-    format!("MyWorkDiagnostics-{}-win-x64{suffix}.zip", info.version)
-}
 
 fn description(package: Option<Package>) -> Response {
     let details = match package {
@@ -32,9 +27,9 @@ fn description(package: Option<Package>) -> Response {
             };
             include_str!("download.html")
                 .replace("{{href}}", DOWNLOAD)
-                .replace("{{version}}", info.version)
-                .replace("{{filename}}", &filename(info))
-                .replace("{{sha256}}", info.sha256)
+                .replace("{{version}}", &info.version)
+                .replace("{{filename}}", &info.filename())
+                .replace("{{sha256}}", &info.sha256)
                 .replace("{{notice}}", notice)
                 .replace("{{size}}", &size)
         }
@@ -43,7 +38,7 @@ fn description(package: Option<Package>) -> Response {
 }
 
 fn download(package: Package) -> Response {
-    let name = filename(package.info());
+    let name = package.info().filename();
     (
         [
             (header::CONTENT_TYPE, "application/zip".to_owned()),

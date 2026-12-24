@@ -75,11 +75,7 @@ pub(crate) struct Distribution {
 }
 
 impl Distribution {
-    pub async fn new(data: &Path, shutdown: CancellationToken, _local_test: bool) -> Self {
-        let dir = data.to_path_buf();
-        let catalog = tokio::task::spawn_blocking(move || Catalog::load(&dir))
-            .await
-            .unwrap_or_else(|_| Catalog::unavailable());
+    pub fn new(catalog: Catalog, shutdown: CancellationToken, _local_test: bool) -> Self {
         Self {
             catalog,
             page: None,

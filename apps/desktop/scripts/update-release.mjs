@@ -7,6 +7,7 @@ import {
 } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { kit as defaultKit } from './diagnostics-kit.mjs';
 import { versionProblems } from './versions.mjs';
 
 export const repository = 'Scryptor/MyWork2';
@@ -244,7 +245,31 @@ async function describeVps(image, version, postgres) {
 
 export async function signVps({ image, version, postgres, publicKey, env = process.env }) {
 	const payload = JSON.stringify(await describeVps(image, version, postgres));
-	const path = join(dirname(image), 'mywork-vps.json');
+	return signDescription(join(dirname(image), 'mywork-vps.json'), payload, version, publicKey, env);
+}
+
+const diagnosticsManifest = 'diagnostics-manifest.json';
+
+function description(kit, tag) {
+	const { name, size, sha256 } = kit.zip;
+	return JSON.stringify({ kind: 'mywork-diagnostics-v1', version: kit.version, size, sha256, signed: false, tag, name });
+}
+
+export async function signDiagnostics({ folder, tag, publicKey, env, kit = defaultKit }) {
+	return signDescription(join(folder, diagnosticsManifest), description(kit, tag), kit.version, publicKey, env);
+}
+
+export async function verifyDiagnostics({ folder, tag, publicKey, signed, kit = defaultKit }) {
+	check(signed?.payload === description(kit, tag), 'Описание диагностики не совпадает с комплектом');
+	check(typeof signed.signature === 'string' && signed.signature.length <= 8192, 'Нет подписи диагностики');
+	const path = join(folder, diagnosticsManifest);
+	writeFileSync(path, signed.payload, { flag: 'wx' });
+	writeFileSync(path + '.sig', signed.signature, { flag: 'wx' });
+	check(await checkedSignature(path, kit.version, readPublicKey(publicKey)) === signed.signature,
+		'Не совпадает подпись описания диагностики');
+}
+
+async function signDescription(path, payload, version, publicKey, env) {
 	writeFileSync(path, payload, { flag: 'wx' });
 	const tauri = fileURLToPath(new URL('../node_modules/@tauri-apps/cli/tauri.js', import.meta.url));
 	execFileSync(process.execPath, [tauri, 'signer', 'sign', '--app-version', version, path],

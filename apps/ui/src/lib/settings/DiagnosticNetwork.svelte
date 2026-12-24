@@ -4,6 +4,7 @@
 	import ExternalLink from '@lucide/svelte/icons/external-link';
 	import FileArchive from '@lucide/svelte/icons/file-archive';
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
+	import PageAddress from '#lib/diagnostics/PageAddress.svelte';
 	import { getToken } from '#lib/api/session.js';
 	import { display } from '#lib/design/prefs.svelte.js';
 	import { onSessionReset, sessionEpoch } from '#lib/app/session-reset.js';
@@ -12,7 +13,9 @@
 		configureDiagnostics,
 		diagnosticsStatus,
 		installDiagnosticsPackage,
+		onDiagnosticsKitUpdated,
 		openDiagnosticsPage,
+		updateDiagnosticsKit,
 		type DiagnosticAdapter,
 		type DiagnosticStatus
 	} from '#lib/platform/network.js';
@@ -23,8 +26,9 @@
 	import TextInput from '#lib/ui/TextInput.svelte';
 
 	const t = ru.network.pc;
+	const kit = ru.pcDiagnostics;
 	let { onbusy }: { onbusy?: (value: boolean) => void } = $props();
-	type Action = 'refresh' | 'apply' | 'install' | 'open' | 'copy';
+	type Action = 'refresh' | 'apply' | 'install' | 'update' | 'open' | 'copy';
 	let current = $state.raw<DiagnosticStatus>();
 	let busy = $state<Action>();
 	let last = $state<Action>('refresh');
@@ -75,6 +79,7 @@
 		last = action;
 		onbusy?.(true);
 		message = error = '';
+		let reading = action === 'refresh';
 		try {
 			if (action === 'refresh') {
 				const next = await diagnosticsStatus();
@@ -96,6 +101,18 @@
 					update(next, changed);
 					message = t.checked;
 				}
+			} else if (action === 'update') {
+				const previous = current?.package?.version;
+				const installed = await updateDiagnosticsKit();
+				if (!live()) return;
+				// Отдельная команда обновляет только локальный комплект. Для адресов
+				// и сведений о раздаче ещё раз проверяем права и состояние хоста.
+				reading = true;
+				const next = await diagnosticsStatus();
+				if (live()) {
+					update(next, changed);
+					message = kit.kitUpdated(installed.version, previous);
+				}
 			} else if (current?.page_url && action === 'open') {
 				await openDiagnosticsPage();
 			} else if (current?.page_url && action === 'copy') {
@@ -104,7 +121,17 @@
 			}
 		} catch (reason) {
 			if (!live()) return;
-			if (action === 'refresh') current = undefined;
+			if (reading) current = undefined;
+			else if (action !== 'copy') {
+				try {
+					const next = await diagnosticsStatus();
+					if (!live()) return;
+					update(next, changed);
+				} catch {
+					if (!live()) return;
+					current = undefined;
+				}
+			}
 			error =
 				action === 'copy'
 					? t.copyError
@@ -113,6 +140,7 @@
 						: ru.platform.failed;
 		} finally {
 			if (active) {
+				if (!live()) current = undefined;
 				busy = undefined;
 				onbusy?.(false);
 			}
@@ -122,6 +150,9 @@
 	onMount(() => {
 		active = true;
 		void run('refresh');
+		const unsubscribe = onDiagnosticsKitUpdated((installed) => {
+			if (active && current) current = { ...current, package: installed, package_problem: null };
+		});
 		const off = onSessionReset(() => {
 			active = false;
 			current = undefined;
@@ -130,6 +161,7 @@
 		return () => {
 			active = false;
 			off();
+			unsubscribe();
 			onbusy?.(false);
 		};
 	});
@@ -154,7 +186,7 @@
 			onclick={() => run('refresh')}>{t.refresh}</Button
 		>
 	</div>
-	{#if last === 'refresh'}{@render feedback()}{/if}
+	{#if last === 'refresh' || !current}{@render feedback()}{/if}
 	{#if current}
 		<p>{t.trusted}</p>
 		{#if current.problem}<Callout tone="warning">{current.problem}</Callout>{/if}
@@ -205,31 +237,46 @@
 		</div>
 		<section class="part" aria-label={t.share}>
 			<h3>{t.download}</h3>
-			{#if current.page_url}<strong class="address">{current.page_url}</strong>
-			{:else}<p>{t.noPage}</p>{/if}
-			<div class="actions">
-				<Button icon={Copy} disabled={disabled || !current.page_url} onclick={() => run('copy')}
-					>{t.copy}</Button
-				>
-				<Button
-					icon={ExternalLink}
-					disabled={disabled || !current.page_url}
-					onclick={() => run('open')}>{t.open}</Button
-				>
-			</div>
-			{#if last === 'copy' || last === 'open'}{@render feedback()}{/if}
+			{#snippet pageActions()}
+				<div class="actions">
+					<Button icon={Copy} disabled={disabled || !current?.page_url} onclick={() => run('copy')}
+						>{t.copy}</Button
+					>
+					<Button
+						icon={ExternalLink}
+						disabled={disabled || !current?.page_url}
+						onclick={() => run('open')}>{t.open}</Button
+					>
+				</div>
+				{#if last === 'copy' || last === 'open'}{@render feedback()}{/if}
+			{/snippet}
+			{#if current.page_url}
+				<PageAddress link={current.page_url}>
+					<p>{current.package ? kit.networkDownload : t.notInstalled}</p>
+					{@render pageActions()}
+				</PageAddress>
+			{:else}
+				<p>{t.noPage}</p>
+				{@render pageActions()}
+			{/if}
 		</section>
 		<div class="part">
 			<div class="bar">
 				<h3>{t.zip}</h3>
-				<Button
-					icon={FileArchive}
-					{disabled}
-					busy={busy === 'install'}
-					onclick={() => run('install')}>{current.package ? t.replace : t.select}</Button
-				>
+				<div class="actions">
+					<Button icon={RefreshCw} {disabled} busy={busy === 'update'} onclick={() => run('update')}
+						>{kit.checkUpdate}</Button
+					>
+					<Button
+						icon={FileArchive}
+						{disabled}
+						busy={busy === 'install'}
+						onclick={() => run('install')}>{current.package ? t.replace : t.select}</Button
+					>
+				</div>
 			</div>
-			{#if last === 'install'}{@render feedback()}{/if}
+			<p>{kit.updateHint}</p>
+			{#if last === 'install' || last === 'update'}{@render feedback()}{/if}
 			{#if current.package}
 				<strong>{t.version(current.package.version, current.package.size)}</strong>
 				<p>{current.package.signed ? t.signed : t.trial}</p>

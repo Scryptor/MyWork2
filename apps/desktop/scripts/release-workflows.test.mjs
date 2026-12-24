@@ -333,3 +333,22 @@ test('ключ обновлений доступен только задания
 		}
 	}
 });
+
+test('сборки Windows, Linux и Mac получают проверенный архив диагностики до запуска Tauri', () => {
+	const { steps } = workflow('desktop-release.yml').jobs.bundle;
+	const prepare = steps.findIndex(s => s.run?.includes('diagnostics-kit.mjs'));
+	assert.ok(prepare >= 0);
+	assert.ok(!steps[prepare].if, 'архив нужен для каждого установщика');
+	for (const step of steps.filter(s => s.run?.includes('npm run tauri build'))) {
+		assert.ok(steps.indexOf(step) > prepare);
+	}
+	const mac = readFileSync(new URL('build-macos.sh', import.meta.url), 'utf8');
+	assert.match(mac, /export MW_DIAGNOSTICS_ZIP=.*\nnode "\$scripts\/diagnostics-kit\.mjs" "\$MW_DIAGNOSTICS_ZIP"/);
+	assert.ok(mac.indexOf('diagnostics-kit.mjs') < mac.indexOf('npm run tauri build'));
+});
+
+test('сборка с заметками выпуска не допускает отсутствия комплекта диагностики', () => {
+	const build = readFileSync(new URL('../src-tauri/build.rs', import.meta.url), 'utf8');
+	const source = build.slice(build.indexOf('fn diagnostics_zip('), build.indexOf('fn main('));
+	assert.match(source, /else if std::env::var_os\("MW_RELEASE_NOTES_FILE"\)\.is_some\(\)\s*\{\s*panic!\("[^"]*MW_DIAGNOSTICS_ZIP/);
+});

@@ -66,7 +66,7 @@ pub(crate) fn client() -> Result<Client, String> {
         .map_err(|_| OFFLINE.into())
 }
 
-pub(super) async fn get(
+pub(crate) async fn get(
     client: &Client,
     url: &str,
     limit: u64,

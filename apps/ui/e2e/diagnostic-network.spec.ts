@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { readLink } from './support/mobile';
 import { E2E_ADMIN_LOGIN, E2E_ADMIN_PASSWORD } from './support/api';
 
 test.use({ baseURL: 'http://127.0.0.1:4174', viewport: { width: 1024, height: 720 } });
@@ -49,6 +50,7 @@ test('настройки диагностики показывают дейст�
 						};
 					if (name === 'vps_status') return null;
 					if (name === 'diagnostics_status' && args.token) return state;
+					if (name === 'update_diagnostics_kit') return state.package;
 					if (name === 'configure_diagnostics' && args.token && args.config) {
 						if (args.config.port === 8443)
 							throw new Error('Порт 8443 занят. Попробуйте порт 37411.');
@@ -69,6 +71,10 @@ test('настройки диагностики показывают дейст�
 	await button('Диагностика ПК').click();
 	const active = page.getByText('http://192.168.248.19:37410/', { exact: true });
 	await expect(active).toBeVisible();
+	const qr = page.getByRole('img', { name: /QR-код страницы скачивания/ });
+	expect((await readLink(qr)).href).toBe('http://192.168.248.19:37410/');
+	await button('Проверить обновления').click();
+	await expect(page.getByText(/актуальная версия/i)).toBeVisible();
 	await expect(page.getByText('1234 ABCD 5678 CDEF', { exact: true })).toBeVisible();
 	await expect(page.getByText(/41,3 МБ/)).toBeVisible();
 	const area = page.getByRole('region', { name: 'Диагностика ПК' });
@@ -91,6 +97,7 @@ test('настройки диагностики показывают дейст�
 	await button('Применить настройки').click();
 	await expect(page.getByText('http://192.168.248.19:37411/', { exact: true })).toBeVisible();
 	await expect(active).toHaveCount(0);
+	expect((await readLink(qr)).href).toBe('http://192.168.248.19:37411/');
 	await expect(button('Применить настройки')).toBeDisabled();
 	await expect(page.getByText('Настройки применены')).toBeVisible();
 	await field.fill('37412');

@@ -10,11 +10,13 @@
 </script>
 
 {#if current}
-	{#key current}
-		{#if current.reportId !== null}
+	{#if current.reportId !== null}
+		{#key current}
 			<Review id={current.reportId} orderId={current.orderId} pending={current.pending} {canMove} />
-		{:else}
-			<InboxList orderId={current.orderId} />
-		{/if}
-	{/key}
+		{/key}
+	{:else}
+		{#key current.originId}
+			<InboxList originId={current.originId} orderId={current.orderId} />
+		{/key}
+	{/if}
 {/if}

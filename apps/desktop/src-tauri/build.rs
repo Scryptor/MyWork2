@@ -23,6 +23,9 @@ const COMMANDS: &[&str] = &[
     "install_update",
     "prepare_manual_update",
     "network_status",
+    "diagnostics_kit",
+    "export_diagnostics_kit",
+    "update_diagnostics_kit",
     "diagnostics_status",
     "configure_diagnostics",
     "install_diagnostics_package",
@@ -101,6 +104,44 @@ fn release_history() -> std::io::Result<String> {
     Ok(history)
 }
 
+#[path = "src/network/diagnostics/package/trial.rs"]
+mod trial;
+
+// Встраиваем именно проверенные байты. Повторно открывать исходный путь
+// из include_bytes! нельзя — после проверки файл могли заменить.
+fn diagnostics_zip(out: &std::path::Path) -> std::io::Result<()> {
+    use sha2::{Digest, Sha256};
+    use std::{fs, io::Read, path::PathBuf};
+    println!("cargo:rerun-if-env-changed=MW_DIAGNOSTICS_ZIP");
+    let mut bytes = Vec::new();
+    if let Some(input) = std::env::var_os("MW_DIAGNOSTICS_ZIP") {
+        let path = PathBuf::from(input);
+        assert!(
+            path.is_absolute(),
+            "MW_DIAGNOSTICS_ZIP должен содержать абсолютный путь к ZIP"
+        );
+        println!("cargo:rerun-if-changed={}", path.display());
+        let meta = fs::symlink_metadata(&path)?;
+        assert!(
+            meta.is_file() && meta.len() == trial::SIZE,
+            "Нужен исходный файл MyWork Diagnostics {}",
+            trial::VERSION
+        );
+        fs::File::open(path)?
+            .take(trial::SIZE + 1)
+            .read_to_end(&mut bytes)?;
+        assert!(
+            bytes.len() as u64 == trial::SIZE
+                && hex::encode(Sha256::digest(&bytes)) == trial::SHA256,
+            "Неверная контрольная сумма MyWork Diagnostics {}",
+            trial::VERSION
+        );
+    } else if std::env::var_os("MW_RELEASE_NOTES_FILE").is_some() {
+        panic!("Для выпуска требуется MW_DIAGNOSTICS_ZIP");
+    }
+    fs::write(out.join("diagnostics.zip"), bytes)
+}
+
 fn main() {
     println!("cargo:rerun-if-env-changed=MW_UPDATER_PUBLIC_KEY");
     // Заметки вшиты в подписываемое приложение. Не передаём разметку через
@@ -112,6 +153,8 @@ fn main() {
             .unwrap_or_else(|e| panic!("Не удалось прочитать описание выпуска: {e}"))
     });
     let out = std::env::var_os("OUT_DIR").unwrap_or_else(|| panic!("Cargo не передал OUT_DIR"));
+    diagnostics_zip(std::path::Path::new(&out))
+        .unwrap_or_else(|e| panic!("Не удалось встроить MW_DIAGNOSTICS_ZIP: {e}"));
     std::fs::write(std::path::Path::new(&out).join("release-notes.md"), notes)
         .unwrap_or_else(|e| panic!("Не удалось сохранить описание выпуска: {e}"));
     let history =

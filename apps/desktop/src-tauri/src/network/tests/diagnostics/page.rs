@@ -63,7 +63,7 @@ async fn only_verified_bytes_survive_restart_and_failed_replacement() {
     let data = dir.path();
     let original = source(data);
     let digest = hex::encode(Sha256::digest(&original));
-    let catalog = Catalog::load(data);
+    let catalog = Catalog::restore(data, None, "");
     assert!(catalog.current().is_none());
     let (url, server) = serve(catalog.clone(), Subnet::isolated(LAN, MASK)).await;
     let client = client();
@@ -86,7 +86,10 @@ async fn only_verified_bytes_survive_restart_and_failed_replacement() {
     assert_eq!(info.size, original.len() as u64);
     assert_eq!(info.version, "0.2.0");
     assert!(!info.signed);
-    assert_eq!(Catalog::load(data).current().unwrap().info(), info);
+    assert_eq!(
+        Catalog::restore(data, None, "").current().unwrap().info(),
+        info
+    );
 
     let page = get("/").send().await.unwrap();
     assert_eq!(page.status(), StatusCode::OK);
@@ -142,7 +145,7 @@ async fn only_verified_bytes_survive_restart_and_failed_replacement() {
     assert_eq!(active, old);
     assert_eq!(fs::read(data.join(FILE)).unwrap(), original);
     fs::write(data.join(FILE), damaged).unwrap();
-    let after = Catalog::load(data);
+    let after = Catalog::restore(data, None, "");
     assert!(after.current().is_none());
     assert!(after.problem().is_some());
     let response = get(DOWNLOAD).send().await.unwrap();
@@ -162,7 +165,7 @@ async fn only_verified_bytes_survive_restart_and_failed_replacement() {
 async fn strict_host_origin_adapter_and_two_exact_get_routes() {
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path();
-    let catalog = Catalog::load(data);
+    let catalog = Catalog::restore(data, None, "");
     fs::write(data.join("рабочие данные"), b"private").unwrap();
     fs::write(data.join("demo.zip"), STANDARD.decode(FIXTURE).unwrap()).unwrap();
     catalog.replace(data, &data.join("demo.zip")).unwrap();
@@ -243,7 +246,7 @@ async fn strict_host_origin_adapter_and_two_exact_get_routes() {
 fn rejects_empty_nonregular_truncated_and_unrecognized_files_before_install() {
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path();
-    let catalog = Catalog::load(data);
+    let catalog = Catalog::restore(data, None, "");
     let bad = data.join("неизвестный.zip");
     for bytes in [vec![], vec![0; 155], vec![0; 156], vec![0; 157]] {
         fs::write(&bad, bytes).unwrap();

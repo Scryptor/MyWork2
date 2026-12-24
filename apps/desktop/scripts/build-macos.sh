@@ -55,6 +55,8 @@ unset GH_TOKEN GITHUB_TOKEN
 export MW_UPDATER_PUBLIC_KEY
 export MW_RELEASE_NOTES_FILE="$PWD/docs/releases/$version.md"
 test -s "$MW_RELEASE_NOTES_FILE"
+export MW_DIAGNOSTICS_ZIP="$work/diagnostics.zip"
+node "$scripts/diagnostics-kit.mjs" "$MW_DIAGNOSTICS_ZIP"
 node - "$2" "$work/updater.json" <<'JS'
 const { writeFileSync } = require('node:fs');
 const pubkey = process.env.MW_UPDATER_PUBLIC_KEY;
