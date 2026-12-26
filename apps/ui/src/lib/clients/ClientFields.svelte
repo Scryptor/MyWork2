@@ -8,7 +8,7 @@
 	import NotebookPen from '@lucide/svelte/icons/notebook-pen';
 	import UserRound from '@lucide/svelte/icons/user-round';
 	import X from '@lucide/svelte/icons/x';
-	import { tick, type Snippet } from 'svelte';
+	import { onMount, tick, type Snippet } from 'svelte';
 	import type { Client } from '$api/Client';
 	import type { ClientPhone } from '$api/ClientPhone';
 	import { formatPhone } from '#lib/format/phone.js';
@@ -36,6 +36,8 @@
 		sources,
 		defaultCountry,
 		onaddphone,
+		focusName = false,
+		discountInvalid = $bindable(false),
 		readonly = false,
 		errors = {},
 		conflicts = new Map(),
@@ -47,6 +49,8 @@
 		client: Client;
 		defaultCountry?: string;
 		onaddphone?: () => void;
+		focusName?: boolean;
+		discountInvalid?: boolean;
 		autosave: Autosave<ClientValues>;
 		/** The dictionary «Откуда узнали». */
 		sources: string[];
@@ -85,8 +89,8 @@
 	const phonesLocked = $derived(readonly || conflicts.has('phones'));
 	const phoneInputs = $state<(ReturnType<typeof PhoneInput> | null)[]>([]);
 
-	export function hasPhoneEdit() {
-		return phoneInputs.some((input) => input?.hasPhoneEdit());
+	export function hasPhoneEdit(includeIncomplete = false) {
+		return phoneInputs.some((input) => input?.hasPhoneEdit(includeIncomplete));
 	}
 
 	export function finishPhones() {
@@ -99,8 +103,13 @@
 
 	// Приём может открыть вторую карточку поверх справочника.
 	const id = $props.id();
+	const nameId = `${id}-full-name`;
 	const numberId = (i: number) => `${id}-phone-${i}`;
 	const addId = `${id}-add-phone`;
+
+	onMount(() => {
+		if (focusName) void focus(nameId);
+	});
 
 	async function focus(id: string) {
 		await tick();
@@ -206,6 +215,7 @@
 
 	{#snippet name()}
 		<TextInput
+			id={nameId}
 			label={t.fullName}
 			autocomplete="off"
 			disabled={readonly}
@@ -293,6 +303,7 @@
 			disabled={readonly}
 			error={errors.discount_rule}
 			oninvalid={() => autosave.discard('discount_rule')}
+			bind:invalid={discountInvalid}
 			bind:value={() => shown('discount_rule'), (v) => autosave.edit('discount_rule', v)}
 		/>
 	{/snippet}

@@ -559,6 +559,7 @@ test('приём сохраняет новое ФИО и телефон у вы�
 	const edit = chosen.getByRole('button', { name: /Изменить данные клиента/ });
 	await edit.click();
 	const card = page.getByRole('dialog', { name: 'Изменить данные клиента' });
+	await expect(card.getByRole('textbox', { name: 'ФИО' })).toBeFocused();
 	await card.getByRole('textbox', { name: 'ФИО' }).fill(name);
 	const number = card.getByRole('textbox', { name: 'Телефон', exact: true });
 	await number.fill(phone);

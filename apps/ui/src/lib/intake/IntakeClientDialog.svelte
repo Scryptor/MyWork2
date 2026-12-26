@@ -39,10 +39,16 @@
 	);
 	let fields = $state<ReturnType<typeof ClientFields> | null>(null);
 	let closing = $state(false);
+	let discountInvalid = $state(false);
+
+	function finishFields() {
+		// Неверная скидка остаётся в поле и не попадает в очередь автосохранения.
+		return !!fields?.finishPhones() && !discountInvalid;
+	}
 
 	async function close() {
 		// Ctrl/⌘+Enter не снимает фокус. Завершаем номер до блокировки полей.
-		if (closing || !fields?.finishPhones()) return;
+		if (closing || !finishFields()) return;
 		closing = true;
 		if (await editor.flush()) onclose();
 		else closing = false;
@@ -50,8 +56,8 @@
 
 	leaveGuard({
 		editor: () => editor,
-		unsaved: () => editor.unsaved || !!fields?.hasPhoneEdit(),
-		saved: async () => !!fields?.finishPhones() && editor.flush()
+		unsaved: () => editor.unsaved || discountInvalid || !!fields?.hasPhoneEdit(true),
+		saved: async () => finishFields() && editor.flush()
 	});
 	$effect(() => submitShortcut(() => void close()));
 	onDestroy(() => closeClientEditor(editor));
@@ -66,6 +72,8 @@
 >
 	<ClientFields
 		bind:this={fields}
+		bind:discountInvalid
+		focusName
 		{defaultCountry}
 		{onaddphone}
 		client={editor.client}

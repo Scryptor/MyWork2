@@ -108,6 +108,9 @@ export function phoneField(options: FieldOptions) {
 		get readyToCommit() {
 			return !!pending && !!result.phone && !result.error && !rejected && !options.disabled;
 		},
+		get hasInvalidEdit() {
+			return !options.disabled && (rejected || (!!pending && !!result.error));
+		},
 		get shown() {
 			return shown;
 		},

@@ -101,6 +101,34 @@ it('с правом правки клиентов открывает и без �
 	expect(payload()).toEqual({ existing: 13 });
 });
 
+it('дожидается исправления недопустимой скидки и сохраняет только итоговое значение', async () => {
+	const ui = userEvent.setup();
+	const patches: unknown[] = [];
+	const initial = { ...saved, discount_rule: { percent_bps: 700 } };
+	vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+		if (init.method === 'GET') return Response.json(initial);
+		const patch = JSON.parse(String(init.body));
+		patches.push(patch);
+		return Response.json({ ...initial, ...patch, version: 2 });
+	});
+	render(Harness, { clientId: saved.id });
+	await ui.click(await screen.findByRole('button', editClient));
+	const discount = screen.getByRole('textbox', { name: 'Персональная скидка' });
+	await ui.clear(discount);
+	await ui.keyboard('105{Control>}{Enter}{/Control}');
+	expect(screen.getByText('Укажите от 0 до 100 %')).toBeVisible();
+	const back = screen.getByRole('button', { name: 'Вернуться к приёму' });
+	await ui.click(back);
+	expect(discount).toHaveValue('105');
+	expect(patches).toEqual([]);
+	await ui.clear(discount);
+	await ui.type(discount, '8');
+	await ui.click(back);
+	await waitFor(() => expect(screen.queryByRole('dialog', editClient)).toBeNull());
+	expect(patches).toEqual([{ discount_rule: { percent_bps: 800 } }]);
+	expect(payload()).toEqual({ existing: 13 });
+});
+
 it('показывает ошибку недописанного телефона при возврате клавишами', async () => {
 	const ui = userEvent.setup();
 	vi.stubGlobal('fetch', async () => Response.json(saved));
