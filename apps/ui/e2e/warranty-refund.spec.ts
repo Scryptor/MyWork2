@@ -64,7 +64,7 @@ test('возврат за первый ремонт из выданной гар
 	expect(result.settlement?.waiver).toBe(500000);
 	expect(result.prepayment).toBe(0);
 	expect((await fetchPayments(request, child.id)).payments).toHaveLength(0);
-	await page.goto(`/cash?p=all&q=${source.id}`);
+	await page.goto(`/cash?p=all&q=${child.id}`);
 	const reverse = page
 		.getByRole('row')
 		.filter({

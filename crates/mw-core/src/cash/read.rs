@@ -223,9 +223,10 @@ fn filtered(
 
 fn matches_search(row: &entry::Model, search: &str) -> bool {
     search.is_empty()
-        || row
-            .order_id
-            .is_some_and(|id| id.to_string() == search.trim_start_matches('№').trim())
+        || [row.order_id, row.warranty_order_id]
+            .into_iter()
+            .flatten()
+            .any(|id| id.to_string() == search.trim_start_matches('№').trim())
         || [
             &row.contact,
             &row.note,

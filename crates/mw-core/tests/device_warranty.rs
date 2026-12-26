@@ -918,6 +918,23 @@ async fn warranty_refund_covers_both_payments_and_reverses_the_waiver() -> Resul
         assert_eq!(totals.service_revenue, Some(Money::ZERO));
         assert_eq!(totals.debt, Money::ZERO);
         assert!(!totals.needs_review);
+        let report = c.order_report(a, &Default::default()).await?.totals;
+        assert_eq!((report.revenue, report.waiver), (Money::ZERO, s.waiver));
+        // «Поступления» показывают валовые оплаты. Выплату отражает касса.
+        assert_eq!(
+            c.receipts_report(a, None, None, None).await?.totals.total,
+            source.paid
+        );
+        let debts = c.debt_report(a).await?;
+        assert!(debts.review.is_empty() && debts.total == Money::ZERO);
+        assert!(
+            c.order_history(a, done.id, Default::default())
+                .await?
+                .items
+                .iter()
+                .any(|e| e.action == "order.warranty_refund"
+                    && e.summary.contains(&format!("№ {}", source.id)))
+        );
         let book = c.cash_book(a, &CashFilter::default()).await?;
         assert_eq!(book.totals.expense, Money::from_rubles(5000));
         assert_eq!(book.totals.closing, Money::ZERO);
@@ -927,6 +944,11 @@ async fn warranty_refund_covers_both_payments_and_reverses_the_waiver() -> Resul
             .filter(|row| row.warranty_order_id == Some(done.id))
             .collect();
         assert_eq!(refunds.len(), 2);
+        let by_warranty = CashFilter {
+            search: Some(format!("№ {}", done.id)),
+            ..Default::default()
+        };
+        assert_eq!(c.cash_book(a, &by_warranty).await?.items.len(), 2);
         let cashier = actor_with(&[
             Permission::CashView,
             Permission::CashManage,
@@ -953,6 +975,14 @@ async fn warranty_refund_covers_both_payments_and_reverses_the_waiver() -> Resul
         let restored = c.get_order(a, source.id).await?;
         assert_eq!(restored.paid, source.paid);
         assert_eq!(restored.settlement.unwrap().waiver, Money::ZERO);
+        assert_eq!(
+            c.order_report(a, &Default::default()).await?.totals.revenue,
+            source.paid
+        );
+        assert_eq!(
+            c.receipts_report(a, None, None, None).await?.totals.total,
+            source.paid
+        );
     }
     Ok(())
 }
@@ -1050,6 +1080,63 @@ async fn warranty_refund_checks_source_permissions_and_remaining_balance() -> Re
             c.get_order(a, order.id).await?.paid,
             Money::from_rubles(2999)
         );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn warranty_refund_uses_payment_time_after_debt_is_paid() -> Result<(), CoreError> {
+    use chrono::NaiveTime;
+    use mw_core::{IssueDecision, IssueSettlement};
+
+    for t in cores().await {
+        let c = &t.core;
+        let a = &admin();
+        let master = make_master(c, "Мастер ремонта").await;
+        let order = c.create_order(a, sample_new_order()).await?;
+        let order = repaired(c, &order, master, 5000).await?;
+        let source = c
+            .issue_order_with(
+                a,
+                order.id,
+                order.version,
+                IssueRequest {
+                    settlement: Some(IssueSettlement {
+                        kind: IssueDecision::Collectible,
+                        reason: None,
+                    }),
+                    payment_method: Some(Cash),
+                    ..pay(1000)
+                },
+            )
+            .await?;
+        let case = c
+            .accept_warranty_case(a, source.id, source.version, complaint(&source))
+            .await?;
+        let case = decide(c, &case, Covered).await?;
+        assert!(c.warranty_refund(a, case.id).await.is_err());
+        t.clock.advance(chrono::Duration::hours(7));
+        for (key, method, hour) in [("afternoon", Card, 15), ("morning", Cash, 10)] {
+            c.add_order_payment(
+                a,
+                source.id,
+                NewOrderPayment {
+                    payment_method: Some(method),
+                    payment_time: NaiveTime::from_hms_opt(hour, 0, 0),
+                    amount: Money::from_rubles(2000),
+                    request_key: key.into(),
+                    ..deposit(c)
+                },
+            )
+            .await?;
+        }
+        let preview = c.warranty_refund(a, case.id).await?;
+        assert_eq!(preview.payments[0].method, Card);
+        assert_eq!(preview.payments[2].available, Money::from_rubles(1000));
+        c.post_cash(a, payout("paid-late", preview, 500)).await?;
+        let after = c.warranty_refund(a, case.id).await?;
+        assert_eq!(after.payments[0].available, Money::from_rubles(1500));
+        assert_eq!(c.debt_report(a).await?.total, Money::ZERO);
     }
     Ok(())
 }

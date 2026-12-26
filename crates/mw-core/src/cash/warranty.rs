@@ -7,7 +7,7 @@ use mw_domain::{
     cash::CashKind, money::Money, permission::Permission, settlement::SettlementKind,
     status::StatusKind, warranty::WarrantyState,
 };
-use sea_orm::sea_query::Expr;
+use sea_orm::sea_query::{Expr, NullOrdering, Order};
 use sea_orm::{ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder};
 use serde_json::json;
 
@@ -24,7 +24,7 @@ async fn settled(tx: &DatabaseTransaction, id: i64) -> Result<(order::Model, Mon
     let paid = orders::order_paid(tx, id).await?;
     if !matches!(
         before.kind,
-        SettlementKind::Settled | SettlementKind::Waived
+        SettlementKind::Settled | SettlementKind::Waived | SettlementKind::Collectible
     ) || before.can_verify
         || before.for_order(&source, paid)?.balance != Some(Money::ZERO)
         || status::Entity::find_by_id(source.status_id)
@@ -80,7 +80,8 @@ async fn preview(
         .filter(entry::Column::OrderId.eq(parent))
         .filter(entry::Column::Kind.eq(CashKind::Payment.as_str()))
         .order_by_desc(entry::Column::Day)
-        .order_by_desc(entry::Column::Id)
+        .order_by_with_nulls(entry::Column::PaymentTime, Order::Desc, NullOrdering::Last)
+        .order_by_desc(entry::Column::PaymentId)
         .all(tx)
         .await?;
     let mut payments = Vec::new();
