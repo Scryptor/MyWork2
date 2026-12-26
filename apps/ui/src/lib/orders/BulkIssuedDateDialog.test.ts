@@ -24,6 +24,8 @@ it.each(['10000', '12р'])('«Принять остаток» исправляе
 	expect(amount).toHaveValue('1\u202f000');
 	expect(amount).not.toHaveAttribute('aria-invalid');
 	expect(screen.queryByText('Введите сумму не больше остатка по заказу')).toBeNull();
+	expect(send).toBeDisabled();
+	await userEvent.click(screen.getByRole('radio', { name: 'Наличные' }));
 	expect(screen.getByRole('button', { name: /^Сейчас/ })).toBeEnabled();
 	expect(send).toBeEnabled();
 	await userEvent.click(send);
@@ -63,12 +65,21 @@ it('показывает приём денег и остаток при полн
 	const ui = userEvent.setup();
 	await ui.type(screen.getByRole('textbox', { name: 'Оплата по заказу № 1' }), '100');
 	await ui.type(screen.getByRole('textbox', { name: 'Оплата по заказу № 2' }), '35,01');
-	await ui.click(screen.getAllByRole('radio', { name: 'Карта' })[1]!);
+	expect(screen.queryByRole('radio', { checked: true })).toBeNull();
 	await ui.click(screen.getByRole('checkbox', { name: /Оставить в долг 64,99\s₽/ }));
 	await ui.click(screen.getByRole('checkbox', { name: /Оставить в долг 100\s₽/ }));
 	const dialog = screen.getByRole('dialog');
 	expect(dialog).toHaveTextContent('Принимаем 135,01 ₽');
 	expect(dialog).toHaveTextContent('Останется к оплате 164,99 ₽');
+	const methods = screen.getAllByRole('radiogroup', { name: 'Способ оплаты' });
+	expect(methods).toHaveLength(2);
+	for (const group of methods) expect(group).toHaveAccessibleDescription('Выберите способ оплаты');
+	await ui.click(screen.getAllByRole('radio', { name: 'Наличные' })[0]!);
+	expect(screen.getByRole('button', { name: 'Не ставить' })).toBeDisabled();
+	expect(screen.getByRole('button', { name: /^Сейчас/ })).toBeDisabled();
+	await ui.keyboard('{Control>}{Enter}{/Control}');
+	expect(onchoose).not.toHaveBeenCalled();
+	await ui.click(screen.getAllByRole('radio', { name: 'Перевод' })[1]!);
 	await ui.keyboard('{Control>}{Enter}{/Control}');
 	expect(onchoose).toHaveBeenCalledWith(
 		true,
@@ -83,7 +94,7 @@ it('показывает приём денег и остаток при полн
 					expected_paid: 5000,
 					payment: 3501,
 					settlement: { kind: 'collectible' },
-					payment_method: 'card',
+					payment_method: 'transfer',
 					payment_time: '09:05:00'
 				}
 			],
@@ -105,6 +116,7 @@ it('оставляет строку без решения в работе, пр�
 	expect(screen.getByRole('checkbox', { name: /Оставить в долг 90\s₽/ })).not.toBeChecked();
 	await ui.click(screen.getByRole('checkbox', { name: /Оставить в долг 50\s₽/ }));
 	expect(screen.getByRole('dialog')).toHaveTextContent('Принимаем 0 ₽');
+	expect(screen.queryByText('Выберите способ оплаты')).toBeNull();
 	await ui.click(screen.getByRole('button', { name: 'Не ставить' }));
 	expect(onchoose).toHaveBeenCalledExactlyOnceWith(
 		false,

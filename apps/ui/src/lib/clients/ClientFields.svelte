@@ -90,10 +90,17 @@
 	}
 
 	export function finishPhones() {
-		for (const input of phoneInputs) input?.finishPhone();
+		let valid = true;
+		for (const input of phoneInputs) {
+			if (input && !input.finishPhone()) valid = false;
+		}
+		return valid;
 	}
 
-	const numberId = (i: number) => `client-phone-${i}`;
+	// Приём может открыть вторую карточку поверх справочника.
+	const id = $props.id();
+	const numberId = (i: number) => `${id}-phone-${i}`;
+	const addId = `${id}-add-phone`;
 
 	async function focus(id: string) {
 		await tick();
@@ -138,7 +145,7 @@
 	function removePhone(i: number) {
 		if (i < phones.length) autosave.commit('phones', phones.toSpliced(i, 1));
 		else draft = null;
-		void focus(i > 0 ? numberId(i - 1) : 'client-add-phone');
+		void focus(i > 0 ? numberId(i - 1) : addId);
 	}
 
 	function makePrimary(i: number) {
@@ -199,7 +206,6 @@
 
 	{#snippet name()}
 		<TextInput
-			id="client-full_name"
 			label={t.fullName}
 			autocomplete="off"
 			disabled={readonly}
@@ -232,7 +238,6 @@
 				{/key}
 				<div class="note">
 					<TextInput
-						id="client-phone-note-{i}"
 						label={i === 0 ? t.phoneNote : t.phoneNoteN(i + 1)}
 						autocomplete="off"
 						disabled={phonesLocked}
@@ -255,7 +260,6 @@
 
 	{#snippet address()}
 		<TextInput
-			id="client-address"
 			label={t.address}
 			autocomplete="off"
 			disabled={readonly}
@@ -265,7 +269,6 @@
 
 	{#snippet source()}
 		<Combobox
-			id="client-source"
 			label={t.source}
 			items={sourceItems}
 			disabled={readonly}
@@ -276,7 +279,6 @@
 
 	{#snippet note()}
 		<Textarea
-			id="client-note"
 			label={t.note}
 			help={ru.help.clients.note}
 			minRows={2}
@@ -309,7 +311,7 @@
 			{#snippet actions()}
 				<HelpHint title={t.phones} text={ru.help.clients.phones} />
 				{#if !phonesLocked}
-					<Button id="client-add-phone" size="sm" onclick={addPhone}>{t.addPhone}</Button>
+					<Button id={addId} size="sm" onclick={addPhone}>{t.addPhone}</Button>
 				{/if}
 			{/snippet}
 			{@render flashable('full_name', name)}

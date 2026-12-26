@@ -7,14 +7,16 @@
 		label,
 		size = 'md',
 		hint,
+		required = false,
 		disabled = false
 	}: {
-		value: T;
+		value: T | null;
 		options: { value: T; label: string; icon?: Component }[];
 		label: string;
 		size?: 'sm' | 'md';
 		/** A line under the choice; with `disabled` — why it cannot be changed. */
 		hint?: string;
+		required?: boolean;
 		disabled?: boolean;
 	} = $props();
 
@@ -26,6 +28,7 @@
 	class:disabled
 	role="radiogroup"
 	aria-label={label}
+	aria-required={required || undefined}
 	aria-describedby={hint ? `${name}-hint` : undefined}
 >
 	{#each options as o (o.value)}

@@ -1501,6 +1501,7 @@ export const ru = {
 		payments: {
 			title: 'Платежи',
 			method: 'Способ оплаты',
+			chooseMethod: 'Выберите способ оплаты',
 			time: 'Время оплаты',
 			methods: { cash: 'Наличные', card: 'Карта', transfer: 'Перевод', unknown: 'Не указан' },
 			paid: 'Оплачено',
@@ -1731,6 +1732,9 @@ export const ru = {
 		found: 'Найденные клиенты',
 		newClient: 'Новый клиент',
 		chosen: 'Клиент заказа',
+		editClient: 'Изменить данные клиента',
+		clientAutosave: 'Изменения сразу сохраняются в справочнике, даже если отменить приём.',
+		backToIntake: 'Вернуться к приёму',
 		otherClient: 'Другой клиент',
 		pickClient: 'Выбрать из справочника',
 		pickClientShort: 'Выбрать',

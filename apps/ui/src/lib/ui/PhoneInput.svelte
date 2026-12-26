@@ -63,7 +63,9 @@
 	}
 
 	export function finishPhone() {
-		if (field.readyToCommit) field.finish();
+		if (!defaultCountry) return true;
+		field.finish();
+		return !field.error;
 	}
 
 	const uid = $props.id();

@@ -117,6 +117,7 @@ test('the set of the settings is what the server checks and «Выдать» ask
 		const price = dialog.getByRole('textbox', { name: /^Базовая цена/ });
 		await price.click();
 		await price.fill('1200');
+		await dialog.getByRole('radio', { name: 'Наличные' }).check();
 		await dialog.getByRole('button', { name: 'Выдать без печати', exact: true }).click();
 		await expect(dialog).toBeHidden();
 		const after = (await (await api.get(`/api/v1/orders/${o.id}`)).json()) as Order;

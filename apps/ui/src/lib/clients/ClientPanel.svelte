@@ -46,6 +46,7 @@
 		type ClientEditor
 	} from './editor.svelte.js';
 	import MergePicker from './MergePicker.svelte';
+	import { onClientChanged } from './events.js';
 	import { openClientId } from './view.js';
 
 	let {
@@ -94,6 +95,13 @@
 	const canCall = $derived(display.phone && !!mainPhone);
 	const compact = $derived(display.phone && display.value.layoutWidth < 320);
 	const title = $derived(client ? clientTitle(client) : t.number(clientId ?? 0));
+
+	$effect(() =>
+		onClientChanged((saved) => {
+			editor?.receive(saved);
+			onchanged?.(saved);
+		})
+	);
 
 	// «Откуда узнали», asked again at every opening: settings may have changed.
 	const isOpen = $derived(clientId !== null);

@@ -15,7 +15,7 @@ import {
 	statusId,
 	uniq
 } from './support/api';
-import { signInAdmin, orderPanel as panelOf } from './support/ui';
+import { mod, signInAdmin, orderPanel as panelOf } from './support/ui';
 
 const adminOrigin = 'http://127.0.0.1:4174';
 const test = base.extend<{ admin: APIRequestContext }>({
@@ -228,6 +228,13 @@ test.describe('Платежи с входом', () => {
 		await expect(issue.getByRole('switch', { name: 'Принять оплату' })).toHaveCount(0);
 		await expect(issue.getByRole('textbox', { name: 'Платит сейчас' })).toHaveValue(/^2\s000$/);
 		const methods = issue.getByRole('radiogroup', { name: 'Способ оплаты' });
+		await expect(methods.getByRole('radio', { checked: true })).toHaveCount(0);
+		await expect(methods).toHaveAccessibleDescription('Выберите способ оплаты');
+		await expect(issue.getByRole('button', { name: 'Выдать без печати' })).toBeDisabled();
+		await expect(issue.getByRole('button', { name: 'Выдать и напечатать' })).toBeDisabled();
+		await page.keyboard.press(`${await mod(page)}+Enter`);
+		await expect(issue).toBeVisible();
+		expect((await fetchPayments(admin, id)).paid).toBe(150_000);
 		for (const [name, color] of [
 			['Наличные', '--success-text'],
 			['Карта', '--info-text'],
@@ -416,6 +423,7 @@ test.describe('Платежи с входом', () => {
 		const issue = page.getByRole('dialog', { name: `Выдача заказа № ${id}` });
 		const amount = issue.getByRole('textbox', { name: 'Платит сейчас' });
 		await expect(amount).toHaveValue(/^3\s000$/);
+		await issue.getByRole('radio', { name: 'Наличные' }).check();
 		const info = await (await admin.get('/api/v1/server-info')).json();
 		const other = await admin.post(`/api/v1/orders/${id}/payments`, {
 			data: {
@@ -458,6 +466,7 @@ test.describe('Платежи с входом', () => {
 		await panel.getByRole('button', { name: /^Выдать/ }).click();
 		const issue = page.getByRole('dialog', { name: `Выдача заказа № ${id}` });
 		await expect(issue.getByRole('textbox', { name: 'Платит сейчас' })).toHaveValue(/^3\s000$/);
+		await issue.getByRole('radio', { name: 'Наличные' }).check();
 		const other = await admin.post(`/api/v1/orders/${id}/issue?version=${ready.version}`, {
 			data: { expected_paid: 0, settlement: { kind: 'collectible' } }
 		});
@@ -486,6 +495,7 @@ test.describe('Платежи с входом', () => {
 		const amount = issue.getByRole('textbox', { name: 'Платит сейчас' });
 		await expect(amount).toHaveValue(/^3\s000$/);
 		await work.fill('Чистка и настройка');
+		await issue.getByRole('radio', { name: 'Наличные' }).check();
 		await patchOrder(admin, id, { final_price: 250_000 });
 		await page.keyboard.press('ControlOrMeta+Enter');
 		await expect(issue).toContainText('Заказ изменили');
@@ -521,6 +531,7 @@ test.describe('Платежи с входом', () => {
 		const issue = page.getByRole('dialog', { name: `Выдача заказа № ${id}` });
 		const draft = uniq('Замена разъёма');
 		await issue.getByRole('textbox', { name: /^Выполненные работы/ }).fill(draft);
+		await issue.getByRole('radio', { name: 'Наличные' }).check();
 		const other = await admin.post(`/api/v1/orders/${id}/issue?version=${ready.version}`, {
 			data: { expected_paid: 0, settlement: { kind: 'collectible' } }
 		});

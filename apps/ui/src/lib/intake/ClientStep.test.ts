@@ -1,15 +1,24 @@
 import { render, screen, waitFor } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
-import { afterEach, beforeAll, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { app } from '#lib/app/context.svelte.js';
 import { client } from '#lib/app/fixtures.test-helper.js';
 import Harness from './ClientStepHarness.test-helper.svelte';
+
+vi.mock('$app/navigation', () => ({ beforeNavigate: vi.fn() }));
 
 beforeAll(() => {
 	Element.prototype.hasPointerCapture ??= () => false;
 	Element.prototype.releasePointerCapture ??= () => {};
 	Element.prototype.scrollIntoView ??= () => {};
 });
-afterEach(() => vi.unstubAllGlobals());
+beforeEach(() => {
+	vi.spyOn(app, 'can').mockImplementation((p) => p === 'orders_edit');
+});
+afterEach(() => {
+	vi.unstubAllGlobals();
+	vi.restoreAllMocks();
+});
 
 const saved = client(13, {
 	full_name: 'ПЕТРОВ СЕМЁН',
@@ -35,6 +44,98 @@ function server(field: 'phone' | 'name', q: string, clients = [saved]) {
 const hidden = { hidden: true } as const;
 const field = (name: string) => screen.getByRole('combobox', { name });
 const payload = () => JSON.parse(screen.getByTestId('client').textContent!);
+
+const editClient = { name: /Изменить данные клиента/ };
+
+it('только с правом приёма показывает контакты без редактирования', async () => {
+	vi.mocked(app.can).mockImplementation((p) => p === 'orders_create');
+	vi.stubGlobal('fetch', async () => Response.json(saved));
+	render(Harness, { clientId: saved.id });
+	expect(await screen.findByText('Петров Семён')).toBeVisible();
+	expect(screen.queryByRole('button', editClient)).toBeNull();
+	expect(screen.getByRole('button', { name: 'Другой клиент' })).toBeEnabled();
+});
+
+it('дожидается сохранения ФИО и обновляет выбранного клиента без замены в заказе', async () => {
+	const ui = userEvent.setup();
+	const pending = Promise.withResolvers<Response>();
+	const patches: unknown[] = [];
+	vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+		if (init.method === 'GET') return Response.json(saved);
+		patches.push([url, init.method, JSON.parse(String(init.body))]);
+		return pending.promise;
+	});
+	render(Harness, { clientId: saved.id });
+	await ui.click(
+		await screen.findByRole('button', { name: /Изменить данные клиента.*Петров Семён/ })
+	);
+	const name = screen.getByRole('textbox', { name: 'ФИО' });
+	await ui.clear(name);
+	await ui.type(name, 'Иванов Семён');
+	await ui.click(screen.getByRole('button', { name: 'Вернуться к приёму' }));
+	expect(screen.getByRole('dialog', editClient)).toBeVisible();
+	expect(patches).toEqual([
+		['/api/v1/clients/13?version=1', 'PATCH', { full_name: 'Иванов Семён' }]
+	]);
+	pending.resolve(Response.json({ ...saved, full_name: 'ИВАНОВ СЕМЁН', version: 2 }));
+	await waitFor(() => expect(screen.queryByRole('dialog', editClient)).toBeNull());
+	expect(screen.getByRole('button', { name: /Иванов Семён/ })).toBeVisible();
+	expect(payload()).toEqual({ existing: 13 });
+});
+
+it('с правом правки клиентов открывает и без имени, при ошибке остаётся в карточке', async () => {
+	const ui = userEvent.setup();
+	vi.mocked(app.can).mockImplementation((p) => p === 'clients_edit');
+	vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+		if (init.method === 'GET') return Response.json({ ...saved, full_name: '' });
+		return Response.json({ code: 'internal', message: 'Не удалось сохранить' }, { status: 500 });
+	});
+	render(Harness, { clientId: saved.id });
+	await ui.click(await screen.findByRole('button', { name: /Изменить данные клиента.*Без имени/ }));
+	const name = screen.getByRole('textbox', { name: 'ФИО' });
+	await ui.type(name, 'Новая фамилия');
+	await ui.keyboard('{Escape}');
+	expect(await screen.findByText('Не сохранено')).toBeVisible();
+	expect(name).toHaveValue('Новая фамилия');
+	expect(screen.getByRole('button', { name: 'Повторить' })).toBeEnabled();
+	expect(payload()).toEqual({ existing: 13 });
+});
+
+it('показывает ошибку недописанного телефона при возврате клавишами', async () => {
+	const ui = userEvent.setup();
+	vi.stubGlobal('fetch', async () => Response.json(saved));
+	render(Harness, { clientId: saved.id, defaultCountry: 'RU' });
+	await ui.click(await screen.findByRole('button', editClient));
+	const phone = screen.getByRole('textbox', { name: 'Телефон' });
+	await ui.clear(phone);
+	await ui.keyboard('+37529{Control>}{Enter}{/Control}');
+	expect(phone).toHaveAttribute('aria-invalid', 'true');
+	expect(screen.getByRole('dialog', editClient)).toBeVisible();
+});
+
+it('сохраняет новый номер прямо из поля по Ctrl+Enter и оставляет остальные номера', async () => {
+	const ui = userEvent.setup();
+	const patches: unknown[] = [];
+	vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+		if (init.method === 'GET') return Response.json(saved);
+		const patch = JSON.parse(String(init.body));
+		patches.push(patch);
+		return Response.json({ ...saved, phones: patch.phones, version: 2 });
+	});
+	render(Harness, { clientId: saved.id, defaultCountry: 'RU' });
+	await ui.click(await screen.findByRole('button', editClient));
+	const phone = screen.getByRole('textbox', { name: 'Телефон' });
+	await ui.clear(phone);
+	await ui.keyboard('+375290000000{Control>}{Enter}{/Control}');
+	await waitFor(() => expect(screen.queryByRole('dialog', editClient)).toBeNull());
+	expect(patches).toEqual([
+		{
+			phone_countries: true,
+			phones: [{ phone: '375290000000', country: 'BY', note: '' }, saved.phones[1]]
+		}
+	]);
+	expect(payload()).toEqual({ existing: 13 });
+});
 
 it('повторяет чтение выбранного клиента', async () => {
 	const read = vi
