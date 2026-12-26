@@ -160,6 +160,7 @@ it('возврат сверх доступного называет предел
 		expected: null,
 		counted: null,
 		can_reverse: false,
+		warranty_order_id: null,
 		refundable: 100000
 	};
 	render(

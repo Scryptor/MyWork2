@@ -12,6 +12,7 @@
 	import Dialog from '#lib/ui/Dialog.svelte';
 	import Select from '#lib/ui/Select.svelte';
 	import Textarea from '#lib/ui/Textarea.svelte';
+	import WarrantyRefund from './WarrantyRefund.svelte';
 	import type { OrderEditor } from './editor.svelte.js';
 
 	let { order, editor, readonly }: { order: Order; editor?: OrderEditor; readonly: boolean } =
@@ -137,6 +138,9 @@
 					{decisionState === 'pending' ? 'Указать решение' : 'Изменить решение'}
 				</Button>
 			</div>
+		{/if}
+		{#if !readonly && order.deleted_at === null && decisionState !== 'pending' && app.warrantyRefundSupported && app.can('orders_edit') && app.can('cash_view') && app.can('cash_manage') && app.can('cash')}
+			<WarrantyRefund {order} {editor} />
 		{/if}
 	</section>
 	<Dialog bind:open title="Решение по гарантии" detail={`№ ${order.id}`} dismissible={!busy}>

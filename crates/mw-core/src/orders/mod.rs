@@ -18,7 +18,7 @@ pub use settlement::{
     BuyoutRequest, IssueDecision, IssueSettlement, OrderSettlement, SettlementAction,
     SettlementRequest,
 };
-pub(crate) use settlement::{merge_buyout_masters, reclassify};
+pub(crate) use settlement::{merge_buyout_masters, paid as order_paid, reclassify};
 mod types;
 mod update;
 

@@ -63,6 +63,7 @@ function book(id: number): CashBook {
 				expected: null,
 				counted: null,
 				can_reverse: false,
+				warranty_order_id: null,
 				refundable: 0
 			}
 		]

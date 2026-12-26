@@ -94,6 +94,13 @@ pub enum CashOperation {
         expected: Money,
         note: String,
     },
+    WarrantyRefund {
+        expected: WarrantyRefund,
+        point_id: i64,
+        method: PaymentMethod,
+        amount: Money,
+        note: String,
+    },
     OpenShift {
         point_id: i64,
         counted: Money,
@@ -109,6 +116,28 @@ pub enum CashOperation {
         entry_id: i64,
         note: String,
     },
+}
+
+/// Снимок для подтверждения. Под блокировкой записи сервер повторяет расчёт целиком.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, TS, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WarrantyRefund {
+    pub warranty_id: i64,
+    pub warranty_version: i64,
+    pub order_id: i64,
+    pub order_version: i64,
+    pub paid: Money,
+    pub payments: Vec<WarrantyPayment>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, TS, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WarrantyPayment {
+    pub entry_id: i64,
+    pub day: NaiveDate,
+    pub point_id: i64,
+    pub method: PaymentMethod,
+    pub available: Money,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, TS, ToSchema)]
@@ -169,6 +198,10 @@ pub struct CashLine {
     pub can_reverse: bool,
     /// Доступная к возврату сумма с учётом уже записанных возвратов и их отмен.
     pub refundable: Money,
+    // Запись связана с уступкой за предыдущий ремонт.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub warranty_order_id: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, TS, ToSchema)]

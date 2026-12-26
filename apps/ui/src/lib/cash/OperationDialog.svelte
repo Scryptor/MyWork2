@@ -1,9 +1,11 @@
 <script lang="ts" module>
 	import type { CashLine } from '$api/CashLine';
+	import type { WarrantyRefund } from '$api/WarrantyRefund';
 	import type { CashShift } from '$api/CashShift';
 	export type Action = { point: number } & (
 		| { kind: 'income' | 'expense' | 'transfer' | 'opening' | 'open_shift' }
 		| { kind: 'refund' | 'reverse'; source: CashLine }
+		| { kind: 'warranty_refund'; expected: WarrantyRefund }
 		| { kind: 'close_shift'; shift: CashShift }
 	);
 </script>
@@ -40,15 +42,22 @@
 		today,
 		ondone,
 		onclose
-	}: { action: Action; today: string; ondone: () => void; onclose: () => void } = $props();
+	}: {
+		action: Action;
+		today: string;
+		ondone: (operation: CashOperation) => void;
+		onclose: () => void;
+	} = $props();
 	// Параметры, показанные при открытии, остаются основанием подтверждения.
 	const initial = untrack(() => action);
 	const kind = initial.kind;
 	const source = 'source' in initial ? initial.source : null;
 	const shift = 'shift' in initial ? initial.shift : null;
+	const warranty = initial.kind === 'warranty_refund' ? initial.expected : null;
+	const available = warranty?.paid ?? (kind === 'refund' ? source?.refundable : undefined);
 	const movement = kind === 'expense' || kind === 'income';
 	const dated = movement || kind === 'opening' || kind === 'transfer';
-	const reason = kind === 'reverse' || kind === 'refund';
+	const reason = kind === 'reverse' || available !== undefined;
 	const count = kind === 'opening' || kind === 'open_shift' || kind === 'close_shift';
 	const cancelRefund = kind === 'reverse' && source?.kind === 'refund';
 	const titles: Record<Action['kind'], string> = {
@@ -57,12 +66,14 @@
 		transfer: 'Перемещение',
 		opening: 'Начальный остаток',
 		refund: 'Вернуть деньги',
+		warranty_refund: 'Вернуть деньги за предыдущий ремонт',
 		reverse: cancelRefund ? 'Отменить возврат' : 'Отменить операцию',
 		open_shift: 'Открыть смену',
 		close_shift: 'Закрыть смену'
 	};
 	const submitLabels = {
 		...titles,
+		warranty_refund: 'Вернуть деньги',
 		income: 'Записать приход',
 		expense: 'Записать расход',
 		transfer: 'Переместить',
@@ -87,9 +98,9 @@
 	let target = $state<number | null>(null);
 	let day = $state<string | null>(untrack(() => today));
 	let invalidDay = $state(false);
-	let amount = $state<number | null>(kind === 'refund' ? (source?.refundable ?? null) : null);
+	let amount = $state<number | null>(available ?? null);
 	let invalidAmount = $state(false);
-	let method = $state<PaymentMethod>(source?.method ?? 'cash');
+	let method = $state<PaymentMethod>(warranty?.payments[0]?.method ?? source?.method ?? 'cash');
 	let openingMethod = $state<PaymentMethod | 'unknown'>('cash');
 	let unspecified = $state(0);
 	let note = $state('');
@@ -197,6 +208,15 @@
 					counted: value,
 					note
 				};
+			case 'warranty_refund':
+				return {
+					kind: 'warranty_refund',
+					expected: initial.expected,
+					point_id: id,
+					method,
+					amount: value,
+					note
+				};
 			case 'refund':
 				return {
 					kind: 'refund',
@@ -238,7 +258,7 @@
 		const command = uncertain ?? { request_key: newDraftKey(), operation: operation() };
 		try {
 			await postCash(command);
-			if (active()) ondone();
+			if (active()) ondone(command.operation);
 		} catch (e) {
 			if (!active()) return;
 			// Отказ при повторе ничего не говорит о результате исходной записи.
@@ -257,7 +277,27 @@
 
 <Dialog bind:open title={titles[kind]} dismissible={!busy && !uncertain} {onclose}>
 	<div class="form">
-		{#if source}
+		{#if warranty}
+			<div class="source">
+				<strong>Исходный заказ № {warranty.order_id}</strong>
+				{#each warranty.payments as payment (payment.entry_id)}
+					<div>
+						<span>{formatDate(payment.day)} · {methods[payment.method]}</span>
+						<strong class="num">{formatMoney(payment.available)}</strong>
+					</div>
+				{/each}
+				{#if warranty.payments.length > 1}
+					<p>Возврат начнётся с последней оплаты. Выберите один способ выплаты на всю сумму.</p>
+				{/if}
+			</div>
+			{#if amount && !invalidAmount}
+				<Callout tone="warning">
+					Уступка по заказу № {warranty.order_id} увеличится на {formatMoney(amount)}. Выручка после
+					возврата — {formatMoney(warranty.paid - amount)}. Долга не будет.
+				</Callout>
+			{/if}
+			<p>Запишите фактическую выплату. Программа не переводит деньги клиенту.</p>
+		{:else if source}
 			<div class="source">
 				<strong>{kinds[source.kind]} № {source.id} · {formatDate(source.day)}</strong>
 				<span
@@ -275,7 +315,12 @@
 				>
 			{:else}
 				<Callout tone="warning"
-					>{cancelRefund ? 'Сумма «Оплачено» увеличится. ' : ''}В кассе появится встречная запись за
+					>{#if cancelRefund && source.warranty_order_id}
+						Уступка по заказу № {source.order_id} уменьшится на {formatMoney(
+							Math.abs(source.amount)
+						)}.
+					{/if}
+					{cancelRefund ? 'Сумма «Оплачено» увеличится. ' : ''}В кассе появится встречная запись за
 					сегодня. Исходная операция останется в журнале.</Callout
 				>
 			{/if}
@@ -380,9 +425,9 @@
 						: 'Сумма'}
 				bind:value={amount}
 				bind:invalid={invalidAmount}
-				max={kind === 'refund' ? source?.refundable : undefined}
-				rangeError={kind === 'refund' && source
-					? `Введите сумму до ${formatMoney(source.refundable)}`
+				max={available}
+				rangeError={available !== undefined
+					? `Введите сумму до ${formatMoney(available)}`
 					: undefined}
 				required
 				disabled={locked}
@@ -429,7 +474,9 @@
 		{/if}
 	</div>
 	{#snippet footer()}
-		<Button disabled={busy} onclick={onclose}>{uncertain ? 'Сверить журнал' : 'Отмена'}</Button>
+		<Button disabled={busy} onclick={onclose}
+			>{uncertain ? (warranty ? 'Закрыть' : 'Сверить журнал') : 'Отмена'}</Button
+		>
 		<Button
 			variant={reason ? 'danger' : 'primary'}
 			disabled={!allowed}

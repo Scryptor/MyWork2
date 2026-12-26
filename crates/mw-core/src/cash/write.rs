@@ -39,6 +39,7 @@ pub(super) fn blank(
         received_by: String::new(),
         created_at: now,
         order_id: None,
+        warranty_order_id: None,
         payment_id: None,
         related_id: None,
         estimated: false,
@@ -158,6 +159,7 @@ impl CashOperation {
             Self::Income { .. } | Self::OpenShift { .. } | Self::CloseShift { .. } => {
                 actor.require(Permission::Cash)
             }
+            Self::WarrantyRefund { .. } => super::warranty::authorize(actor),
             Self::Refund { .. } => {
                 actor.require(Permission::CashManage)?;
                 actor.require(Permission::Cash)
@@ -171,9 +173,23 @@ impl CashOperation {
         tx: &DatabaseTransaction,
         actor: &Actor,
         now: NaiveDateTime,
-    ) -> Result<entry::Model, CoreError> {
+    ) -> Result<Vec<entry::Model>, CoreError> {
         let expense = matches!(&self, Self::Expense { .. });
-        match self {
+        let row = match self {
+            Self::WarrantyRefund {
+                expected,
+                point_id,
+                method,
+                amount,
+                note,
+            } => {
+                point(tx, point_id, "point_id").await?;
+                check_amount(amount)?;
+                let mut row = blank(actor, now, CashKind::Refund, point_id);
+                row.note = text(&note, "note", true)?;
+                row.method = Some(method.as_str().into());
+                return super::warranty::post(tx, actor, expected, amount, row).await;
+            }
             Self::Income {
                 point_id,
                 day,
@@ -330,11 +346,15 @@ impl CashOperation {
                 row.note = text(&note, "note", true)?;
                 if read::kind(&source)? == CashKind::Refund {
                     actor.require(Permission::Cash)?;
+                    if let Some(warranty_id) = source.warranty_order_id {
+                        super::warranty::undo(tx, actor, warranty_id, &source, &mut row).await?;
+                    }
                     super::refunds::post(tx, actor, &source, &mut row, None).await?;
                 }
                 Ok(row)
             }
-        }
+        }?;
+        Ok(vec![row])
     }
 }
 
@@ -365,14 +385,27 @@ impl Core {
             if old.order_id.is_some() {
                 actor.require(Permission::Cash)?;
             }
+            if old.warranty_order_id.is_some() {
+                super::warranty::authorize(actor)?;
+            }
             tx.commit().await?;
             return Ok(old.id);
         }
         let now = self.now();
-        let mut row = command.operation.prepare(&tx, actor, now).await?;
+        let mut rows = command
+            .operation
+            .prepare(&tx, actor, now)
+            .await?
+            .into_iter();
+        let mut row = rows
+            .next()
+            .ok_or_else(|| invalid("amount", "Нет суммы для возврата"))?;
         row.request_key = Some(command.request_key);
         row.request_data = Some(fingerprint);
         let id = self.record_cash(&tx, actor, row).await?;
+        for next in rows {
+            self.record_cash(&tx, actor, next).await?;
+        }
         tx.commit().await?;
         self.order_updates.send_replace(());
         Ok(id)
@@ -392,6 +425,9 @@ impl Core {
         let mut details = json!({"kind":row.kind,"point_id":row.point_id,"target_point_id":row.target_point_id,
             "related_id":row.related_id,"day":row.day,"amount":amount,"method":row.method,"category":row.category,
             "note":row.note,"expected":row.expected,"counted":row.counted});
+        if let Some(warranty_id) = row.warranty_order_id {
+            details["warranty_order_id"] = json!(warranty_id);
+        }
         let id = insert(tx, row).await?;
         details["cash_id"] = json!(id);
         write_audit(

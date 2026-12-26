@@ -37,6 +37,10 @@ async fn cash_authorization_validation_and_export() {
             )
             .await;
         let spend = json!({"request_key":"spend","operation":{"kind":"expense","point_id":0,"day":"2026-11-11","amount":1955000,"method":"card","category":"Закупка запчастей","contact":"Поставщик","note":"10 шт."}});
+        let preview = "/api/v1/cash/warranty-refund/1";
+        assert_eq!(t.get(preview, None).await.status, 401);
+        assert_eq!(t.get(preview, Some(&viewer)).await.status, 403);
+        assert_eq!(t.get(preview, Some(&full)).await.status, 404);
         assert_eq!(t.get(BOOK, None).await.status, 401);
         assert_eq!(t.get(BOOK, Some(&old)).await.status, 403);
         assert_eq!(t.get(FILE, Some(&old)).await.status, 403);

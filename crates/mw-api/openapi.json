@@ -1438,6 +1438,54 @@
         ]
       }
     },
+    "/api/v1/cash/warranty-refund/{id}": {
+      "get": {
+        "tags": [
+          "Касса"
+        ],
+        "summary": "Остатки оплат предыдущего ремонта для возврата по гарантийному обращению.",
+        "operationId": "warranty_refund",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Номер гарантийного заказа",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Доступные платежи",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WarrantyRefund"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/cash/xlsx": {
       "get": {
         "tags": [
@@ -15116,7 +15164,8 @@
           "expected",
           "counted",
           "can_reverse",
-          "refundable"
+          "refundable",
+          "warranty_order_id"
         ],
         "properties": {
           "amount": {
@@ -15228,6 +15277,13 @@
             ]
           },
           "target_point_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "warranty_order_id": {
             "type": [
               "integer",
               "null"
@@ -15442,6 +15498,41 @@
                 "type": "string",
                 "enum": [
                   "refund"
+                ]
+              },
+              "method": {
+                "$ref": "#/components/schemas/PaymentMethod"
+              },
+              "note": {
+                "type": "string"
+              },
+              "point_id": {
+                "type": "integer",
+                "format": "int64"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "expected",
+              "point_id",
+              "method",
+              "amount",
+              "note",
+              "kind"
+            ],
+            "properties": {
+              "amount": {
+                "$ref": "#/components/schemas/Money"
+              },
+              "expected": {
+                "$ref": "#/components/schemas/WarrantyRefund"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "warranty_refund"
                 ]
               },
               "method": {
@@ -23345,7 +23436,8 @@
           "has_users",
           "setup_required",
           "server_time",
-          "stock_entry_purchase"
+          "stock_entry_purchase",
+          "warranty_refund"
         ],
         "properties": {
           "api_version": {
@@ -23399,6 +23491,9 @@
               "null"
             ],
             "description": "Постоянный идентификатор установки из мастера VPS."
+          },
+          "warranty_refund": {
+            "type": "boolean"
           }
         }
       },
@@ -27044,6 +27139,77 @@
           },
           "state": {
             "$ref": "#/components/schemas/WarrantyState"
+          }
+        },
+        "additionalProperties": false
+      },
+      "WarrantyPayment": {
+        "type": "object",
+        "required": [
+          "entry_id",
+          "day",
+          "point_id",
+          "method",
+          "available"
+        ],
+        "properties": {
+          "available": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "day": {
+            "type": "string",
+            "format": "date"
+          },
+          "entry_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "method": {
+            "$ref": "#/components/schemas/PaymentMethod"
+          },
+          "point_id": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "additionalProperties": false
+      },
+      "WarrantyRefund": {
+        "type": "object",
+        "description": "Снимок для подтверждения. Под блокировкой записи сервер повторяет расчёт целиком.",
+        "required": [
+          "warranty_id",
+          "warranty_version",
+          "order_id",
+          "order_version",
+          "paid",
+          "payments"
+        ],
+        "properties": {
+          "order_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "order_version": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "paid": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "payments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WarrantyPayment"
+            }
+          },
+          "warranty_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "warranty_version": {
+            "type": "integer",
+            "format": "int64"
           }
         },
         "additionalProperties": false

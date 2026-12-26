@@ -47,6 +47,10 @@ pub struct ServerInfo {
     #[serde(default)]
     #[schema(required = true)]
     pub stock_entry_purchase: bool,
+    // Возврат денег и уступка из гарантийного заказа.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub warranty_refund: bool,
 }
 
 /// Вход в программу.

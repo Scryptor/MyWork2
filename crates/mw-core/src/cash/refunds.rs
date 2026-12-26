@@ -15,7 +15,7 @@ use std::collections::HashMap;
 
 /// Строки в пределах страницы. Исключаем удалённые заказы, выкуп, неподтверждённую
 /// историю и платежи, уже включённые в ручную сверку прежнего долга.
-async fn available(
+pub(super) async fn available(
     tx: &DatabaseTransaction,
     ids: &[i64],
 ) -> Result<HashMap<i64, Money>, CoreError> {

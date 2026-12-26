@@ -3,11 +3,11 @@ use super::headers::export_response;
 use crate::{
     auth::CurrentActor,
     error::ApiError,
-    extract::{Json, Query},
+    extract::{Json, Path, Query},
     state::AppState,
 };
 use axum::{extract::State, response::Response};
-use mw_core::{CashBook, CashCommand, CashFilter, CashPosted};
+use mw_core::{CashBook, CashCommand, CashFilter, CashPosted, WarrantyRefund};
 
 /// Остатки и страница журнала за период, обе даты включительно (право cash_view).
 #[utoipa::path(get,path="/api/v1/cash",tag="Касса",security(("bearer"=[])),params(CashFilter),
@@ -18,6 +18,18 @@ pub(super) async fn book(
     Query(filter): Query<CashFilter>,
 ) -> Result<Json<CashBook>, ApiError> {
     Ok(Json(state.core.cash_book(&actor, &filter).await?))
+}
+
+/// Остатки оплат предыдущего ремонта для возврата по гарантийному обращению.
+#[utoipa::path(get,path="/api/v1/cash/warranty-refund/{id}",tag="Касса",security(("bearer"=[])),
+    params(("id" = i64, Path, description = "Номер гарантийного заказа")),
+    responses((status=200,description="Доступные платежи",body=WarrantyRefund)))]
+pub(super) async fn warranty_refund(
+    State(state): State<AppState>,
+    CurrentActor(actor): CurrentActor,
+    Path(id): Path<i64>,
+) -> Result<Json<WarrantyRefund>, ApiError> {
+    Ok(Json(state.core.warranty_refund(&actor, id).await?))
 }
 
 /// Запись операции. Точный повтор запроса возвращает прежний номер операции.

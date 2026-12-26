@@ -57,6 +57,7 @@
 {#snippet description(row: CashLine)}
 	<strong>{label(row)}</strong>
 	{#if row.category}<span>{row.category}</span>{/if}
+	{#if row.warranty_order_id}<small>По гарантии № {row.warranty_order_id}</small>{/if}
 	{#if row.related_id !== null}<small>К операции № {row.related_id}</small>{/if}
 	{#if row.estimated}<small class="estimated">Точка по заказу</small>{/if}
 	{#if row.counted !== null}

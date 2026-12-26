@@ -25,7 +25,7 @@ fn parse_kind(value: &str) -> Result<CashKind, CoreError> {
         .map_err(|_| CoreError::Internal("Неизвестный вид операции кассы".into()))
 }
 
-fn method(row: &entry::Model) -> Result<Option<PaymentMethod>, CoreError> {
+pub(super) fn method(row: &entry::Model) -> Result<Option<PaymentMethod>, CoreError> {
     row.method
         .as_deref()
         .map(str::parse)
@@ -363,6 +363,7 @@ fn line(
         employee: row.employee,
         received_by: row.received_by,
         order_id: row.order_id,
+        warranty_order_id: row.warranty_order_id,
         related_id: row.related_id,
         estimated: row.estimated,
         expected: row.expected.map(Money::from_kopecks),
@@ -538,6 +539,13 @@ impl Core {
         if !export {
             mark_reversed(&tx, &mut view.book.items).await?;
             super::refunds::mark(&tx, &mut view.book.items).await?;
+            if !actor.permissions().contains(Permission::OrdersEdit) {
+                for line in &mut view.book.items {
+                    if line.warranty_order_id.is_some() {
+                        line.can_reverse = false;
+                    }
+                }
+            }
             if let Some(point) = f.point_id {
                 view.book.shift = super::shifts::current(&tx, point).await?;
             }

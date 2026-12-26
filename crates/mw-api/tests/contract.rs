@@ -284,7 +284,7 @@ fn documented_operations_match_the_api_map() {
             }
         }
     }
-    assert_eq!(ops.len(), 219, "{ops:#?}");
+    assert_eq!(ops.len(), 220, "{ops:#?}");
     for expected in [
         "POST /api/v1/stock/catalog/search",
         "GET /api/v1/stock/catalog/suppliers",
@@ -653,4 +653,17 @@ fn diagnostic_upload_and_download_are_binary_and_decisions_are_strict() {
             assert!(operation["security"][0]["bearer"].is_array(), "{path}");
         }
     }
+}
+
+#[test]
+fn warranty_refund_has_preview_and_cash_operation() {
+    let doc = serde_json::to_value(mw_api::openapi()).unwrap();
+    assert!(doc["paths"]["/api/v1/cash/warranty-refund/{id}"]["get"].is_object());
+    assert!(
+        doc["components"]["schemas"]["CashOperation"]["oneOf"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|op| op["properties"]["kind"]["enum"][0] == "warranty_refund")
+    );
 }

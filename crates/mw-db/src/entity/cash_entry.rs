@@ -22,6 +22,7 @@ pub struct Model {
     pub received_by: String,
     pub created_at: DateTime,
     pub order_id: Option<i64>,
+    pub warranty_order_id: Option<i64>,
     /// Ссылка на существующую оплату. Сумма и номер заказа остаются при её отмене.
     pub payment_id: Option<i64>,
     pub related_id: Option<i64>,

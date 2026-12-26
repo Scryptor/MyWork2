@@ -78,6 +78,9 @@ class AppContext {
 	get cashSupported(): boolean {
 		return this.#data?.server?.cash_ledger === true;
 	}
+	get warrantyRefundSupported(): boolean {
+		return this.cashSupported && this.#data?.server?.warranty_refund === true;
+	}
 	get stockCatalogSupported(): boolean {
 		return this.#data?.server?.stock_catalog === true;
 	}

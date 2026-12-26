@@ -24,6 +24,7 @@ pub(super) async fn server_info(
     let open_mode = state.core.is_open_mode().await?;
     Ok(Json(ServerInfo {
         cash_ledger: true,
+        warranty_refund: true,
         stock_operations: true,
         stock_catalog: true,
         stock_entry_purchase: true,

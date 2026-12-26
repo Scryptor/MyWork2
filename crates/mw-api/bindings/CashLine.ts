@@ -11,4 +11,4 @@ amount: Money, category: string, contact: string, note: string, employee: string
 /**
  * Доступная к возврату сумма с учётом уже записанных возвратов и их отмен.
  */
-refundable: Money, };
+refundable: Money, warranty_order_id: number | null, };

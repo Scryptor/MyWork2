@@ -5,6 +5,7 @@ mod refunds;
 mod shifts;
 mod stock;
 mod types;
+mod warranty;
 mod write;
 
 pub(crate) use payments::{cancel_payment, check_replayed_point, record_payment};

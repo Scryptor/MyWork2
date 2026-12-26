@@ -48,6 +48,7 @@ export function access(
 		server: {
 			stock_operations: false,
 			stock_catalog: true,
+			warranty_refund: true,
 			stock_entry_purchase: false,
 			cash_ledger: false,
 			vps_id: null,

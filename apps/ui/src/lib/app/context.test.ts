@@ -11,6 +11,7 @@ import { quickFilterItems } from '#lib/orders/view.js';
 const SERVER: ServerInfo = {
 	stock_operations: true,
 	stock_catalog: true,
+	warranty_refund: true,
 	stock_entry_purchase: true,
 	cash_ledger: true,
 	vps_id: null,
@@ -90,6 +91,17 @@ describe('app context', () => {
 			else expect(app.me.name).toBe('Новое имя');
 		}
 	);
+	it('возврат по гарантии требует поддержки кассы и новой команды', () => {
+		app.set(data());
+		expect(app.warrantyRefundSupported).toBe(true);
+		const old = { ...SERVER };
+		Reflect.deleteProperty(old, 'warranty_refund');
+		app.set(data({ server: old }));
+		expect(app.warrantyRefundSupported).toBe(false);
+		app.set(data({ server: { ...SERVER, cash_ledger: false } }));
+		expect(app.warrantyRefundSupported).toBe(false);
+		app.reset();
+	});
 	it('справочник требует явной поддержки сервера и работает независимо от кассы', () => {
 		app.set(data({ server: { ...SERVER, cash_ledger: false, stock_operations: false } }));
 		expect(app.stockCatalogSupported).toBe(true);

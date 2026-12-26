@@ -79,7 +79,7 @@ pub async fn probe(db: &impl ConnectionTrait) -> Result<DatabaseProbe, DbErr> {
         "SELECT id FROM orders LIMIT 1",
         "SELECT id FROM clients LIMIT 1",
         "SELECT order_id, reversal_of FROM order_payments LIMIT 1",
-        "SELECT id, kind, day, amount, payment_id, point_id, related_id FROM cash_entries LIMIT 1",
+        "SELECT id, kind, day, amount, payment_id, point_id, related_id, warranty_order_id FROM cash_entries LIMIT 1",
         "SELECT order_id, request_key, added_by_id, payment_id FROM payment_requests LIMIT 1",
     ] {
         db.query_one_raw(Statement::from_string(backend, query))

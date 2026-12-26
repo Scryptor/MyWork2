@@ -99,7 +99,7 @@ pub struct OrderSettlement {
 }
 
 impl OrderSettlement {
-    pub(super) fn read(m: &order::Model) -> Self {
+    pub(crate) fn read(m: &order::Model) -> Self {
         Self {
             kind: m.settlement_kind.parse().unwrap_or(SettlementKind::Review),
             waiver: Money::from_kopecks(m.settlement_waiver),
@@ -133,7 +133,7 @@ impl OrderSettlement {
         .map_err(|e| CoreError::Internal(e.to_string()))
     }
 
-    pub(super) fn for_order(
+    pub(crate) fn for_order(
         &self,
         m: &order::Model,
         paid: Money,
@@ -146,7 +146,7 @@ impl OrderSettlement {
         )
     }
 
-    pub(super) async fn save(
+    pub(crate) async fn save(
         &self,
         tx: &DatabaseTransaction,
         id: i64,
@@ -187,7 +187,7 @@ fn check_reason(reason: &str) -> Result<String, CoreError> {
     }
     Ok(reason.to_owned())
 }
-pub(super) async fn paid(tx: &DatabaseTransaction, id: i64) -> Result<Money, CoreError> {
+pub(crate) async fn paid(tx: &DatabaseTransaction, id: i64) -> Result<Money, CoreError> {
     Ok(payment_sums_by_order(tx, &[id])
         .await?
         .remove(&id)

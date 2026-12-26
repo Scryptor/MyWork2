@@ -831,3 +831,225 @@ async fn covered_then_rejected_clears_system_price() -> Result<(), CoreError> {
     }
     Ok(())
 }
+
+use mw_core::{CashCommand, CashFilter, CashOperation, WarrantyRefund};
+use mw_domain::payment::PaymentMethod::{Card, Cash};
+
+fn payout(key: &str, expected: WarrantyRefund, amount: i64) -> CashCommand {
+    CashCommand {
+        request_key: key.into(),
+        operation: CashOperation::WarrantyRefund {
+            expected,
+            point_id: 0,
+            method: Cash,
+            amount: Money::from_rubles(amount),
+            note: "Повторилась неисправность".into(),
+        },
+    }
+}
+
+#[tokio::test]
+async fn warranty_refund_covers_both_payments_and_reverses_the_waiver() -> Result<(), CoreError> {
+    for t in cores().await {
+        let c = &t.core;
+        let a = &admin();
+        let master = make_master(c, "Мастер гарантии").await;
+        let order = c.create_order(a, sample_new_order()).await?;
+        let order = repaired(c, &order, master, 5000).await?;
+        c.add_order_payment(
+            a,
+            order.id,
+            NewOrderPayment {
+                payment_method: Some(Card),
+                ..deposit(c)
+            },
+        )
+        .await?;
+        let source = c
+            .issue_order_with(
+                a,
+                order.id,
+                order.version,
+                IssueRequest {
+                    expected_paid: Some(Money::from_rubles(100)),
+                    payment_method: Some(Cash),
+                    ..pay(4900)
+                },
+            )
+            .await?;
+        let next = c
+            .accept_warranty_case(a, source.id, source.version, complaint(&source))
+            .await?;
+        assert!(c.warranty_refund(a, next.id).await.is_err());
+        let next = decide(c, &next, Covered).await?;
+        let old = c.warranty_refund(a, next.id).await?;
+        let done = c
+            .issue_order_with(a, next.id, next.version, decline())
+            .await?;
+        assert!(
+            c.post_cash(a, payout("stale-case", old, 5000))
+                .await
+                .is_err()
+        );
+        let preview = c.warranty_refund(a, done.id).await?;
+        assert_eq!(preview.order_id, source.id);
+        assert_eq!(preview.payments.len(), 2);
+        let cmd = payout("full-refund", preview.clone(), 5000);
+        let id = c.post_cash(a, cmd.clone()).await?;
+        assert_eq!(id, c.post_cash(a, cmd).await?);
+        assert!(
+            c.post_cash(a, payout("another-key", preview, 5000))
+                .await
+                .is_err()
+        );
+        assert_eq!(c.get_order(a, done.id).await?.paid, Money::ZERO);
+        let after = c.get_order(a, source.id).await?;
+        assert_eq!(after.final_price, source.final_price);
+        assert_eq!(after.issued_at, source.issued_at);
+        assert_eq!((after.paid, after.prepayment), (Money::ZERO, Money::ZERO));
+        let s = after.settlement.unwrap();
+        assert_eq!(s.waiver, Money::from_rubles(5000));
+        let totals = s.totals(
+            after.final_price,
+            after.urgency_fee,
+            after.discount,
+            after.paid,
+        )?;
+        assert_eq!(totals.service_revenue, Some(Money::ZERO));
+        assert_eq!(totals.debt, Money::ZERO);
+        assert!(!totals.needs_review);
+        let book = c.cash_book(a, &CashFilter::default()).await?;
+        assert_eq!(book.totals.expense, Money::from_rubles(5000));
+        assert_eq!(book.totals.closing, Money::ZERO);
+        let refunds: Vec<_> = book
+            .items
+            .iter()
+            .filter(|row| row.warranty_order_id == Some(done.id))
+            .collect();
+        assert_eq!(refunds.len(), 2);
+        let cashier = actor_with(&[
+            Permission::CashView,
+            Permission::CashManage,
+            Permission::Cash,
+        ]);
+        assert!(
+            !c.cash_book(&cashier, &CashFilter::default())
+                .await?
+                .items
+                .iter()
+                .any(|row| row.warranty_order_id.is_some() && row.can_reverse)
+        );
+        for row in refunds {
+            let undo = CashCommand {
+                request_key: format!("undo-{}", row.id),
+                operation: CashOperation::Reverse {
+                    entry_id: row.id,
+                    note: "Ошибка".into(),
+                },
+            };
+            assert!(c.post_cash(&cashier, undo.clone()).await.is_err());
+            c.post_cash(a, undo).await?;
+        }
+        let restored = c.get_order(a, source.id).await?;
+        assert_eq!(restored.paid, source.paid);
+        assert_eq!(restored.settlement.unwrap().waiver, Money::ZERO);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn warranty_refund_checks_source_permissions_and_remaining_balance() -> Result<(), CoreError>
+{
+    for t in cores().await {
+        let c = &t.core;
+        let a = &admin();
+        let master = make_master(c, "Мастер ремонта").await;
+        let order = c.create_order(a, sample_new_order()).await?;
+        let order = repaired(c, &order, master, 5000).await?;
+        let source = c
+            .issue_order_with(
+                a,
+                order.id,
+                order.version,
+                IssueRequest {
+                    payment_method: Some(Card),
+                    ..pay(5000)
+                },
+            )
+            .await?;
+        let next = c
+            .accept_warranty_case(a, source.id, source.version, complaint(&source))
+            .await?;
+        let next = decide(c, &next, Covered).await?;
+        let preview = c.warranty_refund(a, next.id).await?;
+        for missing in [
+            Permission::CashView,
+            Permission::CashManage,
+            Permission::Cash,
+            Permission::OrdersEdit,
+        ] {
+            let rights: Vec<_> = [
+                Permission::CashView,
+                Permission::CashManage,
+                Permission::Cash,
+                Permission::OrdersEdit,
+            ]
+            .into_iter()
+            .filter(|p| *p != missing)
+            .collect();
+            let actor = actor_with(&rights);
+            assert!(c.warranty_refund(&actor, next.id).await.is_err());
+            assert!(
+                c.post_cash(&actor, payout("forbidden", preview.clone(), 2000))
+                    .await
+                    .is_err()
+            );
+        }
+        let mut wrong = preview.clone();
+        wrong.order_id = order.id + 1;
+        assert!(c.post_cash(a, payout("wrong", wrong, 2000)).await.is_err());
+        assert!(
+            c.post_cash(a, payout("overpaid", preview.clone(), 5001))
+                .await
+                .is_err()
+        );
+        let (one, two) = tokio::join!(
+            c.post_cash(a, payout("partial-one", preview.clone(), 2000)),
+            c.post_cash(a, payout("partial-two", preview.clone(), 2000))
+        );
+        assert_ne!(one.is_ok(), two.is_ok(), "{one:?} / {two:?}");
+        let after = c.get_order(a, order.id).await?;
+        assert_eq!(after.paid, Money::from_rubles(3000));
+        assert_eq!(after.settlement.unwrap().waiver, Money::from_rubles(2000));
+        let current = c.warranty_refund(a, next.id).await?;
+        assert_eq!(current.paid, Money::from_rubles(3000));
+        c.post_cash(a, payout("manual", current.clone(), 3001))
+            .await
+            .unwrap_err();
+        c.post_cash(
+            a,
+            CashCommand {
+                request_key: "from-book".into(),
+                operation: CashOperation::Refund {
+                    entry_id: current.payments[0].entry_id,
+                    point_id: 0,
+                    method: Card,
+                    amount: Money::from_rubles(1),
+                    expected: current.paid,
+                    note: "Через кассу".into(),
+                },
+            },
+        )
+        .await?;
+        assert!(
+            c.post_cash(a, payout("stale-payment", current, 1000))
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            c.get_order(a, order.id).await?.paid,
+            Money::from_rubles(2999)
+        );
+    }
+    Ok(())
+}
