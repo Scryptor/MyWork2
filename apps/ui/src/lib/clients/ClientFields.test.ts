@@ -33,6 +33,26 @@ function recordingAutosave() {
 }
 
 describe('ClientFields', () => {
+	it('добавление номера во второй карточке переводит фокус в неё же', async () => {
+		const first = recordingAutosave();
+		const second = recordingAutosave();
+		render(ClientFields, {
+			client: client(1, { phones: PHONES }),
+			autosave: first.autosave,
+			sources: []
+		});
+		const dialog = render(ClientFields, {
+			client: client(2),
+			autosave: second.autosave,
+			sources: []
+		});
+		const fields = within(dialog.container);
+		await userEvent.click(fields.getByRole('button', { name: '＋ номер' }));
+		expect(fields.getByRole('textbox', { name: 'Номер 2' })).toHaveFocus();
+		first.autosave.dispose();
+		second.autosave.dispose();
+	});
+
 	it('скрытые поля клиента не видны и не попадают в правку', async () => {
 		const { autosave, saved } = recordingAutosave();
 		render(ClientFields, {
@@ -248,6 +268,46 @@ it('очистка возвращает сохранённый номер, не�
 	expect(saved).toEqual([{ phones: [other] }]);
 	await rerender({ client: client(8, { phones: [other] }) });
 	expect(primary()).toHaveValue('12-34-56');
+	autosave.dispose();
+});
+
+it('при попытке завершить ввод без blur сообщает об ошибке неполного номера', async () => {
+	const { autosave, saved } = recordingAutosave();
+	const { component } = render(
+		Fields,
+		{ client: client(8), defaultCountry: 'RU', autosave, sources: [] },
+		{ wrapper: Tooltip.Provider }
+	);
+	const user = userEvent.setup();
+	const input = screen.getByRole('textbox', { name: 'Телефон' });
+	await user.clear(input);
+	await user.keyboard('+37529');
+	// В справочнике ждём только готовый номер, при возврате к приёму ещё и проверяем ввод.
+	expect(component.hasPhoneEdit()).toBe(false);
+	expect(component.hasPhoneEdit(true)).toBe(true);
+	expect(component.finishPhones()).toBe(false);
+	await autosave.flush();
+	expect(input).toHaveAttribute('aria-invalid', 'true');
+	expect(saved).toEqual([]);
+	autosave.dispose();
+});
+
+it('пустая строка нового номера не задерживает переход из карточки', async () => {
+	const { autosave, saved } = recordingAutosave();
+	const { component } = render(
+		Fields,
+		{ client: client(8), defaultCountry: 'RU', autosave, sources: [] },
+		{ wrapper: Tooltip.Provider }
+	);
+	const user = userEvent.setup();
+	await user.click(screen.getByRole('button', { name: '＋ номер' }));
+	const input = screen.getByRole('textbox', { name: 'Номер 2' });
+	await user.type(input, '911');
+	await user.clear(input);
+	expect(component.finishPhones()).toBe(true);
+	expect(component.hasPhoneEdit(true)).toBe(false);
+	await autosave.flush();
+	expect(saved).toEqual([]);
 	autosave.dispose();
 });
 

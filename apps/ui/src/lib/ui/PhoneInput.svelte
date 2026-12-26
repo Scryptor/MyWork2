@@ -58,12 +58,14 @@
 	});
 
 	/** Escape и переход по истории могут убрать поле без события blur. */
-	export function hasPhoneEdit() {
-		return field.readyToCommit;
+	export function hasPhoneEdit(includeIncomplete = false) {
+		return field.readyToCommit || (includeIncomplete && field.hasInvalidEdit);
 	}
 
 	export function finishPhone() {
-		if (field.readyToCommit) field.finish();
+		if (!defaultCountry) return true;
+		field.finish();
+		return !field.error;
 	}
 
 	const uid = $props.id();

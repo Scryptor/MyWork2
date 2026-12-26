@@ -864,6 +864,7 @@ test('issue fills required fields in the dialog, issues and undo brings it back'
 	await expect(dialog.getByText(/^К оплате/)).toHaveText(/^К оплате\s3\s000\s₽$/);
 	await expect(dialog.getByRole('switch', { name: 'Принять оплату' })).toHaveCount(0);
 	await expect(dialog.getByRole('textbox', { name: 'Платит сейчас' })).toHaveValue(/^3\s000$/);
+	await dialog.getByRole('radio', { name: 'Наличные' }).check();
 	await dialog.getByRole('button', { name: 'Выдать без печати', exact: true }).click();
 	await expect(dialog).toBeHidden();
 	await expect(toastsOf(page)).toContainText(`№ ${o.id} → Выдан`);

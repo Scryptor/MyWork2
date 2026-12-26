@@ -212,7 +212,7 @@
 			: diagnostic
 	);
 	let warranty = $state('');
-	let method = $state<PaymentMethod>('cash');
+	let method = $state<PaymentMethod | null>(null);
 	let point = $state<number | null>(null);
 	let time = $state<string | null>(null);
 	let paymentField = $state(0);
@@ -333,7 +333,7 @@
 			diagnostic = 0;
 			diagnosticInvalid = false;
 			copies = printSettings.actCopies;
-			method = 'cash';
+			method = null;
 			point = null;
 			time = null;
 			serverErrors = {};
@@ -420,6 +420,7 @@
 	const disabled = $derived(
 		busy ||
 			paid === null ||
+			(collecting && !method) ||
 			(owes && waiving && !waiver) ||
 			(buying &&
 				(!canSettle ||
@@ -528,7 +529,7 @@
 				...result,
 				printAct,
 				payment: collecting ? amount : null,
-				...(collecting
+				...(collecting && method
 					? {
 							payment_method: method,
 							...paymentPoint(app.cashSupported, point),

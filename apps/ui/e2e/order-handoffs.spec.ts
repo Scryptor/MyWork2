@@ -107,6 +107,7 @@ test('без входа отчёт замечает отмену после за
 	const panel = page.getByRole('dialog', { name: /^№/ });
 	await panel.getByRole('button', { name: /^Выдать/ }).click();
 	const dialog = page.getByRole('dialog', { name: `Выдача заказа № ${order.id}` });
+	await dialog.getByRole('radio', { name: 'Наличные' }).check();
 	await dialog.getByRole('button', { name: 'Выдать без печати', exact: true }).click();
 	await expect(dialog).toBeHidden();
 	await page.keyboard.press('Escape');

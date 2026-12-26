@@ -542,6 +542,53 @@ test('a name fragment offers the client with their phone and Enter selects them'
 	await expect(typeOf(page)).toBeFocused();
 });
 
+test('приём сохраняет новое ФИО и телефон у выбранного клиента вместе с черновиком заказа', async ({
+	page,
+	request
+}) => {
+	const marker = uniq('Петров');
+	const client = await createClient(request, { full_name: marker + ' Иван' });
+	const name = uniq('Сидоров') + ' Иван';
+	const phone = uniqPhone();
+	const problem = uniq('Микрофон');
+	await openIntake(page);
+	await nameOf(page).fill(marker);
+	await page.getByRole('option').filter({ hasText: client.full_name }).click();
+	await fillByHand(page, problem);
+	const chosen = sheetOf(page).getByRole('region', { name: 'Клиент заказа' });
+	const edit = chosen.getByRole('button', { name: /Изменить данные клиента/ });
+	await edit.click();
+	const card = page.getByRole('dialog', { name: 'Изменить данные клиента' });
+	await expect(card.getByRole('textbox', { name: 'ФИО' })).toBeFocused();
+	await card.getByRole('textbox', { name: 'ФИО' }).fill(name);
+	const number = card.getByRole('textbox', { name: 'Телефон', exact: true });
+	await number.fill(phone);
+	const key = await mod(page);
+	await page.keyboard.down(key);
+	await page.keyboard.down('Enter');
+	await expect(card).toBeHidden();
+	await expect(edit).toBeFocused();
+	// Удержание клавиш после возврата в форму не должно принять заказ.
+	await page.keyboard.down('Enter');
+	await page.keyboard.up('Enter');
+	await page.keyboard.up(key);
+	await expect(acceptOrderOf(page)).toBeEnabled();
+	expect(await ordersWith(request, problem)).toBe(0);
+	await expect(chosen).toContainText(name);
+	await expect(chosen).toContainText(
+		`+7 911 ${phone.slice(5, 8)}-${phone.slice(8, 10)}-${phone.slice(10)}`
+	);
+	await expect(typeOf(page)).toHaveValue('Телефон');
+	await expect(malfunctionOf(page)).toHaveValue(problem);
+	const updated = await fetchClient(request, client.id);
+	expect(updated.full_name).toBe(name);
+	expect(updated.phones[0]!.phone).toBe(phone.slice(1));
+	await acceptOrderOf(page).click();
+	const order = await fetchOrder(request, await acceptedNumber(page));
+	expect(order.client_id).toBe(client.id);
+	expect(order.malfunction).toBe(problem);
+});
+
 test('«Новый клиент» keeps the typed phone for manual entry', async ({ page, request }) => {
 	const phone = uniqPhone();
 	await createOrder(request, { phone, model: uniq('M') });

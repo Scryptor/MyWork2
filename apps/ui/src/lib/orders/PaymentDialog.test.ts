@@ -39,6 +39,7 @@ it('передаёт точку отдельного платежа', async () =
 it('starts with today, the remaining and the signed-in name', () => {
 	show();
 	expect(screen.getByRole('dialog', { name: 'Оплата по заказу № 7' })).toBeInTheDocument();
+	expect(screen.getByRole('radio', { name: 'Наличные' })).toBeChecked();
 	expect(screen.getByRole('textbox', { name: /День/ })).toHaveValue('26.11.2026');
 	expect(
 		(screen.getByRole('textbox', { name: /Сумма/ }) as HTMLInputElement).value.replace(/\s/g, '')

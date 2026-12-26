@@ -132,6 +132,8 @@ test('Из списка доступны звонок, смена статуса
 	await expect(debt).toContainText('Долг клиента 3 500 ₽');
 	await debt.getByRole('button', { name: 'Вернуться к оплате' }).tap();
 	await issue.getByRole('button', { name: 'Вся сумма' }).tap();
+	await expect(issue.getByRole('button', { name: 'Выдать без печати' })).toBeDisabled();
+	await issue.getByRole('radio', { name: 'Наличные' }).tap();
 	await fitsScreen(page);
 	const documents: string[] = [];
 	page.on('request', (r) => {
@@ -209,4 +211,32 @@ test('«Объединить с…» сохраняет оба телефона 
 	expect((await request.get(`/api/v1/clients/${b.id}`)).status()).toBe(404);
 	expect((await fetchOrder(request, first.id)).client_id).toBe(a.id);
 	expect((await fetchOrder(request, second.id)).client_id).toBe(a.id);
+});
+
+test('На узком экране можно исправить номер клиента и вернуться к приёму', async ({
+	page,
+	request
+}) => {
+	const marker = uniq('Проверка');
+	const client = await createClient(request, { full_name: marker + ' Длинное имя и отчество' });
+	const phone = uniqPhone();
+	await page.goto('/orders');
+	const nav = page.getByRole('navigation', { name: 'Основная навигация' });
+	await nav.getByRole('button', { name: /Принять/ }).tap();
+	const form = page.getByRole('dialog', { name: 'Новый заказ' });
+	await form.getByRole('combobox', { name: 'ФИО', exact: true }).fill(marker);
+	await page.getByRole('option').filter({ hasText: client.full_name }).tap();
+	const edit = form.getByRole('button', { name: /Изменить данные клиента/ });
+	await fitsScreen(page);
+	await edit.tap();
+	const card = page.getByRole('dialog', { name: 'Изменить данные клиента' });
+	const number = card.getByRole('textbox', { name: 'Телефон', exact: true });
+	await number.fill(phone);
+	await fitsScreen(page);
+	const back = card.getByRole('button', { name: 'Вернуться к приёму' });
+	await expect(back).toBeInViewport();
+	await back.tap();
+	await expect(card).toBeHidden();
+	await expect(edit).toContainText(client.full_name);
+	expect((await fetchClient(request, client.id)).phones[0]?.phone).toBe(phone.slice(1));
 });

@@ -41,6 +41,7 @@ it('показывает место выдачи и позволяет выбр�
 	const point = screen.getByRole('combobox', { name: 'Точка оплаты' });
 	expect(point).toHaveTextContent('Выдача');
 	await outcome(ui, 'Без точки', 'Точка оплаты');
+	await ui.click(cash());
 	await ui.click(submit());
 	expect(onissue).toHaveBeenCalledWith(expect.objectContaining({ payment_point_id: 0 }));
 });
@@ -51,6 +52,7 @@ it('число копий действует только для текущей 
 	expect(copies).toHaveValue('1');
 	await ui.clear(copies);
 	await ui.type(copies, '3');
+	await ui.click(cash());
 	await ui.click(submit());
 	expect(onissue).toHaveBeenCalledWith(expect.objectContaining({ printAct: true, copies: 3 }));
 	expect(printSettings.actCopies).toBe(1);
@@ -83,6 +85,30 @@ const question = () => screen.getByRole('alertdialog', { name: 'Выдать з�
 const waive = () => screen.getByRole('button', { name: 'Уступить остаток…' });
 const submit = () => screen.getByRole('button', { name: 'Выдать и напечатать' });
 const withoutPrint = () => screen.getByRole('button', { name: 'Выдать без печати' });
+const cash = () => screen.getByRole('radio', { name: 'Наличные' });
+
+it('при каждом открытии ждёт явного выбора оплаты для обеих кнопок и клавиш', async () => {
+	const { ui, props, rerender, onissue } = show();
+	const methods = () => screen.getByRole('radiogroup', { name: 'Способ оплаты' });
+	expect(methods()).toHaveAccessibleDescription('Выберите способ оплаты');
+	expect(screen.queryByRole('radio', { checked: true })).toBeNull();
+	expect(submit()).toBeDisabled();
+	expect(withoutPrint()).toBeDisabled();
+	await ui.keyboard('{Control>}{Enter}{/Control}{Meta>}{Enter}{/Meta}');
+	expect(onissue).not.toHaveBeenCalled();
+	await ui.click(cash());
+	expect(methods()).not.toHaveAccessibleDescription();
+	expect(submit()).toBeEnabled();
+	expect(withoutPrint()).toBeEnabled();
+	await ui.keyboard('{Control>}{Enter}{/Control}');
+	expect(onissue).toHaveBeenCalledExactlyOnceWith(
+		expect.objectContaining({ printAct: true, payment: 300000, payment_method: 'cash' })
+	);
+	await rerender({ ...props, open: false });
+	await rerender(props);
+	expect(cash()).not.toBeChecked();
+	expect(withoutPrint()).toBeDisabled();
+});
 
 it('показывает условия сервиса отдельно от срока и не дописывает их при выдаче', async () => {
 	const { ui, onissue } = show(undefined, undefined, {
@@ -93,6 +119,7 @@ it('показывает условия сервиса отдельно от с�
 	expect(screen.getByText(/Срок указан для работ по установке/)).toBeVisible();
 	expect(screen.getByRole('dialog')).toHaveTextContent('Дисплей');
 	expect(screen.getByRole('combobox', { name: 'Гарантия на работы' })).toHaveValue('30 дней');
+	await ui.click(cash());
 	await ui.click(withoutPrint());
 	expect(onissue).toHaveBeenCalledWith(expect.objectContaining({ warranty: '30 дней' }));
 });
@@ -188,6 +215,7 @@ it('в справочнике ищет по словам, отмечает и с
 	await ui.click(open);
 	expect(await screen.findByLabelText('Найти работу')).toHaveValue('');
 	await ui.click(option('Готово'));
+	await ui.click(cash());
 	await ui.click(withoutPrint());
 	expect(onissue).toHaveBeenCalledExactlyOnceWith(
 		expect.objectContaining({ work_done: initial + '\nДиагностика' })
@@ -302,6 +330,7 @@ it('после выдачи коллегой оставляет несохран
 		});
 		throw new ApiError(409, 'conflict', 'Заказ изменили', null);
 	});
+	await ui.click(cash());
 	await ui.click(submit());
 	expect(await screen.findByText(/уже выдан/)).toBeInTheDocument();
 	expect(screen.getByText('Ваш вариант не сохранён')).toBeInTheDocument();
@@ -328,6 +357,7 @@ it('после конфликта показывает новые работы, 
 		});
 		throw new ApiError(409, 'conflict', 'Заказ изменили', null);
 	});
+	await ui.click(cash());
 	await ui.click(submit());
 	await ui.click(confirmDebt());
 	expect(await screen.findByText(/Проверьте обновлённые данные/)).toBeInTheDocument();
@@ -364,6 +394,7 @@ it('после изменения комментария коллегой сох
 		});
 		throw new ApiError(409, 'conflict', 'Заказ изменили', null);
 	});
+	await ui.click(cash());
 	await ui.click(submit());
 	await ui.click(confirmDebt());
 	expect(await screen.findByText(/Проверьте обновлённые данные/)).toBeInTheDocument();
@@ -394,6 +425,7 @@ it('при спорной цене сохраняет отдельно свою 
 		});
 		throw new ApiError(409, 'conflict', 'Заказ изменили', null);
 	});
+	await ui.click(cash());
 	await ui.click(submit());
 	expect(await screen.findByText('Ваш вариант не сохранён')).toBeInTheDocument();
 	expect(screen.getByText('4 800 ₽')).toBeInTheDocument();
@@ -430,6 +462,7 @@ it.each([
 	expect(screen.queryByRole('textbox', { name: 'Платит сейчас' })).toBeNull();
 	await ui.click(submit());
 	expect(onissue).toHaveBeenCalledWith(expect.objectContaining({ payment: null }));
+	expect(onissue.mock.calls[0]![0]).not.toHaveProperty('payment_method');
 });
 
 it('частичную оплату и точный долг подтверждают один раз после выбора печати', async () => {
@@ -437,6 +470,10 @@ it('частичную оплату и точный долг подтвержд�
 	await ui.clear(amount());
 	await ui.type(amount(), '2000');
 	expect(screen.getByRole('status')).toHaveTextContent('Долг клиента 4 289 ₽');
+	expect(submit()).toBeDisabled();
+	await ui.keyboard('{Control>}{Enter}{/Control}');
+	expect(screen.queryByRole('alertdialog')).toBeNull();
+	await ui.click(screen.getByRole('radio', { name: 'Перевод' }));
 	await ui.click(submit());
 	expect(question()).toHaveTextContent('Сервис «Маяк»');
 	expect(question()).toHaveTextContent('Платит сейчас 2 000 ₽');
@@ -449,6 +486,7 @@ it('частичную оплату и точный долг подтвержд�
 			printAct: true,
 			copies: 1,
 			payment: 200_000,
+			payment_method: 'transfer',
 			settlement: { kind: 'collectible' }
 		})
 	);
@@ -494,6 +532,7 @@ it('неверная сумма не становится долгом или п
 	await ui.clear(amount());
 	await ui.type(amount(), '0');
 	await ui.click(screen.getByRole('button', { name: 'Вся сумма' }));
+	await ui.click(cash());
 	await ui.click(withoutPrint());
 	expect(onissue).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ payment: 300_000 }));
 });
@@ -502,6 +541,7 @@ it('Escape отменяет выдачу в долг, сохраняет час�
 	const { ui, onissue } = show();
 	await ui.clear(amount());
 	await ui.type(amount(), '100');
+	await ui.click(cash());
 	await ui.keyboard('{Control>}{Enter}{/Control}');
 	expect(question()).toHaveTextContent('2 900 ₽');
 	await ui.keyboard('{Escape}');
@@ -552,6 +592,7 @@ it.each(['пустое поле', 'вся сумма'])(
 		expect(amount()).toHaveFocus();
 		await ui.clear(amount());
 		await ui.type(amount(), '500');
+		await ui.click(cash());
 		await ui.click(withoutPrint());
 		expect(onissue).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ payment: 50_000 }));
 	}
@@ -592,6 +633,7 @@ it('после конфликта выбор «Без оплаты» не мен
 
 it('неверное ручное время блокирует выдачу, полночь допустима', async () => {
 	const { ui, onissue } = show();
+	await ui.click(cash());
 	await ui.click(screen.getByRole('button', { name: 'Указать другое время оплаты' }));
 	const time = screen.getByLabelText('Время оплаты');
 	await ui.clear(time);
@@ -614,6 +656,7 @@ it('время по умолчанию берётся при подтвержд�
 		clock.mockReturnValue({ ...date, hour: 10, minute: 12 });
 		const { ui, onissue } = show();
 		expect(screen.queryByLabelText('Время оплаты')).toBeNull();
+		await ui.click(cash());
 		await ui.click(screen.getByRole('button', { name: 'Указать другое время оплаты' }));
 		await ui.click(screen.getByRole('button', { name: 'При выдаче' }));
 		await ui.clear(amount());
@@ -646,6 +689,7 @@ it('waits for the payment total and lets the operator retry a failed read', asyn
 	expect(onretry).toHaveBeenCalledOnce();
 	await rerender({ ...props, paid: 100_000, paymentError: null });
 	expect(amount()).toHaveDisplayValue(/2\s500/);
+	await ui.click(cash());
 	expect(submit()).toBeEnabled();
 });
 
@@ -669,6 +713,7 @@ it.each([200_000, 350_000])(
 		await rerender({ ...props, onretry });
 		await ui.clear(amount());
 		await ui.type(amount(), '700');
+		await ui.click(cash());
 		await ui.click(submit());
 		await ui.click(confirmDebt());
 		expect(onretry).toHaveBeenCalledOnce();
@@ -700,6 +745,7 @@ it('выдаёт без печати и без передачи числа ко�
 	expect(noPayment()).toBeEnabled();
 	expect(submit().textContent?.trim()).toBe('Выдать и напечатать');
 	expect(screen.queryByRole('tooltip')).toBeNull();
+	await ui.click(cash());
 	await ui.click(withoutPrint());
 	expect(onissue).toHaveBeenCalledWith(
 		expect.objectContaining({ printAct: false, payment: 300000 })
@@ -719,6 +765,7 @@ it('обе кнопки ждут загрузки оплаты и блокиру
 	onissue.mockReturnValueOnce(pending.promise);
 	const secondary = withoutPrint();
 	const primary = submit();
+	await ui.click(cash());
 	await ui.click(secondary);
 	expect(secondary).toHaveAttribute('aria-busy', 'true');
 	expect(primary).toBeDisabled();
@@ -746,6 +793,7 @@ it('скидку и срочность считает от одной цены �
 	expect(amount()).toHaveDisplayValue('575,04');
 	expect(calculation()).toHaveTextContent('Итого за заказ 1 075,04 ₽');
 	expect(calculation()).toHaveTextContent('Уже оплачено 500 ₽');
+	await ui.click(cash());
 	await ui.click(submit());
 	expect(onissue).toHaveBeenCalledWith(
 		expect.objectContaining({
@@ -768,6 +816,7 @@ it('переводит наценку в проценты от текущей ц
 	await ui.type(price, '4000');
 	await ui.click(screen.getByRole('button', { name: 'За срочность суммой' }));
 	expect(fee()).toHaveValue('500');
+	await ui.click(cash());
 	await ui.click(submit());
 	expect(onissue).toHaveBeenCalledWith(
 		expect.objectContaining({ urgency_rule: { amount: 50_000 }, payment: 450_000 })
@@ -885,6 +934,7 @@ it('при выдаче без права назначения мастер мо
 		const options = await screen.findAllByRole('option', { hidden: true });
 		expect(options.map((o) => o.textContent?.trim())).toEqual(['Не выбран', me.name]);
 		await ui.click(options[1]!);
+		await ui.click(cash());
 		await ui.click(withoutPrint());
 		expect(onissue).toHaveBeenCalledWith(expect.objectContaining({ master_user_id: 3 }));
 	} finally {
@@ -973,6 +1023,7 @@ it('диагностика хранит отдельный черновик, т�
 	await ui.clear(price);
 	await ui.type(price, '800');
 	expect(amount()).toHaveDisplayValue('300');
+	await ui.click(cash());
 	await ui.click(submit());
 	const master = screen.getByRole('combobox', { name: /Мастер/ });
 	expect(master).toHaveFocus();
@@ -1011,6 +1062,7 @@ it('при повторной выдаче предупреждает о ста�
 	});
 	const field = screen.getByRole('textbox', { name: 'Выполненные работы' });
 	expect(field).toHaveValue(work_done);
+	await ui.click(cash());
 	await ui.click(submit());
 	expect(onissue).not.toHaveBeenCalled();
 	expect(screen.getByText(/Осталась отметка «Без ремонта»/)).toBeInTheDocument();
@@ -1024,6 +1076,7 @@ it('изменение цены или оплаты отменяет уступ�
 	const { ui, props, rerender } = show();
 	await ui.clear(amount());
 	await ui.type(amount(), '500');
+	await ui.click(cash());
 	for (const name of ['Платит сейчас', 'Базовая цена', 'Скидка']) {
 		await ui.click(waive());
 		expect(submit()).toBeDisabled();
@@ -1045,6 +1098,7 @@ it('показывает уступку и новую выручку, для д�
 	const { ui, onissue } = show();
 	await ui.clear(amount());
 	await ui.type(amount(), '1000');
+	await ui.click(cash());
 	await ui.click(waive());
 	expect(screen.getByText(/Уступка 2 000 ₽.*выручка 1 500 ₽/i)).toBeInTheDocument();
 	expect(submit()).toBeDisabled();
@@ -1090,6 +1144,7 @@ it('при выкупе нужна закрытая диагностика, су
 	await ui.keyboard('{Control>}{Enter}{/Control}');
 	expect(onissue).not.toHaveBeenCalled();
 	await ui.type(amount(), '300');
+	await ui.click(cash());
 	expect(confirm).toBeEnabled();
 	await ui.keyboard('{Control>}{Enter}{/Control}');
 	expect(onissue).toHaveBeenCalledExactlyOnceWith(

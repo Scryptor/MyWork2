@@ -437,6 +437,7 @@ it('пока вводят дату, Enter и его автоповтор не о
 
 it('ручное время оплаты переживает возврат к черновику и подтверждение даты из поля', async () => {
 	const time = await openIntake();
+	expect(screen.getByRole('radio', { name: 'Наличные' })).toBeChecked();
 	await fireEvent.input(time, { target: { value: '19:56' } });
 	await fireEvent.click(screen.getByRole('button', { name: 'Закрыть' }));
 	intake.open();

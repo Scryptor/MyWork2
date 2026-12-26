@@ -516,6 +516,55 @@ test('«Новый заказ» opens the intake with this client', async ({ pag
 	await expect(sheetOf(page).getByRole('region', { name: 'Клиент заказа' })).toContainText(name);
 });
 
+test('правка из приёма обновляет уже открытую карточку клиента даже после отмены заказа', async ({
+	page,
+	request
+}) => {
+	const name = clientName();
+	const c = await createClient(request, { full_name: name });
+	const updated = name + ' Петровна';
+	const panel = await openPanel(page, c.id, name);
+	await panel.getByRole('button', { name: 'Новый заказ' }).click();
+	await sheetOf(page)
+		.getByRole('button', { name: /Изменить данные клиента/ })
+		.click();
+	const card = page.getByRole('dialog', { name: 'Изменить данные клиента' });
+	await card.getByRole('textbox', { name: 'ФИО' }).fill(updated);
+	await page.keyboard.press('Escape');
+	await expect(card).toBeHidden();
+	await expect(sheetOf(page)).toContainText(updated);
+	await sheetOf(page).getByRole('button', { name: 'Отмена', exact: true }).click();
+	await expect(panelOf(page, updated).getByRole('textbox', { name: 'ФИО' })).toHaveValue(updated);
+	expect((await fetchClient(request, c.id)).full_name).toBe(updated);
+});
+
+test('при одновременной правке ФИО приём ждёт решения и сохраняет данные коллеги', async ({
+	page,
+	request
+}) => {
+	const name = clientName();
+	const client = await createClient(request, { full_name: name });
+	const panel = await openPanel(page, client.id, name);
+	await panel.getByRole('button', { name: 'Новый заказ' }).click();
+	const edit = sheetOf(page).getByRole('button', { name: /Изменить данные клиента/ });
+	await edit.click();
+	const card = page.getByRole('dialog', { name: 'Изменить данные клиента' });
+	const field = card.getByRole('textbox', { name: 'ФИО' });
+	await expect(field).toHaveValue(name);
+	const other = clientName();
+	await patchClient(request, client.id, { full_name: other, address: 'Новый адрес' });
+	await field.fill(clientName());
+	const back = card.getByRole('button', { name: 'Вернуться к приёму' });
+	await back.click();
+	await expect(card.getByText(other, { exact: false })).toBeVisible();
+	await card.getByRole('button', { name: 'Взять новое' }).click();
+	await back.click();
+	await expect(card).toBeHidden();
+	await expect(edit).toContainText(other);
+	await expect(sheetOf(page)).toContainText('Новый адрес');
+	expect((await fetchClient(request, client.id)).full_name).toBe(other);
+});
+
 test('«Новый заказ» replaces a draft already accepted: this client, an empty device', async ({
 	page,
 	request

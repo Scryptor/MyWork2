@@ -5,6 +5,7 @@
 
 <script lang="ts">
 	import Undo2 from '@lucide/svelte/icons/undo-2';
+	import Pencil from '@lucide/svelte/icons/pencil';
 	import WandSparkles from '@lucide/svelte/icons/wand-sparkles';
 	import UserRound from '@lucide/svelte/icons/user-round';
 	import X from '@lucide/svelte/icons/x';
@@ -16,6 +17,8 @@
 	import type { ClientPhone } from '$api/ClientPhone';
 	import { errorMessage } from '#lib/api/client.js';
 	import { getClient, suggestClients, listClients } from '#lib/api/clients.js';
+	import { app } from '#lib/app/context.svelte.js';
+	import { emitClientChanged } from '#lib/clients/events.js';
 	import { createPagedList } from '#lib/app/paged-list.svelte.js';
 	import { submitShortcut } from '#lib/design/hotkeys.svelte.js';
 	import { display } from '#lib/design/prefs.svelte.js';
@@ -33,6 +36,7 @@
 	import Section from '#lib/ui/Section.svelte';
 	import TextInput from '#lib/ui/TextInput.svelte';
 	import { clientSuggestion } from './client-suggestions.js';
+	import IntakeClientDialog from './IntakeClientDialog.svelte';
 	import { finishClientName, newClientName, type IntakeDraft } from './draft.js';
 
 	let {
@@ -65,6 +69,8 @@
 	);
 
 	let chosen = $state.raw<Client | null>(null);
+	let editing = $state(false);
+	const canEdit = $derived(app.can('clients_edit') || app.can('orders_edit'));
 	let chosenError = $state<string | null>(null);
 	let retry = $state(0);
 	const directory = createPagedList<ClientListItem, ClientListQuery>(listClients);
@@ -255,9 +261,30 @@
 {/snippet}
 
 {#snippet card(c: Client)}
+	{@const name = displayName(c.full_name) || t.noName}
 	<div class="head">
 		<Avatar name={c.full_name || formatPhone(c.phones[0]?.phone ?? '', c.phones[0]?.country)} />
-		<strong>{displayName(c.full_name) || t.noName}</strong>
+		{#if canEdit}
+			<button
+				class="edit-client"
+				type="button"
+				aria-label="{t.editClient} · {name}"
+				title={t.editClient}
+				onclick={() => (editing = true)}
+				onkeydown={(event) => {
+					// Фокус возвращается сюда до отпускания Enter. Повтор не должен принять заказ.
+					if (event.key === 'Enter' && event.repeat) {
+						event.preventDefault();
+						event.stopPropagation();
+					}
+				}}
+			>
+				<strong>{name}</strong>
+				<Pencil size={14} aria-hidden="true" />
+			</button>
+		{:else}
+			<strong>{name}</strong>
+		{/if}
 	</div>
 	{#if c.blacklisted}<Callout tone="danger">{t.blacklisted}</Callout>{/if}
 	<div class="phones">
@@ -405,6 +432,23 @@
 	{/if}
 </Section>
 
+{#if editing && chosen}
+	{#key chosen.id}
+		<IntakeClientDialog
+			client={chosen}
+			{sources}
+			{defaultCountry}
+			{onaddphone}
+			readonly={!canEdit}
+			onchanged={(client) => {
+				if (draft.clientId === client.id) chosen = client;
+				emitClientChanged(client);
+			}}
+			onclose={() => (editing = false)}
+		/>
+	{/key}
+{/if}
+
 <Dialog bind:open={picking} title={t.directory}>
 	<div class="grid">
 		<TextInput
@@ -548,9 +592,30 @@
 	}
 	.head {
 		display: flex;
-		flex-wrap: wrap;
 		align-items: center;
 		gap: var(--space-2);
+		overflow-wrap: anywhere;
+	}
+	.edit-client {
+		display: inline-flex;
+		align-items: center;
+		gap: var(--space-1-5);
+		min-width: 0;
+		min-height: var(--control-md);
+		padding: 0;
+		border: 0;
+		background: transparent;
+		color: var(--accent-text);
+		font: inherit;
+		text-align: start;
+		cursor: pointer;
+	}
+	.edit-client :global(svg) {
+		flex: none;
+	}
+	.edit-client:hover strong,
+	.edit-client:focus-visible strong {
+		text-decoration: underline;
 	}
 	.phones {
 		display: flex;

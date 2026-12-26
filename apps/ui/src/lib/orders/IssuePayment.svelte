@@ -18,7 +18,7 @@
 		time = $bindable(),
 		disabled = false
 	}: {
-		method: PaymentMethod;
+		method: PaymentMethod | null;
 		time: string | null;
 		disabled?: boolean;
 	} = $props();
@@ -36,16 +36,23 @@
 	}
 </script>
 
-<div class="methods {method}">
+<div class="methods {method ?? ''}">
 	<div class="heading">
-		<span>{t.method}</span>
+		<span>{t.method} <span class="required" aria-hidden="true">*</span></span>
 		{#if time === null}
 			<Button size="sm" variant="ghost" icon={Clock} onclick={setTime} {disabled}
 				>{t.setTime}</Button
 			>
 		{/if}
 	</div>
-	<SegmentedControl label={t.method} options={methods} bind:value={method} {disabled} />
+	<SegmentedControl
+		label={t.method}
+		options={methods}
+		bind:value={method}
+		required
+		hint={method ? undefined : t.chooseMethod}
+		{disabled}
+	/>
 </div>
 {#if time !== null}
 	<div class="time">
@@ -74,6 +81,9 @@
 	}
 	.cash {
 		--method-color: var(--success-text);
+	}
+	.required {
+		color: var(--danger-text);
 	}
 	.card {
 		--method-color: var(--info-text);

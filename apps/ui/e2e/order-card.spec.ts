@@ -836,6 +836,7 @@ test('уступка при частичной оплате показывает
 	const amount = issue.getByRole('textbox', { name: 'Платит сейчас' });
 	await expect(amount).toHaveValue(/^3\s000$/);
 	await amount.fill('1000');
+	await issue.getByRole('radio', { name: 'Наличные' }).check();
 	await expect(issue.getByRole('button', { name: 'Выдать без печати' })).toBeEnabled();
 	await issue.getByRole('button', { name: 'Уступить остаток…' }).click();
 	await expect(issue.getByRole('button', { name: 'Выдать без печати' })).toBeDisabled();

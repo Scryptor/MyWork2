@@ -8,6 +8,7 @@ import {
 	statusId,
 	uniq
 } from './support/api';
+import { mod } from './support/ui';
 
 // Bulk actions of the selection bar on the server of 4173 (open mode: every permission). Each test
 // makes its own orders with a unique model and selects them in the list narrowed to that model.
@@ -263,6 +264,7 @@ test('массовая выдача принимает разные платеж
 		.getByRole('textbox', { name: `Оплата по заказу № ${ids[1]}`, exact: true })
 		.fill('350,50');
 	const partial = dialog.getByRole('group', { name: `Заказ № ${ids[1]}`, exact: true });
+	await expect(dialog.getByRole('radio', { checked: true })).toHaveCount(0);
 	await partial.getByRole('radio', { name: 'Перевод' }).check();
 	await partial.getByLabel('Время оплаты').fill('00:00');
 	await partial.getByRole('checkbox', { name: /Оставить в долг 649,50\s₽/ }).check();
@@ -272,12 +274,20 @@ test('массовая выдача принимает разные платеж
 		.check();
 	await expect(dialog).toContainText(/Принимаем\s+1\s350,50\s₽/);
 	await expect(dialog).toContainText(/Останется к оплате\s+1\s649,50\s₽/);
+	const full = dialog.getByRole('group', { name: `Заказ № ${ids[0]}`, exact: true });
+	await expect(full.getByText('Выберите способ оплаты')).toBeVisible();
+	await expect(dialog.getByRole('button', { name: 'Сейчас' })).toBeDisabled();
+	await expect(dialog.getByRole('button', { name: 'Не ставить' })).toBeDisabled();
+	await page.keyboard.press(`${await mod(page)}+Enter`);
+	await expect(dialog).toBeVisible();
+	await full.getByRole('radio', { name: 'Карта' }).check();
 	await dialog.getByRole('button', { name: 'Сейчас' }).click();
 	await expect(toastsOf(page)).toContainText('Статус «Выдан» у 3 заказов');
 	const results = await Promise.all(
 		ids.map(async (id) => (await request.get(`/api/v1/orders/${id}/payments`)).json())
 	);
 	expect(results.map((r) => r.paid)).toEqual([100000, 35050, 0]);
+	expect(results[0].payments[0].payment_method).toBe('card');
 	expect(results[1].payments[0]).toMatchObject({
 		payment_method: 'transfer',
 		payment_time: '00:00:00',
@@ -303,6 +313,7 @@ test('группа пропускает строку без решения и п
 	await dialog
 		.getByRole('textbox', { name: `Оплата по заказу № ${first.id}`, exact: true })
 		.fill('1000');
+	await dialog.getByRole('radio', { name: 'Наличные' }).check();
 	await dialog
 		.getByRole('textbox', { name: `Оплата по заказу № ${second.id}`, exact: true })
 		.fill('100');

@@ -480,6 +480,7 @@ test('«Выдать и напечатать» показывает сочета
 	const dialog = page.getByRole('dialog', { name: `Выдача заказа № ${o.id}` });
 	const withoutPrint = dialog.getByRole('button', { name: 'Выдать без печати', exact: true });
 	const withPrint = dialog.getByRole('button', { name: 'Выдать и напечатать', exact: true });
+	await dialog.getByRole('radio', { name: 'Наличные' }).check();
 	await expect(withPrint).toBeEnabled();
 	await expect(withoutPrint).toBeEnabled();
 	await expect(dialog.getByRole('switch')).toHaveCount(0);
@@ -519,6 +520,7 @@ test('Ctrl/⌘+Enter открывает акт даже при прежнем з
 	await panel.getByRole('button', { name: /^Выдать/ }).click();
 	const dialog = page.getByRole('dialog', { name: `Выдача заказа № ${o.id}` });
 	const withoutPrint = dialog.getByRole('button', { name: 'Выдать без печати', exact: true });
+	await dialog.getByRole('radio', { name: 'Наличные' }).check();
 	await expect(withoutPrint).toBeEnabled();
 	await withoutPrint.focus();
 	await expect(withoutPrint).toBeFocused();
@@ -683,6 +685,7 @@ test('скидка клиента и срочность учитываются �
 	await panel.getByRole('button', { name: /^Выдать/ }).click();
 	const dialog = page.getByRole('dialog', { name: 'Выдача заказа № ' + o.id });
 	await expect(dialog.getByRole('textbox', { name: 'Платит сейчас' })).toHaveValue(/1\s100/);
+	await dialog.getByRole('radio', { name: 'Наличные' }).check();
 	const before = await page.evaluate(() => localStorage.getItem('mw.print'));
 	await dialog.getByRole('button', { name: 'Выдать без печати', exact: true }).click();
 	await expect(dialog).toBeHidden();
@@ -699,6 +702,8 @@ test('скидка клиента и срочность учитываются �
 	const nextPanel = await openPanel(page, next.model, next.id);
 	await nextPanel.getByRole('button', { name: /^Выдать/ }).click();
 	const again = page.getByRole('dialog', { name: 'Выдача заказа № ' + next.id });
+	await expect(again.getByRole('radio', { checked: true })).toHaveCount(0);
+	await again.getByRole('radio', { name: 'Карта' }).check();
 	await expect(
 		again.getByRole('button', { name: 'Выдать и напечатать', exact: true })
 	).toBeEnabled();

@@ -8,12 +8,14 @@
 
 	let {
 		method = $bindable(),
+		methodRequired = false,
 		time = $bindable(),
 		disabled = false,
 		id,
 		error
 	}: {
-		method: PaymentMethod;
+		method: PaymentMethod | null;
+		methodRequired?: boolean;
 		time: string;
 		disabled?: boolean;
 		id?: string;
@@ -24,13 +26,17 @@
 </script>
 
 <div class="payment">
-	<SegmentedControl
-		size="sm"
-		label={t.method}
-		options={paymentMethods}
-		bind:value={method}
-		{disabled}
-	/>
+	<div class="method">
+		<SegmentedControl
+			size="sm"
+			label={t.method}
+			options={paymentMethods}
+			bind:value={method}
+			required={methodRequired}
+			hint={methodRequired && !method ? t.chooseMethod : undefined}
+			{disabled}
+		/>
+	</div>
 	<div class="time">
 		<TextInput
 			{id}
@@ -56,5 +62,12 @@
 	.time {
 		min-width: 0;
 		flex: 1 1 var(--sidebar-width);
+	}
+	.method {
+		display: flex;
+		flex-direction: column-reverse;
+		align-items: start;
+		gap: var(--space-1);
+		min-width: 0;
 	}
 </style>

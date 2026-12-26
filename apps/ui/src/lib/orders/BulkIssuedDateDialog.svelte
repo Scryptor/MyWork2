@@ -42,7 +42,7 @@
 		issued: boolean;
 		due: number | null;
 		amount: number | null;
-		method: PaymentMethod;
+		method: PaymentMethod | null;
 		point: number | null;
 		time: string;
 		invalid: boolean;
@@ -60,7 +60,7 @@
 				issued: isIssued(order.status_id),
 				due: remaining(order, order.paid),
 				amount: null,
-				method: 'cash',
+				method: null,
 				point: null,
 				time,
 				collectible: false,
@@ -76,22 +76,27 @@
 		row.amount = amount;
 		row.collectible = false;
 	}
+	function resolved(row: Row) {
+		return left(row) <= 0 || row.collectible;
+	}
 	const active = $derived(rows.filter((r) => !r.issued && r.order.settlement?.kind !== 'buyout'));
-	const ready = $derived(active.filter((r) => left(r) <= 0 || r.collectible));
+	const ready = $derived(active.filter(resolved));
 	const received = $derived(canCash ? ready.reduce((sum, r) => sum + (r.amount ?? 0), 0) : 0);
 	const due = $derived(ready.reduce((sum, r) => sum + Math.max(left(r), 0), 0));
 	const invalid = $derived(
 		(!ready.length && !rows.some((r) => r.issued && r.order.settlement?.kind !== 'buyout')) ||
 			(canCash && active.some((r) => r.invalid || (r.amount && !paymentTime(r.time))))
 	);
+	// У пропущенного заказа платёж не проводится. Выбор способа не меняет итоги группы.
+	const disabled = $derived(invalid || (canCash && ready.some((r) => r.amount && !r.method)));
 
 	function choose(stamp: boolean) {
-		if (!open || invalid) return;
+		if (!open || disabled) return;
 		const requests = new Map<number, IssueRequest>(
 			ready.map((r) => {
 				const request: IssueRequest = { expected_paid: r.order.paid };
 				if (left(r) > 0) request.settlement = { kind: 'collectible' };
-				if (canCash && r.amount) {
+				if (canCash && r.amount && r.method) {
 					request.payment = r.amount;
 					request.payment_method = r.method;
 					Object.assign(request, paymentPoint(app.cashSupported, r.point));
@@ -160,7 +165,11 @@
 					</p>
 				</div>
 				{#if canCash && row.amount && !row.invalid}
-					<PaymentFields bind:method={row.method} bind:time={row.time} />
+					<PaymentFields
+						bind:method={row.method}
+						bind:time={row.time}
+						methodRequired={resolved(row)}
+					/>
 					<PaymentPoint
 						bind:point={row.point}
 						fallback={row.order.details?.pickup_point_id ?? row.order.service_point_id}
@@ -195,8 +204,8 @@
 	{/if}
 	{#snippet footer()}
 		<Button onclick={() => (open = false)}>{ru.common.cancel}</Button>
-		<Button disabled={invalid} onclick={() => choose(false)}>{t.noStamp}</Button>
-		<Button disabled={invalid} variant="primary" shortcut="Mod+Enter" onclick={() => choose(true)}
+		<Button {disabled} onclick={() => choose(false)}>{t.noStamp}</Button>
+		<Button {disabled} variant="primary" shortcut="Mod+Enter" onclick={() => choose(true)}
 			>{t.stampNow}</Button
 		>
 	{/snippet}
