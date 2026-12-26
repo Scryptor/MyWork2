@@ -3,7 +3,6 @@
 <script lang="ts">
 	import ClipboardList from '@lucide/svelte/icons/clipboard-list';
 	import History from '@lucide/svelte/icons/history';
-	import { getAbortSignal } from 'svelte';
 	import type { OrderListItem } from '$api/OrderListItem';
 	import { errorMessage } from '#lib/api/client.js';
 	import { deviceWindow } from '#lib/devices/history.svelte.js';
@@ -63,15 +62,16 @@
 	const pastOrders = $derived.by(() => {
 		const id = clientId;
 		if (id === null) return null;
-		const lifetime = getAbortSignal();
 		return createPagedList<OrderListItem, Paged>(({ offset }, signal) =>
-			listOrders(
-				{ client_id: id, limit: SHOWN, offset },
-				signal ? AbortSignal.any([signal, lifetime]) : lifetime
-			)
+			listOrders({ client_id: id, limit: SHOWN, offset }, signal)
 		);
 	});
-	$effect(() => pastOrders?.load({}));
+	$effect(() => {
+		const history = pastOrders;
+		if (!history) return;
+		history.load({});
+		return () => history.dispose();
+	});
 
 	const query = $derived(serialQuery(serial));
 	function preview(d: DeviceSummary) {

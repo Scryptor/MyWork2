@@ -290,6 +290,36 @@ test('«Ещё устройство» принимает заказ и оста�
 	);
 });
 
+test('без AbortSignal.any после «Ещё устройство» можно восстановить черновик и принять второй заказ', async ({
+	page,
+	request
+}) => {
+	await page.addInitScript(() => Object.defineProperty(AbortSignal, 'any', { value: undefined }));
+	await openOrders(page);
+	const name = uniq('Клиент');
+	await openIntake(page);
+	await phoneOf(page).fill(uniqPhone());
+	await nameOf(page).fill(name);
+	await fillByHand(page, 'Нет звука');
+	await sheetOf(page).getByRole('button', { name: 'Ещё устройство' }).click();
+	const history = summaryOf(page).getByRole('list', { name: 'Прошлые заказы' });
+	await expect(history).toContainText('Тест Модель 1');
+	await page.reload();
+	await page.getByRole('button', { name: /^Принять/ }).click();
+	await expect(sheetOf(page).getByRole('region', { name: 'Клиент заказа' })).toContainText(name);
+	await expect(history).toContainText('Тест Модель 1');
+	await fillDevice(page, 'Ноутбук');
+	await malfunctionOf(page).fill('Не включается');
+	await acceptOrderOf(page).click();
+	await expect(sheetOf(page)).toBeHidden();
+	const data: OrderPage = await (
+		await request.get('/api/v1/orders', { params: { query: name } })
+	).json();
+	expect(data.total).toBe(2);
+	expect(data.items.map((order) => order.device_type).sort()).toEqual(['Ноутбук', 'Телефон']);
+	expect(data.items[0]!.client_id).toBe(data.items[1]!.client_id);
+});
+
 test('«Ещё устройство» проверяет поля, а отмена следующего приёма сохраняет принятый заказ', async ({
 	page,
 	request

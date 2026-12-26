@@ -5,6 +5,7 @@
 	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
 	import { publicPhonePage, desktopHistory } from './archive.js';
 	import { serverDetails } from './details.js';
+	import { withReadTimeout } from './read-timeout.js';
 	import { onMount } from 'svelte';
 	import { ru } from '#lib/i18n/ru.js';
 	import { downloadText } from '#lib/platform/download.js';
@@ -131,22 +132,21 @@
 				// Не меняем снимок сеанса и не показываем архив других сотрудников,
 				// пока сервер собирает подробности и повторно проверяет права.
 				source = { ...local, notices: [...local.notices] };
-				const read = new AbortController();
 				// Дозагрузка с VPS ограничена 20 секундами. Оставляем время на
 				// сверку прав, чтение местных файлов и передачу большого ответа.
-				const timer = setTimeout(() => read.abort(), 35000);
 				try {
 					privileged =
-						(await Promise.race([
-							desktopHistory(source, AbortSignal.any([signal, read.signal])),
-							new Promise<never>((_, reject) =>
-								read.signal.addEventListener('abort', () => reject(new Error()))
-							)
-						])) ?? true;
+						(await withReadTimeout(signal, 35000, (read) =>
+							// Команда Tauri может продолжать работу после отмены ожидания.
+							Promise.race([
+								desktopHistory(source, read),
+								new Promise<never>((_, reject) =>
+									read.addEventListener('abort', () => reject(new Error()), { once: true })
+								)
+							])
+						)) ?? true;
 				} catch {
 					source.notices.push('Архив компьютера недоступен.');
-				} finally {
-					clearTimeout(timer);
 				}
 			}
 			if (signal.aborted) return;

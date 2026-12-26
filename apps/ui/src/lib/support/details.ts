@@ -2,6 +2,7 @@ import type { SupportQuery } from '$api/SupportQuery';
 import type { SupportReport } from '$api/SupportReport';
 import { request, ApiError } from '#lib/api/client.js';
 import type { Entry } from './journal.js';
+import { withReadTimeout } from './read-timeout.js';
 
 export async function serverDetails(selected: Entry[], signal: AbortSignal) {
 	const ids = [
@@ -14,11 +15,13 @@ export async function serverDetails(selected: Entry[], signal: AbortSignal) {
 		for (let i = 0; i < ids.length; i += 100) {
 			if (signal.aborted) break;
 			const body: SupportQuery = { request_ids: ids.slice(i, i + 100) };
-			const result = await request<SupportReport>('POST', '/support/diagnostics', {
-				body,
-				signal: AbortSignal.any([signal, AbortSignal.timeout(4500)]),
-				quietUnauthenticated: true
-			});
+			const result = await withReadTimeout(signal, 4500, (batch) =>
+				request<SupportReport>('POST', '/support/diagnostics', {
+					body,
+					signal: batch,
+					quietUnauthenticated: true
+				})
+			);
 			if (!Array.isArray(result?.entries)) throw new Error();
 			for (const row of result.entries) {
 				if (!body.request_ids.includes(row.request_id)) continue;

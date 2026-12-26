@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/svelte';
+import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { adoptStored, clearToken, setToken } from '#lib/api/session.js';
@@ -7,6 +7,7 @@ import { beginSupport, recordSupport, supportReport } from './journal.js';
 import SupportJournal from './SupportJournal.svelte';
 
 afterEach(() => {
+	vi.useRealTimers();
 	clearToken();
 	localStorage.clear();
 	resetSession();
@@ -242,15 +243,100 @@ it('по умолчанию показывает всю историю и под
 	expect(JSON.parse(fetch.mock.calls[0]![1].body)).toEqual({ request_ids: [id] });
 });
 
-it('при смене пользователя не показывает запоздалый отчёт', async () => {
+function withoutSignalHelpers() {
+	vi.stubGlobal(
+		'AbortSignal',
+		Object.assign(class extends AbortSignal {}, { any: undefined, timeout: undefined })
+	);
+}
+
+it('без AbortSignal.any показывает событие архива и его подробности с сервера', async () => {
+	withoutSignalHelpers();
+	const id = 'a'.repeat(32);
+	const entries = [
+		{
+			id,
+			operation: id,
+			requestId: id,
+			section: 'api',
+			at: Date.now(),
+			failed: true,
+			message: 'Отказ из архива'
+		}
+	];
+	vi.stubGlobal('__TAURI_INTERNALS__', {
+		invoke: vi.fn().mockResolvedValue({ entries, os: 'macOS', version: '0.2.4', run: 'new' })
+	});
+	vi.stubGlobal(
+		'fetch',
+		vi.fn().mockResolvedValue(
+			Response.json({
+				entries: [{ request_id: id, at_ms: Date.now(), message: 'Подробности отказа' }]
+			})
+		)
+	);
+	render(SupportJournal);
+	await userEvent.click(button('Журнал для поддержки'));
+	await waitFor(() => expect(button('Сохранить журнал (.txt)')).toBeEnabled());
+	expect(preview().value).toContain('Отказ из архива');
+	expect(preview().value).toContain('Подробности отказа');
+});
+
+it('через 35 секунд перестаёт ждать архив, ещё через 4,5 секунды отменяет запрос и даёт сохранить местный журнал', async () => {
 	const { trace } = await import('./journal.js');
+	withoutSignalHelpers();
+	const id = 'b'.repeat(32);
+	trace('api', 'Местный отказ', true, id, id);
+	const archive = Promise.withResolvers<unknown>();
+	vi.stubGlobal('__TAURI_INTERNALS__', { invoke: () => archive.promise });
+	let details: AbortSignal | undefined;
+	vi.stubGlobal('fetch', (_url: string, init: RequestInit) => {
+		details = init.signal!;
+		return new Promise<Response>((_, reject) => {
+			details!.addEventListener('abort', () => reject(new DOMException('Отмена', 'AbortError')));
+		});
+	});
+	vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+	render(SupportJournal);
+	await fireEvent.click(button('Журнал для поддержки'));
+	await vi.advanceTimersByTimeAsync(34999);
+	expect(button('Сохранить журнал (.txt)')).toBeDisabled();
+	expect(details).toBeUndefined();
+	await vi.advanceTimersByTimeAsync(1);
+	expect(details?.aborted).toBe(false);
+	archive.resolve({
+		entries: [],
+		notice: 'Опоздавший архив',
+		os: 'macOS',
+		version: '0.2.4',
+		run: 'new'
+	});
+	await vi.advanceTimersByTimeAsync(4499);
+	expect(details?.aborted).toBe(false);
+	await vi.advanceTimersByTimeAsync(1);
+	expect(details?.aborted).toBe(true);
+	expect(button('Сохранить журнал (.txt)')).toBeEnabled();
+	expect(preview().value).toContain('Местный отказ');
+	expect(preview().value).toContain('Архив компьютера недоступен');
+	expect(preview().value).toContain('Подробности сервера недоступны');
+	expect(preview().value).not.toContain('Опоздавший архив');
+});
+
+it('при смене пользователя отменяет запрос и не показывает запоздалый отчёт', async () => {
+	const { trace } = await import('./journal.js');
+	withoutSignalHelpers();
 	const id = '1'.repeat(32);
 	trace('api', 'Отказ', true, id, id);
 	const pending = Promise.withResolvers<Response>();
-	vi.stubGlobal('fetch', vi.fn().mockReturnValue(pending.promise));
+	const fetch = vi.fn().mockReturnValue(pending.promise);
+	vi.stubGlobal('fetch', fetch);
 	render(SupportJournal);
 	await userEvent.click(button('Журнал для поддержки'));
+	expect(fetch).toHaveBeenCalledOnce();
+	const signal: AbortSignal = fetch.mock.calls[0]![1].signal;
+	expect(signal.aborted).toBe(false);
 	setToken('new', false, 2);
+	expect(signal.aborted).toBe(true);
 	pending.resolve(
 		Response.json({ entries: [{ request_id: id, at_ms: Date.now(), message: 'Причина' }] })
 	);
