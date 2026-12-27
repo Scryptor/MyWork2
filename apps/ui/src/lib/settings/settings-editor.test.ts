@@ -612,6 +612,41 @@ describe('Проверка права перед записью настроек
 		}
 	);
 
+	it('повтор после 403 отправляет последний отложенный адрес в одном PATCH без промежуточного flush', async () => {
+		let allowed = true;
+		make(() => allowed);
+		const pending = Promise.withResolvers<AppSettings>();
+		save.mockReturnValueOnce(pending.promise);
+		refreshAccess.mockImplementationOnce(async () => {
+			allowed = false;
+		});
+		editor.edit('firm_phone', '123');
+		editor.type('status_url', 'https://first.example');
+		editor.commitTyped('status_url');
+		expect(save).toHaveBeenCalledExactlyOnceWith({
+			firm_phone: '123',
+			status_url: 'https://first.example'
+		});
+		editor.type('status_url', 'https://latest.example');
+		pending.reject(new ApiError(403, 'forbidden', 'Право отозвано', null));
+		await vi.advanceTimersByTimeAsync(0);
+		expect(editor.canEdit).toBe(false);
+		editor.commitTyped('status_url');
+		expect(editor.value('status_url', '')).toBe('https://latest.example');
+		allowed = true;
+		await editor.checkAccess();
+		expect(save).toHaveBeenCalledTimes(1);
+		editor.retry();
+		expect(save).toHaveBeenNthCalledWith(2, {
+			firm_phone: '123',
+			status_url: 'https://latest.example'
+		});
+		await vi.advanceTimersByTimeAsync(1000);
+		expect(save).toHaveBeenCalledTimes(2);
+		expect(editor.pendingFields()).toEqual([]);
+		expect(editor.state).toBe('saved');
+	});
+
 	it('отзыв во время проверки полей исключает повтор остальной части PATCH', async () => {
 		let allowed = true;
 		make(() => allowed);

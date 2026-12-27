@@ -198,9 +198,16 @@ test('чужая правка договора не теряется, телеф
 		await expect
 			.poll(() => compare.evaluate((el) => el.scrollHeight - el.clientHeight))
 			.toBeGreaterThan(0);
+		const modifier = await mod(page);
+		const scrollTop = () => compare.evaluate((el) => el.scrollTop);
+		if ((await scrollTop()) !== 0) {
+			await page.keyboard.press(modifier === 'Meta' ? 'Meta+ArrowUp' : 'Control+Home');
+		}
+		await expect.poll(scrollTop).toBe(0);
+		await expect(compare).toBeFocused();
 		await page.keyboard.press('PageDown');
-		await expect.poll(() => compare.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
-		await page.keyboard.press((await mod(page)) + '+KeyA');
+		await expect.poll(scrollTop).toBeGreaterThan(0);
+		await page.keyboard.press(modifier + '+KeyA');
 		expect(
 			await compare.evaluate((el: HTMLTextAreaElement) =>
 				el.value.slice(el.selectionStart, el.selectionEnd)

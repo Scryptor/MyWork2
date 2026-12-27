@@ -254,12 +254,12 @@ export function createSettingsEditor(opts: {
 		else inner.edit(field, value);
 	}
 
-	/** Text typed and not yet left goes into the queue too: signing out sends it. */
-	function commitAllTyped() {
-		const all = Object.entries(typed) as [SettingsField, SettingsPatch[SettingsField]][];
+	/** Перед flush и повтором заменяем старые значения последним вводом в одном PATCH. */
+	function enqueueTyped() {
+		const all = Object.entries(typed) as [TypedField, SettingsPatch[TypedField]][];
 		if (all.length === 0) return;
 		typed = {};
-		for (const [field, value] of all) saveField(field, value, true);
+		for (const [field, value] of all) inner.edit(field, value);
 	}
 
 	function pendingFields() {
@@ -270,7 +270,7 @@ export function createSettingsEditor(opts: {
 	}
 	const unsaved = () => pendingFields().length > 0;
 	async function flush(): Promise<boolean> {
-		commitAllTyped();
+		enqueueTyped();
 		// При отказе одного договора всё равно дожидаемся остальных записей.
 		// Даже после возврата права пользователь сам выбирает «Повторить».
 		const results = await Promise.allSettled(
@@ -393,6 +393,7 @@ export function createSettingsEditor(opts: {
 		retry: () => {
 			if (!can()) return;
 			if (inner.error) {
+				enqueueTyped();
 				delete refused.settings;
 				inner.retry();
 			}

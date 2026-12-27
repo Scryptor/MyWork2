@@ -218,6 +218,25 @@ test('приёмщик без управления настройками доб
 	await expect(wizard.getByRole('group', { name: 'VGA' })).toBeVisible();
 });
 
+async function openAsManager(page: Page, admin: APIRequestContext) {
+	const clerk = await createClerk(admin);
+	let role = clerk.role;
+	const grant = async (allowed: boolean) => {
+		const permissions = allowed
+			? [...clerk.role.permissions, 'settings_manage']
+			: clerk.role.permissions;
+		role = await ok<Role>(
+			await admin.patch(`/api/v1/roles/${role.id}?version=${role.version}`, {
+				data: { permissions }
+			})
+		);
+	};
+	await grant(true);
+	await signIn(page, clerk.login, CLERK_PASSWORD);
+	await page.goto('/settings/documents');
+	return grant;
+}
+
 test('после отзыва права на другом рабочем месте договор остаётся до проверки и явного повтора', async ({
 	page,
 	playwright,
@@ -233,21 +252,7 @@ test('после отзыва права на другом рабочем мес
 	const draft = uniq('Моя редакция');
 	const before = await ok<AppSettings>(await admin.get(path));
 	try {
-		const clerk = await createClerk(admin);
-		let role = clerk.role;
-		const grant = async (allowed: boolean) => {
-			const permissions = allowed
-				? [...clerk.role.permissions, 'settings_manage']
-				: clerk.role.permissions;
-			role = await ok<Role>(
-				await admin.patch(`/api/v1/roles/${role.id}?version=${role.version}`, {
-					data: { permissions }
-				})
-			);
-		};
-		await grant(true);
-		await signIn(page, clerk.login, CLERK_PASSWORD);
-		await page.goto('/settings/documents');
+		const grant = await openAsManager(page, admin);
 		await page.getByRole('button', { name: label, exact: true }).click();
 		const input = page.getByRole('textbox', { name: label, exact: true });
 		await expect(input).toBeEditable();
@@ -299,6 +304,73 @@ test('после отзыва права на другом рабочем мес
 					}
 				};
 				expect((await admin.patch(path, { data })).ok()).toBe(true);
+			}
+		} finally {
+			await admin.dispose();
+		}
+	}
+});
+
+test('повтор после 403 сохраняет адрес, дописанный до ответа сервера, без открытия образца', async ({
+	page,
+	playwright
+}) => {
+	const admin = await asAdmin(playwright.request);
+	const path = '/api/v1/settings';
+	const first = `https://${uniq('first')}.example`;
+	const latest = `https://${uniq('latest')}.example`;
+	const before = await ok<AppSettings>(await admin.get(path));
+	const pending = Promise.withResolvers<number>();
+	const release = Promise.withResolvers<void>();
+	const patches: unknown[] = [];
+	try {
+		const grant = await openAsManager(page, admin);
+		await page.getByRole('button', { name: 'Ссылки и QR-коды', exact: true }).click();
+		const input = page.getByRole('textbox', {
+			name: 'Сайт для проверки статуса заказа',
+			exact: true
+		});
+		await expect(input).toBeEditable();
+		await page.route('**/api/v1/settings', async (route) => {
+			if (route.request().method() !== 'PATCH') return route.continue();
+			patches.push(route.request().postDataJSON());
+			if (patches.length !== 1) return route.continue();
+			const response = await route.fetch();
+			pending.resolve(response.status());
+			await release.promise;
+			await route.fulfill({ response });
+		});
+		await grant(false);
+		await input.fill(first);
+		await input.press('Enter');
+		expect(await pending.promise).toBe(403);
+		await input.fill(latest);
+		await expect(input).toBeFocused();
+		release.resolve();
+		await expect(input).not.toBeEditable();
+		await expect(input).toHaveValue(latest);
+		const check = page.getByRole('button', { name: 'Проверить права' });
+		await expect(check).toBeEnabled();
+		await grant(true);
+		await check.click();
+		await expect(input).toBeEditable();
+		expect(patches).toEqual([{ status_url: first }]);
+		const retry = page.waitForResponse(
+			(response) => response.url().endsWith(path) && response.request().method() === 'PATCH'
+		);
+		await page.getByRole('button', { name: 'Повторить', exact: true }).click();
+		const saved = await retry;
+		expect(saved.request().postDataJSON()).toEqual({ status_url: latest });
+		expect(saved.status()).toBe(200);
+		expect(((await saved.json()) as AppSettings).status_url).toBe(latest);
+		await expect(page.getByRole('status').filter({ hasText: /^Сохранено$/ })).toBeVisible();
+		expect(patches).toEqual([{ status_url: first }, { status_url: latest }]);
+	} finally {
+		release.resolve();
+		try {
+			const current = await ok<AppSettings>(await admin.get(path));
+			if (current.status_url === first || current.status_url === latest) {
+				await ok<AppSettings>(await admin.patch(path, { data: { status_url: before.status_url } }));
 			}
 		} finally {
 			await admin.dispose();
