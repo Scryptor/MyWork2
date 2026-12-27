@@ -95,11 +95,8 @@ impl Generator {
     /// for every block: a block with module `m` showing bars `H` high needs `H / m` modules of them.
     fn barcode_svg(&self, template: &Template) -> Option<(f64, f64)> {
         let mut found = Vec::new();
-        // Авторский код мог напрямую читать общий barcode.svg, даже если
-        // блок самого штрихкода скрыт. Для старых моделей сохраняем его файл.
-        if self.bands.is_empty() && template.has_code() {
-            self.barcodes(&template.blocks, self.copy_mm.0, None, &mut found);
-        } else {
+        let author = template.has_code();
+        if !author || !self.bands.is_empty() {
             let copies: &[_] = match self.opts.layout(template) {
                 Layout::OnePerPage => &[CopyRole::single(&self.opts)],
                 _ => &[CopyRole::Service, CopyRole::Client],
@@ -107,6 +104,11 @@ impl Generator {
             for &copy in copies {
                 self.barcodes(&template.blocks, self.copy_mm.0, Some(copy), &mut found);
             }
+        }
+        // Авторский код мог читать barcode.svg при скрытом штрихкоде.
+        // В старых моделях с кодом сохраняем исходный выбор размера файла.
+        if author && found.is_empty() {
+            self.barcodes(&template.blocks, self.copy_mm.0, None, &mut found);
         }
         let (svg_module, _) = *found.first()?;
         let modules = found
@@ -182,24 +184,30 @@ impl Generator {
                 continue;
             }
             let path = [path, &[i]].concat();
-            let marker = self
-                .marks
-                .as_ref()
-                .and_then(|index| index.borrow_mut().block(&path, copy, &block.body));
-            let (open, close) = wrappers(block.print.unwrap_or_default(), marker.as_deref());
-            out.push_str(&open);
-            self.block(
-                &mut out,
-                block,
-                &path,
-                copy,
-                content_width(block, width_mm),
-                code,
-            );
-            out.push_str(&close);
+            self.flow_item(&mut out, block, &path, copy, width_mm, code);
         }
         out.push_str("})");
         out
+    }
+
+    /// Один и тот же блок с отступами и меткой в обычном потоке и на участке.
+    pub(super) fn flow_item(
+        &self,
+        out: &mut String,
+        block: &Block,
+        path: &[usize],
+        copy: CopyRole,
+        width_mm: f64,
+        code: &mut CodeBlocks,
+    ) {
+        let marker = self
+            .marks
+            .as_ref()
+            .and_then(|index| index.borrow_mut().block(path, copy, &block.body));
+        let (open, close) = wrappers(block.print.unwrap_or_default(), marker.as_deref());
+        out.push_str(&open);
+        self.block(out, block, path, copy, content_width(block, width_mm), code);
+        out.push_str(&close);
     }
 
     /// Appends one code expression and a line break (Typst joins the lines of a code block). `path` is
@@ -422,8 +430,15 @@ impl Generator {
                 let content = if caption.trim().is_empty() {
                     format!("block(width: {side}, {image})")
                 } else {
+                    // У узкого места QR стандартная линия бланка бывает
+                    // шире подписи. Ограничиваем её фактической шириной места.
+                    let fit = if print.picture.is_some() {
+                        "let short-line = if measure(short-line).width > size.width { box(width: size.width, fill-line) } else { short-line }; "
+                    } else {
+                        ""
+                    };
                     format!(
-                        "layout(size => {{ let caption = text(size: 0.85em, {caption}); \
+                        "layout(size => {{ {fit}let caption = text(size: 0.85em, {caption}); \
                          block(width: calc.min(size.width, calc.max({side}, measure(caption).width)), \
                          stack(spacing: {gap}, align(center, {image}), align(center, caption))) }})",
                         gap = mm(qr_caption_gap_mm(side_mm)),
@@ -631,22 +646,20 @@ pub(super) fn wrappers(print: BlockPrint, marker: Option<&str>) -> (String, Stri
     let right = print.right_mm.unwrap_or_default();
     let before = print.before_mm.unwrap_or_default();
     let pad = left != 0.0 || right != 0.0 || before != 0.0;
-    let mut open = String::new();
+    let mut style = String::new();
     if let Some(gap) = print.gap_mm {
         let gap = mm(gap.into());
         let _ = write!(
-            open,
+            style,
             "set block(spacing: {gap}); set par(spacing: {gap}); set enum(spacing: {gap}); "
         );
     }
     if let Some(em) = print.leading_em {
-        let _ = write!(open, "set par(leading: {}em); ", number(em.into()));
+        let _ = write!(style, "set par(leading: {}em); ", number(em.into()));
     }
-    if !pad && marker.is_none() && open.is_empty() {
-        return (open, String::new());
+    if !pad && marker.is_none() && style.is_empty() {
+        return (style, String::new());
     }
-    open.insert_str(0, "{ ");
-    open.push_str("let item = {");
     // У штатного context нет label или metadata, видимых в запросах своего кода.
     let mut item = marker.map_or_else(
         || "item".to_owned(),
@@ -660,7 +673,12 @@ pub(super) fn wrappers(print: BlockPrint, marker: Option<&str>) -> (String, Stri
             mm(before.into())
         );
     }
-    (open, format!("}}; if item != none {{ {item} }} }}\n"))
+    // В Typst даже пустой результат под set превращается в content.
+    // Сначала проверяем исходный результат, затем применяем оформление.
+    (
+        "{ let item = {".into(),
+        format!("}}; if item != none {{ {style}{item} }} }}\n"),
+    )
 }
 
 /// Appends a row to the `cells` of a fields table, under the row's `hide_if_empty` condition. In a

@@ -122,21 +122,22 @@ fn pieces_expr(pieces: &[Piece], mode: TextMode) -> String {
 /// A number is only dropped when no digit follows it: «10.5 мм», «1.1.» and «01.12.2026» stay whole
 /// (Typst's regex has no lookahead, so the character after the number is captured and put back).
 pub(super) fn numbered_expr(text: &str) -> String {
-    let source = raw_expr(text);
+    let source = string_expr(text, "raw-value");
     format!(
         r#"{{ let items = ({source}).replace("\r\n", "\n").replace("\r", "\n").split("\n").map(l => l.trim().replace(regex("^\\d{{1,3}}[.)](\\D|$)"), m => m.captures.at(0)).trim()).filter(l => l != ""); if items.len() > 0 {{ enum(..items) }} }}"#
     )
 }
 
-/// Подстановки как строки без разметки. Значения остаются в data.json.
-pub(super) fn raw_expr(text: &str) -> String {
+/// Строка без разметки с подстановками через заданную функцию Typst.
+/// Значения остаются в data.json.
+pub(super) fn string_expr(text: &str, getter: &str) -> String {
     let parts: Vec<String> = pieces(text, true)
         .iter()
         .map(|p| match p {
             Piece::Text(text) => typst_str(text),
             Piece::Break => "\"\\n\"".to_owned(),
             Piece::Field(_) | Piece::Link(_) => {
-                format!("raw-value({})", typst_str(p.key().unwrap_or_default()))
+                format!("{getter}({})", typst_str(p.key().unwrap_or_default()))
             }
         })
         .collect();

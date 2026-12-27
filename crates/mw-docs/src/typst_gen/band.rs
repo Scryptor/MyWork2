@@ -3,17 +3,19 @@
 
 use std::fmt::Write;
 
-use crate::model::{Block, BlockBody};
+use crate::model::{Align, Block, BlockBody};
 
 use super::blocks::{Generator, wrappers};
 use super::code::CodeBlocks;
 use super::page::{CopyRole, mm, pt};
 use super::qr::quiet_zone;
-use super::text::raw_expr;
+use super::text::{TextMode, string_expr, text_expr};
 
 /// Не добавляем эти функции в старые шаблоны и в /mw.typ.
 /// Сначала измеряем весь рисунок, включая подпись. В порядке модели
 /// сдвигаем только новый рисунок, перебирая занятые места сверху вниз.
+/// Сортируем по началу занятого интервала вместе с полем. Тогда после
+/// сдвига вниз уже пройденные препятствия остаются выше рисунка.
 /// Потом ищем максимальный разрыв между проекциями по X. Между равными
 /// интервалами остаётся первый. Допуск соответствует округлению mm().
 pub(super) const HELPERS: &str = r#"
@@ -23,8 +25,13 @@ pub(super) const HELPERS: &str = r#"
   }
   body
 }
-#let mw-band(width, limit, gap, flow, need, pictures) = if flow != none or pictures.any(p => p.body != none) {
+#let mw-flow-value(key) = if data.blank { raw-value(key) } else { v1(key) }
+#let mw-first(s) = if type(s) == str { s.trim().split(regex("\\s+")).first() } else { s }
+#let mw-band(width, limit, gap, rows, pictures) = {
+  let visible = rows.filter(r => r.body != none)
+  if visible.len() == 0 and not pictures.any(p => p.body != none) { return none }
   context {
+    let flow = if visible.len() > 0 { block(width: 100%, { for r in visible { r.body } }) }
     let eps = 0.0005mm
     let placed = ()
     let rest = ()
@@ -38,7 +45,7 @@ pub(super) const HELPERS: &str = r#"
       let h = measure(item).height
       let y = p.y
       let end = p.x + p.width
-      for other in placed.sorted(key: o => o.y) {
+      for other in placed.sorted(key: o => o.y - calc.max(p.after, o.border)) {
         let space = calc.max(p.border, other.border)
         if p.x + eps < other.end + space and end + space > other.x + eps and (
           y + eps < other.bottom + calc.max(other.after, p.border)
@@ -57,14 +64,16 @@ pub(super) const HELPERS: &str = r#"
       }
     }
     let (start, free, cursor) = (0pt, 0pt, 0pt)
-    for p in placed.sorted(key: p => p.x) {
+    for p in placed.sorted(key: p => p.x - calc.max(gap, p.border)) {
       let space = calc.max(gap, p.border)
       let room = p.x - space - cursor
       if room > free + eps { (start, free) = (cursor, room) }
       cursor = calc.max(cursor, p.end + space)
     }
     if width - cursor > free + eps { (start, free) = (cursor, width - cursor) }
-    let beside = flow != none and placed.len() > 0 and free + eps >= need()
+    let beside = flow != none and placed.len() > 0 and free + eps >= 10mm and (
+      visible.all(r => free + eps >= (r.need)())
+    )
     let h = if beside { measure(flow, width: free).height } else { 0pt }
     if h > limit { beside = false }
     if placed.len() > 0 {
@@ -98,23 +107,18 @@ impl Generator {
         let left = f64::from(print.left_mm.unwrap_or_default());
         let limit = self.copy_mm.1 - f64::from(print.before_mm.unwrap_or_default());
         let width = mm(width_mm);
-        let mut need = "10mm".to_owned();
-        // Даже при фильтре Both в одиночном экземпляре нет надписи о роли.
-        let mut visible = text
-            .iter()
-            .filter(|b| {
-                copy.shows(b.copies)
-                    && !(copy == CopyRole::Single && matches!(b.body, BlockBody::CopyLabel { .. }))
-            })
-            .peekable();
-        let flow = if visible.peek().is_some() {
-            for b in visible {
-                let _ = write!(need, ", {}", required_width(b, &width));
+        // Подстановка может скрыть всю таблицу. Для подсчёта ширины и
+        // печати используем один набор строк, отфильтрованный в Typst.
+        let mut rows = String::new();
+        for (index, row) in text.iter().enumerate() {
+            if !copy.shows(row.copies) {
+                continue;
             }
-            self.flow(text, &[path, &[0]].concat(), copy, width_mm, code)
-        } else {
-            "none".into()
-        };
+            let at = [path, &[0, index]].concat();
+            rows.push_str("(body: {");
+            self.flow_item(&mut rows, row, &at, copy, width_mm, code);
+            let _ = writeln!(rows, "}}, need: () => {}),", required_width(row, &width));
+        }
         let mut items = String::new();
         for (index, picture) in pictures.iter().enumerate() {
             if !copy.shows(picture.copies) {
@@ -144,7 +148,7 @@ impl Generator {
             );
         }
         format!(
-            "mw-band({width}, {}, {}, {flow}, () => calc.max({need}), ({items}))",
+            "mw-band({width}, {}, {}, ({rows}), ({items}))",
             mm(limit),
             mm((*gap_mm).into())
         )
@@ -165,13 +169,19 @@ fn required_width(block: &Block, width: &str) -> String {
             one_line,
             frame,
             numbered: false,
-            ..
+            align,
         } => {
-            let raw = raw_expr(text);
+            // В пустом бланке v1 возвращает короткую линию для заполнения.
+            // Только у левого многострочного текста линия занимает остаток ряда.
             let first = if *one_line {
-                raw
+                text_expr(text, TextMode::OneLine)
             } else {
-                format!(r#"({raw}).trim().split(regex("\\s+")).first()"#)
+                let value = if *align == Align::Left {
+                    string_expr(text, "mw-flow-value")
+                } else {
+                    text_expr(text, TextMode::OneLine)
+                };
+                format!("mw-first({value})")
             };
             let size = size_pt.map_or_else(String::new, |s| format!("size: {}, ", pt(s.into())));
             let weight = if *bold { "weight: \"bold\", " } else { "" };

@@ -366,8 +366,11 @@ fn growing_caption_that_crosses_the_bottom_is_flagged_and_printed() {
 
 #[test]
 fn empty_graphics_band_disappears_even_with_padding() {
-    let mut t = act(vec![], vec![picture(qr("Связь"), 10.0, 0.0, 20.0)]);
+    let mut hidden = picture(qr("Связь"), 10.0, 0.0, 20.0);
+    hidden.print.as_mut().expect("позиция").leading_em = Some(0.3);
+    let mut t = act(vec![], vec![hidden]);
     let print = t.blocks[0].print.as_mut().expect("участок");
+    print.gap_mm = Some(1.0);
     print.before_mm = Some(8.0);
     print.left_mm = Some(3.0);
     t.blocks.insert(0, plain_text("До"));
@@ -610,4 +613,234 @@ fn single_copy_hidden_label_does_not_push_visible_text_below_pictures() {
     let p = page(&t, &data);
     let text = rect(&p, PageRole::Single, &[0, 0, 1]);
     assert!((text.x - 144.0).abs() < 0.2 && text.y < 7.0, "{text:?}");
+}
+
+#[test]
+fn shifted_logo_clears_earlier_picture_and_later_qr_margin() {
+    let t = act(
+        vec![],
+        vec![
+            picture(logo_block(20.0, 30.0, Align::Left), 0.0, 11.0, 20.0),
+            picture(qr(""), 25.0, 11.5, 20.0),
+            picture(logo_block(50.0, 10.0, Align::Left), 0.0, 0.0, 50.0),
+        ],
+    );
+    let mut data = logo_data(Some(logo_png(20, 30)));
+    data.values
+        .insert("link.telegram".into(), "https://example.org".into());
+    let (doc, _) = marked(&t, &data, &RenderOptions::default());
+    let p = &doc.editor_pages().expect("карта")[0];
+    assert!(
+        p.issues
+            .iter()
+            .any(|issue| issue.path == [0, 1, 2] && issue.code == LayoutIssueCode::Overlap)
+    );
+    for role in [PageRole::Service, PageRole::Client] {
+        let first = rect(p, role, &[0, 1, 0]);
+        let moved = rect(p, role, &[0, 1, 2]);
+        assert!(
+            close(moved.y, first.y + first.height) && close(moved.y, 47.0),
+            "{first:?} {moved:?}"
+        );
+        assert!(rect(p, role, &[1]).y >= moved.y + moved.height - 0.1);
+    }
+}
+
+#[test]
+fn qr_margin_before_logo_limits_the_right_edge_of_left_text() {
+    let mut code = qr("");
+    if let BlockBody::Qr { size_mm, .. } = &mut code.body {
+        *size_mm = 40.0;
+    }
+    let mut line = plain_text("Адрес");
+    if let BlockBody::Text { align, .. } = &mut line.body {
+        *align = Align::Right;
+    }
+    let mut t = act(
+        vec![line],
+        vec![
+            picture(logo_block(20.0, 10.0, Align::Left), 70.0, 50.0, 68.5),
+            picture(code, 70.5, 0.0, 40.0),
+        ],
+    );
+    if let BlockBody::Columns { gap_mm, .. } = &mut t.blocks[0].body {
+        *gap_mm = 0.0;
+    }
+    let mut data = logo_data(Some(logo_png(20, 10)));
+    data.values
+        .insert("link.telegram".into(), "https://example.org".into());
+    let p = page(&t, &data);
+    for role in [PageRole::Service, PageRole::Client] {
+        let text = rect(&p, role, &[0, 0, 0]);
+        let code = rect(&p, role, &[0, 1, 1]);
+        let gap = code.x - text.x - text.width;
+        assert!((3.9..4.3).contains(&gap), "{text:?} {code:?}");
+    }
+}
+
+#[test]
+fn hidden_table_in_the_text_flow_does_not_claim_the_whole_width() {
+    let mut table = block(BlockBody::Fields {
+        rows: vec![FieldRow {
+            value: "{клиент.фио}".into(),
+            hide_if_empty: true,
+            ..row("Клиент", false)
+        }],
+        grid: true,
+    });
+    table.print = Some(BlockPrint {
+        before_mm: Some(5.0),
+        gap_mm: Some(1.0),
+        leading_em: Some(0.3),
+        ..Default::default()
+    });
+    let t = act(
+        vec![table, plain_text("Адрес")],
+        vec![picture(logo_block(20.0, 20.0, Align::Left), 0.0, 0.0, 20.0)],
+    );
+    let mut data = logo_data(Some(logo_png(20, 20)));
+    let hidden = page(&t, &data);
+    assert!(!hidden.regions.iter().any(|r| r.path == [0, 0, 0]));
+    let text = rect(&hidden, PageRole::Service, &[0, 0, 1]);
+    assert!((text.x - 28.0).abs() < 0.2 && text.y < 7.0, "{text:?}");
+    data.values.insert("client.name".into(), "Заказчик".into());
+    let visible = page(&t, &data);
+    let cell = rect(&visible, PageRole::Service, &[0, 0, 0]);
+    assert!(cell.y >= 26.0 && close(cell.x, 6.0), "{cell:?}");
+}
+
+#[test]
+fn write_in_line_starts_below_graphics_when_it_does_not_fit() {
+    let data = DocumentData {
+        blank: true,
+        ..logo_data(Some(logo_png(10, 10)))
+    };
+    for (one_line, align) in [
+        (true, Align::Left),
+        (false, Align::Center),
+        (false, Align::Right),
+    ] {
+        let mut line = plain_text("{заказ.номер}");
+        if let BlockBody::Text {
+            one_line: single,
+            align: a,
+            ..
+        } = &mut line.body
+        {
+            *single = one_line;
+            *a = align;
+        }
+        let t = act(
+            vec![line],
+            vec![picture(
+                logo_block(20.0, 20.0, Align::Left),
+                0.0,
+                0.0,
+                121.5,
+            )],
+        );
+        let p = page(&t, &data);
+        for role in [PageRole::Service, PageRole::Client] {
+            let text = rect(&p, role, &[0, 0, 0]);
+            assert!(
+                text.y >= 26.0 && (text.width - 35.0).abs() < 0.1,
+                "{one_line} {align:?} {text:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn narrow_qr_caption_limits_the_blank_line_to_the_slot() {
+    let mut data = DocumentData {
+        blank: true,
+        ..Default::default()
+    };
+    data.values
+        .insert("link.telegram".into(), "https://example.org".into());
+    for caption in ["{заказ.номер}", "№ {заказ.номер}"] {
+        let t = act(vec![], vec![picture(qr(caption), 118.5, 0.0, 20.0)]);
+        let p = page(&t, &data);
+        for (role, end) in [(PageRole::Service, 144.5), (PageRole::Client, 291.0)] {
+            let code = rect(&p, role, &[0, 1, 0]);
+            assert!(
+                code.height > 22.0 && code.width <= 20.1 && code.x + code.width <= end + 0.1,
+                "{caption:?} {code:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn author_keeps_barcode_file_when_unrelated_band_is_added() {
+    let mut hidden = bars(10.0);
+    hidden.copies = CopyFilter::Service;
+    let code = block(BlockBody::TypstCode {
+        code: r#"#image("barcode.svg")"#.into(),
+    });
+    let mut t = act(
+        vec![],
+        vec![picture(logo_block(20.0, 10.0, Align::Left), 0.0, 0.0, 20.0)],
+    );
+    t.layout = Layout::OnePerPage;
+    t.blocks.extend([hidden, code]);
+    let data = DocumentData {
+        barcode: Some(BARCODE.into()),
+        ..Default::default()
+    };
+    let p = page(&t, &data);
+    assert!(!p.regions.iter().any(|r| r.path == [2]));
+    assert!(rect(&p, PageRole::Single, &[3]).width > 35.0);
+}
+
+#[test]
+fn missing_firm_value_leaves_room_for_the_next_line_in_a_blank_form() {
+    let data = DocumentData {
+        blank: true,
+        ..logo_data(Some(logo_png(10, 10)))
+    };
+    for one_line in [true, false] {
+        let mut line = plain_text("{фирма.сведения}");
+        if let BlockBody::Text {
+            one_line: single,
+            align,
+            ..
+        } = &mut line.body
+        {
+            *single = one_line;
+            *align = Align::Center;
+        }
+        let t = act(
+            vec![line, plain_text("Адрес")],
+            vec![picture(
+                logo_block(20.0, 20.0, Align::Left),
+                0.0,
+                0.0,
+                121.5,
+            )],
+        );
+        let p = page(&t, &data);
+        let text = rect(&p, PageRole::Service, &[0, 0, 1]);
+        assert!(
+            text.y < 26.0 && (text.x - 129.5).abs() < 0.2,
+            "{one_line} {text:?}"
+        );
+    }
+}
+
+#[test]
+fn first_word_includes_the_substitute_for_a_missing_field() {
+    let data = logo_data(Some(logo_png(10, 10)));
+    let t = act(
+        vec![plain_text("Адрес:{клиент.адрес}")],
+        vec![picture(
+            logo_block(20.0, 20.0, Align::Left),
+            0.0,
+            0.0,
+            124.5,
+        )],
+    );
+    let p = page(&t, &data);
+    let text = rect(&p, PageRole::Service, &[0, 0, 0]);
+    assert!(text.y >= 26.0 && text.width > 12.0, "{text:?}");
 }
