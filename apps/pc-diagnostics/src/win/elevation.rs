@@ -670,10 +670,12 @@ mod tests {
     }
 
     #[test]
-    fn check_an_explicit_public_runtime_signature_when_supplied() {
-        let Some(path) = std::env::var_os("MWDIAG_TEST_SIGNED_DLL").map(PathBuf::from) else {
-            return;
-        };
+    #[ignore = "Нужна подписанная библиотека .NET в MWDIAG_TEST_SIGNED_DLL"]
+    fn check_public_runtime_signature() {
+        let path = PathBuf::from(
+            std::env::var_os("MWDIAG_TEST_SIGNED_DLL")
+                .expect("Укажите подписанную библиотеку .NET в MWDIAG_TEST_SIGNED_DLL"),
+        );
         let file = locked_file(&path).unwrap();
         let leaf = signer(&path, &file).expect("Ожидалась подпись среды .NET");
         assert_ne!(leaf, [0; 32]);

@@ -11,6 +11,7 @@ fn embedded_diagnostics_are_available_offline_even_with_damaged_manual_copy() {
         return;
     };
     let expected = fs::read(archive).unwrap();
+    check_export(data, &expected);
     for damaged in [false, true] {
         if damaged {
             fs::write(data.join(FILE), b"broken").unwrap();
@@ -297,13 +298,7 @@ fn signed_versions_recheck_on_restart_and_survive_failed_updates_and_rollback() 
     assert_eq!(reload(), second);
 }
 
-#[test]
-fn actual_bundle_extracts_program_components_and_notices_without_execution() {
-    let Some(source) = option_env!("MW_DIAGNOSTICS_ZIP") else {
-        return;
-    };
-    let dir = tempfile::tempdir().unwrap();
-    let data = dir.path();
+fn check_export(data: &Path, expected: &[u8]) {
     let package = Catalog::load(data).current().unwrap();
     let folder = package.export(data, true).unwrap();
     assert_eq!(
@@ -322,7 +317,7 @@ fn actual_bundle_extracts_program_components_and_notices_without_execution() {
         assert!(folder.join(file).is_file(), "{file}");
     }
     let zip = package.export(data, false).unwrap();
-    assert_eq!(fs::read(zip).unwrap(), fs::read(source).unwrap());
+    assert_eq!(fs::read(zip).unwrap(), expected);
 }
 
 #[test]

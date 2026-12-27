@@ -159,21 +159,20 @@ mod tests {
     use windows_sys::Win32::System::JobObjects::AssignProcessToJobObject;
 
     #[test]
+    #[ignore = "Дочерний процесс для двух проверок времени запуска"]
     fn idle_runtime() {
-        if std::env::var_os("MWDIAG_TEST_IDLE_RUNTIME").is_some() {
-            std::thread::sleep(Duration::from_secs(2));
-        }
+        std::thread::sleep(Duration::from_secs(2));
     }
 
     fn runtime(ready: bool) -> (Option<()>, u32) {
         let job = Job::new().unwrap();
         let process = Command::new(std::env::current_exe().unwrap())
             .args([
+                "--ignored",
                 "--exact",
                 "win::elevation::bootstrap::child::tests::idle_runtime",
                 "--test-threads=1",
             ])
-            .env("MWDIAG_TEST_IDLE_RUNTIME", "1")
             .spawn()
             .unwrap();
         let child = process.as_raw_handle();

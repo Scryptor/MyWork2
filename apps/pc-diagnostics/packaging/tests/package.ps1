@@ -5,10 +5,10 @@ Set-StrictMode -Version Latest
 $pack = Split-Path $PSScriptRoot
 . (Join-Path $pack 'package.ps1')
 
-function Assert-Denied([string] $Label, [scriptblock] $Action) {
+function Assert-Denied([string] $Label, [scriptblock] $Action, [string] $Expected = 'Комплект*') {
     try { & $Action | Out-Null }
     catch {
-        if ($_.Exception.Message -notlike 'Комплект*') { throw }
+        if ($_.Exception.Message -notlike $Expected) { throw }
         $script:denied += 1
         return
     }
@@ -83,7 +83,14 @@ try {
     Write-Package $root $other -Trial
     if ((Get-FileHash $first).Hash -cne (Get-FileHash $other).Hash) { throw 'Архив не воспроизводится.' }
     & (Join-Path $pack 'check.ps1') -Archive $first -Trial
-    Assert-Denied 'Пробный пакет за подписанный' { & (Join-Path $pack 'check.ps1') -Archive $first }
+    Assert-Denied 'Пробная папка за подписанную' {
+        Assert-Package $root -PublisherSha256 ('1' * 64)
+    } 'Комплект содержит лишний файл.'
+    if ($IsWindows) {
+        Assert-Denied 'Пробный архив за подписанный' {
+            & (Join-Path $pack 'check.ps1') -Archive $first -PublisherSha256 ('1' * 64)
+        } 'Комплект содержит неизвестную, повторную или некорректную запись ZIP.'
+    }
     Assert-Denied 'Чужая сумма' { & (Join-Path $pack 'check.ps1') -Archive $first -Trial -Sha256 ('0' * 64) }
     Assert-Denied 'Смешение режимов' { Assert-Package $root -Trial -PublisherSha256 ('1' * 64) }
     foreach ($name in @('components/probe/ProbeHost.exe','MyWorkDiagnostics.exe','components/load-worker.exe',
@@ -130,7 +137,9 @@ try {
     Assert-Denied 'Нет DEPENDENTLOADFLAG' { Assert-NativeImage $pe -Bootstrap }
     [IO.File]::WriteAllBytes($pe, (New-SampleImage 'KERNEL32.dll' 2048))
     Assert-NativeImage $pe -Bootstrap
-    Assert-Denied 'Нет подписи' { Assert-Publisher $pe ('1' * 64) }
+    if ($IsWindows) {
+        Assert-Denied 'Нет подписи' { Assert-Publisher $pe ('1' * 64) } 'Комплект *подпис*'
+    }
     foreach ($entry in @('../outside.txt','MyWorkDiagnostics/../outside.txt','MyWorkDiagnostics/secret.pfx',
                          'MyWorkDiagnostics/MyWorkDiagnostics.exe', 'MyWorkDiagnostics/Components/LOAD-worker.EXE')) {
         [IO.File]::Copy($first, $other, $true)

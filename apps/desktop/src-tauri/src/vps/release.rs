@@ -129,35 +129,64 @@ pub(super) async fn download(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+
+    // Синтетическое описание и подпись одноразового ключа Tauri. Закрытый ключ не сохраняем.
+    const VERSION: &str = "1.2.3";
+    const PUBLIC: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEI0QzUxQjI4QjVCMTY2ODkKUldTSlpyRzFLQnZGdElwTzF5YVhuUWhzMlhHdWI3bGRkMXRYWkF5eERhbUxrRFJ1c3Q5NFYvT2IK";
+    const PAYLOAD: &str = r#"{"format":1,"api":1,"platform":"linux/amd64","tag":"v1.2.3","name":"13-MyWork-Server_1.2.3_docker_amd64.tar.gz","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","size":5,"postgres":"postgres:17-bookworm@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}"#;
+    const SIGNATURE: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTSlpyRzFLQnZGdEZoRkpxakFRNkRvM1U0aFVhR1ZkRUtHcFJlZGdtZnVobXlxRHRiVlAycnpNa2dPa0tNZTFGYlJKeWdMcmFHaWg2anU0dWtNa3B4S3VsYXhIeXpJTmd3PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MzYxNjUyCWZpbGU6bXl3b3JrLXZwcy5qc29uCXZlcnNpb246MS4yLjMKRjU5a00zcVhkL0ZDR0FiT2liaVNaSTdtbnRTcGlHYU8vZVRqR0R3dWNyTG85Tkx2RDZtaTJWWWFVT29KYllxZG9vOXFMRGVsc2hqdENzZlNCSVFoQ3c9PQo=";
+
     #[test]
-    fn rejects_unsigned_bundle() {
-        for manifest in [
-            serde_json::json!({}),
-            serde_json::json!({"vps":{"payload":"{}","signature":""}}),
+    fn only_a_signed_bundle_for_the_selected_release_is_accepted() {
+        let manifest =
+            json!({"version": VERSION, "vps": {"payload": PAYLOAD, "signature": SIGNATURE}});
+        let accepted = verify(&manifest, VERSION, PUBLIC).expect("Подписанный образ");
+        assert_eq!(accepted.size, 5);
+        assert_eq!(accepted.sha256, "a".repeat(64));
+        let reject = |m, key| {
+            assert_eq!(
+                verify(&m, VERSION, key).err().as_deref(),
+                Some("bundle_invalid")
+            )
+        };
+        reject(manifest.clone(), "bad");
+        let mut mismatch = manifest.clone();
+        mismatch["version"] = json!("1.2.4");
+        reject(mismatch, PUBLIC);
+        for (field, value) in [
+            ("signature", json!(null)),
+            ("signature", json!("")),
+            ("payload", json!(null)),
+            // Пробел меняет подписанные байты, оставляя корректный JSON.
+            ("payload", json!(format!("{PAYLOAD} "))),
         ] {
-            assert!(verify(&manifest, "0.1.0", "bad").is_err());
+            let mut changed = manifest.clone();
+            changed["vps"][field] = value;
+            reject(changed, PUBLIC);
         }
     }
 
     #[test]
-    fn rejects_wrong_tag_digest_and_filename() {
-        let version = "1.2.3";
-        let mut data = Bundle {
-            format: 1,
-            api: mw_api::API_VERSION,
-            platform: "linux/amd64".into(),
-            tag: format!("v{version}"),
-            name: format!("13-MyWork-Server_{version}_docker_amd64.tar.gz"),
-            sha256: "a".repeat(64),
-            size: 5,
-            postgres: format!("postgres:17-bookworm@sha256:{}", "a".repeat(64)),
-        };
-        assert!(data.valid(version));
-        assert!(!data.valid("1.2.4"));
-        data.postgres = "postgres:latest".into();
-        assert!(!data.valid(version));
-        data.postgres = format!("postgres:17-bookworm@sha256:{}", "a".repeat(64));
-        data.name = "../image.tar.gz".into();
-        assert!(!data.valid(version));
+    fn rejects_wrong_bundle_fields_independently() {
+        let valid: serde_json::Value = serde_json::from_str(PAYLOAD).expect("Описание образа");
+        for (field, value) in [
+            ("format", json!(2)),
+            ("api", json!(mw_api::API_VERSION + 1)),
+            ("platform", json!("linux/arm64")),
+            ("tag", json!("v1.2.4")),
+            ("name", json!("../image.tar.gz")),
+            ("size", json!(0)),
+            ("size", json!(512 * 1024 * 1024 + 1)),
+            ("sha256", json!("a".repeat(63))),
+            ("sha256", json!("g".repeat(64))),
+            ("postgres", json!("postgres:latest")),
+            ("postgres", json!("postgres:17-bookworm@sha256:abc")),
+        ] {
+            let mut changed = valid.clone();
+            changed[field] = value;
+            let bundle: Bundle = serde_json::from_value(changed).expect("Поля нужного типа");
+            assert!(!bundle.valid(VERSION), "{field}");
+        }
     }
 }

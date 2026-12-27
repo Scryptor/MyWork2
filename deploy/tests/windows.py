@@ -1,4 +1,5 @@
 """Проверка шаблона WinSW, не требующая установки службы."""
+import re
 from pathlib import Path
 from xml.etree import ElementTree
 
@@ -20,6 +21,6 @@ assert values["PGPASSFILE"].endswith("pgpass.conf")
 script = (Path(__file__).parents[1] / "windows" / "backup.ps1").read_text()
 assert "MyWork.xml" in script
 assert script.index("Stop-Service") < script.index("pg-backup") < script.index("finally") < script.index("Start-Service")
-assert "$LASTEXITCODE" in script
+assert re.search(r"pg-backup \$Folder @options\s+if \(\$LASTEXITCODE -ne 0\) \{\s+throw ", script)
 assert "[switch] $IncludeWorkfiles" in script
-assert "if ($IncludeWorkfiles)" in script and "--include-workfiles" in script
+assert re.search(r"if \(\$IncludeWorkfiles\) \{\s+\$options \+= '--include-workfiles'\s+\}", script)

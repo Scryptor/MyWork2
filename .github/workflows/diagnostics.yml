@@ -1,0 +1,52 @@
+name: Диагностика ПК
+
+permissions:
+  contents: read
+
+on:
+  push:
+    branches: ['**']
+    paths: ['apps/pc-diagnostics/**', '!**/*.md', 'rust-toolchain.toml', '.github/workflows/diagnostics.yml']
+  pull_request:
+    paths: ['apps/pc-diagnostics/**', '!**/*.md', 'rust-toolchain.toml', '.github/workflows/diagnostics.yml']
+
+concurrency:
+  group: diagnostics-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  diagnostics:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: apps/pc-diagnostics
+    env:
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: apps/pc-diagnostics
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: dotnet restore sensors/tests/ProbeHost.Tests.csproj --locked-mode
+      - run: dotnet test sensors/tests/ProbeHost.Tests.csproj --no-restore
+      - run: pwsh -NoProfile -File packaging/tests/package.ps1
+      - run: pwsh -NoProfile -File packaging/tests/notices.ps1
+      - run: cargo test --locked --features loopback-tests
+      - name: Проверить подпись установленной среды .NET
+        run: |
+          $root = Split-Path (Get-Command dotnet.exe).Source
+          $dll = Get-Item "$root/shared/Microsoft.NETCore.App/10.*/coreclr.dll" | Sort-Object FullName | Select-Object -Last 1
+          if (!$dll) { throw 'Не найдена библиотека .NET 10' }
+          $env:MWDIAG_TEST_SIGNED_DLL = $dll.FullName
+          # cargo возвращает успех и при пустом выборе тестов после переименования.
+          cargo test --locked --features loopback-tests --lib win::elevation::tests::check_public_runtime_signature -- --ignored --exact --color never | Tee-Object -Variable result
+          if ($LASTEXITCODE -ne 0 -or !($result -match '^test result: ok\. 1 passed;')) {
+            throw 'Проверка подписи среды .NET не выполнена или завершилась с ошибкой'
+          }

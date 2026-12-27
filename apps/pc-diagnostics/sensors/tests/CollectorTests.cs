@@ -38,9 +38,11 @@ public sealed class CollectorTests
             new Source(() => 1800)
         ]);
         var readings = collector.Read(default);
-        Assert.Equal("error", readings[0].Status);
-        Assert.Null(readings[0].Value);
-        Assert.Equal(1800d, readings[1].Value);
+        Assert.Equal(new[]
+        {
+            new Observation("cpu_mean_frequency", null, "error"),
+            new Observation("cpu_mean_frequency", 1800d, "display_only")
+        }, readings);
     }
 
     [Fact]

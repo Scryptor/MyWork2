@@ -175,7 +175,7 @@ public sealed class InventoryTests
     [InlineData("disk_list", ",\"path\":\"DEMO\"")]
     [InlineData("disk_list", ",\"page\":0")]
     [InlineData("disk_list", ",\"disk\":null")]
-    [InlineData("disk_begin", ",\"disk\":\"71e7b997-3257-4040-811d-a64eb78653dc\",\"offset\":0")]
+    [InlineData("disk_list", ",\"offset\":0")]
     [InlineData("disk_begin", ",\"disk\":\"71e7b997-3257-4040-811d-a64eb78653dc\"")]
     public async Task DiskOperationsRejectPathsOffsetsAndUnissuedValues(string command, string suffix)
     {

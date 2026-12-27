@@ -84,11 +84,15 @@ fn ignore_draft_legacy_incomplete_and_mislabeled_builds() {
         entry("v0.1.0+99", false),
         entry("v1.0.0", true),
     ] {
-        assert!(
-            github::select(&json!([r]), "0.0.8+6", false)
-                .unwrap()
-                .is_none()
-        );
+        let releases = json!([r]);
+        for preview in [false, true] {
+            assert!(
+                github::select(&releases, "0.0.8+6", preview)
+                    .unwrap()
+                    .is_none(),
+                "{releases} (preview={preview})"
+            );
+        }
     }
 }
 

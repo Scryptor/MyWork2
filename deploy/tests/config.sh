@@ -2,7 +2,7 @@
 set -eu
 cd "$(dirname "$0")"/..
 python3 tests/stop_timeout.py
-docker compose -f compose.yaml config --format json | python3 -c '
+MW_PORT=18089 docker compose -f compose.yaml config --format json | python3 -c '
 import json, sys
 config = json.load(sys.stdin)
 services = config["services"]
@@ -11,7 +11,9 @@ app = services["server"]
 assert app["cap_drop"] == ["ALL"]
 assert "no-new-privileges:true" in app["security_opt"]
 assert not db.get("ports")
-assert all(port.get("host_ip") == "127.0.0.1" for port in app["ports"])
+port, = app["ports"]
+assert port["host_ip"] == "127.0.0.1"
+assert port["target"] == 8080 and str(port["published"]) == "18089"
 assert "MW_DATABASE_URL" not in app["environment"]
 assert app["environment"]["MW_DATA_DIR"] == "/var/lib/mywork"
 assert app["depends_on"]["db"]["condition"] == "service_healthy"

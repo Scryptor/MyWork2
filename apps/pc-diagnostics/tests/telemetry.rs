@@ -304,7 +304,12 @@ fn ipc_rejects_replayed_foreign_and_untrusted_measurements() {
         decode_response(&bytes, SESSION, 2, Command::Stop, Some(&device)),
         Err(ProbeError::Invalid)
     );
-    assert!(check(&vec![0; 262145]).is_err());
+    // Обе посылки содержат корректный JSON. Различается только размер.
+    let mut padded = bytes;
+    padded.resize(256 * 1024, b' ');
+    assert!(check(&padded).is_ok());
+    padded.push(b' ');
+    assert_eq!(check(&padded), Err(ProbeError::Invalid));
     for (key, value) in [
         ("metric", "not_a_cpu_sensor"),
         ("path", "demo"),

@@ -6,19 +6,18 @@ use pcd::{
 };
 
 #[test]
-fn revoked_lease_ends_every_worker() {
-    // Три разных исполнителя получают одни и те же абсолютные сроки.
-    let mut group = [Permit::default(); 3];
-    for slot in &mut group {
-        assert!(!slot.accept(1000, 0));
-        assert!(slot.accept(1010, 1600));
-        assert!(slot.accept(1250, 1800));
-        assert!(slot.accept(1799, 1800));
-    }
-    for slot in &mut group {
-        assert!(!slot.accept(1800, 1800));
-        assert!(!slot.accept(1801, 2400));
-    }
+fn permit_can_be_renewed_until_it_expires() {
+    let mut slot = Permit::default();
+    assert!(!slot.accept(1000, 0));
+    assert!(!slot.ended());
+    assert!(slot.accept(1010, 1600));
+    assert!(slot.accept(1250, 1800));
+    assert!(slot.accept(1799, 1800));
+    assert!(!slot.ended());
+    assert!(!slot.accept(1800, 1800));
+    assert!(slot.ended());
+    assert!(!slot.accept(1801, 2400));
+    assert!(slot.ended());
 }
 
 #[test]
@@ -177,25 +176,37 @@ fn disk_probe_refuses_uncertain_target() {
         choose_disk(&list, id, Some(&[1, 7]), false),
         Err(DiskError::Medium)
     );
-    for danger in [
-        DiskTarget {
-            healthy: Some(false),
-            ..good.clone()
-        },
-        DiskTarget {
-            healthy: None,
-            ..good.clone()
-        },
-        DiskTarget {
-            program: true,
-            ..good.clone()
-        },
-        DiskTarget {
-            serial: String::new(),
-            ..good.clone()
-        },
+    for (danger, error) in [
+        (
+            DiskTarget {
+                healthy: Some(false),
+                ..good.clone()
+            },
+            DiskError::Health,
+        ),
+        (
+            DiskTarget {
+                healthy: None,
+                ..good.clone()
+            },
+            DiskError::Health,
+        ),
+        (
+            DiskTarget {
+                program: true,
+                ..good.clone()
+            },
+            DiskError::Medium,
+        ),
+        (
+            DiskTarget {
+                serial: String::new(),
+                ..good.clone()
+            },
+            DiskError::Changed,
+        ),
     ] {
-        assert!(choose_disk(&[danger], id, Some(&[]), false).is_err());
+        assert_eq!(choose_disk(&[danger], id, Some(&[]), false), Err(error));
     }
     for serial in [
         "00000000",
@@ -217,17 +228,35 @@ fn disk_probe_refuses_uncertain_target() {
             "{serial}"
         );
     }
-    let alias = DiskTarget {
+    let other = DiskTarget {
         number: 8,
         id: Uuid::new_v4(),
-        serial: "demo-123".into(),
+        serial: "OTHER456".into(),
         ..good.clone()
     };
     assert_eq!(
-        choose_disk(&[good.clone(), alias], id, Some(&[]), false),
-        Err(DiskError::Changed)
+        choose_disk(&[good.clone(), other.clone()], id, Some(&[]), false).unwrap(),
+        &good
     );
-    assert!(choose_disk(&[good.clone(), good], id, Some(&[]), false).is_err());
+    for alias in [
+        DiskTarget {
+            id,
+            ..other.clone()
+        },
+        DiskTarget {
+            number: good.number,
+            ..other.clone()
+        },
+        DiskTarget {
+            serial: "demo-123".into(),
+            ..other
+        },
+    ] {
+        assert_eq!(
+            choose_disk(&[good.clone(), alias], id, Some(&[]), false),
+            Err(DiskError::Changed)
+        );
+    }
 }
 
 #[test]

@@ -2826,6 +2826,10 @@ async fn key_sudo_consent_and_return_check_use_an_independent_connection() {
                 {
                     let guard = state.draft.lock().await;
                     let draft = guard.as_ref().unwrap();
+                    assert!(matches!(
+                        draft.pending_login,
+                        Some(secrets::Pending::Login(_))
+                    ));
                     draft
                         .confirm_login(draft.connection.as_ref().unwrap())
                         .await
@@ -3420,6 +3424,18 @@ async fn vps_reinspection_requires_an_empty_target_and_fresh_consent_after_port_
         *server.start_status.lock().await = Some(serde_json::to_vec(&value).unwrap());
         let view = serde_json::to_value(check().await.unwrap()).unwrap();
         assert_eq!(view["actions"], serde_json::json!(["install", "publish"]));
+        assert_eq!(view["remembered"], false);
+        assert_eq!(view["return_issue"], "needs_connection");
+        assert!(
+            state
+                .draft
+                .lock()
+                .await
+                .as_ref()
+                .unwrap()
+                .pending_login
+                .is_none()
+        );
         assert_eq!(view["inspection"]["https_port"], 18443);
         assert!(view["review_id"].is_string());
         assert_eq!(Profile::read(dir).unwrap().unwrap().tls_port, 8443);

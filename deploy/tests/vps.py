@@ -828,12 +828,6 @@ class Install(Fixture):
             self.op.execute("cleanup")
         self.assertEqual(secret.read_bytes(), b"untouched")
 
-    def test_aborted_install_does_not_leave_password_in_uploads(self):
-        (self.inbox / "image.tar.gz").write_bytes(b"changed")
-        with self.assertRaisesRegex(vps.Failure, "package"):
-            self.op.execute("install")
-        self.assertFalse((self.inbox / "admin.password").exists())
-
     def test_no_foreign_secret_in_status_or_diagnostic(self):
         self.op.execute("install")
         marker = self.root / "data/files/mywork-health.json"
@@ -854,20 +848,19 @@ class Install(Fixture):
         return json.loads(out)
 
     @unittest.skipUnless(shutil.which("docker"), "Для разбора YAML нужен Docker Compose")
-    def test_server_compose_drops_privileges(self):
-        server = self.server_compose_config()["services"]["server"]
-        self.assertEqual(server["cap_drop"], ["ALL"])
-        self.assertIn("no-new-privileges:true", server["security_opt"])
-
-    @unittest.skipUnless(shutil.which("docker"), "Для разбора YAML нужен Docker Compose")
-    def test_compose_uses_the_selected_loopback_port(self):
+    def test_compose_uses_approved_images_loopback_port_and_minimal_privileges(self):
         config = self.server_compose_config()
         services = config["services"]
         self.assertNotIn("ports", services["db"])
         for resource in (*services.values(), config["networks"]["default"]):
             self.assertEqual(resource["labels"]["io.mywork.installation"], REQUEST["install_id"])
         server = services["server"]
+        self.assertEqual(services["db"]["image"], REQUEST["postgres"])
+        self.assertEqual(server["image"], "sha256:" + "b" * 64)
+        self.assertEqual(server["cap_drop"], ["ALL"])
+        self.assertIn("no-new-privileges:true", server["security_opt"])
         self.assertEqual(len(server["ports"]), 1)
+        self.assertEqual(server["ports"][0]["target"], 8080)
         self.assertEqual(server["ports"][0]["host_ip"], "127.0.0.1")
         self.assertEqual(str(server["ports"][0]["published"]), "18081")
         self.assertEqual(server["command"], ["--trusted-proxy", "172.24.0.1", "serve"])
@@ -902,10 +895,11 @@ class Install(Fixture):
                 self.op.execute("install")
         self.assertFalse(self.op.compose.called)
 
-    def test_changed_image_never_loaded(self):
+    def test_changed_image_never_loaded_and_password_removed(self):
         (self.inbox / "image.tar.gz").write_bytes(b"different-image")
         with self.assertRaisesRegex(vps.Failure, "package"):
             self.op.execute("install")
+        self.assertFalse((self.inbox / "admin.password").exists())
         self.op.load_image.assert_not_called()
         self.op.database.assert_not_called()
 
@@ -3446,14 +3440,11 @@ class Proxy(Fixture):
             sock.bind.side_effect = OSError(vps.errno.EADDRINUSE, "Already listening")
             self.assertFalse(real_port_free(8443))
 
-    def test_postgres_is_private_and_images_are_pinned(self):
+    def test_deployment_disallows_build_and_implicit_host_paths(self):
         compose = (self.inbox / "compose.yaml").read_text()
-        self.assertIn('"127.0.0.1:${MW_API_PORT:?}:8080"', compose)
-        self.assertEqual(compose.count("ports:"), 1)
-        self.assertNotIn("5432:", compose)
         self.assertNotIn("build:", compose)
-        self.assertIn("--trusted-proxy", compose)
-        self.assertIn("create_host_path: false", compose)
+        self.assertGreater(compose.count("type: bind"), 0)
+        self.assertEqual(compose.count("create_host_path: false"), compose.count("type: bind"))
 
 
 class Backup(Fixture):
