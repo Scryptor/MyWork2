@@ -66,6 +66,27 @@ describe('createAutosave', () => {
 		}
 	);
 
+	it.each(['network', 'conflict'] as const)(
+		'flush снимает таймер правки в очереди до отказа %s',
+		async (code) => {
+			a.commit('malfunction', 'Первое');
+			a.edit('work_done', 'Второе');
+			const flushing = a.flush();
+			const error = new ApiError(code === 'conflict' ? 409 : 0, code, 'Ошибка', null);
+			calls[0]!.reject(error);
+			await expect(flushing).rejects.toBe(error);
+			await vi.advanceTimersByTimeAsync(1200);
+			expect(calls).toHaveLength(1);
+			expect(a.error).toBe(error);
+			expect(a.pending).toEqual({ malfunction: 'Первое', work_done: 'Второе' });
+			a.retry();
+			expect(calls[1]?.patch).toEqual({ malfunction: 'Первое', work_done: 'Второе' });
+			calls[1]!.resolve();
+			await settle();
+			expect(a.pending).toEqual({});
+		}
+	);
+
 	it('flush отправляет отложенное поле за запросом с ошибкой проверки', async () => {
 		a.commit('malfunction', 'Первое');
 		a.edit('work_done', 'Второе');

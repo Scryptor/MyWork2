@@ -49,6 +49,20 @@ afterEach(() => {
 });
 
 describe('FirmLinks', () => {
+	it('переход из поля ссылки не повторяет уже отклонённую запись', async () => {
+		setup();
+		save.mockRejectedValueOnce(new Error('Нет связи'));
+		const field = within(screen.getByRole('group', { name: 'Сайт' })).getByRole('textbox', {
+			name: 'Название'
+		});
+		await userEvent.type(field, ' мастерской');
+		expect(await editor.flush()).toBe(false);
+		await userEvent.tab();
+		expect(save).toHaveBeenCalledTimes(1);
+		expect(editor.pendingFields()).toEqual(['firm_links']);
+		expect(field).toHaveValue('Сайт мастерской');
+	});
+
 	it('пробел в названии ссылки остаётся перед следующим словом после автосохранения', async () => {
 		setup();
 		save.mockImplementation(async (patch) => {
@@ -91,6 +105,24 @@ describe('FirmLinks', () => {
 		expect(save).not.toHaveBeenCalled();
 		await userEvent.tab();
 		await waitFor(() => expect(save).toHaveBeenCalledWith({ status_url: 'https://shop.example' }));
+	});
+
+	it('после отказа телефона выход из адреса ждёт команды, Enter сохраняет оба поля', async () => {
+		setup();
+		save.mockRejectedValueOnce(new Error('Нет связи'));
+		editor.edit('firm_phone', '123');
+		expect(await editor.flush()).toBe(false);
+		const field = screen.getByRole('textbox', { name: 'Сайт для проверки статуса заказа' });
+		await userEvent.type(field, 'https://shop.example');
+		await userEvent.tab();
+		expect(save).toHaveBeenCalledTimes(1);
+		expect(field).toHaveValue('https://shop.example');
+		await userEvent.click(field);
+		await userEvent.keyboard('{Enter}');
+		expect(save).toHaveBeenNthCalledWith(2, {
+			firm_phone: '123',
+			status_url: 'https://shop.example'
+		});
 	});
 
 	it('an own link deleted by mistake comes back to its place with its id by «Вернуть» of the toast', async () => {

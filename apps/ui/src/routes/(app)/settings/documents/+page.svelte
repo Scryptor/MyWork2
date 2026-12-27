@@ -117,14 +117,15 @@
 		let saved = await editor.flush();
 		while (!closed && logoSaving) {
 			await logoSaving;
-			// Пока шла запись логотипа, могли изменить и текстовые поля.
-			if (!closed && saved && editor.pendingFields().length) saved = await editor.flush();
+			// За это время могли изменить поля или нажать «Повторить».
+			// Ждём текущую запись, но не повторяем отказанную без команды пользователя.
+			saved = !closed && (await editor.flush({ retryFailed: false }));
 		}
 		return saved && !logoFailure;
 	}
 
 	function collapse(open: boolean) {
-		if (!open && editor.state === 'saving') void editor.flush();
+		if (!open && editor.state === 'saving') void editor.flush({ retryFailed: false });
 	}
 
 	async function sample(kind: DocumentKind) {
@@ -211,7 +212,7 @@
 		readonly={locked}
 		error={editor.fieldError(field)}
 		bind:value={() => editor.value(field, s[field]) ?? '', (v) => editor.edit(field, v)}
-		onblur={() => void editor.flush()}
+		onblur={() => void editor.flush({ retryFailed: false })}
 	/>
 {/snippet}
 
@@ -258,7 +259,7 @@
 						() => editor.value('firm_phone', s.firm_phone) ?? '',
 						(v) => editor.edit('firm_phone', v)
 					}
-					onblur={() => void editor.flush()}
+					onblur={() => void editor.flush({ retryFailed: false })}
 				/>
 				{#if firmOpen}
 					{@render text('firm_details', help.firmDetails)}

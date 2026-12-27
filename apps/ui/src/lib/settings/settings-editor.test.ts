@@ -66,6 +66,55 @@ afterEach(() => {
 });
 
 describe('createSettingsEditor', () => {
+	it('выход из ссылки до отказа телефона не оставляет таймер повтора', async () => {
+		make();
+		const first = Promise.withResolvers<AppSettings>();
+		save.mockReturnValueOnce(first.promise);
+		editor.edit('firm_phone', '123');
+		const opening = editor.flush();
+		editor.type('status_url', 'https://service.example');
+		const leaving = editor.flush({ retryFailed: false });
+		first.reject(new ApiError(503, 'unavailable', 'Нет связи', null));
+		expect(await Promise.all([opening, leaving])).toEqual([false, false]);
+		await vi.advanceTimersByTimeAsync(1200);
+		expect(save).toHaveBeenCalledTimes(1);
+		expect(editor.pendingFields()).toEqual(['firm_phone', 'status_url']);
+		editor.retry();
+		expect(await editor.flush({ retryFailed: false })).toBe(true);
+		expect(save).toHaveBeenNthCalledWith(2, {
+			firm_phone: '123',
+			status_url: 'https://service.example'
+		});
+	});
+
+	it('исправленный адрес после ошибки проверки сохраняется при выходе из поля', async () => {
+		make();
+		save.mockRejectedValueOnce(validation('status_url', 'invalid'));
+		editor.type('status_url', 'не ссылка');
+		expect(await editor.flush({ retryFailed: false })).toBe(false);
+		editor.type('status_url', 'https://service.example');
+		expect(await editor.flush({ retryFailed: false })).toBe(true);
+		expect(save).toHaveBeenNthCalledWith(2, { status_url: 'https://service.example' });
+		expect(editor.pendingFields()).toEqual([]);
+	});
+
+	it('ожидание без повтора не отправляет отказанные реквизиты вместе с новой ссылкой', async () => {
+		make();
+		save.mockRejectedValueOnce(new ApiError(503, 'unavailable', 'Нет связи', null));
+		editor.edit('firm_phone', '123');
+		expect(await editor.flush()).toBe(false);
+		editor.type('status_url', 'https://service.example');
+		expect(await editor.flush({ retryFailed: false })).toBe(false);
+		await vi.advanceTimersByTimeAsync(600);
+		expect(save).toHaveBeenCalledTimes(1);
+		editor.retry();
+		expect(await editor.flush({ retryFailed: false })).toBe(true);
+		expect(save).toHaveBeenNthCalledWith(2, {
+			firm_phone: '123',
+			status_url: 'https://service.example'
+		});
+	});
+
 	it('правка во время повтора без ошибочного поля не теряется', async () => {
 		make();
 		const retry = Promise.withResolvers<AppSettings>();

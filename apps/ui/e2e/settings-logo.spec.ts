@@ -1,4 +1,7 @@
 import { expect, test as base } from '@playwright/test';
+import type { AppSettings } from '$api/AppSettings';
+import type { ErrorBody } from '$api/ErrorBody';
+import { uniqPhone } from './support/api';
 import { ownOrigin } from './support/fresh';
 
 // The firm's logo («Настройки → Документы и реквизиты»): one per base, shared by every act. So the spec has
@@ -67,6 +70,73 @@ test('a file that is not a picture is refused with the server’s text', async (
 	});
 	await expect(page.getByRole('alert')).toBeVisible();
 	await expect(page.getByText('Логотип не загружен')).toBeVisible();
+});
+
+test('после повтора записи телефона во время загрузки логотипа редактор открывается с первого клика', async ({
+	page,
+	request
+}) => {
+	const path = '/api/v1/settings';
+	const initial = await request.get(path);
+	expect(initial.ok()).toBe(true);
+	const before = (await initial.json()) as AppSettings;
+	const phone = uniqPhone();
+	const logo = Promise.withResolvers<void>();
+	const started = Promise.withResolvers<void>();
+	const fail = Promise.withResolvers<void>();
+	const writes: unknown[] = [];
+	await page.route('**/api/v1/settings/logo', async (route) => {
+		if (route.request().method() !== 'PUT') return route.continue();
+		started.resolve();
+		await logo.promise;
+		await route.continue();
+	});
+	await page.route('**' + path, async (route) => {
+		if (route.request().method() !== 'PATCH') return route.continue();
+		writes.push(route.request().postDataJSON());
+		if (writes.length > 1) return route.continue();
+		await fail.promise;
+		const error: ErrorBody = {
+			code: 'unavailable',
+			message: 'Нет связи',
+			fields: [],
+			current_version: null,
+			permission: null,
+			retry_after_secs: null,
+			diagnostics: []
+		};
+		await route.fulfill({ status: 503, json: error });
+	});
+	try {
+		await page.goto('/settings/documents');
+		await page.getByRole('button', { name: 'Фирма и реквизиты', exact: true }).click();
+		await page.getByRole('button', { name: 'Логотип', exact: true }).click();
+		await page.getByLabel('Файл логотипа').setInputFiles({
+			name: 'logo.png',
+			mimeType: 'image/png',
+			buffer: PNG
+		});
+		await started.promise;
+		await page.getByRole('textbox', { name: 'Телефон сервиса' }).fill(phone);
+		await page.getByRole('link', { name: 'Изменить шаблон: Акт приёма', exact: true }).click();
+		// SvelteKit начинает переход после отрисовки кадра. До этого PATCH ждёт только blur.
+		await page.evaluate(
+			() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
+		);
+		fail.resolve();
+		await page.getByRole('button', { name: 'Повторить', exact: true }).click();
+		await expect(page.getByRole('status').filter({ hasText: /^Сохранено$/ })).toBeVisible();
+		await expect(page).toHaveURL(/\/settings\/documents$/);
+		logo.resolve();
+		await expect(page).toHaveURL(/\/templates\/intake_act$/);
+		await expect(page.getByRole('region', { name: 'Превью' })).toBeVisible();
+		expect(writes).toEqual([{ firm_phone: phone }, { firm_phone: phone }]);
+	} finally {
+		fail.resolve();
+		logo.resolve();
+		const restored = await request.patch(path, { data: { firm_phone: before.firm_phone } });
+		expect(restored.ok()).toBe(true);
+	}
 });
 
 for (const edit of [false, true]) {

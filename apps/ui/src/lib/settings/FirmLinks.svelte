@@ -86,7 +86,7 @@
 		() => editor.value('status_url', app.settings.status_url) ?? '',
 		(v) => editor.type('status_url', v)
 	}
-	onblur={() => editor.commitTyped('status_url')}
+	onblur={() => void editor.flush({ retryFailed: false })}
 	onenter={() => editor.commitTyped('status_url')}
 />
 
@@ -109,7 +109,7 @@
 					readonly={locked}
 					error={editor.fieldError(`firm_links.${i}.name`)}
 					bind:value={() => link.name, (v) => change(i, { name: v }, false)}
-					onblur={() => void editor.flush()}
+					onblur={() => void editor.flush({ retryFailed: false })}
 				/>
 				<TextInput
 					label={t.linkUrl}
@@ -118,7 +118,7 @@
 					readonly={locked}
 					error={editor.fieldError(`firm_links.${i}.url`)}
 					bind:value={() => link.url, (v) => change(i, { url: v }, false)}
-					onblur={() => void editor.flush()}
+					onblur={() => void editor.flush({ retryFailed: false })}
 				/>
 			</div>
 		</li>

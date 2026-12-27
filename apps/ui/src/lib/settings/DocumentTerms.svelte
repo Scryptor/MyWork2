@@ -40,7 +40,7 @@
 
 	function toggle(open: boolean) {
 		// В WebKit сворачивание мышью может удалить поле до события blur.
-		if (!open && terms.pending && !terms.error) void editor.flush();
+		if (!open && terms.pending && !terms.error) void editor.flush({ retryFailed: false });
 		expanded = open;
 	}
 
@@ -71,7 +71,7 @@
 			readonly={locked}
 			error={editor.fieldError(`${group}_terms`)}
 			bind:value={() => terms.text, (v) => terms.edit(v)}
-			onblur={() => void editor.flush()}
+			onblur={() => void editor.flush({ retryFailed: false })}
 		/>
 		<TermsActions {terms} {label} {locked} />
 		{#if !locked && !terms.conflict}

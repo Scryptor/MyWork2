@@ -89,7 +89,8 @@ export interface SettingsEditor {
 	readonly fieldsFailed: boolean;
 	pendingFields(): string[];
 	discard(): void;
-	flush(): Promise<boolean>;
+	/** При потере фокуса можно дождаться остальных записей без повтора отклонённых. */
+	flush(options?: { retryFailed?: boolean }): Promise<boolean>;
 	retry(): void;
 	dispose(): void;
 }
@@ -269,14 +270,26 @@ export function createSettingsEditor(opts: {
 		return fields;
 	}
 	const unsaved = () => pendingFields().length > 0;
-	async function flush(): Promise<boolean> {
-		enqueueTyped();
-		// При отказе одного договора всё равно дожидаемся остальных записей.
-		// Даже после возврата права пользователь сам выбирает «Повторить».
-		const results = await Promise.allSettled(
-			queues.map((q) => (q.error?.status === 403 ? Promise.reject(q.error) : q.flush()))
+	async function flush({ retryFailed = true } = {}): Promise<boolean> {
+		const ready = queues.filter((queue) => {
+			const error = queue.error;
+			if (!error) return true;
+			// Даже после возврата права пользователь сам выбирает «Повторить».
+			if (error.status === 403) return false;
+			if (retryFailed) return true;
+			// Сохраняем новое значение, если сотрудник исправил указанное сервером поле.
+			return (
+				queue === inner &&
+				error.code === 'validation' &&
+				error.body?.fields.some(({ field }) => field in typed)
+			);
+		});
+		// Постановка в отклонённую очередь запустила бы таймер повторной отправки.
+		if (ready.includes(inner)) enqueueTyped();
+		const results = await Promise.allSettled(ready.map((queue) => queue.flush()));
+		return (
+			ready.length === queues.length && results.every((r) => r.status === 'fulfilled') && !unsaved()
 		);
-		return results.every((result) => result.status === 'fulfilled') && !unsaved();
 	}
 
 	function discard() {

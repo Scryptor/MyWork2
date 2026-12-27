@@ -194,7 +194,11 @@ export function createAutosave<T extends object>(opts: {
 		},
 		flush() {
 			if (disposed || (sending === null && isEmpty(waiting))) return Promise.resolve();
-			if (sending !== null && !isEmpty(waiting)) due = true;
+			if (sending !== null && !isEmpty(waiting)) {
+				// После flush за следующую отправку отвечает due. Таймер повторил бы её даже после сбоя.
+				stopTimer();
+				due = true;
+			}
 			return new Promise<void>((resolve, reject) => {
 				waiters.push({ resolve, reject });
 				pump();

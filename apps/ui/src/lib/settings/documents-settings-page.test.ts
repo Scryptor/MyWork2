@@ -58,6 +58,7 @@ const info = {
 };
 beforeEach(() => {
 	refreshMe.mockReset().mockResolvedValue(undefined);
+	updateSettings.mockReset().mockResolvedValue({});
 	getLogoInfo.mockResolvedValue(null);
 	permissions.set('edit', true);
 	servers.set('current', {});
@@ -391,3 +392,82 @@ it('образец ждёт и ввод, сделанный во время за
 	expect(toast.items[0]?.message).toContain('Логотип (Не удалось загрузить файл)');
 	expect(toast.items[0]?.message).toContain('Телефон сервиса (Нет связи)');
 });
+
+async function sampleWithFailedPhone() {
+	const upload = Promise.withResolvers<void>();
+	getLogoInfo.mockResolvedValueOnce(null).mockResolvedValueOnce({ width: 4, height: 2, size: 70 });
+	uploadLogo.mockReturnValueOnce(upload.promise);
+	updateSettings.mockRejectedValueOnce(new ApiError(503, 'unavailable', 'Нет связи', null));
+	render(Page);
+	await fireEvent.click(toggle('Фирма и реквизиты'));
+	await fireEvent.click(toggle('Логотип'));
+	await fireEvent.change(await screen.findByLabelText('Файл логотипа'), {
+		target: { files: [new File(['test'], 'logo.png', { type: 'image/png' })] }
+	});
+	await fireEvent.input(text('Телефон сервиса'), { target: { value: '123' } });
+	await fireEvent.click(toggle('Образец: intake_act'));
+	const repeat = await screen.findByRole('button', { name: 'Повторить' });
+	return { upload, repeat };
+}
+
+it('завершение загрузки логотипа само по себе не повторяет запись телефона', async () => {
+	const { upload } = await sampleWithFailedPhone();
+	upload.resolve();
+	await waitFor(() => expect(openPreview).toHaveBeenCalledTimes(1));
+	await fireEvent.blur(text('Телефон сервиса'));
+	expect(updateSettings).toHaveBeenCalledTimes(1);
+	expect(toast.items[0]?.message).toContain('Телефон сервиса (Нет связи)');
+});
+
+it('после загрузки логотипа ждёт телефон, даже если отдельно отказано в записи договора', async () => {
+	const { upload, repeat } = await sampleWithFailedPhone();
+	const retry = Promise.withResolvers<object>();
+	updateSettings
+		.mockReturnValueOnce(retry.promise)
+		.mockRejectedValueOnce(new ApiError(503, 'unavailable', 'Сбой договора', null));
+	await fireEvent.click(repeat);
+	await fireEvent.click(toggle('Условия приёма'));
+	await fireEvent.input(text('Условия приёма'), { target: { value: 'Свой текст' } });
+	await screen.findByRole('button', { name: 'Повторить' }, { timeout: 3000 });
+	expect(updateSettings).toHaveBeenNthCalledWith(
+		3,
+		expect.objectContaining({ intake_terms: 'Свой текст' })
+	);
+	upload.resolve();
+	await waitFor(() => expect(toggle('Заменить…')).toBeEnabled());
+	await tick();
+	expect.soft(openPreview).not.toHaveBeenCalled();
+	retry.resolve({});
+	await waitFor(() => expect(openPreview).toHaveBeenCalledTimes(1));
+	await fireEvent.blur(text('Условия приёма'));
+	expect(updateSettings).toHaveBeenCalledTimes(3);
+	expect(toast.items.map((item) => item.message)).toEqual([
+		'В образце — сохранённые настройки. Не сохранено — Условия приёма (Сбой договора)'
+	]);
+});
+
+it.each([true, false])(
+	'образец дожидается обеих записей, повтор телефона завершается первым — %s',
+	async (phoneFirst) => {
+		const { upload, repeat } = await sampleWithFailedPhone();
+		const retry = Promise.withResolvers<object>();
+		updateSettings.mockReturnValueOnce(retry.promise);
+		await fireEvent.click(repeat);
+		expect(updateSettings).toHaveBeenNthCalledWith(2, { firm_phone: '123' });
+		if (phoneFirst) {
+			retry.resolve({});
+			await screen.findByText('Сохранено');
+			expect(openPreview).not.toHaveBeenCalled();
+			upload.resolve();
+		} else {
+			upload.resolve();
+			await waitFor(() => expect(toggle('Заменить…')).toBeEnabled());
+			await tick();
+			expect.soft(openPreview).not.toHaveBeenCalled();
+			retry.resolve({});
+		}
+		await waitFor(() => expect(openPreview).toHaveBeenCalledTimes(1));
+		expect(updateSettings).toHaveBeenCalledTimes(2);
+		expect(toast.items).toHaveLength(0);
+	}
+);
