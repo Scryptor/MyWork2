@@ -63,15 +63,15 @@
 		key: number;
 	}
 
-	const template = $derived(editor.template);
-	const selected = $derived(editor.selected);
+	const template = $derived(editor.sheet?.template ?? editor.template);
+	const selected = $derived(editor.sheet?.path ?? editor.selected);
 	// The rows follow their blocks: a handle moved with the arrows keeps the focus on its block.
 	const blockKeys = createBlockKeys();
 	// The keys are set by an explicit update: `of` remembers the template it was asked for, which is a
 	// write that does not belong in a `$derived`.
-	let keys = $state.raw(blockKeys.of(untrack(() => editor.template)));
+	let keys = $state.raw(blockKeys.of(untrack(() => template)));
 	$effect.pre(() => {
-		keys = blockKeys.of(editor.template);
+		keys = blockKeys.of(template);
 	});
 	const tops = $derived<Entry[]>(
 		template.blocks.map((block, i) => ({ block, path: [i], index: i, key: keys.top[i]! }))
@@ -85,6 +85,15 @@
 
 	const same = (a: Selection, b: BlockPath) =>
 		a !== 'page' && a.length === b.length && a.every((n, k) => n === b[k]);
+
+	// Путь и его модель фиксируем при выборе, до возможного ожидания ответа.
+	function select(path: BlockPath) {
+		editor.transition(() => editor.select(path), { template, path });
+	}
+
+	function rearrange(container: Container, order: number[]) {
+		editor.transition(() => reorderIn(container, order), { template });
+	}
 
 	function remove(path: BlockPath) {
 		const sel = selectionAfterRemove(selected, path);
@@ -179,7 +188,7 @@
 	const addItems = $derived<MenuItem[]>(
 		BLOCK_TYPES.map((type) => ({
 			label: t.blockTypes[type],
-			onselect: () => editor.transition(() => add(type))
+			onselect: () => editor.transition(() => add(type), { template })
 		}))
 	);
 
@@ -191,17 +200,18 @@
 			return {
 				label,
 				icon: ArrowRightToLine,
-				onselect: () => editor.transition(() => move(path, to))
+				onselect: () => editor.transition(() => move(path, to), { template })
 			};
 		});
 	}
 
 	function menuOf(e: Entry): MenuItem[] {
+		const target = { template, path: e.path };
 		const out: MenuItem[] = [
 			{
 				label: t.duplicate,
 				icon: Copy,
-				onselect: () => editor.transition(() => duplicate(e.path))
+				onselect: () => editor.transition(() => duplicate(e.path), target)
 			},
 			...intoColumns(e.path)
 		];
@@ -210,14 +220,14 @@
 			out.push({
 				label: t.outOfColumns,
 				icon: ArrowLeftFromLine,
-				onselect: () => editor.transition(() => move(e.path, to))
+				onselect: () => editor.transition(() => move(e.path, to), { template })
 			});
 		}
 		if (!template.blocks[e.path[0]!]!.print?.band && convertible(e.block)) {
 			out.push({
 				label: t.toCode,
 				icon: Code,
-				onselect: () => editor.transition(() => void toCode(e.path))
+				onselect: () => editor.transition(() => void toCode(e.path), target)
 			});
 		}
 		out.push(
@@ -226,7 +236,7 @@
 				label: t.remove,
 				icon: Trash2,
 				danger: true,
-				onselect: () => editor.transition(() => remove(e.path))
+				onselect: () => editor.transition(() => remove(e.path), target)
 			}
 		);
 		return out;
@@ -242,8 +252,7 @@
 			class="pick"
 			class:on={same(selected, e.path)}
 			aria-pressed={same(selected, e.path)}
-			onclick={() => editor.transition(() => editor.select(e.path))}
-			><span class="text">{label}</span></button
+			onclick={() => select(e.path)}><span class="text">{label}</span></button
 		>
 		<DropdownMenu items={menuOf(e)} label={t.blockActions(label)}>
 			{#snippet trigger(props)}
@@ -273,7 +282,7 @@
 						key={(x) => x.key}
 						label={(x) => blockLabel(x.block, app.settings.firm_links)}
 						row={item}
-						onreorder={(order) => editor.transition(() => reorderIn([e.index, c], order))}
+						onreorder={(order) => rearrange([e.index, c], order)}
 					/>
 				{/if}
 			</div>
@@ -297,7 +306,7 @@
 		key={(e) => e.key}
 		label={(e) => blockLabel(e.block, app.settings.firm_links)}
 		row={top}
-		onreorder={(order) => editor.transition(() => reorderIn([], order))}
+		onreorder={(order) => rearrange([], order)}
 	/>
 	<div>
 		<DropdownMenu items={addItems} label={t.addBlock}>

@@ -127,7 +127,10 @@
 					{
 						label: t.legacyMenu,
 						icon: History,
-						onselect: () => editor.transition(() => (legacyOpen = true))
+						onselect: () =>
+							editor.transition(() => (legacyOpen = true), {
+								template: editor.sheet?.template ?? editor.template
+							})
 					}
 				])
 	]);

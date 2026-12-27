@@ -575,3 +575,22 @@ describe('запись подтверждённой версии', () => {
 		ed.dispose();
 	});
 });
+
+it('неизвестный результат сохраняется до ответа сервера, после сверки совпадение снова локальное', async () => {
+	const server = fakeServer();
+	const ed = createTemplateEditor(server.current, { api: server.api });
+	const lost = new ApiError(503, 'network', 'Нет связи', null);
+	server.api.saveTemplate.mockRejectedValueOnce(lost).mockRejectedValueOnce(lost);
+	await expect(ed.saveDraft(withText(STANDARD, 'Изменено'), 0)).rejects.toBe(lost);
+	await expect(ed.saveDraft(STANDARD, 0)).rejects.toBe(lost);
+	const invalid = new ApiError(422, 'validation', 'Отказ', null);
+	server.api.saveTemplate.mockRejectedValueOnce(invalid);
+	await expect(ed.saveDraft(withText(STANDARD, 'Другое'), 0)).rejects.toBe(invalid);
+	await ed.saveDraft(STANDARD, 0);
+	expect(server.api.saveTemplate).toHaveBeenCalledTimes(4);
+	expect(server.current.version).toBe(0);
+	expect(ed.canUndo).toBe(false);
+	await ed.saveDraft(STANDARD, 0);
+	expect(server.api.saveTemplate).toHaveBeenCalledTimes(4);
+	ed.dispose();
+});

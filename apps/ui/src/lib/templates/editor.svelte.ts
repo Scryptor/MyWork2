@@ -21,6 +21,7 @@ import { sessionEpoch } from '#lib/app/session-reset.js';
 import { ru } from '#lib/i18n/ru.js';
 import { formatMm } from '#lib/print/settings.svelte.js';
 import { sameValue } from '#lib/orders/merge.js';
+import { uncertainWrite } from '#lib/orders/write-context.js';
 import { toast } from '#lib/ui/toast/toast.svelte.js';
 import { createHistory } from './history.svelte.js';
 import { blockAt, type BlockPath, type Selection } from './ops.js';
@@ -59,7 +60,7 @@ export interface TemplateEditor {
 	checkAccess(): Promise<void>;
 	saveDraft(next: Template, expectedVersion: number): Promise<void>;
 	/** Закончить правку перед действием, которое меняет модель или выбранный элемент. */
-	transition(action: () => void): void;
+	transition(action: () => void, target?: { template: Template; path?: BlockPath }): void;
 	/** The template as the screen shows it: the current step of the history. */
 	readonly template: Template;
 	readonly standard: Template;
@@ -122,6 +123,7 @@ export function createTemplateEditor(
 	const epoch = sessionEpoch();
 	let disposed = false;
 	let savingDraft = false;
+	let uncertainVersion: number | null = null;
 	let sentRevision: number | null = null;
 	let sheet: SheetDraft | null = null;
 	let denied = $state.raw<ApiError | null>(null);
@@ -225,11 +227,17 @@ export function createTemplateEditor(
 	 */
 	function catchUp(r: DocumentTemplate) {
 		if (!current() || !stillSending() || ed.conflicts.size > 0 || owns()) return;
+		uncertainVersion = null;
 		if (savingDraft) {
 			// run публикует и ответ PUT, и чтение после 409. Только первое — шаг
 			// истории. После чужой правки старый Undo не должен переписать её.
 			if (r === draftAnswer) follow(r.template);
 			else {
+				if (
+					chosen !== 'page' &&
+					!sameValue(blockAt(history.current, chosen), blockAt(r.template, chosen))
+				)
+					chosen = 'page';
 				history = makeHistory(r.template);
 				selections.set(history.current, chosen);
 			}
@@ -246,7 +254,9 @@ export function createTemplateEditor(
 		requireAccess();
 		if (savingDraft || ed.unsaved || expectedVersion !== ed.record.version)
 			throw new ApiError(409, 'conflict', t.conflictTitle, null);
-		if (sameValue(next, history.current)) return;
+		// После потери ответа исходное значение могло уже измениться. Сверяем
+		// его защищённым PUT. Core при совпадении не создаёт запись и версию.
+		if (uncertainVersion !== expectedVersion && sameValue(next, history.current)) return;
 		const snapshot = structuredClone(next);
 		savingDraft = true;
 		sentRevision = sheet?.active ? sheet.revision : null;
@@ -262,7 +272,10 @@ export function createTemplateEditor(
 				{ expectedVersion }
 			);
 		} catch (e) {
-			if (stillSending()) refuse(e);
+			if (stillSending()) {
+				if (uncertainWrite(e)) uncertainVersion = expectedVersion;
+				refuse(e);
+			}
 			throw e;
 		} finally {
 			sentRevision = null;
@@ -341,13 +354,31 @@ export function createTemplateEditor(
 		checkAccess,
 		refuse,
 		saveDraft,
-		transition(action) {
+		transition(action, target) {
 			if (sheet?.saving) return;
+			// После обычной отмены можно выбрать другой неизменённый блок.
+			// После смены основания или для перестановки сверяем весь список.
+			const base =
+				sheet?.baseVersion === ed.record.version && sheet.template === target?.template
+					? history.current
+					: null;
+			const proceed = () => {
+				if (!editable()) return;
+				if (target && !sameValue(target.template, history.current)) {
+					const at = target.path;
+					const block = at && blockAt(target.template, at);
+					if (base !== history.current || !at || !block || !sameValue(block, blockAt(base, at))) {
+						toast.show({ message: t.sheetListChanged });
+						return;
+					}
+				}
+				action();
+			};
 			if (sheet?.active || sheet?.starting) {
 				void sheet.leave().then((ok) => {
-					if (ok && editable()) action();
+					if (ok) proceed();
 				});
-			} else if (editable()) action();
+			} else proceed();
 		},
 		get template() {
 			return history.current;

@@ -6,7 +6,6 @@ import type { TermsValue } from '$api/TermsValue';
 import { getSettings } from '#lib/api/catalogs.js';
 import { errorReason } from '#lib/api/client.js';
 import { trackQueue } from '#lib/app/session-reset.js';
-import { sameValue } from '#lib/orders/merge.js';
 import { createDocumentTerms } from '#lib/settings/document-terms.svelte.js';
 import { termsValue } from '#lib/settings/terms-patch.js';
 import type { TemplateEditor } from './editor.svelte.js';
@@ -17,6 +16,7 @@ type Conflict =
 	{ mode: 'template'; version: number; theirs: Template } | { mode: 'terms'; theirs: TermsValue };
 type Operation = {
 	path: BlockPath;
+	baseVersion: number;
 	version: number;
 	template: Template;
 } & (
@@ -90,6 +90,7 @@ export function createSheetDraft(editor: TemplateEditor) {
 			const version = editor.version;
 			const base = {
 				path: Object.freeze(at),
+				baseVersion: version,
 				version,
 				template: freeze(structuredClone(template))
 			};
@@ -158,8 +159,7 @@ export function createSheetDraft(editor: TemplateEditor) {
 	async function write(op: Operation): Promise<boolean> {
 		try {
 			if (op.mode === 'template') {
-				if (!sameValue(op.template, editor.template))
-					await editor.saveDraft(op.template, op.version);
+				await editor.saveDraft(op.template, op.version);
 			} else if (!(await op.contract.save())) {
 				if (op.contract.conflict && current() && operation === op)
 					conflict = { mode: 'terms', theirs: op.contract.conflict };
@@ -266,6 +266,10 @@ export function createSheetDraft(editor: TemplateEditor) {
 		},
 		get path() {
 			return operation?.path ?? null;
+		},
+		// Исходная структура привязана к первой версии даже после «Оставить моё».
+		get baseVersion() {
+			return operation?.baseVersion ?? null;
 		},
 		get version() {
 			return operation?.version ?? null;

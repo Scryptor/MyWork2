@@ -113,3 +113,34 @@ it('снимки исходной и отправленной пары не ме
 		issue_terms_guard: { expected: next, formatted: false }
 	});
 });
+
+it('после потери ответа сверяет исходную пару с сервером при возврате к ней', async () => {
+	const draft = createDocumentTerms('issue', initial);
+	const formatted = { ...initial, formatted: true };
+	updateSettings.mockRejectedValueOnce(new ApiError(0, 'network', 'Нет связи', null));
+	draft.preview(formatted);
+	expect(await draft.save()).toBe(false);
+	updateSettings.mockRejectedValueOnce(new ApiError(403, 'forbidden', 'Нет права', null));
+	draft.preview(next);
+	expect(await draft.save()).toBe(false);
+	updateSettings.mockRejectedValueOnce(new ApiError(409, 'conflict', 'Текст изменён', null));
+	getSettings.mockResolvedValueOnce({ issue_terms: formatted.text, issue_terms_formatted: true });
+	draft.preview(initial);
+	expect(await draft.save()).toBe(false);
+	expect(draft.conflict).toEqual(formatted);
+	expect(draft.value).toEqual(initial);
+	expect(updateSettings).toHaveBeenLastCalledWith({
+		issue_terms: initial.text,
+		issue_terms_guard: { expected: initial, formatted: false }
+	});
+});
+
+it('после 422 возврат к исходным условиям без обрыва не требует новой записи', async () => {
+	const draft = createDocumentTerms('issue', initial);
+	updateSettings.mockRejectedValueOnce(new ApiError(422, 'validation', 'Отказ', null));
+	draft.preview(next);
+	expect(await draft.save()).toBe(false);
+	draft.preview(initial);
+	expect(await draft.save()).toBe(true);
+	expect(updateSettings).toHaveBeenCalledTimes(1);
+});

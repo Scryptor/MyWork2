@@ -517,3 +517,96 @@ it('принудительный выход до обновления номер
 	expect(api.saveTemplate).not.toHaveBeenCalled();
 	expect(ed.template).toEqual(initial.template);
 });
+
+it('после потери ответа возврат к исходному шаблону требует сверки с сервером', async () => {
+	const { api, draft, current } = open();
+	const save = api.saveTemplate.getMockImplementation()!;
+	api.saveTemplate.mockImplementationOnce(async (...args) => {
+		await save(...args);
+		throw offline;
+	});
+	await draft.begin([0]);
+	draft.stage(moved(3));
+	draft.validate(draft.revision, true);
+	expect(await draft.confirm()).toBe(false);
+	expect(current().template).toEqual(moved(3));
+	api.saveTemplate.mockRejectedValueOnce(invalid);
+	draft.stage(moved(4));
+	draft.validate(draft.revision, true);
+	expect(await draft.confirm()).toBe(false);
+	draft.stage(original);
+	draft.validate(draft.revision, true);
+	expect(await draft.confirm()).toBe(false);
+	expect(draft.template).toEqual(original);
+	expect(draft.conflict).toMatchObject({ mode: 'template', version: 5, theirs: moved(3) });
+	expect(current().version).toBe(5);
+	expect(ed.canUndo).toBe(false);
+	draft.keepMine();
+	draft.validate(draft.revision, true);
+	expect(await draft.confirm()).toBe(true);
+	expect(current().template).toEqual(original);
+	expect(current().version).toBe(6);
+	ed.undo();
+	expect(ed.template).toEqual(moved(3));
+	await ed.flush();
+});
+
+it('при локальном совпадении без обрыва и после 422 лишних запросов нет', async () => {
+	const { api, draft } = open();
+	await draft.begin([0]);
+	draft.validate(draft.revision, true);
+	expect(await draft.confirm()).toBe(true);
+	expect(api.saveTemplate).not.toHaveBeenCalled();
+	await draft.begin([0]);
+	draft.stage(moved(2));
+	draft.validate(draft.revision, true);
+	api.saveTemplate.mockRejectedValueOnce(invalid);
+	expect(await draft.confirm()).toBe(false);
+	draft.stage(original);
+	draft.validate(draft.revision, true);
+	expect(await draft.confirm()).toBe(true);
+	expect(api.saveTemplate).toHaveBeenCalledTimes(1);
+	expect(ed.canUndo).toBe(false);
+});
+
+it.each(['save', 'discard'] as const)(
+	'после перестановки блоков сверяет отложенную команду при %s',
+	async (decision) => {
+		const { draft, elsewhere, current } = open();
+		const shifted: Template = {
+			...original,
+			blocks: [{ copies: 'both', body: { type: 'separator' } }, ...original.blocks]
+		};
+		await draft.begin([0]);
+		draft.stage(moved(3));
+		draft.validate(draft.revision, true);
+		elsewhere(shifted);
+		expect(await draft.confirm()).toBe(false);
+		draft.keepMine();
+		draft.validate(draft.revision, true);
+		const target = decision === 'save' ? ed.template : draft.template;
+		const remove = vi.fn();
+		ed.transition(remove, { template: target, path: [0] });
+		draft.decide(decision);
+		await vi.advanceTimersByTimeAsync(0);
+		expect(draft.active).toBe(false);
+		expect(current().template).toEqual(decision === 'save' ? moved(3) : shifted);
+		expect(remove).not.toHaveBeenCalled();
+		if (decision === 'discard') expect(ed.selected).toBe('page');
+	}
+);
+
+it('после отмены правки неизменная цель остаётся доступной', async () => {
+	const { draft } = open();
+	const withSecond: Template = {
+		...original,
+		blocks: [...original.blocks, { copies: 'both', body: { type: 'separator' } }]
+	};
+	ed.edit(withSecond);
+	await draft.begin([0]);
+	draft.stage({ ...withSecond, blocks: [moved(3).blocks[0]!, withSecond.blocks[1]!] });
+	ed.transition(() => ed.select([1]), { template: draft.template, path: [1] });
+	draft.decide('discard');
+	await vi.advanceTimersByTimeAsync(0);
+	expect(ed.selected).toEqual([1]);
+});

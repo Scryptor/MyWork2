@@ -4333,6 +4333,7 @@ export const ru = {
 		sheetLeave: 'Сохранить правку листа?',
 		sheetLeaveHint: 'Сохраните правку, отмените её или останьтесь в редакторе.',
 		sheetChecking: 'Проверяю правку…',
+		sheetListChanged: 'Список блоков изменился. Выберите действие ещё раз.',
 		sheetDraft: 'Черновик',
 		sheetCompare: 'Сравнить версии',
 		sheetCurrent: 'Сохранено в мастерской',

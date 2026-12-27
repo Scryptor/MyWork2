@@ -2,6 +2,7 @@ import type { TermsGroup } from '$api/TermsGroup';
 import type { TermsValue } from '$api/TermsValue';
 import { updateSettings } from '#lib/api/catalogs.js';
 import { app } from '#lib/app/context.svelte.js';
+import { uncertainWrite } from '#lib/orders/write-context.js';
 import { createTermsAutosave, type TermsAutosave } from './terms-autosave.svelte.js';
 
 /** До подтверждения ни лист, ни просмотр типового текста не меняют очередь настроек. */
@@ -21,10 +22,13 @@ export function createDocumentTerms(
 	let original = { ...initial };
 	let value = $state.raw(original);
 	let writing: Promise<boolean> | null = null;
+	let uncertain = false;
 
 	async function commit(): Promise<boolean> {
 		if (terms.conflict) return false;
-		if (value.text === original.text && value.formatted === original.formatted) {
+		// Потерянный ответ мог относиться к успешной записи. Пока не сверили
+		// результат с сервером, даже исходную пару проверяем с прежним условием.
+		if (!uncertain && value.text === original.text && value.formatted === original.formatted) {
 			if (!shared) terms.discard();
 			return true;
 		}
@@ -32,11 +36,12 @@ export function createDocumentTerms(
 		if (!terms.confirm(original, sent)) return false;
 		try {
 			await terms.flush();
-		} catch {
-			// Очередь хранит отказ и введённое для повтора.
+		} catch (error) {
+			uncertain ||= uncertainWrite(error);
 			return false;
 		}
 		if (terms.pending) return false;
+		uncertain = false;
 		original = sent;
 		return true;
 	}

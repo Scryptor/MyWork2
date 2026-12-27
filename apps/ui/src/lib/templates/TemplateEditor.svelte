@@ -88,8 +88,8 @@
 		};
 	});
 
-	// Блоки и история остаются на подтверждённой модели. Поля активной правки
-	// работают с тем же снимком, который отправлен на предпросмотр.
+	// Список, свойства и предпросмотр работают с одной моделью даже после 409.
+	const shown = $derived(sheet?.template ?? editor.template);
 	const properties = $derived.by((): TemplateEditor => {
 		const draft = sheet;
 		if (!draft?.path || draft.mode !== 'template') return editor;
@@ -196,16 +196,15 @@
 
 	/** A code block is chosen: on a wide screen its code takes half of what the blocks leave. */
 	const coding = $derived.by(() => {
-		const s = editor.selected;
-		return s !== 'page' && blockAt(editor.template, s)?.body.type === 'typst_code';
+		const s = sheet?.path ?? editor.selected;
+		return s !== 'page' && blockAt(shown, s)?.body.type === 'typst_code';
 	});
 
 	type Pane = 'blocks' | 'properties' | 'preview';
 	let pane = $state<Pane>('blocks');
 	const errorBlock = $derived.by(() => {
 		for (const { place } of editor.diagnostics) {
-			if (place && blockAt(editor.template, place.block)?.body.type === 'typst_code')
-				return place.block;
+			if (place && blockAt(shown, place.block)?.body.type === 'typst_code') return place.block;
 		}
 		return null;
 	});
@@ -213,10 +212,13 @@
 	function openErrorBlock() {
 		if (!errorBlock) return;
 		const path = errorBlock;
-		editor.transition(() => {
-			editor.select(path);
-			pane = 'properties';
-		});
+		editor.transition(
+			() => {
+				editor.select(path);
+				pane = 'properties';
+			},
+			{ template: shown, path }
+		);
 	}
 
 	const PANES: { value: Pane; label: string }[] = [
@@ -351,7 +353,7 @@
 		<section class="pane preview" class:shown={pane === 'preview'} aria-label={t.preview}>
 			<TemplatePreview
 				{kind}
-				template={sheet?.template ?? editor.template}
+				template={shown}
 				revision={sheet?.revision}
 				termsDraft={sheet?.terms}
 				{orderId}

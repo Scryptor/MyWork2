@@ -364,6 +364,115 @@ test.describe('the editor', () => {
 		await expect.poll(async () => (await fetchTemplate(request, kind)).template).toEqual(other);
 	});
 
+	test('после потери ответа возврат исходной подписи сверяется с мастерской', async ({
+		page,
+		request
+	}, info) => {
+		const { kind } = documentOf(info);
+		const path = '/api/v1/document-templates/' + kind;
+		const before = await fetchTemplate(request, kind);
+		await openEditor(page, info);
+		await blocks(page)
+			.getByRole('button', { name: /^Подписи ·/ })
+			.first()
+			.click();
+		const left = props(page).getByRole('textbox', { name: 'Слева', exact: true });
+		const original = await left.inputValue();
+		await props(page).getByRole('button', { name: 'Править на листе' }).click();
+		let lost = false;
+		await page.route('**' + path, async (route) => {
+			if (route.request().method() !== 'PUT' || lost) return route.continue();
+			lost = true;
+			const answer = await route.fetch();
+			expect(answer.ok()).toBe(true);
+			await route.abort('failed');
+		});
+		const mine = uniq('Моя подпись');
+		await left.fill(mine);
+		const save = page.getByRole('main').getByRole('button', { name: 'Сохранить', exact: true });
+		await save.click();
+		await expect
+			.poll(async () => (await fetchTemplate(request, kind)).version)
+			.toBe(before.version + 1);
+		await expect(save).toBeEnabled();
+		await expect(left).toHaveValue(mine);
+		await left.fill(original);
+		await save.click();
+		const compare = page.getByRole('button', { name: 'Сравнить версии' });
+		await expect(compare).toBeVisible();
+		await expect(left).toHaveValue(original);
+		expect((await fetchTemplate(request, kind)).version).toBe(before.version + 1);
+		await compare.click();
+		await page
+			.getByRole('dialog', { name: 'Сравнить версии' })
+			.getByRole('button', { name: 'Оставить моё' })
+			.click();
+		await save.click();
+		await expect(save).toBeHidden();
+		const restored = await fetchTemplate(request, kind);
+		expect(restored.template).toEqual(before.template);
+		expect(restored.version).toBe(before.version + 2);
+	});
+
+	for (const decision of ['Сохранить', 'Отменить правку']) {
+		test(
+			'после перестановки блоков удаление не затрагивает заголовок при «' + decision + '»',
+			async ({ page, request }, info) => {
+				const { kind } = documentOf(info);
+				const initial = await fetchTemplate(request, kind);
+				const text = allBlocks(initial.template).find((b) => b.body.type === 'text')?.body;
+				if (text?.type !== 'text') throw new Error('В образце нет текстового блока');
+				const row = (label: string): Block => ({ copies: 'both', body: { ...text, text: label } });
+				const title = 'Заголовок';
+				const mine = 'Мой заголовок';
+				const fault = 'Неисправность';
+				const first = { ...initial.template, blocks: [row(title), row(fault)] };
+				const other = { ...first, blocks: [row(fault), row(title)] };
+				async function change(template: Template, version: number) {
+					const response = await request.put('/api/v1/document-templates/' + kind, {
+						data: { template, version }
+					});
+					expect(response.ok()).toBe(true);
+					return (await response.json()) as DocumentTemplate;
+				}
+				const before = await change(first, initial.version);
+				await openEditor(page, info);
+				await item(page, 'Текст · ' + title).click();
+				await props(page).getByRole('button', { name: 'Править на листе' }).click();
+				const field = props(page).getByRole('textbox', { name: 'Текст', exact: true });
+				await field.fill(mine);
+				const remote = await change(other, before.version);
+				const save = page.getByRole('main').getByRole('button', { name: 'Сохранить', exact: true });
+				await save.click();
+				await page.getByRole('button', { name: 'Сравнить версии' }).click();
+				await page
+					.getByRole('dialog', { name: 'Сравнить версии' })
+					.getByRole('button', { name: 'Оставить моё' })
+					.click();
+				await expect(save).toBeEnabled();
+				await blocks(page)
+					.getByRole('button', { name: 'Действия: Текст · ' + fault, exact: true })
+					.click();
+				await page.getByRole('menuitem', { name: 'Удалить', exact: true }).click();
+				const question = page.getByRole('dialog', { name: 'Сохранить правку листа?' });
+				await question.getByRole('button', { name: decision, exact: true }).click();
+				await expect(save).toBeHidden();
+				if (decision === 'Сохранить') {
+					await expect
+						.poll(async () => (await fetchTemplate(request, kind)).version)
+						.toBe(remote.version + 2);
+					expect(textsOf((await fetchTemplate(request, kind)).template)).toEqual([mine]);
+				} else {
+					await expect(
+						page.getByText('Список блоков изменился. Выберите действие ещё раз.').first()
+					).toBeVisible();
+					expect((await fetchTemplate(request, kind)).template).toEqual(other);
+					await expect(item(page, 'Страница')).toHaveAttribute('aria-pressed', 'true');
+				}
+			}
+		);
+	}
+
 	test('черновик листа блокирует неверное число, проверяет смену заказа и импорт', async ({
 		page,
 		request
