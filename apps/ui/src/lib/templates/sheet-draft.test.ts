@@ -697,3 +697,23 @@ it('признак временного участка принадлежит о
 	expect(await draft.begin([0])).toBe(true);
 	expect(draft.temporaryBand).toBeNull();
 });
+
+it.each(['stay', 'discard', 'cancel', 'session'] as const)(
+	'отложенное восстановление не переходит в другую правку при %s',
+	async (choice) => {
+		const { draft } = open();
+		const restore = vi.fn(() => draft.stage(moved(1)));
+		await draft.begin([0]);
+		draft.stage(moved(2));
+		const leaving = draft.leave();
+		expect(draft.deferUntilStay(restore)).toBe(true);
+		expect(restore).not.toHaveBeenCalled();
+		if (choice === 'session') resetSession();
+		else if (choice === 'cancel') draft.cancel();
+		else draft.decide(choice);
+		expect(await leaving).toBe(choice === 'discard');
+		expect(restore).toHaveBeenCalledTimes(choice === 'stay' ? 1 : 0);
+		if (choice === 'stay') expect(draft.template).toEqual(moved(1));
+		else expect(draft.active).toBe(false);
+	}
+);

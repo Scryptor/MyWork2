@@ -2069,4 +2069,99 @@ test.describe('перемещение на листе', () => {
 		await expect(code).toHaveAttribute('aria-pressed', 'false');
 		expect(writes).toEqual([]);
 	});
+	for (const mode of ['до запроса', 'после запроса', 'Остаться', 'Отменить правку'] as const)
+		test('поздний 422 и следующее действие · ' + mode, async ({ page, request }) => {
+			const initial = await qrTemplate(request, (model) => {
+				model.blocks.splice(4);
+				const extra = emptyBand(model);
+				const count = 200 - allBlocks(model).length;
+				for (let i = 0; i < count; i++) model.blocks.push(extra);
+			});
+			const writes = await start(page);
+			const ask = mode === 'Остаться' || mode === 'Отменить правку';
+			if (ask) await page.getByRole('button', { name: 'Блоки', exact: true }).click();
+			const qr = rightQr(page);
+			await qr.click();
+			await page.keyboard.press('ArrowDown');
+			await expect(save(page)).toBeEnabled();
+			const previous = await position(qr);
+			const statuses: number[] = [];
+			page.on('response', (r) => {
+				if (r.url().endsWith('/preview')) statuses.push(r.status());
+			});
+			const gate = Promise.withResolvers<void>();
+			let status = 0;
+			let count = 0;
+			await page.route(
+				'**/document-templates/' + kind + '/preview',
+				async (route) => {
+					const response = await route.fetch();
+					count = allBlocks(
+						(route.request().postDataJSON() as { template: Template }).template
+					).length;
+					status = response.status();
+					await gate.promise;
+					await route.fulfill({ response });
+				},
+				{ times: 1 }
+			);
+			const question = page.getByRole('dialog', { name: 'Сохранить правку листа?' });
+			try {
+				if (ask) {
+					await drag(page, qr, -8, 36);
+					await page.mouse.up();
+				} else {
+					for (let i = 0; i < 25; i++) await page.keyboard.press('Shift+ArrowDown');
+					if (mode === 'до запроса') await page.keyboard.press('ArrowRight');
+				}
+				await expect.poll(() => status).toBe(422);
+				expect(count).toBe(201);
+				if (mode === 'после запроса') await page.keyboard.press('ArrowRight');
+				if (ask) {
+					await blocks(page)
+						.getByRole('button', { name: /^Текст · Акт выдачи/ })
+						.first()
+						.click();
+					await expect(question).toBeVisible();
+				}
+				gate.resolve();
+				await expect.poll(() => statuses[0]).toBe(422);
+				if (ask) {
+					await expect(
+						question.getByRole('button', { name: 'Сохранить', exact: true })
+					).toBeDisabled();
+					await question.getByRole('button', { name: mode, exact: true }).click();
+					await expect(question).toBeHidden();
+				}
+				await expect.poll(() => statuses).toEqual([422, 200]);
+				expect(writes).toEqual([]);
+				if (mode === 'Отменить правку') {
+					await expect(save(page)).toBeHidden();
+					expect((await fetchTemplate(request, kind)).template).toEqual(initial);
+					await barcode(page).click();
+					await page.keyboard.press('ArrowLeft');
+				} else {
+					await expect(qr).toHaveAttribute('aria-pressed', 'true');
+					expect(await position(qr)).toEqual(previous);
+					await expect(save(page)).toBeDisabled();
+					await page.getByRole('button', { name: 'Сдвинуть вниз', exact: true }).click();
+				}
+				await expect(save(page)).toBeEnabled();
+				await save(page).click();
+				await expect(save(page)).toBeHidden();
+				expect(writes).toHaveLength(1);
+				const blocksAfter = allBlocks(writes[0]!);
+				expect(blocksAfter).toHaveLength(200);
+				const cancelled = mode === 'Отменить правку';
+				expect(blocksAfter.find((b) => b.body.type === 'qr')!.print!.picture).toMatchObject({
+					x_mm: 121.5,
+					y_mm: cancelled ? 0 : 1
+				});
+				expect(blocksAfter.find((b) => b.body.type === 'barcode')!.print!.picture!.x_mm).toBe(
+					cancelled ? 78 : 78.5
+				);
+			} finally {
+				gate.resolve();
+			}
+		});
 });

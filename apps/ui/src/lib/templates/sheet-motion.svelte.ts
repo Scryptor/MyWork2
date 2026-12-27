@@ -61,6 +61,16 @@ export function createSheetMotion(
 		null
 	);
 
+	// Локальный отказ заменяет подсказку и продолжение серии, но не
+	// снимок, с которого отправлена последняя допустимая правка.
+	let checkpoint: {
+		draft: SheetDraft;
+		revision: number;
+		model: Template;
+		target: EditorRegion;
+		temporaryBand: number | null;
+	} | null = null;
+
 	const chosen = $derived.by((): Focus | null => {
 		const { pages, template, selected, enabled, fresh } = read();
 		if (!pages || !selected || !enabled || !fresh) return null;
@@ -156,6 +166,13 @@ export function createSheetMotion(
 				model.blocks.length + Number(creates) > result.model.blocks.length;
 			const temporary = creates ? result.path[0]! : removes ? null : p.temporaryBand;
 			draft.stage(result.model, result.path, { part: target.part, row }, temporary);
+			checkpoint = {
+				draft,
+				revision: draft.revision,
+				model,
+				target,
+				temporaryBand: p.temporaryBand
+			};
 			if (creates || removes || !sameTarget(target, { ...target, path: result.path }))
 				moved(model, draft.template, target.path, result.path, removes);
 		}
@@ -204,13 +221,23 @@ export function createSheetMotion(
 		if (
 			!draft ||
 			!enabled ||
-			!current?.result.ok ||
+			checkpoint?.draft !== draft ||
+			checkpoint.revision !== revision ||
+			draft.saving ||
+			draft.conflict ||
 			draft.mode !== 'template' ||
 			draft.revision !== revision ||
 			template !== draft.template
 		)
 			return false;
-		const { model, target, temporaryBand } = current;
+		if (
+			draft.deferUntilStay(() => {
+				if (read().draft === draft) recover(revision, message);
+			})
+		)
+			return true;
+		const { model, target, temporaryBand } = checkpoint;
+		checkpoint = null;
 		pending = null;
 		draft.stage(model, target.path, { part: target.part, row: target.row }, temporaryBand);
 		moved(model, draft.template, target.path, target.path);
@@ -266,6 +293,7 @@ export function createSheetMotion(
 		},
 		recover,
 		received(revision: number) {
+			if (checkpoint?.revision === revision && checkpoint.draft === read().draft) checkpoint = null;
 			if (pending?.revision === revision && pending.proposal.result.ok) pending = null;
 		},
 		select,

@@ -14,6 +14,7 @@ import type { TemplateEditor } from './editor.svelte.js';
 import { blockAt, type BlockPath } from './ops.js';
 
 type Decision = 'save' | 'discard' | 'stay';
+type Question = { resolve: (answer: Decision) => void; onStay?: () => void };
 type Conflict =
 	{ mode: 'template'; version: number; theirs: Template } | { mode: 'terms'; theirs: TermsValue };
 type Operation = {
@@ -52,7 +53,7 @@ export function createSheetDraft(editor: TemplateEditor) {
 	let error = $state<string | null>(null);
 	let placementError = $state<string | null>(null);
 	let conflict = $state.raw<Conflict | null>(null);
-	let question = $state.raw<((answer: Decision) => void) | null>(null);
+	let question = $state.raw<Question | null>(null);
 	const invalid = new SvelteSet<symbol>();
 	let disposed = false;
 	let writing: Promise<boolean> | null = null;
@@ -233,9 +234,9 @@ export function createSheetDraft(editor: TemplateEditor) {
 	}
 
 	function decide(answer: Decision) {
-		const resolve = question;
+		const prompt = question;
 		question = null;
-		resolve?.(answer);
+		prompt?.resolve(answer);
 	}
 
 	async function leave(): Promise<boolean> {
@@ -244,10 +245,18 @@ export function createSheetDraft(editor: TemplateEditor) {
 		if (starting) clear();
 		if (!operation) return true;
 		const before = operation;
+		let prompt!: Question;
 		const answer = await new Promise<Decision>((resolve) => {
-			question = resolve;
+			prompt = { resolve };
+			question = prompt;
 		});
-		if (!current() || operation !== before || answer === 'stay') return false;
+		if (!current() || operation !== before) return false;
+		if (answer === 'stay') {
+			// Принудительная отмена тоже закрывает вопрос через stay, но меняет
+			// операцию. Отложенный ответ относится только к исходной правке.
+			prompt.onStay?.();
+			return false;
+		}
 		if (answer === 'save') return confirm();
 		clear();
 		return true;
@@ -343,6 +352,11 @@ export function createSheetDraft(editor: TemplateEditor) {
 		},
 		get asking() {
 			return !!question;
+		},
+		deferUntilStay(restore: () => void) {
+			if (!question) return false;
+			question.onStay = restore;
+			return true;
 		},
 		begin,
 		stage,

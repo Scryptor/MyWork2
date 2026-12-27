@@ -711,50 +711,87 @@ it('стрелка в фокусе соседней кнопки не сдвиг
 	editor.dispose();
 });
 
-it('ошибка 422 шага восстанавливает снимок и ждёт проверку новой карты', async () => {
-	const { finish } = pngs();
-	const selected = page.regions[0]!;
-	const editor = editorOf(signed);
-	const draft = createSheetDraft(editor);
-	editor.select([0], { part: selected.part, row: selected.row });
-	expect(await draft.begin([0])).toBe(true);
-	const prior = draft.template;
-	const error = new ApiError(422, 'validation', 'Не помещается', {
-		code: 'validation',
-		message: 'Не помещается',
-		fields: [{ field: 'blocks.0.print', code: 'no_room', message: 'Уменьшите отступы' }],
-		current_version: null,
-		permission: null,
-		retry_after_secs: null,
-		diagnostics: []
-	});
-	previewTemplate
-		.mockResolvedValueOnce(response(page))
-		.mockRejectedValueOnce(error)
-		.mockResolvedValueOnce(response(page));
-	const current = () => ({ revision: draft.revision, template: draft.template });
-	const { rerender } = render(
-		TemplatePreview,
-		{ ...interactive(), ...current(), selected, draft, onvalidate: draft.validate },
-		{ wrapper: Tooltip.Provider }
-	);
-	await vi.advanceTimersByTimeAsync(400);
-	await finish(0);
-	const button = screen.getByRole('button', { name: /Подпись слева/ });
-	button.focus();
-	await fireEvent.keyDown(button, { key: 'ArrowDown' });
-	expect(draft.template).not.toEqual(prior);
-	await rerender(current());
-	await vi.advanceTimersByTimeAsync(400);
-	expect(draft.template).toEqual(prior);
-	expect(draft.placementError).toContain('Уменьшите отступы');
-	expect(draft.canConfirm).toBe(false);
-	await rerender(current());
-	expect(screen.queryByRole('button', { name: /Подпись слева/ })).toBeNull();
-	await vi.advanceTimersByTimeAsync(400);
-	await finish(1);
-	expect(screen.getByRole('button', { name: /Подпись слева/ })).toBeVisible();
-	expect(draft.canConfirm).toBe(false);
-	draft.dispose();
-	editor.dispose();
-});
+it.each(['без вмешательства', 'выход за край', 'Остаться', 'Отменить правку', 'отмена черновика'])(
+	'ошибка 422 шага восстанавливает только актуальный снимок · %s',
+	async (scenario) => {
+		const { finish } = pngs();
+		const selected = page.regions[0]!;
+		// Для экземпляра высотой 141,5 мм допустим первый шаг, второй выходит за край.
+		const editor = editorOf(
+			templateOf('intake_act', [
+				{ ...signature, print: { before_mm: 140.7, band: false, keep_next: false } }
+			])
+		);
+		const draft = createSheetDraft(editor);
+		editor.select([0], { part: selected.part, row: selected.row });
+		expect(await draft.begin([0])).toBe(true);
+		const prior = draft.template;
+		const error = new ApiError(422, 'validation', 'Не помещается', {
+			code: 'validation',
+			message: 'Не помещается',
+			fields: [{ field: 'blocks.0.print', code: 'no_room', message: 'Уменьшите отступы' }],
+			current_version: null,
+			permission: null,
+			retry_after_secs: null,
+			diagnostics: []
+		});
+		previewTemplate
+			.mockResolvedValueOnce(response(page))
+			.mockRejectedValueOnce(error)
+			.mockResolvedValueOnce(response(page));
+		const current = () => ({ revision: draft.revision, template: draft.template });
+		const { rerender } = render(
+			TemplatePreview,
+			{ ...interactive(), ...current(), selected, draft, onvalidate: draft.validate },
+			{ wrapper: Tooltip.Provider }
+		);
+		await vi.advanceTimersByTimeAsync(400);
+		await finish(0);
+		const button = screen.getByRole('button', { name: /Подпись слева/ });
+		button.focus();
+		await fireEvent.keyDown(button, { key: 'ArrowDown' });
+		expect(draft.template).not.toEqual(prior);
+		await rerender(current());
+		const sent = current();
+		if (scenario === 'выход за край') {
+			await fireEvent.keyDown(document.activeElement!, { key: 'ArrowDown' });
+			expect(draft.placementError).toBeTruthy();
+			expect(current()).toEqual(sent);
+		}
+		const leaving =
+			scenario === 'Остаться' || scenario === 'Отменить правку' || scenario === 'отмена черновика'
+				? draft.leave()
+				: null;
+		await vi.advanceTimersByTimeAsync(400);
+		if (leaving) {
+			expect(draft.asking).toBe(true);
+			expect(current()).toEqual(sent);
+			expect(previewTemplate).toHaveBeenCalledTimes(2);
+			if (scenario === 'отмена черновика') draft.cancel();
+			else draft.decide(scenario === 'Остаться' ? 'stay' : 'discard');
+			expect(await leaving).toBe(scenario === 'Отменить правку');
+			if (scenario !== 'Остаться') {
+				expect(draft.active).toBe(false);
+				expect(await draft.begin([0])).toBe(true);
+				draft.stage(signed);
+				await vi.advanceTimersByTimeAsync(900);
+				expect(draft.template).toEqual(signed);
+				expect(draft.placementError).toBeNull();
+				draft.dispose();
+				editor.dispose();
+				return;
+			}
+		}
+		expect(draft.template).toEqual(prior);
+		expect(draft.placementError).toContain('Уменьшите отступы');
+		expect(draft.canConfirm).toBe(false);
+		await rerender(current());
+		expect(screen.queryByRole('button', { name: /Подпись слева/ })).toBeNull();
+		await vi.advanceTimersByTimeAsync(400);
+		await finish(1);
+		expect(screen.getByRole('button', { name: /Подпись слева/ })).toBeVisible();
+		expect(draft.canConfirm).toBe(false);
+		draft.dispose();
+		editor.dispose();
+	}
+);
