@@ -35,7 +35,7 @@ docker run -d --name mw-pg -e POSTGRES_PASSWORD=postgres -p 127.0.0.1:55432:5432
 export MW_TEST_PG_URL=postgres://postgres:postgres@localhost:55432/postgres
 ```
 
-После общих тестов Rust из корня проекта отдельно проверьте фильтр «Похожие» на 20 000 клиентов. В обеих СУБД страница должна открываться быстрее трёх секунд.
+После общих тестов Rust из корня проекта отдельно проверьте фильтр «Похожие» на 20 000 клиентов. В обеих СУБД страница должна открываться быстрее трёх секунд. В выводе должны быть по одной строке времени для `sqlite` и `postgres`. CI проверяет обе строки, поскольку Cargo может успешно завершиться и без выбранного теста.
 
 ```sh
 cargo test --locked --workspace --test clients duplicates_filter_is_fast_on_many_clients -- --ignored --exact --show-output

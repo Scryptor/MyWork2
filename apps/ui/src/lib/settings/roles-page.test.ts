@@ -345,7 +345,8 @@ it.each([0, 409])('отказ в сохранении имени виден в �
 	await ui.click(await screen.findByRole('button', { name: 'Изменить: Мастер' }));
 	const dialog = within(await screen.findByRole('dialog', { name: 'Роль' }));
 	const name = dialog.getByRole('textbox', { name: 'Название' });
-	await editName(name, 'Моё');
+	await editName(name, 'Моё', api.updateRole);
+	expect(api.updateRole).toHaveBeenCalledExactlyOnceWith(2, 1, { name: 'Моё' });
 	expect(await dialog.findByText('Не сохранено', {}, { timeout: 2000 })).toBeVisible();
 	if (status === 409) {
 		expect(dialog.getByRole('button', { name: 'Оставить моё' })).toBeVisible();

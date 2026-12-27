@@ -147,7 +147,19 @@ jobs:
         run: cargo test --workspace --locked
       # С тем же набором пакетов Cargo повторно использует исполняемые файлы clients.
       - name: Скорость фильтра «Похожие» на 20 000 клиентов
-        run: cargo test --locked --workspace --test clients duplicates_filter_is_fast_on_many_clients -- --ignored --exact --show-output
+        shell: bash
+        run: |
+          cargo test --locked --workspace --test clients duplicates_filter_is_fast_on_many_clients -- --ignored --exact --show-output --color never |
+            awk '
+              { print }
+              /^sqlite: / { sqlite++ }
+              /^postgres: / { postgres++ }
+              END {
+                if (sqlite != 1 || postgres != 1) {
+                  print "::error::Ожидалось по одному замеру для SQLite и PostgreSQL"
+                  exit 1
+                }
+              }'
 
   # Один и тот же статический интерфейс нужен Tauri и всем частям Playwright.
   # Публикуем его сразу, чтобы они не ждали окончания Vitest на двух ОС.

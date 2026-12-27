@@ -836,12 +836,12 @@ class Install(Fixture):
         self.assertEqual(reply["health_state"], "Unsafe")
         self.assertNotIn("never sent", json.dumps(reply))
 
-    def server_compose_config(self):
+    def server_compose_config(self, port):
         # config не запускает контейнеры, не обращается к Docker Engine и не требует root.
         import os
         env = dict(os.environ, MW_DATA=str(self.root / "data"), MW_ROOT=str(self.root),
                    MW_GUARD=str(self.root / "guard"), MW_GATEWAY="172.24.0.1",
-                   MW_API_PORT="18081", MW_TIMEZONE="Europe/Moscow", MW_VPS_ID=REQUEST["install_id"],
+                   MW_API_PORT=port, MW_TIMEZONE="Europe/Moscow", MW_VPS_ID=REQUEST["install_id"],
                    MW_IMAGE="sha256:" + "b" * 64, MW_POSTGRES=REQUEST["postgres"])
         out = subprocess.check_output(["docker", "compose", "-p", "mywork-vps", "-f",
             self.inbox / "compose.yaml", "config", "--format", "json"], env=env)
@@ -849,9 +849,10 @@ class Install(Fixture):
 
     @unittest.skipUnless(shutil.which("docker"), "Для разбора YAML нужен Docker Compose")
     def test_compose_uses_approved_images_loopback_port_and_minimal_privileges(self):
-        config = self.server_compose_config()
+        port = str(vps.API_PORTS[-1])
+        config = self.server_compose_config(port)
         services = config["services"]
-        self.assertNotIn("ports", services["db"])
+        self.assertEqual({name for name, service in services.items() if service.get("ports")}, {"server"})
         for resource in (*services.values(), config["networks"]["default"]):
             self.assertEqual(resource["labels"]["io.mywork.installation"], REQUEST["install_id"])
         server = services["server"]
@@ -862,7 +863,7 @@ class Install(Fixture):
         self.assertEqual(len(server["ports"]), 1)
         self.assertEqual(server["ports"][0]["target"], 8080)
         self.assertEqual(server["ports"][0]["host_ip"], "127.0.0.1")
-        self.assertEqual(str(server["ports"][0]["published"]), "18081")
+        self.assertEqual(str(server["ports"][0]["published"]), port)
         self.assertEqual(server["command"], ["--trusted-proxy", "172.24.0.1", "serve"])
         self.assertEqual(server["environment"]["MW_VPS_ID"], REQUEST["install_id"])
         self.assertNotIn("db_password", str(server["secrets"]))
@@ -3443,6 +3444,7 @@ class Proxy(Fixture):
     def test_deployment_disallows_build_and_implicit_host_paths(self):
         compose = (self.inbox / "compose.yaml").read_text()
         self.assertNotIn("build:", compose)
+        self.assertIn("127.0.0.1:${MW_API_PORT:?}:8080", compose)
         self.assertGreater(compose.count("type: bind"), 0)
         self.assertEqual(compose.count("create_host_path: false"), compose.count("type: bind"))
 

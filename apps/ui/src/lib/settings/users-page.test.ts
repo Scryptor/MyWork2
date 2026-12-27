@@ -73,8 +73,8 @@ describe('«Пользователи»', () => {
 		render(Page);
 		await ui.click(await screen.findByRole('button', { name: 'Изменить: Имя ' + id }));
 		const field = await screen.findByRole('textbox', { name: 'Имя' });
-		await editName(field, 'Олег');
-		expect(api.updateUser).toHaveBeenCalledOnce();
+		await editName(field, 'Олег', api.updateUser);
+		expect(api.updateUser).toHaveBeenCalledExactlyOnceWith(id, 1, { display_name: 'Олег' });
 		expect(rights.refreshMe).toHaveBeenCalledTimes(id === 99 ? 1 : 0);
 	});
 	it('lists users, marks no sign-in and no password, groups the disabled', async () => {
@@ -432,7 +432,8 @@ it.each([0, 409])('отказ в сохранении имени виден в �
 	await ui.click(await screen.findByRole('button', { name: 'Изменить: Имя 1' }));
 	const dialog = within(await screen.findByRole('dialog', { name: 'Пользователь' }));
 	const name = dialog.getByRole('textbox', { name: 'Имя' });
-	await editName(name, 'Моё');
+	await editName(name, 'Моё', api.updateUser);
+	expect(api.updateUser).toHaveBeenCalledExactlyOnceWith(1, 1, { display_name: 'Моё' });
 	expect(await dialog.findByText('Не сохранено', {}, { timeout: 2000 })).toBeVisible();
 	if (status === 409) {
 		expect(dialog.getByRole('button', { name: 'Оставить моё' })).toBeVisible();

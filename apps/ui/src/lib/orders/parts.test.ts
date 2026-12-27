@@ -37,7 +37,7 @@ const flush = () => new Promise((r) => setTimeout(r, 0));
 const network = () => new ApiError(0, 'network', 'offline', null);
 
 beforeEach(() => {
-	vi.clearAllMocks();
+	vi.resetAllMocks();
 });
 
 describe('orderCost', () => {
@@ -170,11 +170,24 @@ describe('createOrderParts', () => {
 	});
 
 	it('отказ сбрасывает ключ, не меняет счётчик и ревизию', async () => {
-		api.addOrderPart
-			.mockRejectedValueOnce(new ApiError(422, 'validation', 'x', null))
-			.mockResolvedValueOnce(parts(1));
+		const refused = new ApiError(422, 'validation', 'Неверное количество', {
+			code: 'validation',
+			message: 'Неверное количество',
+			fields: [{ field: 'quantity', code: 'not_enough_stock', message: 'Не хватает остатка' }],
+			current_version: null,
+			permission: null,
+			retry_after_secs: null,
+			diagnostics: []
+		});
+		api.addOrderPart.mockRejectedValueOnce(refused).mockResolvedValueOnce(parts(1));
 		const p = createOrderParts(7);
-		await expect(p.add(5, 2)).rejects.toMatchObject({ status: 422, code: 'validation' });
+		const attempt = p.add(5, 2);
+		await expect(attempt).rejects.toBeInstanceOf(ApiError);
+		await expect(attempt).rejects.toMatchObject({
+			status: 422,
+			code: 'validation',
+			body: { fields: [{ field: 'quantity', code: 'not_enough_stock' }] }
+		});
 		expect(count.refresh).not.toHaveBeenCalled();
 		expect(p.revision).toBe(0);
 		await p.add(5, 2);

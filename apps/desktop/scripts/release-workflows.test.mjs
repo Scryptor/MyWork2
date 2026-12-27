@@ -131,8 +131,23 @@ test('замер фильтра «Похожие» использует уже �
 	assert.ok(postgres.env.MW_TEST_PG_URL);
 	const commands = postgres.steps.map(step => step.run?.trim());
 	const all = commands.findIndex(command => command?.startsWith('cargo test --workspace'));
-	const speed = commands.indexOf('cargo test --locked --workspace --test clients duplicates_filter_is_fast_on_many_clients -- --ignored --exact --show-output');
+	const speed = commands.findIndex(command => command?.startsWith(
+		'cargo test --locked --workspace --test clients duplicates_filter_is_fast_on_many_clients -- --ignored --exact --show-output'
+	));
 	assert.ok(all >= 0 && speed > all);
+	// Cargo завершает команду успешно и при пустом выборе. Проверяем сам шаг CI на его выводе.
+	const run = (input, status = 0) => execFileSync('bash', [
+		'-eo', 'pipefail', '-c', `cargo() { cat; return ${status}; }\n${commands[speed]}`
+	], { input, encoding: 'utf8', stdio: 'pipe' });
+	const sqlite = 'sqlite: 100ms\n';
+	const postgresTime = 'postgres: 500ms\n';
+	const both = sqlite + postgresTime;
+	assert.equal(run(both), both);
+	for (const missing of ['running 0 tests\n', sqlite, postgresTime, both + both]) {
+		assert.throws(() => run(missing));
+	}
+	assert.throws(() => run(both, 101));
+	assert.equal(postgres.steps[speed].shell, 'bash');
 });
 
 test('обеим платформам Tauri и всем частям Playwright достаётся одна сборка интерфейса', () => {
