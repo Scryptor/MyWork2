@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { readLink } from './support/mobile';
-import { E2E_ADMIN_LOGIN, E2E_ADMIN_PASSWORD } from './support/api';
+import { submitLogin } from './support/ui';
 
 test.use({ baseURL: 'http://127.0.0.1:4174', viewport: { width: 1024, height: 720 } });
 
@@ -12,9 +12,7 @@ test('настройки диагностики показывают дейст�
 		localStorage.setItem('mw.prefs', JSON.stringify({ v: 2, scale: 1.25 }))
 	);
 	await page.goto('/settings/general');
-	await page.getByLabel('Логин').fill(E2E_ADMIN_LOGIN);
-	await page.getByLabel('Пароль').fill(E2E_ADMIN_PASSWORD);
-	await button('Войти').click();
+	await submitLogin(page);
 	const network = page.getByRole('link', { name: 'Сеть', exact: true });
 	await expect(network).toBeVisible();
 

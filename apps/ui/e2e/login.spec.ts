@@ -13,6 +13,7 @@ import {
 	uniq
 } from './support/api';
 import { adminOrigin } from './support/fresh';
+import { mod, submitLogin } from './support/ui';
 
 // A server with an administrator, of this spec's own per engine (e2e/support/fresh.ts): every screen of the
 // program asks to sign in first. Not the shared one on 4174: the limiter of attempts counts an attempt when
@@ -24,26 +25,17 @@ const test = base.extend({
 });
 const origin = () => adminOrigin('login', test.info().project.name);
 
-/** The modifier the app reads as Mod: ⌘ where navigator.platform says Mac, Ctrl elsewhere. */
-async function mod(page: Page): Promise<'Meta' | 'Control'> {
-	const mac = await page.evaluate(() => /Mac|iPhone|iPad/.test(navigator.platform));
-	return mac ? 'Meta' : 'Control';
-}
-
-async function signIn(page: Page, password = E2E_ADMIN_PASSWORD) {
-	await page.getByLabel('Логин').fill(E2E_ADMIN_LOGIN);
-	await page.getByLabel('Пароль').fill(password);
-	await page.getByRole('button', { name: 'Войти' }).click();
-}
-
 test('login returns to the page that asked for it', async ({ page }) => {
 	await page.goto('/orders?chips=all');
 	await expect(page).toHaveURL(/\/login\?next=/);
 	await expect(page.getByLabel('Запомнить на этом устройстве')).toBeChecked();
-	await signIn(page, 'неверно');
+	await submitLogin(page, { password: 'неверно' });
 	await expect(page.getByText('Неверный логин или пароль')).toBeVisible();
 	expect(await page.evaluate(() => localStorage.getItem('mw.logins'))).toBeNull();
-	await signIn(page);
+	// Форма после отказа уже открыта. Меняем только пароль.
+	await expect(page.getByLabel('Логин', { exact: true })).toHaveValue(E2E_ADMIN_LOGIN);
+	await page.getByLabel('Пароль', { exact: true }).fill(E2E_ADMIN_PASSWORD);
+	await page.getByRole('button', { name: 'Войти', exact: true }).click();
 	await expect(page).toHaveURL(/\/orders\?chips=all$/);
 	await expect(page.getByRole('navigation', { name: 'Разделы' })).toContainText('Заказы');
 });
@@ -51,18 +43,21 @@ test('login returns to the page that asked for it', async ({ page }) => {
 test('logout from the user menu goes to login', async ({ page }) => {
 	await page.goto('/orders');
 	await expect(page).toHaveURL(/\/login\?next=%2Forders$/);
-	await signIn(page);
+	await submitLogin(page);
 	await expect(page).toHaveURL(/\/orders$/);
 	await page.getByRole('button', { name: /Администратор/ }).click();
 	await expect(page.getByRole('menuitem', { name: 'Сменить пароль' })).toBeVisible();
 	await page.getByRole('menuitem', { name: 'Выйти' }).click();
 	await expect(page).toHaveURL(/\/login$/);
 	await page.reload();
-	await page.getByLabel('Пароль').fill('другой ввод');
+	await expect(page.getByLabel('Логин', { exact: true })).toBeFocused();
+	const password = page.getByLabel('Пароль', { exact: true });
+	await password.fill('другой ввод');
+	await expect(password).toHaveValue('другой ввод');
 	await page.getByRole('button', { name: 'Выбрать сотрудника' }).click();
 	await page.getByRole('menuitem', { name: E2E_ADMIN_LOGIN }).click();
 	await expect(page.getByLabel('Логин', { exact: true })).toHaveValue(E2E_ADMIN_LOGIN);
-	await expect(page.getByLabel('Пароль')).toHaveValue('');
+	await expect(password).toHaveValue('');
 	expect(await page.evaluate(() => localStorage.getItem('mw.logins'))).toBe(
 		JSON.stringify([E2E_ADMIN_LOGIN])
 	);
@@ -75,7 +70,7 @@ test('password change: a wrong current password is shown at the field; success a
 	page
 }) => {
 	await page.goto('/orders');
-	await signIn(page);
+	await submitLogin(page);
 	await expect(page).toHaveURL(/\/orders$/);
 	await page.getByRole('button', { name: /Администратор/ }).click();
 	await page.getByRole('menuitem', { name: 'Сменить пароль' }).click();
@@ -101,13 +96,13 @@ test('password change: a wrong current password is shown at the field; success a
 
 test('a link to another site in next is not followed', async ({ page }) => {
 	await page.goto('/login?next=//example.com/');
-	await signIn(page);
+	await submitLogin(page);
 	await expect(page).toHaveURL(/127\.0\.0\.1:\d+\/orders$/);
 });
 
 async function openOrderCard(page: Page, playwright: PlaywrightWorkerArgs['playwright']) {
 	await page.goto('/orders');
-	await signIn(page);
+	await submitLogin(page);
 	await expect(page).toHaveURL(/\/orders$/);
 	const token = await sessionToken(page);
 	const api = await playwright.request.newContext({
@@ -159,7 +154,7 @@ test('кнопка «Сохранить» при выходе отправляе
 	const question = page.getByRole('dialog', { name: 'Есть несохранённые правки' });
 	await question.getByRole('button', { name: 'Сохранить' }).click();
 	await expect(page).toHaveURL(/\/login$/);
-	await signIn(page);
+	await submitLogin(page);
 	await expect(page).toHaveURL(/\/orders$/);
 	await page.goto(`/orders/${order.id}`);
 	const comments = page.getByRole('region', { name: 'Комментарии мастеров', exact: true });
@@ -314,7 +309,7 @@ test('an edit goes out before signing out, and the next user sees nothing of the
 }) => {
 	await page.clock.install();
 	await page.goto('/orders');
-	await signIn(page);
+	await submitLogin(page);
 	await expect(page).toHaveURL(/\/orders$/);
 	const token = (await sessionToken(page)) as string;
 	const second = await makeSecondUser(playwright, token);
@@ -367,15 +362,7 @@ test('an edit goes out before signing out, and the next user sees nothing of the
 			subscriptions.push(r.headers()['authorization'] ?? '');
 		else writes.push(path);
 	});
-	// После выхода WebKit ещё возвращает фокус на логин. Иначе туда может попасть пароль.
-	const login = page.getByLabel('Логин', { exact: true });
-	const password = page.getByLabel('Пароль', { exact: true });
-	await expect(login).toBeFocused();
-	await login.fill(second.login);
-	await password.fill(SECOND_PASSWORD);
-	await expect(login).toHaveValue(second.login);
-	await expect(password).toHaveValue(SECOND_PASSWORD);
-	await page.getByRole('button', { name: 'Войти' }).click();
+	await submitLogin(page, { login: second.login, password: SECOND_PASSWORD });
 	await expect(page).toHaveURL(/\/orders$/);
 	await expect(page.getByRole('button', { name: new RegExp(second.display) })).toBeVisible();
 	await expect(page.getByText('Администратор')).toHaveCount(0);
@@ -399,7 +386,7 @@ async function otherTabWithPendingEdit(
 	playwright: PlaywrightWorkerArgs['playwright']
 ) {
 	await page.goto('/orders');
-	await signIn(page);
+	await submitLogin(page);
 	await expect(page).toHaveURL(/\/orders$/);
 	const token = (await sessionToken(page)) as string;
 	const api = await playwright.request.newContext({
@@ -485,9 +472,7 @@ test('signing out and in as another user in one tab sends the other tab to the l
 
 	// Another user signs in here: the other tab, without a session, takes theirs and goes back where it
 	// was — as that user, with nothing of the first one.
-	await page.getByLabel('Логин').fill(second.login);
-	await page.getByLabel('Пароль').fill(SECOND_PASSWORD);
-	await page.getByRole('button', { name: 'Войти' }).click();
+	await submitLogin(page, { login: second.login, password: SECOND_PASSWORD });
 	await expect(page).toHaveURL(/\/orders$/);
 	const secondToken = (await sessionToken(page)) as string;
 	expect(secondToken).not.toBeNull();
@@ -520,7 +505,7 @@ test('signing in again as the same user in one tab keeps the other tab, and its 
 
 	// This tab signs in again as the same user (the login page opened by hand): a new token.
 	await page.goto('/login');
-	await signIn(page);
+	await submitLogin(page);
 	await expect(page).toHaveURL(/\/orders$/);
 	const fresh = (await sessionToken(page)) as string;
 	expect(fresh).not.toBe(token);
@@ -568,7 +553,7 @@ test('a session that expired in one tab: the other tab says it expired, not that
 	playwright
 }) => {
 	await page.goto('/orders');
-	await signIn(page);
+	await submitLogin(page);
 	await expect(page).toHaveURL(/\/orders$/);
 	const token = (await sessionToken(page)) as string;
 	const other = await context.newPage();
@@ -601,8 +586,7 @@ test('a tab signed in without «Запомнить» is reset when another user 
 	playwright
 }) => {
 	await page.goto('/login');
-	await page.getByLabel('Запомнить на этом устройстве').uncheck();
-	await signIn(page);
+	await submitLogin(page, { remember: false });
 	await expect(page).toHaveURL(/\/orders$/);
 	const token = (await sessionToken(page)) as string;
 	expect(await page.evaluate(() => sessionStorage.getItem('mw.session'))).not.toBeNull();
@@ -612,9 +596,7 @@ test('a tab signed in without «Запомнить» is reset when another user 
 	// Another tab: another user signs in with «Запомнить» (the shared storage).
 	const other = await context.newPage();
 	await other.goto('/login');
-	await other.getByLabel('Логин').fill(second.login);
-	await other.getByLabel('Пароль').fill(SECOND_PASSWORD);
-	await other.getByRole('button', { name: 'Войти' }).click();
+	await submitLogin(other, { login: second.login, password: SECOND_PASSWORD });
 	await expect(other).toHaveURL(/\/orders$/);
 
 	// The first tab is on the login page, with nothing of the administrator.
@@ -634,14 +616,13 @@ test('a tab signed in without «Запомнить» is not touched when the sam
 	context
 }) => {
 	await page.goto('/login');
-	await page.getByLabel('Запомнить на этом устройстве').uncheck();
-	await signIn(page);
+	await submitLogin(page, { remember: false });
 	await expect(page).toHaveURL(/\/orders$/);
 	const token = (await sessionToken(page)) as string;
 
 	const other = await context.newPage();
 	await other.goto('/login');
-	await signIn(other);
+	await submitLogin(other);
 	await expect(other).toHaveURL(/\/orders$/);
 
 	await page.waitForTimeout(500);

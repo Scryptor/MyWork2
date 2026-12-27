@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { expect, test as base, type Page } from '@playwright/test';
 import { E2E_ADMIN_LOGIN, E2E_ADMIN_PASSWORD, sessionToken } from './support/api';
 import { adminOrigin } from './support/fresh';
+import { submitLogin } from './support/ui';
 import { emulateHost, readLink, withLanPhone, type LanOptions } from './support/mobile';
 
 const test = base.extend({
@@ -10,9 +11,7 @@ const test = base.extend({
 
 async function invite(page: Page, http?: LanOptions) {
 	await page.goto('/settings/network');
-	await page.getByLabel('Логин').fill(E2E_ADMIN_LOGIN);
-	await page.getByLabel('Пароль').fill(E2E_ADMIN_PASSWORD);
-	await page.getByRole('button', { name: 'Войти' }).click();
+	await submitLogin(page);
 	const connect = page.getByRole('button', { name: 'Подключить телефон' });
 	await expect(connect).toBeVisible();
 	await emulateHost(page, http);

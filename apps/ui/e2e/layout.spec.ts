@@ -7,8 +7,6 @@ import type { ServicePoint } from '$api/ServicePoint';
 import {
 	createClient,
 	createOrder,
-	E2E_ADMIN_LOGIN,
-	E2E_ADMIN_PASSWORD,
 	patchOrder,
 	sessionToken,
 	statusId,
@@ -21,7 +19,7 @@ import {
 	scrollBodiesToEnd,
 	type ScreenCase
 } from './support/layout';
-import { mod, orderPanel } from './support/ui';
+import { mod, orderPanel, submitLogin } from './support/ui';
 
 // Геометрию проверяем на каждом экране. Полный комплект снимков нужен для ручного
 // просмотра, сравнения с эталоном нет. При сбое снимок сохраняет сам Playwright.
@@ -874,9 +872,7 @@ for (const c of SCREEN_CASES) {
 				if (c.name === '720p' || c.name === '4k' || c.phone)
 					await scene(page, c, 'login', [], pending);
 
-				await page.getByLabel('Логин').fill(E2E_ADMIN_LOGIN);
-				await page.getByLabel('Пароль').fill(E2E_ADMIN_PASSWORD);
-				await page.getByRole('button', { name: 'Войти' }).click();
+				await submitLogin(page);
 				// Signed in: the user's menu in the top bar; a phone keeps it in «Ещё».
 				if (c.phone) await expect(bottomNav(page)).toBeVisible();
 				else await expect(page.getByRole('button', { name: /Администратор/ })).toBeVisible();

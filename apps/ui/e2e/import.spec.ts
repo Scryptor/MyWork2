@@ -3,7 +3,7 @@ import path from 'node:path';
 import { expect, test as base, type Page } from '@playwright/test';
 import type { FolderCheck } from '$api/FolderCheck';
 import type { ServerInfo } from '$api/ServerInfo';
-import { E2E_ADMIN_LOGIN, E2E_ADMIN_PASSWORD, sessionToken, tinyPng, uniq } from './support/api';
+import { sessionToken, tinyPng, uniq } from './support/api';
 import { freshOrigin } from './support/fresh';
 import {
 	emptyFolder,
@@ -12,7 +12,7 @@ import {
 	MW2_ADMIN_PASSWORD,
 	type LegacyFolder
 } from './support/legacy';
-import { orderPanel } from './support/ui';
+import { orderPanel, submitLogin } from './support/ui';
 
 // The transfer from MyWork 2 (spec 6.9) on a new base of its own (`--fresh`, one per engine). The folder is
 // synthetic (`make_fixture`); its base has users, so once the transfer is written the program asks to sign in.
@@ -36,10 +36,8 @@ const SIGN_IN =
 
 const pathField = (page: Page) => page.getByRole('textbox', { name: 'Путь к папке MyWork 2' });
 
-async function signIn(page: Page, login = MW2_ADMIN_LOGIN, password = MW2_ADMIN_PASSWORD) {
-	await page.getByLabel('Логин').fill(login);
-	await page.getByLabel('Пароль').fill(password);
-	await page.getByRole('button', { name: 'Войти' }).click();
+function signInAfterImport(page: Page) {
+	return submitLogin(page, { login: MW2_ADMIN_LOGIN, password: MW2_ADMIN_PASSWORD });
 }
 
 /** The progress went through to the written base; «Войти» leads to the sign-in and then to the report. */
@@ -49,7 +47,7 @@ async function signInForReport(page: Page): Promise<number> {
 	await expect(page.getByText(SIGN_IN)).toBeVisible();
 	await page.getByRole('button', { name: 'Войти' }).click();
 	await expect(page).toHaveURL(/\/login\?next=%2Fsettings%2Fimport%2Flatest$/);
-	await signIn(page);
+	await signInAfterImport(page);
 	await expect(page).toHaveURL(/\/settings\/import\/\d+$/);
 	return Number(new URL(page.url()).pathname.split('/').at(-1));
 }
@@ -212,7 +210,7 @@ test('сверка старого заказа, две кассы, погаше�
 	async function openCard(tab: Page) {
 		await tab.goto('/orders/1');
 		await expect(tab).toHaveURL(/\/login/);
-		await signIn(tab);
+		await signInAfterImport(tab);
 		const money = tab.getByRole('region', { name: 'Деньги', exact: true });
 		await expect(money).toBeVisible();
 		return money;
@@ -277,7 +275,7 @@ test('a long imported stock note can be corrected in steps without losing the so
 }) => {
 	await page.goto('/stock?item=4');
 	await expect(page).toHaveURL(/\/login/);
-	await signIn(page);
+	await signInAfterImport(page);
 	const panel = page.getByRole('dialog', { name: 'ТЕЛЕФОН ДИСПЛЕЙ' });
 	const note = panel.getByRole('textbox', { name: 'Примечание' });
 	const original = 'А'.repeat(2010);
@@ -300,7 +298,7 @@ test('«Настройки → Импорт из MyWork 2»: the past import wit
 }) => {
 	await page.goto('/settings/import');
 	await expect(page).toHaveURL(/\/login\?next=%2Fsettings%2Fimport$/);
-	await signIn(page);
+	await signInAfterImport(page);
 	await expect(page.getByRole('heading', { name: 'Импорт из MyWork 2' })).toBeVisible();
 	const past = page.getByRole('list', { name: 'Прошлые импорты' }).getByRole('listitem');
 	await expect(past).toHaveCount(1);
@@ -353,7 +351,7 @@ test.describe('Первый запуск после создания админ�
 		await fs.writeFile(original, bytes);
 		await page.goto('/orders');
 		await expect(page).toHaveURL(/\/login\?next=%2Fsetup$/);
-		await signIn(page, E2E_ADMIN_LOGIN, E2E_ADMIN_PASSWORD);
+		await submitLogin(page);
 		await expect(page).toHaveURL(/\/setup$/);
 		const oldSession = await sessionToken(page);
 		expect(oldSession).toBeTruthy();

@@ -1,11 +1,31 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 import { E2E_ADMIN_LOGIN, E2E_ADMIN_PASSWORD } from './api';
 
+// У только что открытой формы WebKit может вернуть фокус на логин уже во время
+// ввода пароля. Ждём автофокус и проверяем оба поля до отправки.
+export async function submitLogin(
+	page: Page,
+	{
+		login = E2E_ADMIN_LOGIN,
+		password = E2E_ADMIN_PASSWORD,
+		remember
+	}: { login?: string; password?: string; remember?: boolean } = {}
+): Promise<void> {
+	const name = page.getByLabel('Логин', { exact: true });
+	const secret = page.getByLabel('Пароль', { exact: true });
+	await expect(name).toBeFocused();
+	await name.fill(login);
+	await secret.fill(password);
+	await expect(name).toHaveValue(login);
+	await expect(secret).toHaveValue(password);
+	if (remember !== undefined)
+		await page.getByLabel('Запомнить на этом устройстве').setChecked(remember);
+	await page.getByRole('button', { name: 'Войти', exact: true }).click();
+}
+
 export async function signIn(page: Page, login: string, password: string): Promise<void> {
 	await page.goto('/login');
-	await page.getByLabel('Логин').fill(login);
-	await page.getByLabel('Пароль').fill(password);
-	await page.getByRole('button', { name: 'Войти' }).click();
+	await submitLogin(page, { login, password });
 	await expect(page).toHaveURL(/\/orders/);
 }
 

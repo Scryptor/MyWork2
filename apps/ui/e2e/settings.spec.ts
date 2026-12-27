@@ -3,15 +3,8 @@ import { expect, test, type APIRequestContext, type Page } from '@playwright/tes
 import type { AppSettings } from '$api/AppSettings';
 import type { AboutInfo } from '$api/AboutInfo';
 import type { ServerInfo } from '$api/ServerInfo';
-import {
-	createOrder,
-	patchOrder,
-	E2E_ADMIN_LOGIN,
-	E2E_ADMIN_PASSWORD,
-	sessionToken,
-	uniq
-} from './support/api';
-import { mod, orderPanel, signInAdmin } from './support/ui';
+import { createOrder, patchOrder, sessionToken, uniq } from './support/api';
+import { mod, orderPanel, signInAdmin, submitLogin } from './support/ui';
 
 // «Настройки»: «Внешний вид» is kept on this computer and applies at once; «Общие», «Заказы» and «О программе»
 // are the server's and are saved as they are edited.
@@ -434,9 +427,7 @@ test.describe('server settings', () => {
 		const origin = signedIn ? 'http://127.0.0.1:4174' : 'http://127.0.0.1:4173';
 		if (signedIn) {
 			await page.goto(`${origin}/login`);
-			await page.getByLabel('Логин').fill(E2E_ADMIN_LOGIN);
-			await page.getByLabel('Пароль').fill(E2E_ADMIN_PASSWORD);
-			await page.getByRole('button', { name: 'Войти' }).click();
+			await submitLogin(page);
 			await expect(page).toHaveURL(/\/orders$/);
 		}
 		const token = signedIn ? await sessionToken(page) : null;
