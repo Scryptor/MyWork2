@@ -19,6 +19,7 @@ pub mod model;
 mod pool;
 mod presets;
 mod qr;
+mod regions;
 mod render;
 mod standard;
 mod typst_gen;
@@ -33,6 +34,8 @@ pub use pool::{RenderPool, WorkerLimits};
 pub use presets::{Preset, presets};
 pub use render::{DocsError, Rendered, merge};
 pub use standard::{sample_data, standard_template};
+#[cfg(feature = "testing")]
+pub use typst_gen::render_marked;
 pub use typst_gen::{
     DocumentData, IntakeCopies, RenderOptions, block_code, render, render_with_fonts, to_typst,
 };

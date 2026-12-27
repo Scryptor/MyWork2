@@ -5,6 +5,7 @@
 
 mod blocks;
 mod code;
+pub(crate) mod markers;
 mod page;
 mod qr;
 mod text;
@@ -20,7 +21,7 @@ use crate::barcode::{Shape, barcode_svg};
 use crate::fields::fields;
 use crate::fonts::{FontSet, shared};
 use crate::model::{Block, BlockBody, Layout, Template};
-use crate::render::{DocsError, Rendered, compile};
+use crate::render::{DocsError, Rendered, compile_document};
 
 use blocks::Generator;
 use code::CodeBlocks;
@@ -124,6 +125,29 @@ pub(crate) fn render_with_logo(
     opts: &RenderOptions,
     fonts: &FontSet,
 ) -> Result<(Rendered, bool), DocsError> {
+    render_document(template, data, logo, opts, fonts, false)
+}
+
+/// Предпросмотр с областями для редактора. Пользовательский код требует отдельного процесса.
+#[cfg(feature = "testing")]
+pub fn render_marked(
+    template: &Template,
+    data: &DocumentData,
+    logo: Option<&[u8]>,
+    opts: &RenderOptions,
+    fonts: &FontSet,
+) -> Result<(Rendered, bool), DocsError> {
+    render_document(template, data, logo, opts, fonts, true)
+}
+
+fn render_document(
+    template: &Template,
+    data: &DocumentData,
+    logo: Option<&[u8]>,
+    opts: &RenderOptions,
+    fonts: &FontSet,
+    editor: bool,
+) -> Result<(Rendered, bool), DocsError> {
     // `barcode` in `data.json` is set exactly when `barcode.svg` exists. Its width in modules depends on
     // the value, so it goes to the generator as a number; the value itself never enters the markup.
     let coded = data
@@ -131,7 +155,8 @@ pub(crate) fn render_with_logo(
         .as_deref()
         .and_then(|code| Shape::of(code).map(|shape| (code, shape)));
     let shape = coded.map_or(Shape::UPC_A, |(_, shape)| shape);
-    let generator = Generator::new(template, opts, shape);
+    let mut generator = Generator::new(template, opts, shape);
+    generator.marks = editor.then(Default::default);
     let barcode = coded
         .zip(generator.svg)
         .and_then(|((code, _), (module, bars))| {
@@ -162,7 +187,8 @@ pub(crate) fn render_with_logo(
         files.push((format!("qr-{name}.svg"), svg.into_bytes()));
     }
     let (main, code) = typst_source(template, &generator);
-    let doc = compile(main, code, files, fonts)?;
+    let marks = generator.marks.map(std::cell::RefCell::into_inner);
+    let doc = compile_document(main, code, files, fonts, marks)?;
     Ok((doc, generator.barcode_text_only.get()))
 }
 

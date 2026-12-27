@@ -2,8 +2,10 @@
 
 use std::num::NonZeroUsize;
 
+use mw_domain::document_regions::EditorPage;
 use mw_domain::pages::PageSelection;
 use serde::{Deserialize, Serialize};
+use typst::World;
 use typst::diag::SourceDiagnostic;
 use typst::layout::{Abs, PageRanges, Size};
 use typst::utils::Scalar;
@@ -14,6 +16,7 @@ use typst_render::RenderOptions;
 use crate::fonts::FontSet;
 use crate::model::CodeDiagnostic;
 use crate::typst_gen::CodeSources;
+use crate::typst_gen::markers::MarkerIndex;
 use crate::world::DocsWorld;
 
 #[derive(Debug, PartialEq, thiserror::Error)]
@@ -125,6 +128,7 @@ fn code_messages(diagnostics: &[CodeDiagnostic]) -> String {
 /// A compiled document.
 pub struct Rendered {
     doc: PagedDocument,
+    editor_pages: Option<Vec<EditorPage>>,
 }
 
 /// Размер без вылетов. Как в `typst_render::render`, до умножения переходим к
@@ -169,12 +173,28 @@ pub(crate) fn compile(
     files: Vec<(String, Vec<u8>)>,
     fonts: &FontSet,
 ) -> Result<Rendered, DocsError> {
+    compile_document(main, code, files, fonts, None)
+}
+
+pub(crate) fn compile_document(
+    main: String,
+    code: Option<CodeSources>,
+    files: Vec<(String, Vec<u8>)>,
+    fonts: &FontSet,
+    marks: Option<MarkerIndex>,
+) -> Result<Rendered, DocsError> {
     let sources = code.as_ref().map(CodeSources::sources).unwrap_or_default();
     let world = DocsWorld::new(main, sources, files, fonts)?;
     let output = typst::compile::<PagedDocument>(&world).output;
     evict_cache();
     match (output, code) {
-        (Ok(doc), _) => Ok(Rendered { doc }),
+        (Ok(doc), _) => {
+            let editor_pages = marks.map(|mut marks| {
+                marks.source = world.source(world.main()).ok();
+                crate::regions::collect_regions(&doc, &marks)
+            });
+            Ok(Rendered { doc, editor_pages })
+        }
         (Err(errors), Some(code)) => Err(DocsError::Code(code.diagnostics(&world, errors))),
         (Err(errors), None) => Err(DocsError::Compile(messages(errors))),
     }
@@ -193,10 +213,16 @@ pub fn merge(docs: Vec<Rendered>) -> Rendered {
     }
     Rendered {
         doc: PagedDocument::new(pages, info),
+        editor_pages: None,
     }
 }
 
 impl Rendered {
+    /// Карта тех же листов, которые получит редактор. При печати и склейке её нет.
+    pub fn editor_pages(&self) -> Option<&[EditorPage]> {
+        self.editor_pages.as_deref()
+    }
+
     /// The laid-out document, for tests that look at the positions of what is printed.
     #[cfg(test)]
     pub(crate) fn document(&self) -> &PagedDocument {

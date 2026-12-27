@@ -1397,3 +1397,5 @@ fn intake_client_copy_keeps_barcode_fill() {
         assert_covered(crop, "фиксированная высота");
     }
 }
+
+mod editor_regions;

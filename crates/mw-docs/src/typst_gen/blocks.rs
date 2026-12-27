@@ -1,5 +1,6 @@
 //! The Typst code of every [`BlockBody`].
 
+use std::cell::RefCell;
 use std::fmt::Write;
 
 use crate::barcode::{Shape, fit_module_mm, stretch_module_mm};
@@ -7,6 +8,7 @@ use crate::model::{Align, Block, BlockBody, CopyFilter, FieldRow, Layout, Templa
 
 use super::RenderOptions;
 use super::code::CodeBlocks;
+use super::markers::MarkerIndex;
 use super::page::{CopyRole, Page, decimal, mm, pt};
 use super::qr::qr_name;
 use super::text::{Piece, TextMode, literal_expr, numbered_expr, pieces, text_expr, typst_str};
@@ -31,6 +33,8 @@ const SERVICE_COPY: &str = "Экземпляр сервиса";
 const CLIENT_COPY: &str = "Экземпляр клиента";
 
 pub(super) struct Generator {
+    /// Только при предпросмотре редактора. Обычная печать не создаёт индекс.
+    pub(super) marks: Option<RefCell<MarkerIndex>>,
     pub(super) page: Page,
     /// Width and height of the page area inside the margins.
     pub(super) area_mm: (f64, f64),
@@ -49,6 +53,7 @@ impl Generator {
     pub(super) fn new(template: &Template, opts: &RenderOptions, shape: Shape) -> Self {
         let page = Page::new(template, opts);
         let mut generator = Self {
+            marks: None,
             page,
             area_mm: (
                 page.width - page.left - page.right,
@@ -139,7 +144,22 @@ impl Generator {
             };
             if shown {
                 let path = [path, &[i]].concat();
+                let marker = self
+                    .marks
+                    .as_ref()
+                    .and_then(|index| index.borrow_mut().block(&path, copy, &block.body));
+                if marker.is_some() {
+                    out.push_str("{ let item = {");
+                }
                 self.block(&mut out, &block.body, &path, copy, width_mm, code);
+                if let Some(marker) = marker {
+                    // Получаем штатную пару тегов context без добавления label
+                    // или metadata в результаты пользовательских запросов.
+                    let _ = writeln!(
+                        out,
+                        "}}; if item != none {{ context {{/*{marker}*/ item}} }} }}"
+                    );
+                }
             }
         }
         out.push_str("})");
@@ -217,8 +237,10 @@ impl Generator {
             }
             BlockBody::Fields { rows, grid } => {
                 out.push_str("{\nlet cells = ()\n");
-                for row in rows {
-                    field_row(out, row, *grid);
+                for (index, row) in rows.iter().enumerate() {
+                    field_row(out, row, *grid, |cells| {
+                        self.cells(path, copy, Some(index), cells)
+                    });
                 }
                 // A blank form gets room to write and only its lines to write on; in a grid the cells
                 // are the room, so they get no lines (see `field_row`).
@@ -362,12 +384,16 @@ impl Generator {
                 );
             }
             BlockBody::Signatures { left, right } => {
+                let cells = [left, right].map(|text| {
+                    format!(
+                        "({}, \" \", fill-line).join()",
+                        text_expr(text, TextMode::Wrap)
+                    )
+                });
+                let [left, right] = self.cells(path, copy, None, cells);
                 let _ = write!(
                     out,
-                    "grid(columns: (1fr, 1fr), column-gutter: 10mm, ({}, \" \", fill-line).join(), \
-                     ({}, \" \", fill-line).join())",
-                    text_expr(left, TextMode::Wrap),
-                    text_expr(right, TextMode::Wrap)
+                    "grid(columns: (1fr, 1fr), column-gutter: 10mm, {left}, {right})"
                 );
             }
             BlockBody::Separator {} => out.push_str("line(length: 100%, stroke: 0.5pt)"),
@@ -414,6 +440,19 @@ impl Generator {
             }
         }
         out.push('\n');
+    }
+
+    fn cells(
+        &self,
+        path: &[usize],
+        copy: CopyRole,
+        row: Option<usize>,
+        cells: [String; 2],
+    ) -> [String; 2] {
+        match &self.marks {
+            Some(marks) => marks.borrow_mut().cells(path, copy, row, cells),
+            None => cells,
+        }
     }
 
     /// The block at `path` (`[i]`, or `[i, column, j]` inside columns) and the width of the column
@@ -507,19 +546,24 @@ fn column_width(width_mm: f64, count: usize, gap_mm: f32) -> f64 {
 
 /// Appends a row to the `cells` of a fields table, under the row's `hide_if_empty` condition. In a
 /// `grid` an empty value of a blank form is an empty cell, without a line to write on over its border.
-fn field_row(out: &mut String, row: &FieldRow, grid: bool) {
+fn field_row(
+    out: &mut String,
+    row: &FieldRow,
+    grid: bool,
+    mark: impl FnOnce([String; 2]) -> [String; 2],
+) {
     let value = pieces(&row.value, true);
     let mode = if grid {
         TextMode::NoLine
     } else {
         TextMode::Wrap
     };
-    let (label, value_expr) = (literal_expr(&row.label), text_expr(&row.value, mode));
-    let cells = if row.bold {
-        format!("cells += (text(weight: \"bold\", {label}), text(weight: \"bold\", {value_expr}))")
-    } else {
-        format!("cells += ({label}, {value_expr})")
-    };
+    let mut cells = [literal_expr(&row.label), text_expr(&row.value, mode)];
+    if row.bold {
+        cells = cells.map(|body| format!("text(weight: \"bold\", {body})"));
+    }
+    let [label, value_expr] = mark(cells);
+    let cells = format!("cells += ({label}, {value_expr})");
     let keys: Vec<String> = value
         .iter()
         .filter_map(|p| p.key().map(|key| format!("filled({})", typst_str(key))))

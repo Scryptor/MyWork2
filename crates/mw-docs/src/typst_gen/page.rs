@@ -57,6 +57,16 @@ pub(super) enum CopyRole {
     Client,
 }
 
+impl From<CopyRole> for mw_domain::document_regions::PageRole {
+    fn from(copy: CopyRole) -> Self {
+        match copy {
+            CopyRole::Single => Self::Single,
+            CopyRole::Service => Self::Service,
+            CopyRole::Client => Self::Client,
+        }
+    }
+}
+
 impl CopyRole {
     /// The value of `copy` in the author's code.
     pub(super) fn name(self) -> &'static str {
