@@ -36,6 +36,7 @@ const validation = (field: string, code: string) =>
 	});
 
 let save: ReturnType<typeof vi.fn<(patch: SettingsPatch) => Promise<AppSettings>>>;
+let refreshAccess: ReturnType<typeof vi.fn<() => Promise<void>>>;
 let refresh: ReturnType<typeof vi.fn<() => Promise<void>>>;
 let editor: SettingsEditor;
 
@@ -43,6 +44,7 @@ let server: AppSettings;
 function make(can: boolean | (() => boolean) = true) {
 	editor = createSettingsEditor({
 		can: typeof can === 'boolean' ? () => can : can,
+		refreshAccess,
 		settings: () => server,
 		save,
 		refresh,
@@ -56,6 +58,7 @@ beforeEach(() => {
 	getSettings.mockReset().mockImplementation(async () => server);
 	save = vi.fn(async (p: SettingsPatch) => ({ ...SERVER, ...p }) as AppSettings);
 	refresh = vi.fn(async () => {});
+	refreshAccess = vi.fn(async () => {});
 });
 afterEach(() => {
 	editor.dispose();
@@ -524,5 +527,104 @@ describe('Договоры при смене прав', () => {
 		expect(await editor.flush()).toBe(true);
 		expect(editor.error).toBeNull();
 		expect(save).not.toHaveBeenCalled();
+	});
+});
+
+describe('Проверка права перед записью настроек', () => {
+	it.each(['firm_phone', 'status_url'] as const)(
+		'не отправляет %s при отзыве до таймера или blur и сохраняет локальное значение',
+		async (field) => {
+			let allowed = true;
+			make(() => allowed);
+			const value = field === 'firm_phone' ? '123' : 'https://service.example';
+			if (field === 'firm_phone') editor.edit(field, value);
+			else editor.type(field, value);
+			allowed = false;
+			if (field === 'firm_phone') await vi.advanceTimersByTimeAsync(600);
+			else editor.commitTyped(field);
+			expect(await editor.flush()).toBe(false);
+			editor.retry();
+			expect(await settleQueues(1000)).toBe(false);
+			expect(save).not.toHaveBeenCalled();
+			expect(editor.value(field, '')).toBe(value);
+			expect(editor.pendingFields()).toEqual([field]);
+			expect(editor.lastError?.status).toBe(403);
+			editor.discard();
+			expect(await editor.flush()).toBe(true);
+			expect(save).not.toHaveBeenCalled();
+			expect(editor.error).toBeNull();
+		}
+	);
+
+	it.each(['firm_phone', 'status_url', 'intake_terms'] as const)(
+		'не повторяет %s по устаревшему праву при отказе проверки, даже при явном retry',
+		async (field) => {
+			make();
+			const value =
+				field === 'firm_phone'
+					? '123'
+					: field === 'status_url'
+						? 'https://service.example'
+						: 'Договор';
+			refreshAccess.mockRejectedValueOnce(new ApiError(0, 'network', 'Не удалось проверить', null));
+			save.mockRejectedValueOnce(new ApiError(403, 'forbidden', 'Право отозвано', null));
+			if (field === 'status_url') editor.type(field, value);
+			else editor.edit(field, value);
+			expect(await editor.flush()).toBe(false);
+			editor.retry();
+			expect(await editor.flush()).toBe(false);
+			expect(await settleQueues(1000)).toBe(false);
+			expect(save).toHaveBeenCalledTimes(1);
+			expect(editor.value(field, '')).toBe(value);
+			expect(editor.canEdit).toBe(false);
+			expect(refreshAccess).toHaveBeenCalledTimes(1);
+			await editor.checkAccess();
+			expect(editor.canEdit).toBe(true);
+			expect(await editor.flush()).toBe(false);
+			expect(save).toHaveBeenCalledTimes(1);
+			editor.retry();
+			expect(await editor.flush()).toBe(true);
+			expect(save).toHaveBeenCalledTimes(2);
+			expect(save.mock.calls[1]).toEqual(save.mock.calls[0]);
+		}
+	);
+
+	it.each(['firm_phone', 'intake_terms'] as const)(
+		'таймер второй правки %s не отправляет черновик после 403 до нажатия «Повторить»',
+		async (field) => {
+			make();
+			const first = Promise.withResolvers<AppSettings>();
+			save.mockReturnValueOnce(first.promise);
+			editor.edit(field, '123');
+			const flushed = editor.flush();
+			editor.edit(field, '1234');
+			first.reject(new ApiError(403, 'forbidden', 'Право отозвано', null));
+			expect(await flushed).toBe(false);
+			await vi.advanceTimersByTimeAsync(600);
+			expect(editor.canEdit).toBe(true);
+			expect(save).toHaveBeenCalledTimes(1);
+			expect(editor.value(field, '')).toBe('1234');
+			expect(await editor.flush()).toBe(false);
+			editor.retry();
+			expect(await editor.flush()).toBe(true);
+			expect(save).toHaveBeenCalledTimes(2);
+			expect(save).toHaveBeenNthCalledWith(2, expect.objectContaining({ [field]: '1234' }));
+		}
+	);
+
+	it('отзыв во время проверки полей исключает повтор остальной части PATCH', async () => {
+		let allowed = true;
+		make(() => allowed);
+		const first = Promise.withResolvers<AppSettings>();
+		save.mockReturnValueOnce(first.promise);
+		editor.edit('firm_phone', '123');
+		editor.edit('status_url', 'ошибка');
+		const flushed = editor.flush();
+		allowed = false;
+		first.reject(validation('status_url', 'invalid'));
+		expect(await flushed).toBe(false);
+		expect(save).toHaveBeenCalledTimes(1);
+		expect(editor.value('firm_phone', '')).toBe('123');
+		expect(editor.value('status_url', '')).toBe('ошибка');
 	});
 });

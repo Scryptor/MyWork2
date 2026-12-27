@@ -32,6 +32,7 @@ function setup() {
 	});
 	editor = createSettingsEditor({
 		can: () => true,
+		refreshAccess: async () => {},
 		settings: () => app.settings as AppSettings,
 		save,
 		refresh: async () => {}

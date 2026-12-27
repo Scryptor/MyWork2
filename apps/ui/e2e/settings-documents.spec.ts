@@ -193,6 +193,11 @@ test('чужая правка договора не теряется, телеф
 		await page.keyboard.press('Tab');
 		await expect(compare).toBeFocused();
 		await expect(compare).not.toBeEditable();
+		// После Tab WebKit ещё может прокручивать страницу до нового поля.
+		await expect(compare).toBeInViewport();
+		await expect
+			.poll(() => compare.evaluate((el) => el.scrollHeight - el.clientHeight))
+			.toBeGreaterThan(0);
 		await page.keyboard.press('PageDown');
 		await expect.poll(() => compare.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
 		await page.keyboard.press((await mod(page)) + '+KeyA');

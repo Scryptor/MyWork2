@@ -6,6 +6,7 @@ import type { SettingsEditor } from './settings-editor.svelte.js';
 
 const fake = (p: Partial<SettingsEditor>) =>
 	({
+		canEdit: true,
 		canRetry: true,
 		state: 'idle',
 		error: null,
@@ -35,6 +36,7 @@ describe('SaveNote', () => {
 	it('после потери права оставляет сообщение и убирает повтор', () => {
 		render(SaveNote, {
 			editor: fake({
+				canEdit: false,
 				canRetry: false,
 				state: 'error',
 				error: new ApiError(403, 'forbidden', 'Право отозвано', null)

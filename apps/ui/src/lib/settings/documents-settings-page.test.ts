@@ -8,6 +8,7 @@ import Page from './DocumentsSettingsHarness.test-helper.svelte';
 
 const permissions = new SvelteMap<string, boolean>();
 const servers = new SvelteMap<string, object>();
+const refreshMe = vi.hoisted(() => vi.fn<() => Promise<void>>());
 const can = vi.hoisted(() => vi.fn(() => true));
 const getDocumentTermsOrNull = vi.hoisted(() => vi.fn());
 vi.mock('#lib/api/document-templates.js', () => ({ getDocumentTermsOrNull }));
@@ -22,6 +23,7 @@ vi.mock('#lib/print/print.svelte.js', () => ({
 vi.mock('#lib/app/context.svelte.js', () => ({
 	app: {
 		can,
+		refreshMe,
 		get server() {
 			return servers.get('current');
 		},
@@ -46,6 +48,7 @@ const info = {
 	has_custom_code: true
 };
 beforeEach(() => {
+	refreshMe.mockReset().mockResolvedValue(undefined);
 	permissions.set('edit', true);
 	servers.set('current', {});
 	can.mockImplementation(() => permissions.get('edit') ?? false);
@@ -247,3 +250,82 @@ it('сбой проверки совместимости после возвра
 	expect(updateSettings).toHaveBeenLastCalledWith({ firm_phone: '123' });
 	expect(field).toHaveValue('Оставить черновик');
 });
+
+it('после реального 403 проверяет право и справку повторно до явного сохранения договора', async () => {
+	const me = Promise.withResolvers<void>();
+	refreshMe.mockReturnValueOnce(me.promise);
+	updateSettings.mockRejectedValueOnce(new ApiError(403, 'forbidden', 'Нет разрешения', null));
+	render(Page);
+	await fireEvent.click(toggle('Условия приёма'));
+	const field = text('Условия приёма');
+	await fireEvent.input(field, { target: { value: 'Оставить черновик' } });
+	await fireEvent.blur(field);
+	await waitFor(() => expect(screen.getByText(/Условия приёма.*Нет разрешения/)).toBeVisible());
+	expect(field).toHaveAttribute('readonly');
+	expect(screen.queryAllByRole('link', { name: /^Изменить шаблон: / })).toHaveLength(0);
+	await fireEvent.blur(field);
+	await fireEvent.click(toggle('Образец: intake_act'));
+	expect(updateSettings).toHaveBeenCalledTimes(1);
+	expect(refreshMe).toHaveBeenCalledTimes(1);
+	me.reject(new ApiError(0, 'network', 'Проверка недоступна', null));
+	await waitFor(() => expect(screen.getByText(/Проверка недоступна/)).toBeVisible());
+	expect(field).toHaveValue('Оставить черновик');
+	await fireEvent.click(toggle('Образец: intake_act'));
+	expect(updateSettings).toHaveBeenCalledTimes(1);
+	const infoAgain = Promise.withResolvers<typeof info>();
+	getDocumentTermsOrNull.mockReturnValueOnce(infoAgain.promise);
+	await fireEvent.click(toggle('Проверить права'));
+	expect(refreshMe).toHaveBeenCalledTimes(2);
+	expect(getDocumentTermsOrNull).toHaveBeenCalledTimes(2);
+	await fireEvent.click(toggle('Образец: intake_act'));
+	expect(updateSettings).toHaveBeenCalledTimes(1);
+	infoAgain.resolve(info);
+	await waitFor(() => expect(field).not.toHaveAttribute('readonly'));
+	await fireEvent.blur(field);
+	await fireEvent.click(toggle('Образец: intake_act'));
+	expect(updateSettings).toHaveBeenCalledTimes(1);
+	updateSettings.mockResolvedValueOnce({
+		intake_terms: 'Оставить черновик',
+		intake_terms_formatted: false
+	});
+	await fireEvent.click(toggle('Повторить'));
+	expect(updateSettings).toHaveBeenCalledTimes(2);
+	expect(updateSettings.mock.calls[1]).toEqual(updateSettings.mock.calls[0]);
+});
+
+it.each(['Телефон сервиса', 'Сайт для проверки статуса заказа'])(
+	'после 403 в поле «%s» сохраняет ввод при открытии образца и получении новых прав',
+	async (label) => {
+		const phone = label === 'Телефон сервиса';
+		const value = phone ? '123' : 'https://service.example';
+		refreshMe.mockImplementationOnce(async () => {
+			permissions.set('edit', false);
+		});
+		updateSettings.mockRejectedValueOnce(new ApiError(403, 'forbidden', 'Нет разрешения', null));
+		render(Page);
+		await fireEvent.click(toggle(phone ? 'Фирма и реквизиты' : 'Ссылки и QR-коды'));
+		const field = text(label);
+		await fireEvent.input(field, { target: { value } });
+		await fireEvent.blur(field);
+		await waitFor(() => expect(field).toHaveAttribute('readonly'));
+		await fireEvent.click(toggle('Образец: intake_act'));
+		expect(updateSettings).toHaveBeenCalledTimes(1);
+		expect(field).toHaveValue(value);
+		refreshMe.mockImplementationOnce(async () => {
+			permissions.set('edit', true);
+		});
+		getDocumentTermsOrNull.mockRejectedValueOnce(
+			new ApiError(0, 'network', 'Справка недоступна', null)
+		);
+		await fireEvent.click(toggle('Проверить права'));
+		await waitFor(() => expect(field).not.toHaveAttribute('readonly'));
+		await fireEvent.click(toggle('Образец: intake_act'));
+		expect(updateSettings).toHaveBeenCalledTimes(1);
+		updateSettings.mockResolvedValueOnce({ [phone ? 'firm_phone' : 'status_url']: value });
+		await fireEvent.click(
+			within(screen.getByRole('status')).getByRole('button', { name: 'Повторить' })
+		);
+		expect(updateSettings).toHaveBeenCalledTimes(2);
+		expect(updateSettings.mock.calls[1]).toEqual(updateSettings.mock.calls[0]);
+	}
+);

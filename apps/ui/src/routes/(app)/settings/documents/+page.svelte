@@ -37,6 +37,7 @@
 	let info = $state.raw<DocumentTermsInfo | null | undefined>();
 	const editor = createSettingsEditor({
 		can: () => app.can('settings_manage'),
+		refreshAccess: () => app.refreshMe(),
 		termsAvailable: () => !!info,
 		settings: () => app.settings,
 		save: updateSettings,

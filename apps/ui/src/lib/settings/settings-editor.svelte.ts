@@ -55,6 +55,9 @@ export interface SettingsEditor {
 	/** Without `settings_manage` the screen only shows the settings. */
 	readonly canEdit: boolean;
 	readonly canRetry: boolean;
+	readonly checkingAccess: boolean;
+	readonly accessError: string | undefined;
+	checkAccess(): Promise<void>;
 	readonly terms: Record<TermsGroup, TermsAutosave>;
 	readonly state: SaveState;
 	/** The failed save as a whole (no answer, no right), not a field's mistake. */
@@ -102,6 +105,7 @@ export function closeSettingsEditor(editor: SettingsEditor): void {
 
 export function createSettingsEditor(opts: {
 	can: () => boolean;
+	refreshAccess: () => Promise<void>;
 	/** Повтор договора, в том числе по blur, требует подтверждения совместимости сервера. */
 	termsAvailable?: () => boolean;
 	settings: () => AppSettings;
@@ -110,14 +114,62 @@ export function createSettingsEditor(opts: {
 	refresh: () => Promise<void>;
 	delayMs?: number;
 }): SettingsEditor {
-	const termsOptions = {
-		...opts,
-		can: () => opts.can() && (opts.termsAvailable?.() ?? true)
-	};
-	const terms = {
-		intake: createTermsAutosave('intake', termsOptions),
-		issue: createTermsAutosave('issue', termsOptions)
-	};
+	// После отказа прежний список прав устарел. До успешного чтения /auth/me
+	// запрещаем отправку из всех очередей этой формы, сохраняя ввод.
+	let denied = $state.raw<ApiError | null>(null);
+	let checkingAccess = $state(false);
+	let accessError = $state<string>();
+	let disposed = false;
+	const can = () => !denied && opts.can();
+
+	async function checkAccess() {
+		if (checkingAccess || disposed) return;
+		const refusal = denied;
+		checkingAccess = true;
+		accessError = undefined;
+		try {
+			await opts.refreshAccess();
+			if (!disposed && refusal === denied) denied = null;
+		} catch (error) {
+			if (!disposed) accessError = errorReason(error);
+		} finally {
+			checkingAccess = false;
+		}
+	}
+
+	// Пока шёл запрос, пользователь мог продолжить ввод. Его таймер не должен
+	// повторить отказанную запись, даже если проверка уже вернула доступ.
+	type Scope = TermsGroup | 'settings';
+	let refused: Partial<Record<Scope, ApiError>> = {};
+	async function save(scope: Scope, patch: SettingsPatch) {
+		const prior = refused[scope];
+		if (prior) throw prior;
+		// В том числе отложенный ввод, таймер и повтор части PATCH после 422.
+		if (!can()) {
+			const error = denied ?? new ApiError(403, 'forbidden', t.readOnly, null);
+			refused[scope] = error;
+			throw error;
+		}
+		try {
+			return await opts.save(patch);
+		} catch (error) {
+			if (error instanceof ApiError && error.status === 403 && !disposed) {
+				refused[scope] = error;
+				denied = error;
+				void checkAccess();
+			}
+			throw error;
+		}
+	}
+
+	const canEditTerms = () => can() && (opts.termsAvailable?.() ?? true);
+	const createTerms = (group: TermsGroup) =>
+		createTermsAutosave(group, {
+			...opts,
+			save: (patch) => save(group, patch),
+			can: canEditTerms
+		});
+	const terms = { intake: createTerms('intake'), issue: createTerms('issue') };
 	const contract = (field: string) => {
 		if (field === 'intake_terms') return terms.intake;
 		if (field === 'issue_terms') return terms.issue;
@@ -144,7 +196,7 @@ export function createSettingsEditor(opts: {
 	};
 
 	async function send(patch: SettingsPatch) {
-		await opts.save(patch);
+		await save('settings', patch);
 		for (const f of Object.keys(patch)) setError(f, undefined);
 		try {
 			await opts.refresh();
@@ -220,15 +272,21 @@ export function createSettingsEditor(opts: {
 	async function flush(): Promise<boolean> {
 		commitAllTyped();
 		// При отказе одного договора всё равно дожидаемся остальных записей.
-		const results = await Promise.allSettled(queues.map((q) => q.flush()));
+		// Даже после возврата права пользователь сам выбирает «Повторить».
+		const results = await Promise.allSettled(
+			queues.map((q) => (q.error?.status === 403 ? Promise.reject(q.error) : q.flush()))
+		);
 		return results.every((result) => result.status === 'fulfilled') && !unsaved();
 	}
 
 	function discard() {
+		refused = {};
 		typed = {};
 		terms.intake.discard();
 		terms.issue.discard();
 		inner.discard(...(Object.keys(inner.pending) as SettingsField[]));
+		if (inner.error) inner.retry();
+		lastError = null;
 	}
 	const untrack = trackQueue({ unsaved, flush, discard });
 
@@ -236,11 +294,18 @@ export function createSettingsEditor(opts: {
 		terms,
 		discard,
 		get canEdit() {
-			return opts.can();
+			return can();
 		},
 		get canRetry() {
-			return inner.error ? opts.can() : termsOptions.can();
+			return inner.error ? can() : canEditTerms();
 		},
+		get checkingAccess() {
+			return checkingAccess;
+		},
+		get accessError() {
+			return accessError;
+		},
+		checkAccess,
 		get state() {
 			const states = queues.map((q) => q.state);
 			if (states.includes('error')) return 'error';
@@ -266,12 +331,12 @@ export function createSettingsEditor(opts: {
 						server as SettingsPatch[typeof field]
 					))) as SettingsPatch[typeof field],
 		type(field, value) {
-			if (!opts.can()) return;
+			if (!can()) return;
 			unset(field);
 			typed = { ...typed, [field]: value };
 		},
 		commitTyped(field) {
-			if (!(field in typed) || !opts.can()) return;
+			if (!(field in typed) || !can()) return;
 			const value = typed[field];
 			const next = { ...typed };
 			delete next[field];
@@ -285,12 +350,12 @@ export function createSettingsEditor(opts: {
 			);
 		},
 		edit(field, value) {
-			if (!opts.can()) return;
+			if (!can()) return;
 			unset(field);
 			saveField(field, value, false);
 		},
 		commit(field, value) {
-			if (!opts.can()) return;
+			if (!can()) return;
 			unset(field);
 			if (field in typed) {
 				const rest = { ...typed };
@@ -300,7 +365,7 @@ export function createSettingsEditor(opts: {
 			saveField(field, value, true);
 		},
 		editNumber(field, raw) {
-			if (!opts.can()) return;
+			if (!can()) return;
 			drafts = { ...drafts, [field]: raw };
 			unset(field);
 			const text = raw.trim();
@@ -326,9 +391,20 @@ export function createSettingsEditor(opts: {
 		pendingFields,
 		flush,
 		retry: () => {
-			for (const queue of queues) if (queue.error) queue.retry();
+			if (!can()) return;
+			if (inner.error) {
+				delete refused.settings;
+				inner.retry();
+			}
+			if (!canEditTerms()) return;
+			for (const group of ['intake', 'issue'] as const) {
+				if (!terms[group].error) continue;
+				delete refused[group];
+				terms[group].retry();
+			}
 		},
 		dispose: () => {
+			disposed = true;
 			untrack();
 			for (const queue of queues) queue.dispose();
 		}

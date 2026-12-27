@@ -12,7 +12,17 @@
 <div class="note" role="status">
 	{#if failure || editor.error}
 		<span class="failed">{failure ?? `${t.failed}: ${editor.error?.message}`}</span>
-		{#if editor.error && editor.canRetry}
+		{#if editor.error && !editor.canEdit}
+			<Button
+				size="sm"
+				variant="ghost"
+				busy={editor.checkingAccess}
+				onclick={() => void editor.checkAccess()}>{t.checkAccess}</Button
+			>
+			{#if editor.accessError}
+				<span class="failed">{t.accessFailed(editor.accessError)}</span>
+			{/if}
+		{:else if editor.error && editor.canRetry}
 			<Button size="sm" variant="ghost" onclick={() => editor.retry()}>{ru.common.retry}</Button>
 		{/if}
 	{:else if editor.fieldsFailed}

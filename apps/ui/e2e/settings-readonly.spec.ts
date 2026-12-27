@@ -5,6 +5,7 @@ import {
 	type Page,
 	type PlaywrightWorkerArgs
 } from '@playwright/test';
+import type { AppSettings } from '$api/AppSettings';
 import type { LoginResponse } from '$api/LoginResponse';
 import type { Role } from '$api/Role';
 import type { User } from '$api/User';
@@ -35,8 +36,7 @@ async function ok<T>(response: Awaited<ReturnType<APIRequestContext['post']>>): 
 	return (await response.json()) as T;
 }
 
-/** A role without «settings_manage», a user with it, and a brand in one order; the login and the brand. */
-async function makeClerk(playwright: PlaywrightWorkerArgs['playwright']['request']) {
+async function asAdmin(playwright: PlaywrightWorkerArgs['playwright']['request']) {
 	const anonymous = await playwright.newContext({ baseURL: ORIGIN });
 	const { token } = await ok<LoginResponse>(
 		await anonymous.post('/api/v1/auth/login', {
@@ -44,42 +44,51 @@ async function makeClerk(playwright: PlaywrightWorkerArgs['playwright']['request
 		})
 	);
 	await anonymous.dispose();
-	const admin = await playwright.newContext({
+	return playwright.newContext({
 		baseURL: ORIGIN,
 		extraHTTPHeaders: { Authorization: `Bearer ${token}` }
 	});
+}
+
+async function createClerk(admin: APIRequestContext) {
+	const role = await ok<Role>(
+		await admin.post('/api/v1/roles', {
+			data: {
+				name: uniq('Приёмщик'),
+				permissions: [
+					'orders_create',
+					'orders_edit',
+					'clients_view',
+					'clients_create',
+					'clients_edit'
+				]
+			}
+		})
+	);
+	const login = uniq('clerk');
+	await ok<User>(
+		await admin.post('/api/v1/users', {
+			data: {
+				login,
+				display_name: 'Приёмщик',
+				role_id: role.id,
+				password: CLERK_PASSWORD,
+				can_sign_in: true,
+				is_master: false
+			}
+		})
+	);
+	const brand = uniq('Бренд');
+	await addDictionaryItem(admin, 'brand', brand);
+	await createOrder(admin, { brand });
+	return { login, brand, role };
+}
+
+/** A role without «settings_manage», a user with it, and a brand in one order; the login and the brand. */
+async function makeClerk(playwright: PlaywrightWorkerArgs['playwright']['request']) {
+	const admin = await asAdmin(playwright);
 	try {
-		const role = await ok<Role>(
-			await admin.post('/api/v1/roles', {
-				data: {
-					name: uniq('Приёмщик'),
-					permissions: [
-						'orders_create',
-						'orders_edit',
-						'clients_view',
-						'clients_create',
-						'clients_edit'
-					]
-				}
-			})
-		);
-		const login = uniq('clerk');
-		await ok<User>(
-			await admin.post('/api/v1/users', {
-				data: {
-					login,
-					display_name: 'Приёмщик',
-					role_id: role.id,
-					password: CLERK_PASSWORD,
-					can_sign_in: true,
-					is_master: false
-				}
-			})
-		);
-		const brand = uniq('Бренд');
-		await addDictionaryItem(admin, 'brand', brand);
-		await createOrder(admin, { brand });
-		return { login, brand };
+		return await createClerk(admin);
 	} finally {
 		await admin.dispose();
 	}
@@ -207,4 +216,92 @@ test('приёмщик без управления настройками доб
 	await expect(intake.getByRole('checkbox', { name: /шаблон/ })).toHaveCount(0);
 	await intake.getByRole('button', { name: 'Чек-лист', exact: true }).click();
 	await expect(wizard.getByRole('group', { name: 'VGA' })).toBeVisible();
+});
+
+test('после отзыва права на другом рабочем месте договор остаётся до проверки и явного повтора', async ({
+	page,
+	playwright,
+	browserName
+}) => {
+	const admin = await asAdmin(playwright.request);
+	const path = '/api/v1/settings';
+	// На общем сервере браузеры меняют разные договоры и возвращают только свой.
+	const intake = browserName === 'chromium';
+	const field = intake ? 'intake_terms' : 'issue_terms';
+	const formatted = intake ? 'intake_terms_formatted' : 'issue_terms_formatted';
+	const label = intake ? 'Условия приёма' : 'Условия выдачи';
+	const draft = uniq('Моя редакция');
+	const before = await ok<AppSettings>(await admin.get(path));
+	try {
+		const clerk = await createClerk(admin);
+		let role = clerk.role;
+		const grant = async (allowed: boolean) => {
+			const permissions = allowed
+				? [...clerk.role.permissions, 'settings_manage']
+				: clerk.role.permissions;
+			role = await ok<Role>(
+				await admin.patch(`/api/v1/roles/${role.id}?version=${role.version}`, {
+					data: { permissions }
+				})
+			);
+		};
+		await grant(true);
+		await signIn(page, clerk.login, CLERK_PASSWORD);
+		await page.goto('/settings/documents');
+		await page.getByRole('button', { name: label, exact: true }).click();
+		const input = page.getByRole('textbox', { name: label, exact: true });
+		await expect(input).toBeEditable();
+		const attempts: number[] = [];
+		page.on('response', (response) => {
+			if (response.request().method() === 'PATCH' && response.url().endsWith(path))
+				attempts.push(response.status());
+		});
+		await grant(false);
+		await input.fill(draft);
+		await expect.poll(() => attempts).toEqual([403]);
+		await input.blur();
+		await page.getByRole('button', { name: 'Образец: Акт приёма', exact: true }).click();
+		const sample = page.getByRole('dialog', { name: 'Образец · Акт приёма', exact: true });
+		await expect(sample).toBeVisible();
+		await page.keyboard.press('Escape');
+		await expect(sample).toBeHidden();
+		expect(attempts).toEqual([403]);
+		await expect(input).toHaveValue(draft);
+		await expect(input).not.toBeEditable();
+		await expect(page.getByRole('link', { name: /^Изменить шаблон: / })).toHaveCount(0);
+		await page
+			.getByRole('navigation', { name: 'Разделы настроек' })
+			.getByRole('link', { name: 'Общие', exact: true })
+			.click();
+		await page.getByRole('alertdialog').getByRole('button', { name: 'Отмена' }).click();
+		await expect(input).toHaveValue(draft);
+		expect(attempts).toEqual([403]);
+		await grant(true);
+		await page.getByRole('button', { name: 'Проверить права' }).click();
+		await expect(input).toBeEditable();
+		await input.focus();
+		await input.blur();
+		expect((await ok<AppSettings>(await admin.get(path)))[field]).toBe(before[field]);
+		await page.getByRole('button', { name: 'Повторить', exact: true }).click();
+		await expect.poll(() => attempts).toEqual([403, 200]);
+		await expect(page.getByRole('status').filter({ hasText: /^Сохранено$/ })).toBeVisible();
+		await expect(input).toHaveValue(draft);
+		expect((await ok<AppSettings>(await admin.get(path)))[field]).toBe(draft);
+	} finally {
+		try {
+			const current = await ok<AppSettings>(await admin.get(path));
+			if (current[field] === draft) {
+				const data = {
+					[field]: before[field],
+					[`${field}_guard`]: {
+						expected: { text: draft, formatted: current[formatted] },
+						formatted: before[formatted]
+					}
+				};
+				expect((await admin.patch(path, { data })).ok()).toBe(true);
+			}
+		} finally {
+			await admin.dispose();
+		}
+	}
 });

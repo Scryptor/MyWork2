@@ -751,6 +751,8 @@ export const ru = {
 		conflict: 'Это поле изменили на другом компьютере. Выберите, какое значение оставить.',
 		/** Why: nothing was refused as a whole, only fields have a mistake. */
 		checkFields: 'Не сохранено: проверьте поля',
+		checkAccess: 'Проверить права',
+		accessFailed: (reason: string) => `Не удалось проверить права. ${reason}`,
 		/** Why: the order was deleted while it was being edited. */
 		deleted: 'заказ удалён',
 		/** Why: the client was deleted (merged into another) while being edited. */
