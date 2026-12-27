@@ -110,6 +110,7 @@ async fn only_issues_after_import_count_as_debts() -> Res {
             .list_audit(&who, &AuditFilter::default(), 50, 0)
             .await?;
         assert_eq!(audit.total, imported.summary.history + 1);
+        assert_eq!(audit.items.len() as u64, audit.total.min(50), "{}", t.label);
         assert!(audit.items.iter().all(|e| e.action.starts_with("legacy.")));
         assert_eq!(debts.total, Money::ZERO, "{}", t.label);
         assert!(debts.clients.is_empty());

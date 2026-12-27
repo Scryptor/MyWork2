@@ -863,7 +863,11 @@ async fn saved_price_list_remains_compact() -> Result<(), CoreError> {
         }
         let checked = c.preview_stock_load(&admin(), q).await?;
         assert_eq!(checked.summary.skipped, 50_000);
-        assert!(checked.rows.iter().all(|r| r.status == Status::Unchanged));
+        assert_eq!(checked.rows.len(), 50_000, "{}", t.label);
+        for (number, row) in (1..=50_000).zip(&checked.rows) {
+            assert_eq!(row.source_row, number, "{}", t.label);
+            assert_eq!(row.status, Status::Unchanged, "{} · {number}", t.label);
+        }
         let json = serde_json::to_string(&checked).unwrap();
         eprintln!(
             "{} · повтор 50 000 предложений · {} байт",
@@ -1067,6 +1071,16 @@ async fn changing_a_code_requires_comparison_in_both_directions() {
         let mut q = input(vec![row(1, "x1", "Шлейф", ""), row(2, "", "Кнопка", "")]);
         let compared = preview(c, &q).await;
         assert_eq!(compared.summary.selected, 0);
+        assert_eq!(
+            compared
+                .rows
+                .iter()
+                .map(|r| r.source_row)
+                .collect::<Vec<_>>(),
+            [1, 2],
+            "{}",
+            t.label
+        );
         assert!(
             compared
                 .rows

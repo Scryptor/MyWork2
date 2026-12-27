@@ -439,6 +439,7 @@ async fn merging_signed_in_users_preserves_authorship_and_idempotent_requests()
         );
         let cash = c.cash_book(&actor, &Default::default()).await?;
         assert_eq!(cash.total, 2);
+        assert_eq!(cash.items.len(), 2, "{}", t.label);
         assert!(cash.items.iter().all(|l| l.employee == "Витя"));
         let received = c.get_order(&actor, order.id).await?.received_by.unwrap();
         assert_eq!(

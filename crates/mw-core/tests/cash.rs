@@ -265,6 +265,7 @@ async fn payments_keep_their_point() -> Result<(), CoreError> {
         c.delete_order(&a, issued.id, issued.version).await?;
         let book = c.cash_book(&a, &CashFilter::default()).await?;
         assert_eq!(book.total, 4);
+        assert_eq!(book.items.len(), 4, "{}", t.label);
         assert_eq!(book.totals.income, rub(1030));
         assert_eq!(book.totals.adjustment, rub(-30));
         assert_eq!(book.totals.closing, rub(1000));

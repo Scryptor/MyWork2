@@ -1508,10 +1508,11 @@ fn stale_or_slow_final_output_probe_cannot_confirm_any_attempt() {
         if cancel == Control::Choose {
             control(&mut v, Control::Select(0));
             let r = saved(&mut v);
+            assert_eq!(r.checks.len(), 3);
+            assert_ne!(r.checks[0].device, r.checks[2].device);
             assert!(
-                r.checks
+                r.checks[..2]
                     .iter()
-                    .take(2)
                     .all(|c| c.status == CheckStatus::Interrupted)
             );
         } else {
@@ -1520,6 +1521,7 @@ fn stale_or_slow_final_output_probe_cannot_confirm_any_attempt() {
             reduce(&mut v, UiEvent::Tick(at(15_000)));
             assert!(retry.closed());
             let r = saved(&mut v);
+            assert_eq!(r.checks.len(), 2);
             assert!(r.checks.iter().all(|c| c.status == CheckStatus::Interrupted
                 && c.details.reason == Some(CheckReason::Timeout)));
         }
@@ -1541,6 +1543,10 @@ fn verification_does_not_mutate_feedback_or_restart_playback() {
     assert!(v.take_probe().is_none());
     reply(&mut v, &p, Update::OutputVerified);
     let r = saved(&mut v);
+    assert_eq!(r.checks.len(), 2);
+    assert_eq!(r.checks[0].details.heard, Some(Heard::Left));
+    assert_eq!(r.checks[0].details.distortion, Some(false));
+    assert_eq!(r.checks[1].details.heard, Some(Heard::Right));
     assert!(r.checks.iter().all(|c| c.status == CheckStatus::Passed));
     assert!(v.take_probe().is_none());
 }

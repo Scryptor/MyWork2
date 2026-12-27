@@ -1158,11 +1158,13 @@ async fn edit_only_user_can_link_and_update_a_whole_batch_but_cannot_replay_afte
             (500, 500)
         );
         assert_eq!(c.get_stock_item(&admin(), dest).await?.version, 1);
+        assert_eq!(result.rows.len(), 500, "{}", t.label);
         assert_eq!(
             result.rows.iter().map(|r| r.offer_id).collect::<Vec<_>>(),
             initial.rows.iter().map(|r| r.offer_id).collect::<Vec<_>>()
         );
         let saved = stock_offer::Entity::find().all(c.db()).await?;
+        assert_eq!(saved.len(), 500, "{}", t.label);
         assert!(
             saved
                 .iter()
