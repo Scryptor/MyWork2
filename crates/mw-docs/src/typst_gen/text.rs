@@ -122,16 +122,21 @@ fn pieces_expr(pieces: &[Piece], mode: TextMode) -> String {
 /// A number is only dropped when no digit follows it: «10.5 мм», «1.1.» and «01.12.2026» stay whole
 /// (Typst's regex has no lookahead, so the character after the number is captured and put back).
 pub(super) fn numbered_expr(text: &str) -> String {
-    let source = string_expr(text, "raw-value");
+    let parts = value_parts(text, "raw-value");
+    let source = if parts.is_empty() {
+        "\"\"".to_owned()
+    } else {
+        parts.join(" + ")
+    };
     format!(
         r#"{{ let items = ({source}).replace("\r\n", "\n").replace("\r", "\n").split("\n").map(l => l.trim().replace(regex("^\\d{{1,3}}[.)](\\D|$)"), m => m.captures.at(0)).trim()).filter(l => l != ""); if items.len() > 0 {{ enum(..items) }} }}"#
     )
 }
 
-/// Строка без разметки с подстановками через заданную функцию Typst.
-/// Значения остаются в data.json.
-pub(super) fn string_expr(text: &str, getter: &str) -> String {
-    let parts: Vec<String> = pieces(text, true)
+/// Фрагменты строки и подстановки через заданную функцию Typst.
+/// Значения остаются в data.json. Разрывы строк храним как текст.
+pub(super) fn value_parts(text: &str, getter: &str) -> Vec<String> {
+    pieces(text, true)
         .iter()
         .map(|p| match p {
             Piece::Text(text) => typst_str(text),
@@ -140,12 +145,7 @@ pub(super) fn string_expr(text: &str, getter: &str) -> String {
                 format!("{getter}({})", typst_str(p.key().unwrap_or_default()))
             }
         })
-        .collect();
-    if parts.is_empty() {
-        "\"\"".to_owned()
-    } else {
-        parts.join(" + ")
-    }
+        .collect()
 }
 
 fn join_parts(parts: Vec<String>) -> String {

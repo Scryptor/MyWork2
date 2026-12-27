@@ -709,37 +709,41 @@ fn hidden_table_in_the_text_flow_does_not_claim_the_whole_width() {
     assert!(cell.y >= 26.0 && close(cell.x, 6.0), "{cell:?}");
 }
 
-#[test]
-fn write_in_line_starts_below_graphics_when_it_does_not_fit() {
+fn blank_aligned_flow(text: &str, align: Align, available_mm: f32, one_line: bool) -> EditorPage {
+    let mut line = plain_text(text);
+    if let BlockBody::Text {
+        one_line: single,
+        align: alignment,
+        ..
+    } = &mut line.body
+    {
+        *single = one_line;
+        *alignment = align;
+    }
+    let t = act(
+        vec![line],
+        vec![picture(
+            logo_block(20.0, 20.0, Align::Left),
+            0.0,
+            0.0,
+            138.5 - 2.0 - available_mm,
+        )],
+    );
     let data = DocumentData {
         blank: true,
         ..logo_data(Some(logo_png(10, 10)))
     };
+    page(&t, &data)
+}
+
+#[test]
+fn write_in_line_starts_below_graphics_when_it_does_not_fit() {
     for (one_line, align) in [
         (true, Align::Left),
         (false, Align::Center),
         (false, Align::Right),
     ] {
-        let mut line = plain_text("{заказ.номер}");
-        if let BlockBody::Text {
-            one_line: single,
-            align: a,
-            ..
-        } = &mut line.body
-        {
-            *single = one_line;
-            *a = align;
-        }
-        let t = act(
-            vec![line],
-            vec![picture(
-                logo_block(20.0, 20.0, Align::Left),
-                0.0,
-                0.0,
-                121.5,
-            )],
-        );
-        let p = page(&t, &data);
+        let p = blank_aligned_flow("{заказ.номер}", align, 15.0, one_line);
         for role in [PageRole::Service, PageRole::Client] {
             let text = rect(&p, role, &[0, 0, 0]);
             assert!(
@@ -843,4 +847,74 @@ fn first_word_includes_the_substitute_for_a_missing_field() {
     let p = page(&t, &data);
     let text = rect(&p, PageRole::Service, &[0, 0, 0]);
     assert!(text.y >= 26.0 && text.width > 12.0, "{text:?}");
+}
+
+fn check_two_write_in_lines(source: &str) {
+    for align in [Align::Center, Align::Right] {
+        let p = blank_aligned_flow(source, align, 40.0, false);
+        for (role, end) in [(PageRole::Service, 144.5), (PageRole::Client, 291.0)] {
+            let text = rect(&p, role, &[0, 0, 0]);
+            assert!(
+                text.y < 10.0
+                    && text.x >= end - 40.1
+                    && text.x + text.width <= end + 0.1
+                    && text.width >= 34.9
+                    && text.height > 5.0,
+                "{source:?} {align:?} {role:?} {text:?}"
+            );
+            assert!(rect(&p, role, &[1]).y >= text.y + text.height - 0.1);
+        }
+    }
+}
+
+#[test]
+fn write_in_lines_on_distinct_rows_fit_beside_logo() {
+    check_two_write_in_lines("{заказ.номер}\n{клиент.фио}");
+}
+
+#[test]
+fn write_in_lines_separated_by_spaces_wrap_beside_logo() {
+    check_two_write_in_lines("{заказ.номер} {клиент.фио}");
+}
+
+#[test]
+fn write_in_lines_mixed_with_words_wrap_beside_logo() {
+    check_two_write_in_lines("Заказ {заказ.номер}\r\nИмя {клиент.фио}");
+}
+
+#[test]
+fn write_in_lines_keep_fixed_width_with_short_labels_and_in_one_line() {
+    for (source, available_mm, one_line, minimum) in [
+        ("Шифр {заказ.номер}", 32.0, false, 35.0),
+        ("{заказ.номер}\n{клиент.фио}", 40.0, true, 70.0),
+        ("{заказ.номер} {клиент.фио}", 40.0, true, 70.0),
+    ] {
+        let p = blank_aligned_flow(source, Align::Right, available_mm, one_line);
+        let text = rect(&p, PageRole::Service, &[0, 0, 0]);
+        assert!(
+            text.y >= 26.0 && text.width >= minimum - 0.1,
+            "{source:?} {one_line} {text:?}"
+        );
+    }
+}
+
+#[test]
+fn write_in_lines_precede_a_long_word_that_wraps_inside_the_slot() {
+    check_two_write_in_lines("{заказ.номер}\nСверхдлинноенаименованиедлязаполнения\n{клиент.фио}");
+}
+
+#[test]
+fn write_in_lines_with_tight_labels_stay_inside_the_column() {
+    for s in [
+        "№{заказ.номер}",
+        "Заказ:{заказ.номер}",
+        "{заказ.номер}{клиент.фио}",
+    ] {
+        let p = blank_aligned_flow(s, Align::Center, 35.0, false);
+        let text = rect(&p, PageRole::Service, &[0, 0, 0]);
+        assert!(
+            text.y < 10.0 && text.x >= 109.4 && text.x + text.width <= 144.6 && text.width >= 34.9,
+            "{s:?} {text:?}"
+        );
+    }
 }

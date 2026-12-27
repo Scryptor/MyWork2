@@ -9,7 +9,7 @@ use super::blocks::{Generator, wrappers};
 use super::code::CodeBlocks;
 use super::page::{CopyRole, mm, pt};
 use super::qr::quiet_zone;
-use super::text::{TextMode, string_expr, text_expr};
+use super::text::{TextMode, text_expr, value_parts};
 
 /// Не добавляем эти функции в старые шаблоны и в /mw.typ.
 /// Сначала измеряем весь рисунок, включая подпись. В порядке модели
@@ -25,8 +25,16 @@ pub(super) const HELPERS: &str = r#"
   }
   body
 }
-#let mw-flow-value(key) = if data.blank { raw-value(key) } else { v1(key) }
-#let mw-first(s) = if type(s) == str { s.trim().split(regex("\\s+")).first() } else { s }
+#let mw-first(parts, fixed) = {
+  let prefix = ()
+  let line = false
+  for part in parts {
+    if type(part) == content { line = true; break }
+    if part != none { prefix.push(part) }
+  }
+  let word = prefix.join(default: "").trim().split(regex("\\s+")).first()
+  if fixed and line { word + linebreak() + short-line } else { word }
+}
 #let mw-band(width, limit, gap, rows, pictures) = {
   let visible = rows.filter(r => r.body != none)
   if visible.len() == 0 and not pictures.any(p => p.body != none) { return none }
@@ -171,17 +179,19 @@ fn required_width(block: &Block, width: &str) -> String {
             numbered: false,
             align,
         } => {
-            // В пустом бланке v1 возвращает короткую линию для заполнения.
-            // Только у левого многострочного текста линия занимает остаток ряда.
+            // В обычном потоке измеряем первое слово и отдельно одну
+            // линию для заполнения. Несколько линий могут переноситься.
+            // У левого многострочного текста линия занимает остаток ряда.
             let first = if *one_line {
                 text_expr(text, TextMode::OneLine)
             } else {
-                let value = if *align == Align::Left {
-                    string_expr(text, "mw-flow-value")
-                } else {
-                    text_expr(text, TextMode::OneLine)
-                };
-                format!("mw-first({value})")
+                // v1 даёт строку, none или готовую линию. Не склеиваем
+                // линию со следующим словом или с другой линией.
+                let mut parts = String::new();
+                for part in value_parts(text, "v1") {
+                    let _ = write!(parts, "{part},");
+                }
+                format!("mw-first(({parts}), {})", *align != Align::Left)
             };
             let size = size_pt.map_or_else(String::new, |s| format!("size: {}, ", pt(s.into())));
             let weight = if *bold { "weight: \"bold\", " } else { "" };
