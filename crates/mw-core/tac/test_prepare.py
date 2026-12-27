@@ -8,6 +8,10 @@ import unittest
 import prepare
 
 
+OPTUS = ["TAC", "Blocked", "Model"]
+MOAZ = ["Brand", "TAC", "SPECS"]
+
+
 def table(header, rows):
     data = io.StringIO()
     writer = csv.writer(data)
@@ -18,8 +22,8 @@ def table(header, rows):
 
 def compile_samples(optus, moaz):
     return prepare.merge(
-        table(["TAC", "Blocked", "Model"], [(t, "0", s) for t, s in optus]),
-        table(["Brand", "TAC", "SPECS"], moaz),
+        table(OPTUS, [(t, "0", s) for t, s in optus]),
+        table(MOAZ, moaz),
     )
 
 
@@ -66,18 +70,32 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual({r[2] for r in rows["12344321"]}, {"iPhone 14", "iPhone 14 Pro"})
 
     def test_invalid_export_fails_closed(self):
-        with self.assertRaises(ValueError):
-            prepare.merge(io.StringIO("code,label\n"), io.StringIO(""))
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(ValueError, "столбцы"):
+            prepare.merge(io.StringIO("code,label\n"), table(MOAZ, []))
+        with self.assertRaisesRegex(ValueError, "столбцы"):
+            prepare.merge(table(OPTUS, []), io.StringIO(""))
+
+        valid = ("23451234", "0", "Nokia 7650")
+        padded = (*valid[:2], valid[2].ljust(500))
+        self.assertIn(valid[0], prepare.merge(table(OPTUS, [padded]), table(MOAZ, [])))
+        for row in [valid[:-1], (*valid, "лишнее"), (*valid[:2], "A\0B"), (*valid[:2], "A" * 501)]:
+            with self.subTest(row=row), self.assertRaisesRegex(ValueError, "Повреждена строка 2"):
+                prepare.merge(table(OPTUS, [row]), table(MOAZ, []))
+        with self.assertRaisesRegex(ValueError, "Пустой справочник"):
             prepare.encode({}, "2026-12-15", "2026-12-03")
 
-    def test_one_large_export_does_not_mask_a_truncated_second_one(self):
-        with self.assertRaisesRegex(ValueError, "MoazEb"):
-            prepare.merge(
-                table(["TAC", "Blocked", "Model"], [("23451234", "0", "Nokia 7650")]),
-                table(["Brand", "TAC", "SPECS"], []),
-                minimum=1,
-            )
+    def test_minimum_counts_distinct_codes_per_source(self):
+        first = [("23451234", "0", "Nokia 7650"), ("23451235", "0", "Nokia 3310")]
+        second = [("Nokia", "23451234", "Nokia 7650"), ("Nokia", "23451235", "Nokia 3310")]
+        rows = prepare.merge(table(OPTUS, first), table(MOAZ, second), minimum=2)
+        self.assertEqual(set(rows), {"23451234", "23451235"})
+        for source, optus, moaz in [
+            ("Optus", first[:1] * 2, second),
+            ("MoazEb", first, second[:1] * 2),
+            ("MoazEb", first, []),
+        ]:
+            with self.subTest(source=source, rows=len(moaz)), self.assertRaisesRegex(ValueError, source):
+                prepare.merge(table(OPTUS, optus), table(MOAZ, moaz), minimum=2)
 
     def test_repeated_brand_and_missing_model_are_not_fields(self):
         rows = compile_samples(
@@ -130,10 +148,13 @@ class CatalogTests(unittest.TestCase):
              ("Google", "12345673", "Google G7SWN, Google G7SWN"),
              ("Samsung", "12345674", "Samsung S23")],
         )
-        for code in ["12345671", "12345672"]:
-            self.assertEqual(len(rows[code]), 2)
-        self.assertEqual(len(rows["12345673"]), 1)
-        self.assertEqual(len(rows["12345674"]), 2)
+        for code, models in [
+            ("12345671", ["S23", "Galaxy S21 Ultra"]),
+            ("12345672", ["17", "18 Pro"]),
+            ("12345673", ["Pixel 11 Pro"]),
+            ("12345674", ["S23", "Galaxy S23 Ultra"]),
+        ]:
+            self.assertCountEqual([row[2] for row in rows[code]], models, code)
 
     def test_offsets_and_deduplication(self):
         rows = compile_samples(
@@ -143,9 +164,9 @@ class CatalogTests(unittest.TestCase):
         data = prepare.encode(rows, "2026-12-15", "2026-12-03")
         self.assertEqual(data[:24], b"TAC1" + struct.pack(">I", 3) + b"2026121520261203")
         index = list(struct.iter_unpack(">II", data[24:48]))
-        self.assertEqual([key for key, _ in index], [1, 77777771, 77777772])
-        self.assertEqual(index[1][1], index[2][1])
-        self.assertEqual(data[48 + index[1][1]:], b"O\tNokia\t1234\t\0")
+        first = b"O\tNokia\t9999\t\0"
+        self.assertEqual(index, [(1, 0), (77777771, len(first)), (77777772, len(first))])
+        self.assertEqual(data[48:], first + b"O\tNokia\t1234\t\0")
         self.assertEqual(data, prepare.encode(dict(reversed(rows.items())), "2026-12-15", "2026-12-03"))
 
     def test_company_device_type_and_several_model_numbers_are_labels_only(self):
@@ -174,7 +195,11 @@ class CatalogTests(unittest.TestCase):
              ("Google", "12345674", "Google Pixel10a"),
              ("Samsung", "12345675", "Samsung SM-A566B/DS")],
         )
-        for code in ["12345671", "12345672", "12345674"]:
-            self.assertEqual(len(rows[code]), 2)
+        for code, models in [
+            ("12345671", ["IPHONE15", "IPHONE 14"]),
+            ("12345672", ["S23FE", "GALAXY S23 ULTRA"]),
+            ("12345674", ["PIXEL10A", "PIXEL 10 PRO"]),
+        ]:
+            self.assertCountEqual([row[2].upper() for row in rows[code]], models, code)
         self.assertEqual(rows["12345673"], [("B", "Apple", "iPhone 15", "Apple Inc.")])
         self.assertEqual(rows["12345675"], [("O", "Samsung", "Galaxy A56 5G", "Samsung Electronics")])

@@ -121,6 +121,8 @@ test('Rust проходит один раз на каждой ОС, на Linux �
 	assert.ok(postgres.env.MW_TEST_PG_URL);
 	assert.ok(rust.steps.some(step => step.run === 'cargo check --workspace --locked'));
 	assert.ok(rust.steps.some(step => step.run?.startsWith('cargo clippy --workspace --all-targets')));
+	const catalog = rust.steps.filter(step => step.run === 'python3 -I -B -m unittest discover -s crates/mw-core/tac');
+	assert.deepEqual(catalog.map(step => step.if), ["runner.os == 'Linux'"]);
 	for (const job of [rust, postgres]) assert.equal(job.env.CARGO_PROFILE_TEST_DEBUG, '0');
 });
 

@@ -43,6 +43,8 @@ cargo test --locked --workspace --test clients duplicates_filter_is_fast_on_many
 
 В [CI](../../.github/workflows/ci.yml) задание `postgres` выполняет весь набор Rust на Linux с обеими базами и отдельный замер фильтра. Задание `rust` на Linux проверяет форматирование, сборку без тестовых зависимостей и Clippy. На Windows в `rust` входят Clippy и весь набор тестов с SQLite.
 
+При проверке [подготовки справочника моделей по TAC](../../crates/mw-core/tac/README.md) выполните из корня проекта `python3 -I -B -m unittest discover -s crates/mw-core/tac`. Тесты используют синтетические таблицы. В CI они входят в задание `rust` на Linux.
+
 ### Rust и Tauri
 
 Для полного набора выполните эту последовательность из корня проекта и отдельно из `apps/desktop/src-tauri`. Команда `cargo check` проверяет рабочий код без dev-зависимостей.
