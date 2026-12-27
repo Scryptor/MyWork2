@@ -173,3 +173,43 @@ it('warns about a text-only barcode and clears the warning on a new preview', as
 	await vi.advanceTimersByTimeAsync(400);
 	expect(screen.queryByText(/Штрихкод не помещается/)).toBeNull();
 });
+
+it('подтверждает только загруженные страницы текущей ревизии и отклоняет старую картинку и ошибку', async () => {
+	vi.useFakeTimers();
+	let id = 0;
+	vi.stubGlobal('URL', { createObjectURL: () => 'blob:act' + ++id, revokeObjectURL: vi.fn() });
+	const onvalidate = vi.fn();
+	const template = templateOf('intake_act', []);
+	const termsDraft = { group: 'issue' as const, value: { text: 'Мои условия', formatted: true } };
+	const pages = { ...PAGES, pages: ['iVBORw0KGgo=', 'iVBORw0KGgo='] };
+	previewTemplate
+		.mockResolvedValueOnce(pages)
+		.mockResolvedValueOnce(pages)
+		.mockRejectedValueOnce(new ApiError(403, 'forbidden', 'Нет права', null));
+	const { rerender } = render(TemplatePreview, {
+		kind: 'intake_act',
+		template,
+		orderId: null,
+		revision: 1,
+		termsDraft,
+		onvalidate
+	});
+	await vi.advanceTimersByTimeAsync(400);
+	expect(previewTemplate.mock.calls[0]![1].terms_draft).toEqual(termsDraft);
+	const old = screen.getAllByRole('img');
+	await fireEvent.load(old[0]!);
+	expect(onvalidate).not.toHaveBeenCalledWith(1, true);
+	await rerender({ revision: 2, termsDraft: null });
+	await fireEvent.load(old[1]!);
+	expect(onvalidate).not.toHaveBeenCalledWith(2, true);
+	await vi.advanceTimersByTimeAsync(400);
+	expect(previewTemplate.mock.calls[1]![1]).not.toHaveProperty('terms_draft');
+	const current = screen.getAllByRole('img');
+	await fireEvent.load(current[0]!);
+	expect(onvalidate).not.toHaveBeenCalledWith(2, true);
+	await fireEvent.load(current[1]!);
+	expect(onvalidate).toHaveBeenLastCalledWith(2, true);
+	await rerender({ revision: 3 });
+	await vi.advanceTimersByTimeAsync(400);
+	expect(onvalidate).toHaveBeenLastCalledWith(3, false, expect.objectContaining({ status: 403 }));
+});

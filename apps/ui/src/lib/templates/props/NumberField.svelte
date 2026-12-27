@@ -2,7 +2,8 @@
      model (`Template::validate`) is an edit at once; anything else stays in the field with its mistake,
      shown once the field is left, and is not sent. `nullable`: an empty field is null. -->
 <script lang="ts">
-	import { untrack } from 'svelte';
+	import { getContext, onDestroy, untrack } from 'svelte';
+	import { SHEET_CONTEXT, type SheetDraft } from '../sheet-draft.svelte.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import { formatMm, parseMm } from '#lib/print/settings.svelte.js';
 	import TextInput from '#lib/ui/TextInput.svelte';
@@ -27,6 +28,9 @@
 	} = $props();
 
 	const t = ru.templates;
+	const sheet = getContext<(() => SheetDraft | null) | undefined>(SHEET_CONTEXT);
+	const field = Symbol();
+	onDestroy(() => sheet?.()?.invalidField(field, false));
 	/** What is typed while the field is in use; null: the field shows the value. */
 	let draft = $state<string | null>(null);
 	let error = $state<string | undefined>();
@@ -34,6 +38,7 @@
 	$effect.pre(() => {
 		if (value === last) return;
 		last = value;
+		untrack(() => sheet?.()?.invalidField(field, false));
 		draft = null;
 		error = undefined;
 	});
@@ -48,6 +53,7 @@
 	function input(text: string) {
 		draft = text;
 		const wrong = mistake(text);
+		sheet?.()?.invalidField(field, wrong !== undefined);
 		if (wrong === undefined) {
 			error = undefined;
 			last = text.trim() === '' ? null : parseMm(text);

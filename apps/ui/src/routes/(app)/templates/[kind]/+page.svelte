@@ -28,12 +28,23 @@
 	let editor = $state.raw<TemplateEditor | null>(null);
 	// One editor per template shown: another document (or the screen left) saves the old one's changes.
 	$effect(() => {
-		if (!canEdit) return;
 		const initial = data.template;
-		const ed = untrack(() => createTemplateEditor(initial));
+		const termsInfo = data.termsInfo;
+		const user = data.me.user_id;
+		const server = data.server;
+		if (!data.me.permissions.includes('settings_manage')) return;
+		const ed = untrack(() =>
+			createTemplateEditor(initial, {
+				termsInfo,
+				can: () => app.can('settings_manage'),
+				current: () => server === app.server && app.me.user_id === user,
+				refreshAccess: () => app.refreshMe()
+			})
+		);
 		editor = ed;
 		return () => {
 			if (editor === ed) editor = null;
+			reply(false);
 			closeTemplateEditor(ed);
 		};
 	});
@@ -55,6 +66,8 @@
 
 	/** Own changes saved before the editor is left; false: stay (the toast or the question says why). */
 	async function saved(ed: TemplateEditor): Promise<boolean> {
+		if (ed.sheet && !(await ed.sheet.leave())) return false;
+		if (editor !== ed || !ed.current) return false;
 		if (!ed.unsaved) return true;
 		const ok = await ed.leave(ask);
 		if (!ok && editor === ed && ed.conflict === null)
@@ -64,19 +77,23 @@
 
 	// Any way out (a link, the document chosen above, the browser's «Назад») waits for the save, then goes
 	// on. Closing or reloading the tab gets the browser's own question; the sign-in page is not held.
-	leaveGuard<TemplateEditor>({ editor: () => editor, unsaved: (ed) => ed.unsaved, saved });
+	leaveGuard<TemplateEditor>({
+		editor: () => editor,
+		unsaved: (ed) => ed.unsaved || !!ed.sheet?.active || !!ed.sheet?.starting,
+		saved
+	});
 </script>
 
 <svelte:head><title>{t.title} · {documentName(data.template.kind)}</title></svelte:head>
 
-{#if !canEdit}
+{#if !editor || (!canEdit && !editor.sheet?.active && !editor.unsaved)}
 	<div class="locked">
 		<h1>{t.title}</h1>
 		<Callout tone="info">{t.noRight(ru.permissions.settings_manage.label)}</Callout>
 	</div>
-{:else if editor}
+{:else}
 	{#key editor}
-		<Editor {editor} />
+		<Editor {editor} termsInfo={data.termsInfo} />
 	{/key}
 {/if}
 

@@ -160,7 +160,7 @@
 			toast.show({ message: why || errorMessage(e), tone: 'danger' });
 			return;
 		}
-		if (closed || editor !== ed) return;
+		if (closed || editor !== ed || ed.sheet?.active || ed.sheet?.starting || !ed.current) return;
 		const now = ed.template;
 		const block = blockAt(now, path);
 		if (!block || !sameValue(block, asked)) return;
@@ -177,7 +177,10 @@
 	}
 
 	const addItems = $derived<MenuItem[]>(
-		BLOCK_TYPES.map((type) => ({ label: t.blockTypes[type], onselect: () => add(type) }))
+		BLOCK_TYPES.map((type) => ({
+			label: t.blockTypes[type],
+			onselect: () => editor.transition(() => add(type))
+		}))
 	);
 
 	/** «В колонку N» of a top-level block: the end of every column it may go into. */
@@ -185,13 +188,21 @@
 		return intoColumnTargets(template, path).map(({ column, block, to }) => {
 			const label =
 				columnBlocks.length > 1 ? t.toColumnOf(column + 1, block + 1) : t.toColumn(column + 1);
-			return { label, icon: ArrowRightToLine, onselect: () => move(path, to) };
+			return {
+				label,
+				icon: ArrowRightToLine,
+				onselect: () => editor.transition(() => move(path, to))
+			};
 		});
 	}
 
 	function menuOf(e: Entry): MenuItem[] {
 		const out: MenuItem[] = [
-			{ label: t.duplicate, icon: Copy, onselect: () => duplicate(e.path) },
+			{
+				label: t.duplicate,
+				icon: Copy,
+				onselect: () => editor.transition(() => duplicate(e.path))
+			},
 			...intoColumns(e.path)
 		];
 		if (e.path.length === 3) {
@@ -199,15 +210,24 @@
 			out.push({
 				label: t.outOfColumns,
 				icon: ArrowLeftFromLine,
-				onselect: () => move(e.path, to)
+				onselect: () => editor.transition(() => move(e.path, to))
 			});
 		}
 		if (!template.blocks[e.path[0]!]!.print?.band && convertible(e.block)) {
-			out.push({ label: t.toCode, icon: Code, onselect: () => void toCode(e.path) });
+			out.push({
+				label: t.toCode,
+				icon: Code,
+				onselect: () => editor.transition(() => void toCode(e.path))
+			});
 		}
 		out.push(
 			{ separator: true },
-			{ label: t.remove, icon: Trash2, danger: true, onselect: () => remove(e.path) }
+			{
+				label: t.remove,
+				icon: Trash2,
+				danger: true,
+				onselect: () => editor.transition(() => remove(e.path))
+			}
 		);
 		return out;
 	}
@@ -222,7 +242,8 @@
 			class="pick"
 			class:on={same(selected, e.path)}
 			aria-pressed={same(selected, e.path)}
-			onclick={() => editor.select(e.path)}><span class="text">{label}</span></button
+			onclick={() => editor.transition(() => editor.select(e.path))}
+			><span class="text">{label}</span></button
 		>
 		<DropdownMenu items={menuOf(e)} label={t.blockActions(label)}>
 			{#snippet trigger(props)}
@@ -252,7 +273,7 @@
 						key={(x) => x.key}
 						label={(x) => blockLabel(x.block, app.settings.firm_links)}
 						row={item}
-						onreorder={(order) => reorderIn([e.index, c], order)}
+						onreorder={(order) => editor.transition(() => reorderIn([e.index, c], order))}
 					/>
 				{/if}
 			</div>
@@ -266,7 +287,7 @@
 		class="pick page"
 		class:on={selected === 'page'}
 		aria-pressed={selected === 'page'}
-		onclick={() => editor.select('page')}
+		onclick={() => editor.transition(() => editor.select('page'))}
 	>
 		<FileText size={16} aria-hidden="true" />
 		<span class="text">{t.page}</span>
@@ -276,7 +297,7 @@
 		key={(e) => e.key}
 		label={(e) => blockLabel(e.block, app.settings.firm_links)}
 		row={top}
-		onreorder={(order) => reorderIn([], order)}
+		onreorder={(order) => editor.transition(() => reorderIn([], order))}
 	/>
 	<div>
 		<DropdownMenu items={addItems} label={t.addBlock}>

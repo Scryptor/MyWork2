@@ -118,3 +118,16 @@ describe('createOrderSearch', () => {
 		expect(find).not.toHaveBeenCalled();
 	});
 });
+
+it('при отказе сменить пример возвращает прежнюю подпись, при подтверждении показывает выбранный заказ', async () => {
+	const search = setup(async () => [choice(7)]);
+	search.setText('7');
+	await vi.advanceTimersByTimeAsync(250);
+	search.setText('№ 7 · Тест');
+	search.leave();
+	expect(search.text).toBe(SAMPLE);
+	expect(search.orderId).toBeNull();
+	search.pick('№ 7 · Тест');
+	expect(search.text).toBe('№ 7 · Тест');
+	expect(search.orderId).toBe(7);
+});

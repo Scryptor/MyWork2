@@ -1,6 +1,6 @@
 import { error } from '@sveltejs/kit';
 import type { DocumentKind } from '$api/DocumentKind';
-import { getTemplate } from '#lib/api/document-templates.js';
+import { getDocumentTermsOrNull, getTemplate } from '#lib/api/document-templates.js';
 import { failLoad } from '#lib/app/load-error.js';
 import { ru } from '#lib/i18n/ru.js';
 import type { PageLoad } from './$types';
@@ -22,9 +22,15 @@ export const load: PageLoad = async ({ params, parent }) => {
 	const kind = EDITABLE.find((k) => k === params.kind);
 	if (kind === undefined) error(404, ru.templates.notFound);
 	// The session first: the program's layout signs in or sets up before anything is asked for.
-	await parent();
+	const { me } = await parent();
 	try {
-		return { template: await getTemplate(kind) };
+		const [template, termsInfo] = await Promise.all([
+			getTemplate(kind),
+			me.permissions.includes('settings_manage') && kind.endsWith('_act')
+				? getDocumentTermsOrNull()
+				: null
+		]);
+		return { template, termsInfo };
 	} catch (e) {
 		failLoad(e);
 	}

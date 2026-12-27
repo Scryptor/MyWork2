@@ -81,3 +81,35 @@ it('отмена после отказа убирает ошибку и не п�
 	expect(draft.error).toBeNull();
 	expect(updateSettings).toHaveBeenCalledTimes(1);
 });
+
+it('снимки исходной и отправленной пары не меняются при правке входных объектов', async () => {
+	const original = { ...initial };
+	const draft = createDocumentTerms('issue', original);
+	original.text = 'Изменение после открытия';
+	draft.value.text = 'Изменение прочитанной пары';
+	draft.cancel();
+	expect(draft.value).toEqual(initial);
+
+	const first = { ...next };
+	const response = Promise.withResolvers<object>();
+	updateSettings.mockReturnValueOnce(response.promise);
+	draft.preview(first);
+	const writing = draft.save();
+	first.text = 'Во время записи';
+	first.formatted = false;
+	draft.value.text = 'После отправки';
+	response.resolve({ issue_terms: next.text, issue_terms_formatted: true });
+	expect(await writing).toBe(true);
+	expect(draft.value).toEqual(next);
+	expect(updateSettings).toHaveBeenCalledExactlyOnceWith({
+		issue_terms: next.text,
+		issue_terms_guard: { expected: initial, formatted: true }
+	});
+	draft.preview(first);
+	updateSettings.mockResolvedValueOnce({ issue_terms: first.text, issue_terms_formatted: false });
+	expect(await draft.save()).toBe(true);
+	expect(updateSettings).toHaveBeenLastCalledWith({
+		issue_terms: first.text,
+		issue_terms_guard: { expected: next, formatted: false }
+	});
+});

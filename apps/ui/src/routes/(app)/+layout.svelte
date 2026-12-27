@@ -47,6 +47,7 @@
 	import { loginPath } from '#lib/app/login.js';
 	import { clearLoginNotices, queueLoginNotice, queueExpiryNotice } from '#lib/app/login-notice.js';
 	import {
+		confirmSessionEnd,
 		discardQueues,
 		resetSession,
 		sessionEpoch,
@@ -166,6 +167,7 @@
 	let leaving = false;
 	async function settleOrAsk(reason: Reason): Promise<Decision> {
 		const epoch = sessionEpoch();
+		if (question || !(await confirmSessionEnd()) || epoch !== sessionEpoch()) return 'stay';
 		const saved = await settleQueues();
 		if (epoch !== sessionEpoch() || question) return 'stay';
 		if (saved) return 'settled';

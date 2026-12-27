@@ -232,6 +232,195 @@ test.describe('the editor', () => {
 		await expect(page.getByRole('combobox', { name: 'Документ' })).toContainText(name);
 	});
 
+	test('черновик листа сохраняется по галочке и отменяется одним шагом', async ({
+		page,
+		request
+	}, info) => {
+		const { kind } = documentOf(info);
+		const before = await fetchTemplate(request, kind);
+		let writes = 0;
+		page.on('request', (req) => {
+			if (req.method() === 'PUT' && req.url().endsWith('/document-templates/' + kind)) writes++;
+		});
+		await openEditor(page, info);
+		const signatures = blocks(page)
+			.getByRole('button', { name: /^Подписи ·/ })
+			.first();
+		await signatures.click();
+		const left = props(page).getByRole('textbox', { name: 'Слева', exact: true });
+		const original = await left.inputValue();
+		const begin = props(page).getByRole('button', { name: 'Править на листе' });
+		const save = page.getByRole('main').getByRole('button', { name: 'Сохранить', exact: true });
+		await begin.click();
+		const own = uniq('Моя подпись');
+		await left.fill(own);
+		await expect(save).toBeEnabled();
+		await page.getByRole('heading', { name: 'Редактор шаблонов' }).click();
+		await page.keyboard.press('Escape');
+		await expect(left).toHaveValue(original);
+		await begin.click();
+		await left.fill(own);
+		await item(page, 'Страница').click();
+		const dialog = page.getByRole('dialog', { name: 'Сохранить правку листа?' });
+		await dialog.getByRole('button', { name: 'Остаться' }).click();
+		await expect(left).toHaveValue(own);
+		await expect(save).toBeEnabled();
+		expect(writes).toBe(0);
+		await save.click();
+		await expect(begin).toBeVisible();
+		expect(writes).toBe(1);
+		expect((await fetchTemplate(request, kind)).version).toBe(before.version + 1);
+		await page.getByRole('heading', { name: 'Редактор шаблонов' }).click();
+		await page.keyboard.press('ControlOrMeta+z');
+		await expect(left).toHaveValue(original);
+		await expect
+			.poll(async () => (await fetchTemplate(request, kind)).template)
+			.toEqual(before.template);
+		await expect(page.getByRole('button', { name: 'Отменить', exact: true })).toBeDisabled();
+	});
+
+	test('черновик листа защищён при смене шаблона, отмене и переходе к настройкам', async ({
+		page,
+		request
+	}, info) => {
+		const { kind } = documentOf(info);
+		const before = await fetchTemplate(request, kind);
+		await openEditor(page, info);
+		await blocks(page)
+			.getByRole('button', { name: /^Подписи ·/ })
+			.first()
+			.click();
+		const left = props(page).getByRole('textbox', { name: 'Слева', exact: true });
+		const original = await left.inputValue();
+		const begin = props(page).getByRole('button', { name: 'Править на листе' });
+		const dialog = page.getByRole('dialog', { name: 'Сохранить правку листа?' });
+		await begin.click();
+		await left.fill(uniq('Подпись'));
+		await page.getByRole('button', { name: 'Готовые шаблоны' }).click();
+		await page.getByRole('menuitem', { name: 'Как в MyWork 2', exact: true }).click();
+		await dialog.getByRole('button', { name: 'Остаться' }).click();
+		await expect(left).not.toHaveValue(original);
+		const back = page.getByRole('link', { name: 'Документы и реквизиты' }).first();
+		await back.click();
+		await dialog.getByRole('button', { name: 'Отменить правку' }).click();
+		await expect(page).toHaveURL(/\/settings\/documents$/);
+		expect((await fetchTemplate(request, kind)).version).toBe(before.version);
+		await openEditor(page, info);
+		await blocks(page)
+			.getByRole('button', { name: /^Подписи ·/ })
+			.first()
+			.click();
+		await begin.click();
+		const mark = uniq('Подпись');
+		await left.fill(mark);
+		await back.click();
+		await dialog.getByRole('button', { name: 'Сохранить', exact: true }).click();
+		await expect(page).toHaveURL(/\/settings\/documents$/);
+		const saved = await fetchTemplate(request, kind);
+		expect(saved.version).toBe(before.version + 1);
+		expect(
+			allBlocks(saved.template).some((b) => b.body.type === 'signatures' && b.body.left === mark)
+		).toBe(true);
+	});
+
+	test('черновик листа не подменяет правку другого рабочего места без сравнения', async ({
+		page,
+		request
+	}, info) => {
+		const { kind } = documentOf(info);
+		const before = await fetchTemplate(request, kind);
+		await openEditor(page, info);
+		await blocks(page)
+			.getByRole('button', { name: /^Подписи ·/ })
+			.first()
+			.click();
+		await props(page).getByRole('button', { name: 'Править на листе' }).click();
+		const left = props(page).getByRole('textbox', { name: 'Слева', exact: true });
+		const mark = uniq('Моя подпись');
+		await left.fill(mark);
+		const other = { ...before.template, font_size_pt: before.template.font_size_pt + 1 };
+		const put = await request.put('/api/v1/document-templates/' + kind, {
+			data: { template: other, version: before.version }
+		});
+		expect(put.ok()).toBe(true);
+		const save = page.getByRole('main').getByRole('button', { name: 'Сохранить', exact: true });
+		await save.click();
+		await page.getByRole('button', { name: 'Сравнить версии' }).click();
+		const dialog = page.getByRole('dialog', { name: 'Сравнить версии' });
+		await expect(dialog.getByRole('img', { name: /^Страница 1 из/ })).toHaveCount(2);
+		await dialog.getByRole('button', { name: 'Оставить моё' }).click();
+		await expect(left).toHaveValue(mark);
+		await expect(save).toBeEnabled();
+		expect((await fetchTemplate(request, kind)).template).toEqual(other);
+		await save.click();
+		await expect(props(page).getByRole('button', { name: 'Править на листе' })).toBeVisible();
+		const mine = await fetchTemplate(request, kind);
+		expect(mine.version).toBe(before.version + 2);
+		expect(
+			allBlocks(mine.template).some((b) => b.body.type === 'signatures' && b.body.left === mark)
+		).toBe(true);
+		await page.getByRole('heading', { name: 'Редактор шаблонов' }).click();
+		await page.keyboard.press('ControlOrMeta+z');
+		await expect.poll(async () => (await fetchTemplate(request, kind)).template).toEqual(other);
+	});
+
+	test('черновик листа блокирует неверное число, проверяет смену заказа и импорт', async ({
+		page,
+		request
+	}, info) => {
+		const { kind } = documentOf(info);
+		const client = uniq('Образцов');
+		const order = await createOrder(request, { clientName: client });
+		const before = await fetchTemplate(request, kind);
+		await openEditor(page, info);
+		await item(page, 'Штрихкод').first().click();
+		await props(page).getByRole('button', { name: 'Править на листе' }).click();
+		const height = props(page).getByRole('textbox', { name: 'Высота, мм', exact: true });
+		const save = page.getByRole('main').getByRole('button', { name: 'Сохранить', exact: true });
+		await height.fill('13');
+		await expect(save).toBeEnabled();
+		await height.fill('900');
+		await expect(save).toBeDisabled();
+		const field = page.getByRole('combobox', { name: 'Заказ для примера' });
+		await field.fill(client);
+		await page.getByRole('option', { name: new RegExp('№ ' + order.id + '\\b') }).click();
+		const dialog = page.getByRole('dialog', { name: 'Сохранить правку листа?' });
+		await expect(dialog.getByRole('button', { name: 'Сохранить', exact: true })).toBeDisabled();
+		await dialog.getByRole('button', { name: 'Остаться' }).click();
+		await expect(field).toHaveValue('Пример');
+		await expect(height).toHaveValue('900');
+		await height.fill('14');
+		await expect(save).toBeEnabled();
+		await page.getByRole('button', { name: 'Файл', exact: true }).click();
+		await page.getByRole('menuitem', { name: 'Загрузить из файла…' }).click();
+		await dialog.getByRole('button', { name: 'Остаться' }).click();
+		await expect(height).toHaveValue('14');
+		await height.press('Escape');
+		await expect(props(page).getByRole('button', { name: 'Править на листе' })).toBeVisible();
+		expect((await fetchTemplate(request, kind)).version).toBe(before.version);
+	});
+
+	test('старый сервер оставляет редактор блоков и просмотр без новых параметров', async ({
+		page
+	}, info) => {
+		await page.route('**/api/v1/document-terms', (route) =>
+			route.fulfill({ status: 404, json: { code: 'not_found', message: 'Нет маршрута' } })
+		);
+		const preview = page.waitForRequest(
+			(req) => req.url().endsWith('/preview') && req.method() === 'POST'
+		);
+		await openEditor(page, info);
+		await blocks(page)
+			.getByRole('button', { name: /^Подписи ·/ })
+			.first()
+			.click();
+		await expect(props(page).getByRole('textbox', { name: 'Слева', exact: true })).toBeVisible();
+		await expect(props(page).getByRole('button', { name: 'Править на листе' })).toHaveCount(0);
+		const body = (await preview).postDataJSON();
+		expect(body).not.toHaveProperty('include_regions');
+		expect(body).not.toHaveProperty('terms_draft');
+	});
+
 	test('adds_text_block_and_saves', async ({ page, request }, info) => {
 		const { kind } = documentOf(info);
 		const mark = uniq('Строка');

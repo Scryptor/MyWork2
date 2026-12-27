@@ -18,8 +18,8 @@ export function createDocumentTerms(
 			save: updateSettings,
 			refresh: () => app.refreshCatalogs()
 		});
-	let original = initial;
-	let value = $state.raw(initial);
+	let original = { ...initial };
+	let value = $state.raw(original);
 	let writing: Promise<boolean> | null = null;
 
 	async function commit(): Promise<boolean> {
@@ -28,7 +28,8 @@ export function createDocumentTerms(
 			if (!shared) terms.discard();
 			return true;
 		}
-		if (!terms.confirm(original, value)) return false;
+		const sent = { ...value };
+		if (!terms.confirm(original, sent)) return false;
 		try {
 			await terms.flush();
 		} catch {
@@ -36,22 +37,22 @@ export function createDocumentTerms(
 			return false;
 		}
 		if (terms.pending) return false;
-		original = value;
+		original = sent;
 		return true;
 	}
 
 	return {
 		get value() {
-			return value;
+			return { ...value };
 		},
 		get conflict() {
-			return terms.conflict;
+			return terms.conflict && { ...terms.conflict };
 		},
 		get error() {
 			return terms.error;
 		},
 		preview(next: TermsValue) {
-			if (!writing) value = next;
+			if (!writing) value = { ...next };
 		},
 		save(): Promise<boolean> {
 			return (writing ??= commit().finally(() => {
@@ -62,6 +63,11 @@ export function createDocumentTerms(
 			if (writing) return;
 			if (!shared) terms.discard();
 			value = original;
+		},
+		dispose() {
+			if (shared) return;
+			terms.discard();
+			terms.dispose();
 		}
 	};
 }

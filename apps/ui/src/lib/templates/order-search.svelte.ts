@@ -86,11 +86,12 @@ export function createOrderSearch(o: {
 			const id = idOf(label);
 			if (id === undefined) return;
 			orderId = id;
+			text = label;
 			// The sample is the end of the search: the orders it found are not offered next time.
 			if (id === null) found = [];
 		},
 		leave() {
-			if (idOf(text) === undefined) text = shown();
+			if (idOf(text) !== orderId) text = shown();
 		},
 		dispose() {
 			clearTimeout(timer);

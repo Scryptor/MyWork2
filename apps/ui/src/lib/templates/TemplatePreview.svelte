@@ -9,6 +9,7 @@
 	import type { DocumentKind } from '$api/DocumentKind';
 	import type { DocumentPages } from '$api/DocumentPages';
 	import type { Template } from '$api/Template';
+	import type { TermsDraft } from '$api/TermsDraft';
 	import type { TemplatePreview } from '$api/TemplatePreview';
 	import { ApiError, errorMessage } from '#lib/api/client.js';
 	import { previewTemplate } from '#lib/api/document-templates.js';
@@ -19,7 +20,7 @@
 	import Callout from '#lib/ui/Callout.svelte';
 	import Button from '#lib/ui/Button.svelte';
 	import Skeleton from '#lib/ui/Skeleton.svelte';
-	import { onDestroy } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
 	import { templateErrors } from './editor.svelte.js';
 	import { createPreviewQueue } from './preview-queue.js';
 
@@ -27,12 +28,18 @@
 		kind,
 		template,
 		orderId,
+		revision = 0,
+		termsDraft,
+		onvalidate,
 		ondiagnostics
 	}: {
 		kind: DocumentKind;
 		template: Template;
 		/** The order whose data is shown; null: the sample. */
 		orderId: number | null;
+		revision?: number;
+		termsDraft?: TermsDraft | null;
+		onvalidate?: (revision: number, valid: boolean, cause?: unknown) => void;
 		/**
 		 * The errors of own code of the newest answer: those of a refused model, none after any other
 		 * answer, so no mark stays on code it may no longer fit.
@@ -50,17 +57,36 @@
 	let barcodeTextOnly = $state(false);
 	let qrMinSizeMm = $state<DocumentPages['qr_min_size_mm']>(null);
 
+	let sentRevision = 0;
+	let pending: string[] = [];
+
+	// Ответ сервера без загрузившейся страницы не является проверенным видом правки.
+	function loadedPage(url: string, success: boolean) {
+		if (sentRevision !== revision || !pending.includes(url)) return;
+		if (!success) {
+			pending = [];
+			failure = { lines: [ru.print.pagesFailed], retry: true };
+			onvalidate?.(sentRevision, false);
+			return;
+		}
+		pending = pending.filter((page) => page !== url);
+		if (!pending.length) onvalidate?.(sentRevision, true);
+	}
+
 	function show(doc: DocumentPages) {
 		let made: string[];
 		try {
 			made = pageUrls(doc.pages);
+			if (onvalidate && !made.length) throw new Error(ru.print.pagesFailed);
 		} catch {
 			failure = { lines: [ru.print.pagesFailed], retry: true };
 			loaded = true;
+			onvalidate?.(sentRevision, false);
 			return;
 		}
 		freeUrls(urls);
 		urls = made;
+		pending = onvalidate && !doc.standard_fallback ? made : [];
 		barcodeTextOnly = doc.barcode_text_only;
 		qrMinSizeMm = doc.qr_min_size_mm ?? null;
 		failure = null;
@@ -72,10 +98,13 @@
 		{
 			delayMs: 400,
 			onresult: (doc) => {
+				if (sentRevision !== revision) return;
 				ondiagnostics?.([]);
 				show(doc);
 			},
 			onerror: (e) => {
+				if (sentRevision !== revision) return;
+				onvalidate?.(sentRevision, false, e);
 				ondiagnostics?.(
 					e instanceof ApiError && e.code === 'validation' ? (e.body?.diagnostics ?? []) : []
 				);
@@ -103,7 +132,11 @@
 			offset_y_mm: q.offset_y_mm
 		};
 		if (orderId !== null) body.order_id = orderId;
+		if (termsDraft) body.terms_draft = termsDraft;
 		sent = template;
+		sentRevision = revision;
+		pending = [];
+		untrack(() => onvalidate?.(sentRevision, false));
 		queue.request({ body });
 	});
 
@@ -138,7 +171,12 @@
 		<div class="pages" class:stale={failure !== null}>
 			{#each urls as url, i (url)}
 				<figure class="page">
-					<img src={url} alt={ru.print.page(i + 1, urls.length)} />
+					<img
+						src={url}
+						alt={ru.print.page(i + 1, urls.length)}
+						onload={() => loadedPage(url, true)}
+						onerror={() => loadedPage(url, false)}
+					/>
 					<figcaption aria-hidden="true">{ru.print.page(i + 1, urls.length)}</figcaption>
 				</figure>
 			{/each}

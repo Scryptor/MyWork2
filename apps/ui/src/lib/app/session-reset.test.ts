@@ -10,6 +10,7 @@ import { orderPanel } from '#lib/orders/panel.svelte.js';
 import { savedViews } from '#lib/orders/saved-views.svelte.js';
 import { toast } from '#lib/ui/toast/toast.svelte.js';
 import {
+	confirmSessionEnd,
 	discardQueues,
 	sessionEpoch,
 	hasUnsaved,
@@ -185,5 +186,45 @@ describe('queued actions', () => {
 		await ed.run(action);
 		expect(action).toHaveBeenCalledOnce();
 		ed.dispose();
+	});
+});
+
+describe('явный выбор перед завершением сеанса', () => {
+	it('обычный flush не спрашивает, повторный выход не открывает второе окно', async () => {
+		const reply = Promise.withResolvers<boolean>();
+		const beforeSessionEnd = vi.fn(() => reply.promise);
+		const off = trackQueue({
+			beforeSessionEnd,
+			unsaved: () => true,
+			flush: async () => false,
+			discard: vi.fn()
+		});
+		try {
+			expect(await settleQueues()).toBe(false);
+			expect(beforeSessionEnd).not.toHaveBeenCalled();
+			const first = confirmSessionEnd();
+			expect(await confirmSessionEnd()).toBe(false);
+			expect(beforeSessionEnd).toHaveBeenCalledTimes(1);
+			reply.resolve(false);
+			expect(await first).toBe(false);
+		} finally {
+			off();
+		}
+		expect(await confirmSessionEnd()).toBe(true);
+	});
+	it('после смены сеанса старое подтверждение не даёт выйти из нового', async () => {
+		const pending = Promise.withResolvers<boolean>();
+		const off = trackQueue({
+			beforeSessionEnd: () => pending.promise,
+			unsaved: () => true,
+			flush: async () => false,
+			discard: vi.fn()
+		});
+		const first = confirmSessionEnd();
+		resetSession();
+		off();
+		expect(await confirmSessionEnd()).toBe(true);
+		pending.resolve(true);
+		expect(await first).toBe(false);
 	});
 });

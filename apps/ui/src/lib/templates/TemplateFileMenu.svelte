@@ -63,13 +63,17 @@
 		const ed = editor;
 		try {
 			const text = await file.text();
-			if (closed || editor !== ed) return;
+			if (closed || editor !== ed || !ed.current) return;
 			const read = await readTemplateFile(ed.kind, text);
-			if (closed || editor !== ed) return;
+			if (closed || editor !== ed || !ed.current) return;
 			if (read.ok) {
-				onmisfit(null);
-				ed.edit(read.template);
-				toast.show({ message: t.fileLoaded, tone: 'success' });
+				// Пока файл читался, на листе могла начаться ещё одна правка.
+				ed.transition(() => {
+					if (closed || editor !== ed) return;
+					onmisfit(null);
+					ed.edit(read.template);
+					toast.show({ message: t.fileLoaded, tone: 'success' });
+				});
 			} else if (read.problem === 'misfit') {
 				onmisfit(read.messages);
 			} else {
@@ -80,7 +84,7 @@
 				});
 			}
 		} catch (err) {
-			if (closed || editor !== ed) return;
+			if (closed || editor !== ed || !ed.current) return;
 			toast.show({ message: errorMessage(err), tone: 'danger' });
 		}
 	}
@@ -116,10 +120,16 @@
 
 	const items = $derived<MenuItem[]>([
 		{ label: t.saveFile, icon: Download, onselect: () => void save() },
-		{ label: t.loadFile, icon: Upload, onselect: () => input?.click() },
+		{ label: t.loadFile, icon: Upload, onselect: () => editor.transition(() => input?.click()) },
 		...(legacy === null
 			? []
-			: [{ label: t.legacyMenu, icon: History, onselect: () => (legacyOpen = true) }])
+			: [
+					{
+						label: t.legacyMenu,
+						icon: History,
+						onselect: () => editor.transition(() => (legacyOpen = true))
+					}
+				])
 	]);
 </script>
 

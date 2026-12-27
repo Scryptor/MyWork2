@@ -633,3 +633,92 @@ test('a tab signed in without «Запомнить» is not touched when the sam
 	);
 	await other.close();
 });
+
+test('черновик листа при выходе требует отдельного решения даже после паузы', async ({ page }) => {
+	const address = '/templates/blank_intake_act';
+	const mark = uniq('Моя подпись');
+	let writes = 0;
+	page.on('request', (req) => {
+		if (req.method() === 'PUT' && req.url().endsWith('/document-templates/blank_intake_act'))
+			writes++;
+	});
+	const left = page
+		.getByRole('region', { name: 'Свойства' })
+		.getByRole('textbox', { name: 'Слева', exact: true });
+	const choose = async () => {
+		await page
+			.getByRole('button', { name: /^Подписи ·/ })
+			.first()
+			.click();
+	};
+	await page.goto(address);
+	await submitLogin(page);
+	await choose();
+	await page.getByRole('button', { name: 'Править на листе' }).click();
+	await left.fill(mark);
+	await expect(
+		page.getByRole('main').getByRole('button', { name: 'Сохранить', exact: true })
+	).toBeEnabled();
+
+	async function logout() {
+		await page.getByRole('button', { name: /Администратор/ }).click();
+		await page.getByRole('menuitem', { name: 'Выйти' }).click();
+	}
+	const decision = page.getByRole('dialog', { name: 'Сохранить правку листа?' });
+	await logout();
+	await expect(decision).toBeVisible();
+	expect(writes).toBe(0);
+	await decision.getByRole('button', { name: 'Остаться' }).click();
+	await expect(left).toHaveValue(mark);
+	await logout();
+	await decision.getByRole('button', { name: 'Сохранить', exact: true }).click();
+	await expect(page).toHaveURL(/\/login$/);
+	expect(writes).toBe(1);
+	await submitLogin(page);
+	await expect(page).toHaveURL(/\/orders$/);
+	await page.goto(address);
+	await choose();
+	await expect(left).toHaveValue(mark);
+	await page.getByRole('button', { name: 'Править на листе' }).click();
+	await left.fill(uniq('Отмена'));
+	await logout();
+	await decision.getByRole('button', { name: 'Отменить правку' }).click();
+	await expect(page).toHaveURL(/\/login$/);
+	expect(writes).toBe(1);
+});
+
+test('отмена смены пароля оставляет правку листа в редакторе', async ({ page }) => {
+	let writes = 0;
+	await page.route('**/api/v1/auth/password', (route) => {
+		writes++;
+		return route.fulfill({ status: 204 });
+	});
+	page.on('request', (req) => {
+		if (req.method() === 'PUT' && req.url().endsWith('/document-templates/intake_act')) writes++;
+	});
+	await page.goto('/templates/intake_act');
+	await submitLogin(page);
+	await page
+		.getByRole('button', { name: /^Подписи ·/ })
+		.first()
+		.click();
+	await page.getByRole('button', { name: 'Править на листе' }).click();
+	const left = page
+		.getByRole('region', { name: 'Свойства' })
+		.getByRole('textbox', { name: 'Слева', exact: true });
+	const mark = uniq('Моя подпись');
+	await left.fill(mark);
+	await page.getByRole('button', { name: /Администратор/ }).click();
+	await page.getByRole('menuitem', { name: 'Сменить пароль' }).click();
+	const form = page.getByRole('dialog', { name: 'Смена пароля' });
+	await form.getByLabel('Текущий пароль').fill(E2E_ADMIN_PASSWORD);
+	await form.getByLabel(/^Новый пароль/).fill('новый-пароль');
+	await form.getByLabel('Повторите новый пароль').fill('новый-пароль');
+	await form.getByRole('button', { name: /^Сменить пароль/ }).click();
+	const decision = page.getByRole('dialog', { name: 'Сохранить правку листа?' });
+	await decision.getByRole('button', { name: 'Остаться' }).click();
+	await form.getByRole('button', { name: 'Отмена' }).click();
+	await expect(page.getByRole('dialog', { name: 'Есть несохранённые правки' })).toHaveCount(0);
+	await expect(left).toHaveValue(mark);
+	expect(writes).toBe(0);
+});

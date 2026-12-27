@@ -6,12 +6,33 @@
 
 /** An edit queue of an open record. */
 export interface TrackedQueue {
+	/** Действие, для которого нужен явный выбор перед выходом или сменой пароля. */
+	beforeSessionEnd?(): Promise<boolean>;
 	/** Own changes that are not on the server. */
 	unsaved(): boolean;
 	/** Sends what waits; false when something stays unsaved (a failure, a dispute). */
 	flush(): Promise<boolean>;
 	/** Gives the unsaved changes up. */
 	discard(): void;
+}
+
+let confirmingEpoch: number | null = null;
+
+/** Запросить решение отдельно от flush. Фоновые проверки очередей ничего не подтверждают. */
+export async function confirmSessionEnd(): Promise<boolean> {
+	const current = sessionEpoch();
+	if (confirmingEpoch === current) return false;
+	confirmingEpoch = current;
+	try {
+		for (const queue of [...queues]) {
+			if (!queue.beforeSessionEnd || !queues.has(queue)) continue;
+			if (!(await queue.beforeSessionEnd()) || !queues.has(queue) || current !== sessionEpoch())
+				return false;
+		}
+		return current === sessionEpoch();
+	} finally {
+		if (confirmingEpoch === current) confirmingEpoch = null;
+	}
 }
 
 /** How long signing out waits for the queues to empty. */

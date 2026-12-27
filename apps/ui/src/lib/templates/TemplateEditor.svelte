@@ -5,6 +5,8 @@
      show one part at a time. Ctrl/⌘Z outside the fields undoes a step of the template (newer than the
      toasts' own Ctrl/⌘Z, so it wins while the editor is open). -->
 <script lang="ts">
+	import { setContext, tick } from 'svelte';
+	import { SHEET_CONTEXT } from './sheet-draft.svelte.js';
 	import { workspaceKeys, shortcutHint } from '#lib/design/workspace-keys.svelte.js';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import LayoutTemplate from '@lucide/svelte/icons/layout-template';
@@ -15,7 +17,9 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import type { DocumentKind } from '$api/DocumentKind';
-	import { listTemplates } from '#lib/api/document-templates.js';
+	import type { DocumentTermsInfo } from '$api/DocumentTermsInfo';
+	import { errorReason } from '#lib/api/client.js';
+	import { getDocumentTermsOrNull, listTemplates } from '#lib/api/document-templates.js';
 	import { listOrders } from '#lib/api/orders.js';
 	import { registerHotkey } from '#lib/design/hotkeys.svelte.js';
 	import { display } from '#lib/design/prefs.svelte.js';
@@ -31,6 +35,7 @@
 	import SegmentedControl from '#lib/ui/SegmentedControl.svelte';
 	import Select from '#lib/ui/Select.svelte';
 	import BlockList from './BlockList.svelte';
+	import SheetConfirmation from './SheetConfirmation.svelte';
 	import type { TemplateEditor } from './editor.svelte.js';
 	import { createOrderSearch } from './order-search.svelte.js';
 	import { blockAt } from './ops.js';
@@ -39,22 +44,79 @@
 	import TemplatePreview from './TemplatePreview.svelte';
 	import { toast } from '#lib/ui/toast/toast.svelte.js';
 
-	let { editor }: { editor: TemplateEditor } = $props();
+	let { editor, termsInfo }: { editor: TemplateEditor; termsInfo: DocumentTermsInfo | null } =
+		$props();
 
 	const t = ru.templates;
 	const kind = $derived(editor.kind);
+	const sheet = $derived(editor.sheet);
+	setContext(SHEET_CONTEXT, () => sheet);
+	const busy = $derived(sheet?.starting || sheet?.saving);
+	const locked = $derived(!editor.canEdit);
+	let first = true;
+	let reload = $state(0);
+	let info = $state.raw<DocumentTermsInfo | null>(null);
+	let infoError = $state<string | null>(null);
+
+	// Список бланков с подстановкой договора меняется и после импорта, отмены и замены блока кодом.
+	$effect(() => {
+		if (!sheet) return;
+		void editor.version;
+		void reload;
+		if (first) {
+			first = false;
+			info = termsInfo;
+			return;
+		}
+		let current = true;
+		info = null;
+		infoError = null;
+		void getDocumentTermsOrNull().then(
+			(result) => {
+				if (!current || !editor.current) return;
+				info = result;
+				if (!result) infoError = t.sheetUnsupported;
+			},
+			(error) => {
+				if (!current || !editor.current) return;
+				infoError = errorReason(error);
+				editor.refuse(error);
+			}
+		);
+		return () => {
+			current = false;
+		};
+	});
+
+	// Блоки и история остаются на подтверждённой модели. Поля активной правки
+	// работают с тем же снимком, который отправлен на предпросмотр.
+	const properties = $derived.by((): TemplateEditor => {
+		const draft = sheet;
+		if (!draft?.path || draft.mode !== 'template') return editor;
+		return {
+			...editor,
+			selected: draft.path,
+			template: draft.template,
+			edit: (next) => draft.stage(next)
+		};
+	});
+
+	function begin() {
+		if (editor.selected !== 'page' && sheet && info) void sheet.begin(editor.selected);
+	}
 
 	// «Готовые шаблоны»: the variants the server offers for this document; one replaces the template as a
 	// step of the history, which the toast names how to undo.
 	const presetItems = $derived<MenuItem[]>(
 		editor.presets.map((p) => ({
 			label: p.name,
-			onselect: () => {
-				editor.applyPreset(p.template);
-				toast.show({
-					message: t.presetApplied(p.name, shortcutHint(workspaceKeys.value.undo).title)
-				});
-			}
+			onselect: () =>
+				editor.transition(() => {
+					editor.applyPreset(p.template);
+					toast.show({
+						message: t.presetApplied(p.name, shortcutHint(workspaceKeys.value.undo).title)
+					});
+				})
 		}))
 	);
 
@@ -95,13 +157,36 @@
 			}))
 	});
 	$effect(() => () => orders.dispose());
+	const orderId = $derived(withOrder ? orders.orderId : null);
+	function chooseOrder(label: string) {
+		editor.transition(() => orders.pick(label));
+		// Combobox обновляет свою строку вместе с выбором. Пока открыт вопрос,
+		// после этого обновления показываем заказ, который остался на листе.
+		if (sheet?.asking) void tick().then(orders.leave);
+	}
+
+	function undo() {
+		if (editor.canUndo) editor.transition(() => editor.undo());
+	}
+	function redo() {
+		if (editor.canRedo) editor.transition(() => editor.redo());
+	}
+	let propertyPane: HTMLElement;
 
 	// The template's undo and redo, outside the fields: in a field the browser undoes what is typed.
 	$effect(() => {
 		const offs = [
-			registerHotkey(workspaceKeys.value.undo, () => editor.undo()),
-			registerHotkey('Mod+Shift+Z', () => editor.redo()),
-			registerHotkey('Mod+Y', () => editor.redo())
+			registerHotkey(workspaceKeys.value.undo, undo),
+			registerHotkey('Mod+Shift+Z', redo),
+			registerHotkey('Mod+Y', redo),
+			registerHotkey('Escape', () => sheet?.cancel(), {
+				allowInFields: true,
+				when: () =>
+					!!(sheet?.active || sheet?.starting) &&
+					!sheet?.saving &&
+					(propertyPane?.contains(document.activeElement) ||
+						!document.activeElement?.matches('input,textarea,select,[contenteditable]'))
+			})
 		];
 		return () => offs.forEach((off) => off());
 	});
@@ -127,8 +212,11 @@
 
 	function openErrorBlock() {
 		if (!errorBlock) return;
-		editor.select(errorBlock);
-		pane = 'properties';
+		const path = errorBlock;
+		editor.transition(() => {
+			editor.select(path);
+			pane = 'properties';
+		});
 	}
 
 	const PANES: { value: Pane; label: string }[] = [
@@ -147,10 +235,10 @@
 			<h1>{t.title}</h1>
 			<p class="meta">
 				<span>{editor.isStandard ? t.standard : t.custom}</span>
-				<SaveIndicator editor={editor.status} />
+				{#if !sheet?.active}<SaveIndicator editor={editor.status} />{/if}
 			</p>
 		</div>
-		<div class="tools">
+		<div class="tools" inert={locked || busy}>
 			<div class="pick">
 				<Select label={ru.print.document} items={kindItems} bind:value={() => kind, chooseKind} />
 			</div>
@@ -161,7 +249,7 @@
 						items={orders.items}
 						filter={false}
 						bind:value={() => orders.text, orders.setText}
-						onselect={orders.pick}
+						onselect={chooseOrder}
 						onblur={orders.leave}
 					/>
 				</div>
@@ -173,14 +261,14 @@
 					shortcut={workspaceKeys.value.undo}
 					variant="secondary"
 					disabled={!editor.canUndo}
-					onclick={() => editor.undo()}
+					onclick={undo}
 				/>
 				<IconButton
 					label={t.redo}
 					icon={Redo2}
 					variant="secondary"
 					disabled={!editor.canRedo}
-					onclick={() => editor.redo()}
+					onclick={redo}
 				/>
 				<TemplateFileMenu {editor} onmisfit={(m) => (misfit = m)} />
 				{#if presetItems.length > 0}
@@ -193,10 +281,30 @@
 				<Button
 					icon={RotateCcw}
 					disabled={!editor.canReset}
-					onclick={() => editor.resetToStandard()}>{t.reset}</Button
+					onclick={() => editor.transition(() => editor.resetToStandard())}>{t.reset}</Button
 				>
 			</div>
 		</div>
+		{#if locked}
+			<Callout tone="warning" title={t.noRight(ru.permissions.settings_manage.label)}>
+				{#if editor.accessError}{ru.save.accessFailed(editor.accessError)}{/if}
+				{#snippet actions()}
+					<Button size="sm" busy={editor.checkingAccess} onclick={() => void editor.checkAccess()}
+						>{ru.save.checkAccess}</Button
+					>
+				{/snippet}
+			</Callout>
+		{:else if infoError}
+			<Callout tone="danger"
+				>{infoError}
+				{#snippet actions()}
+					<Button size="sm" onclick={() => reload++}>{ru.common.retry}</Button>
+				{/snippet}
+			</Callout>
+		{/if}
+		{#if sheet}
+			<SheetConfirmation draft={sheet} {orderId} canEdit={editor.canEdit} />
+		{/if}
 		{#if editor.printWarning}
 			<Callout tone="warning" title={t.printWarning}>
 				{editor.printWarning}
@@ -232,19 +340,44 @@
 	</header>
 
 	<div class="body">
-		<section class="pane blocks" class:shown={pane === 'blocks'} aria-label={t.blocks}>
+		<section
+			class="pane blocks"
+			class:shown={pane === 'blocks'}
+			aria-label={t.blocks}
+			inert={locked || busy}
+		>
 			<BlockList {editor} />
 		</section>
 		<section class="pane preview" class:shown={pane === 'preview'} aria-label={t.preview}>
 			<TemplatePreview
 				{kind}
-				template={editor.template}
-				orderId={withOrder ? orders.orderId : null}
+				template={sheet?.template ?? editor.template}
+				revision={sheet?.revision}
+				termsDraft={sheet?.terms}
+				{orderId}
+				onvalidate={(revision, valid, error) => {
+					if (sheet) sheet.validate(revision, valid, error);
+					else if (error) editor.refuse(error);
+				}}
 				ondiagnostics={(d) => (editor.diagnostics = d)}
 			/>
 		</section>
-		<section class="pane props" class:shown={pane === 'properties'} aria-label={t.properties}>
-			<Properties {editor} />
+		<section
+			class="pane props"
+			class:shown={pane === 'properties'}
+			aria-label={t.properties}
+			bind:this={propertyPane}
+			inert={locked || busy || sheet?.mode === 'terms'}
+		>
+			{#if sheet && !sheet.active && info && !coding && editor.selected !== 'page'}
+				<div class="begin">
+					<Button size="sm" onclick={begin}>{t.editSheet}</Button>
+					<span>{t.sheetHelp}</span>
+				</div>
+			{/if}
+			{#key sheet?.active}
+				<Properties editor={properties} />
+			{/key}
 		</section>
 	</div>
 </div>
@@ -326,6 +459,15 @@
 	}
 	.props {
 		grid-area: props;
+	}
+	.begin {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-2);
+		margin-bottom: var(--space-3);
+		font-size: var(--text-sm);
+		color: var(--text-2);
 	}
 	/* Wide with a code block chosen: the code as wide as the preview. */
 	:global([data-width='lg']) .coding .body,

@@ -1,0 +1,519 @@
+// @vitest-environment node
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import type { DocumentKind } from '$api/DocumentKind';
+import type { DocumentTemplate } from '$api/DocumentTemplate';
+import type { Template } from '$api/Template';
+import { ApiError } from '#lib/api/client.js';
+import {
+	confirmSessionEnd,
+	discardQueues,
+	hasUnsaved,
+	resetSession,
+	settleQueues
+} from '#lib/app/session-reset.js';
+import { closeTemplateEditor, createTemplateEditor, type TemplateEditor } from './editor.svelte.js';
+
+const updateSettings = vi.hoisted(() => vi.fn());
+const getSettings = vi.hoisted(() => vi.fn());
+vi.mock('#lib/api/catalogs.js', () => ({ updateSettings, getSettings }));
+vi.mock('#lib/app/context.svelte.js', () => ({
+	app: {
+		can: () => true,
+		settings: { issue_terms: 'Позднее обновление', issue_terms_formatted: true },
+		refreshCatalogs: async () => {}
+	}
+}));
+
+const kind = 'intake_act';
+const original: Template = {
+	kind,
+	page: { size: 'a4', landscape: true, margins_mm: { left: 6, right: 6, bottom: 0, top: 6 } },
+	layout: 'two_across',
+	font_size_pt: 9,
+	blocks: [
+		{
+			copies: 'both',
+			body: {
+				type: 'text',
+				text: 'Акт',
+				size_pt: null,
+				bold: false,
+				align: 'left',
+				one_line: false,
+				frame: false,
+				numbered: false
+			}
+		}
+	]
+};
+const initial: DocumentTemplate = {
+	id: 1,
+	kind,
+	template: original,
+	standard: original,
+	custom: false,
+	presets: [],
+	print_warning: null,
+	updated_at: null,
+	version: 4
+};
+const info = {
+	file_version: 7,
+	standard: { text: 'Типовые', formatted: true },
+	intake_kinds: [kind] as DocumentKind[],
+	issue_kinds: [],
+	has_custom_code: false
+};
+const moved = (left: number): Template => ({
+	...original,
+	blocks: [{ ...original.blocks[0]!, print: { left_mm: left, band: false, keep_next: false } }]
+});
+const conflict = new ApiError(409, 'conflict', 'Текст изменён', null);
+const offline = new ApiError(0, 'network', 'Нет сети', null);
+const denied = new ApiError(403, 'forbidden', 'Нет права', null);
+const invalid = new ApiError(422, 'validation', 'Ошибка', null);
+
+let ed: TemplateEditor;
+function open() {
+	let current = initial;
+	const api = {
+		getTemplate: vi.fn(async () => current),
+		saveTemplate: vi.fn(async (_kind: DocumentKind, template: Template, version: number) => {
+			if (JSON.stringify(template) === JSON.stringify(current.template)) return current;
+			if (version !== current.version) throw conflict;
+			current = {
+				...current,
+				template: structuredClone(template),
+				version: version + 1,
+				custom: true
+			};
+			return current;
+		})
+	};
+	const refreshAccess = vi.fn(async () => {});
+	ed = createTemplateEditor(initial, { api, termsInfo: info, refreshAccess });
+	ed.select([0]);
+	return {
+		api,
+		draft: ed.sheet!,
+		refreshAccess,
+		elsewhere(template: Template) {
+			current = { ...current, template, version: current.version + 1 };
+		},
+		current: () => current
+	};
+}
+beforeEach(() => vi.useFakeTimers());
+afterEach(() => {
+	ed?.dispose();
+	vi.resetAllMocks();
+	vi.useRealTimers();
+});
+
+it('sheet_draft_is_one_write', async () => {
+	const { api, draft } = open();
+	expect(await draft.begin([0])).toBe(true);
+	for (let i = 1; i <= 30; i++) draft.stage(moved(i));
+	await vi.advanceTimersByTimeAsync(1500);
+	expect(draft.template).toEqual(moved(30));
+	expect(ed.template).toEqual(original);
+	expect(ed.canUndo).toBe(false);
+	expect(api.saveTemplate).not.toHaveBeenCalled();
+	draft.validate(draft.revision - 1, true);
+	expect(await draft.confirm()).toBe(false);
+	draft.validate(draft.revision, false);
+	expect(await draft.confirm()).toBe(false);
+	draft.validate(draft.revision, true);
+	const first = draft.confirm();
+	expect(await draft.confirm()).toBe(false);
+	expect(await first).toBe(true);
+	expect(api.saveTemplate).toHaveBeenCalledExactlyOnceWith(kind, moved(30), initial.version);
+	expect(ed.template).toEqual(moved(30));
+	expect(draft.active).toBe(false);
+	ed.undo();
+	expect(ed.template).toEqual(original);
+	expect(ed.canUndo).toBe(false);
+	await ed.flush();
+	ed.redo();
+	await ed.flush();
+	expect(ed.template).toEqual(moved(30));
+	expect(ed.canRedo).toBe(false);
+});
+
+it('sheet_draft_conflict', async () => {
+	const { api, draft, elsewhere } = open();
+	await draft.begin([0]);
+	draft.stage(moved(2));
+	draft.validate(draft.revision, true);
+	elsewhere(moved(3));
+	expect(await draft.confirm()).toBe(false);
+	expect(draft.template).toEqual(moved(2));
+	expect(ed.template).toEqual(moved(3));
+	expect(draft.conflict).toMatchObject({ mode: 'template', version: 5, theirs: moved(3) });
+	expect(await draft.confirm()).toBe(false);
+	expect(api.saveTemplate).toHaveBeenCalledTimes(1);
+	expect(ed.canUndo).toBe(false);
+	draft.keepMine();
+	expect(await draft.confirm()).toBe(false);
+	draft.validate(draft.revision, true);
+	expect(await draft.confirm()).toBe(true);
+	expect(api.saveTemplate).toHaveBeenLastCalledWith(kind, moved(2), 5);
+	ed.undo();
+	await ed.flush();
+	expect(ed.template).toEqual(moved(3));
+	expect(ed.canUndo).toBe(false);
+});
+
+it('повтор после потери ответа использует исходную версию, не делает вторую запись и шаг', async () => {
+	const { api, draft, current } = open();
+	const save = api.saveTemplate.getMockImplementation()!;
+	api.saveTemplate.mockImplementationOnce(async (...args) => {
+		await save(...args);
+		throw offline;
+	});
+	await draft.begin([0]);
+	draft.stage(moved(3));
+	draft.validate(draft.revision, true);
+	expect(await draft.confirm()).toBe(false);
+	expect(draft.template).toEqual(moved(3));
+	expect(ed.canUndo).toBe(false);
+	expect(await draft.confirm()).toBe(true);
+	expect(api.saveTemplate).toHaveBeenLastCalledWith(kind, moved(3), 4);
+	expect(current().version).toBe(5);
+	expect(ed.version).toBe(5);
+	ed.undo();
+	expect(ed.canUndo).toBe(false);
+	await ed.flush();
+});
+
+it('не отправляет черновик при завершении очередей, отмене, после повторного открытия и при закрытии', async () => {
+	const { api, draft } = open();
+	await draft.begin([0]);
+	draft.stage(moved(3));
+	const stale = draft.revision;
+	expect(hasUnsaved()).toBe(true);
+	expect(await settleQueues()).toBe(false);
+	draft.cancel();
+	expect(hasUnsaved()).toBe(false);
+	await draft.begin([0]);
+	draft.stage(moved(1));
+	draft.validate(stale, true);
+	expect(await draft.confirm()).toBe(false);
+	draft.validate(draft.revision, true);
+	closeTemplateEditor(ed);
+	expect(await draft.confirm()).toBe(false);
+	await vi.runAllTimersAsync();
+	expect(hasUnsaved()).toBe(false);
+	expect(api.saveTemplate).not.toHaveBeenCalled();
+});
+
+it('отложенный ввод сохраняется до начала жеста, отказ прерывает начало', async () => {
+	const { api, draft } = open();
+	ed.edit(moved(2), 'отступ');
+	api.saveTemplate.mockRejectedValueOnce(offline);
+	expect(await draft.begin([0])).toBe(false);
+	expect(draft.active).toBe(false);
+	expect(await draft.begin([0])).toBe(true);
+	expect(draft.version).toBe(5);
+	expect(draft.template).toEqual(moved(2));
+	draft.stage(moved(3));
+	draft.validate(draft.revision, true);
+	expect(await draft.confirm()).toBe(true);
+	expect(api.saveTemplate).toHaveBeenLastCalledWith(kind, moved(3), 5);
+});
+
+it.each(['cancel', 'leave', 'session', 'close'])(
+	'не начинает жест после %s во время flush',
+	async (why) => {
+		const { api, draft } = open();
+		const gate = Promise.withResolvers<DocumentTemplate>();
+		api.saveTemplate.mockReturnValueOnce(gate.promise);
+		ed.edit(moved(1), 'отступ');
+		const start = draft.begin([0]);
+		await vi.advanceTimersByTimeAsync(0);
+		expect(api.saveTemplate).toHaveBeenCalledTimes(1);
+		if (why === 'cancel') draft.cancel();
+		if (why === 'session') resetSession();
+		if (why === 'close') closeTemplateEditor(ed);
+		if (why === 'leave') expect(await draft.leave()).toBe(true);
+		gate.resolve({ ...initial, version: 5, template: moved(1) });
+		expect(await start).toBe(false);
+		expect(draft.active).toBe(false);
+		await vi.runAllTimersAsync();
+		expect(api.saveTemplate).toHaveBeenCalledTimes(1);
+	}
+);
+
+it('до ответа не меняет ни отправляемый снимок, ни выбор, ни историю', async () => {
+	const { api, draft } = open();
+	const gate = Promise.withResolvers<DocumentTemplate>();
+	api.saveTemplate.mockReturnValueOnce(gate.promise);
+	await draft.begin([0]);
+	const next = moved(3);
+	draft.stage(next);
+	draft.validate(draft.revision, true);
+	next.blocks[0]!.print!.left_mm = 99;
+	const sent = draft.confirm();
+	await vi.advanceTimersByTimeAsync(0);
+	draft.cancel();
+	draft.stage(moved(4));
+	ed.edit(moved(5));
+	ed.resetToStandard();
+	ed.applyPreset(moved(6));
+	ed.select('page');
+	ed.undo();
+	expect(ed.selected).toEqual([0]);
+	expect(draft.template).toEqual(moved(3));
+	expect(api.saveTemplate).toHaveBeenCalledExactlyOnceWith(kind, moved(3), 4);
+	expect(ed.canUndo).toBe(false);
+	gate.resolve({ ...initial, version: 5, template: moved(3) });
+	expect(await sent).toBe(true);
+	expect(ed.template).toEqual(moved(3));
+});
+
+it('после выхода запоздалый результат не меняет историю и не открывает старый ввод', async () => {
+	const { api, draft } = open();
+	const gate = Promise.withResolvers<DocumentTemplate>();
+	api.saveTemplate.mockReturnValueOnce(gate.promise);
+	await draft.begin([0]);
+	draft.stage(moved(1));
+	draft.validate(draft.revision, true);
+	const sent = draft.confirm();
+	await vi.advanceTimersByTimeAsync(0);
+	resetSession();
+	gate.resolve({ ...initial, version: 5, template: moved(1) });
+	expect(await sent).toBe(false);
+	expect(ed.template).toEqual(original);
+	expect(draft.active).toBe(false);
+	expect(await draft.begin([0])).toBe(false);
+});
+
+it('во время выбора не открывает второй переход, сохраняет только по явной команде', async () => {
+	const { api, draft } = open();
+	await draft.begin([0]);
+	draft.stage(moved(2));
+	const stay = draft.leave();
+	expect(draft.asking).toBe(true);
+	expect(await draft.leave()).toBe(false);
+	draft.decide('stay');
+	expect(await stay).toBe(false);
+	expect(draft.active).toBe(true);
+	const discard = draft.leave();
+	draft.decide('discard');
+	expect(await discard).toBe(true);
+	expect(api.saveTemplate).not.toHaveBeenCalled();
+	await draft.begin([0]);
+	draft.stage(moved(2));
+	draft.validate(draft.revision, true);
+	api.saveTemplate.mockRejectedValueOnce(invalid);
+	const refused = draft.leave();
+	draft.decide('save');
+	expect(await refused).toBe(false);
+	expect(draft.template).toEqual(moved(2));
+	expect(draft.error).toBeTruthy();
+	draft.stage(moved(3));
+	draft.validate(draft.revision, true);
+	const save = draft.leave();
+	draft.decide('save');
+	expect(await save).toBe(true);
+	expect(api.saveTemplate).toHaveBeenLastCalledWith(kind, moved(3), 4);
+});
+
+it('не смешивает договор и шаблон, при конфликте сохраняет только выбранную группу относительно показанной версии', async () => {
+	const { api, draft } = open();
+	const expected = { text: '  <p>Первые</p>\r\n', formatted: false };
+	const mine = { text: 'Мои', formatted: true };
+	getSettings.mockResolvedValueOnce({ issue_terms: expected.text, issue_terms_formatted: false });
+	getSettings.mockResolvedValueOnce({ issue_terms: 'Другие', issue_terms_formatted: true });
+	updateSettings
+		.mockRejectedValueOnce(conflict)
+		.mockResolvedValueOnce({ issue_terms: mine.text, issue_terms_formatted: true });
+	expect(await draft.begin([0], 'issue')).toBe(true);
+	expect(draft.terms).toEqual({ group: 'issue', value: expected });
+	draft.stage(moved(4));
+	draft.stageTerms({ group: 'intake', value: mine });
+	expect(draft.terms?.value).toEqual(expected);
+	draft.stageTerms({ group: 'issue', value: mine });
+	draft.validate(draft.revision, true);
+	expect(await draft.confirm()).toBe(false);
+	expect(draft.conflict).toMatchObject({
+		mode: 'terms',
+		theirs: { text: 'Другие', formatted: true }
+	});
+	expect(draft.terms?.value).toEqual(mine);
+	expect(await draft.confirm()).toBe(false);
+	expect(updateSettings).toHaveBeenCalledExactlyOnceWith({
+		issue_terms: mine.text,
+		issue_terms_guard: { expected, formatted: true }
+	});
+	draft.keepMine();
+	draft.validate(draft.revision, true);
+	expect(await draft.confirm()).toBe(true);
+	expect(updateSettings).toHaveBeenLastCalledWith({
+		issue_terms: mine.text,
+		issue_terms_guard: { expected: { text: 'Другие', formatted: true }, formatted: true }
+	});
+	expect(api.saveTemplate).not.toHaveBeenCalled();
+	expect(ed.canUndo).toBe(false);
+});
+
+it('после отказа в доступе не повторяет PATCH при уходе или отмене', async () => {
+	const { draft } = open();
+	getSettings.mockResolvedValueOnce({ issue_terms: 'Было', issue_terms_formatted: false });
+	updateSettings.mockRejectedValueOnce(denied);
+	await draft.begin([0], 'issue');
+	draft.stageTerms({ group: 'issue', value: { text: 'Мои', formatted: true } });
+	draft.validate(draft.revision, true);
+	expect(await draft.confirm()).toBe(false);
+	expect(draft.terms?.value.text).toBe('Мои');
+	expect(await settleQueues()).toBe(false);
+	discardQueues();
+	expect(updateSettings).toHaveBeenCalledTimes(1);
+	expect(draft.active).toBe(false);
+});
+
+it('после 403 проверяет право, удерживает отказ и ввод до явного повтора', async () => {
+	const { api, draft, refreshAccess } = open();
+	refreshAccess.mockRejectedValueOnce(offline);
+	api.saveTemplate.mockRejectedValueOnce(denied);
+	await draft.begin([0]);
+	draft.stage(moved(2));
+	draft.validate(draft.revision, true);
+	expect(await draft.confirm()).toBe(false);
+	expect(await draft.confirm()).toBe(false);
+	expect(refreshAccess).toHaveBeenCalledTimes(1);
+	expect(ed.canEdit).toBe(false);
+	expect(draft.template).toEqual(moved(2));
+	expect(await settleQueues()).toBe(false);
+	await ed.checkAccess();
+	expect(ed.canEdit).toBe(true);
+	expect(api.saveTemplate).toHaveBeenCalledTimes(1);
+	draft.validate(draft.revision, true);
+	expect(await draft.confirm()).toBe(true);
+	expect(api.saveTemplate).toHaveBeenCalledTimes(2);
+});
+
+it('отключает режим листа для старого сервера, наклеек и блока Typst', async () => {
+	const standalone = createTemplateEditor(initial, { termsInfo: null });
+	expect(standalone.sheet).toBeNull();
+	standalone.dispose();
+	const sticker: Template = { ...original, kind: 'sticker' };
+	const label = createTemplateEditor(
+		{ ...initial, kind: 'sticker', template: sticker, standard: sticker },
+		{ termsInfo: info }
+	);
+	expect(label.sheet).toBeNull();
+	label.dispose();
+	const code: Template = {
+		...original,
+		blocks: [{ copies: 'both', body: { type: 'typst_code', code: '#code' } }]
+	};
+	ed = createTemplateEditor({ ...initial, template: code }, { termsInfo: info });
+	expect(await ed.sheet!.begin([0])).toBe(false);
+});
+
+it('после 403 в старом режиме не отправляет ту же правку при уходе и завершении очередей', async () => {
+	const { api, refreshAccess } = open();
+	api.saveTemplate.mockRejectedValueOnce(denied);
+	ed.edit(moved(2));
+	await vi.advanceTimersByTimeAsync(0);
+	expect(refreshAccess).toHaveBeenCalledOnce();
+	expect(await ed.flush()).toBe(false);
+	expect(await settleQueues()).toBe(false);
+	expect(api.saveTemplate).toHaveBeenCalledTimes(1);
+	expect(ed.unsaved).toBe(true);
+	ed.status.autosave.retry();
+	await vi.advanceTimersByTimeAsync(0);
+	expect(api.saveTemplate).toHaveBeenCalledTimes(2);
+	expect(ed.unsaved).toBe(false);
+});
+
+it('нельзя сохранить изменение через ссылку на уже проверенную модель без новой проверки', async () => {
+	const { draft, api } = open();
+	await draft.begin([0]);
+	draft.stage(moved(2));
+	draft.validate(draft.revision, true);
+	Reflect.set(draft.template.blocks[0]!.print!, 'left_mm', 81);
+	expect(await draft.confirm()).toBe(true);
+	expect(api.saveTemplate).toHaveBeenCalledExactlyOnceWith(kind, moved(2), 4);
+});
+
+it('не отправляет прежнее число после ввода недопустимого размера', async () => {
+	const { draft, api } = open();
+	await draft.begin([0]);
+	const width = Symbol('ширина');
+	const height = Symbol('высота');
+	draft.stage(moved(1));
+	draft.validate(draft.revision, true);
+	draft.invalidField(width, true);
+	draft.invalidField(height, true);
+	draft.stage(moved(2));
+	draft.validate(draft.revision, true);
+	draft.invalidField(width, false);
+	expect(await draft.confirm()).toBe(false);
+	draft.invalidField(height, false);
+	expect(await draft.confirm()).toBe(true);
+	expect(api.saveTemplate).toHaveBeenCalledExactlyOnceWith(kind, moved(2), 4);
+});
+
+it('после отмены чтения договора остаётся только новый черновик', async () => {
+	const { draft } = open();
+	const settings = Promise.withResolvers<object>();
+	getSettings.mockReturnValueOnce(settings.promise);
+	const previous = draft.begin([0], 'issue');
+	await vi.advanceTimersByTimeAsync(0);
+	draft.cancel();
+	expect(await draft.begin([0])).toBe(true);
+	draft.stage(moved(2));
+	settings.resolve({ issue_terms: 'Предыдущий', issue_terms_formatted: true });
+	expect(await previous).toBe(false);
+	expect(draft.template).toEqual(moved(2));
+	expect(draft.terms).toBeNull();
+});
+
+it('при выходе сохранить можно только проверенный снимок и только после явного решения', async () => {
+	const { api, draft } = open();
+	await draft.begin([0]);
+	draft.stage(moved(2));
+	const pending = confirmSessionEnd();
+	expect(draft.asking).toBe(true);
+	draft.decide('save');
+	expect(await pending).toBe(false);
+	expect(api.saveTemplate).not.toHaveBeenCalled();
+	draft.validate(draft.revision, true);
+	const cancel = confirmSessionEnd();
+	draft.decide('stay');
+	expect(await cancel).toBe(false);
+	expect(draft.active).toBe(true);
+	const save = confirmSessionEnd();
+	draft.decide('save');
+	expect(await save).toBe(true);
+	expect(await settleQueues()).toBe(true);
+	expect(api.saveTemplate).toHaveBeenCalledExactlyOnceWith(kind, moved(2), 4);
+});
+
+it('смена сеанса до отправки завершает подтверждение без запроса и шага истории', async () => {
+	const { api, draft } = open();
+	await draft.begin([0]);
+	draft.stage(moved(2));
+	draft.validate(draft.revision, true);
+	const sent = draft.confirm();
+	resetSession();
+	await vi.advanceTimersByTimeAsync(0);
+	expect(await Promise.race([sent, Promise.resolve('зависло')])).toBe(false);
+	expect(api.saveTemplate).not.toHaveBeenCalled();
+	expect(ed.canUndo).toBe(false);
+});
+
+it('принудительный выход до обновления номера сеанса прерывает ещё не начатый PUT', async () => {
+	const { api, draft } = open();
+	await draft.begin([0]);
+	draft.stage(moved(1));
+	draft.validate(draft.revision, true);
+	const pending = draft.confirm();
+	discardQueues();
+	expect(await pending).toBe(false);
+	await vi.advanceTimersByTimeAsync(0);
+	expect(api.saveTemplate).not.toHaveBeenCalled();
+	expect(ed.template).toEqual(initial.template);
+});

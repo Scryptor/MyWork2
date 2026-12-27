@@ -527,3 +527,51 @@ describe('templateErrors', () => {
 		]);
 	});
 });
+
+describe('запись подтверждённой версии', () => {
+	it('saveDraft ждёт ответа, отражает серверное значение и добавляет один шаг', async () => {
+		const server = fakeServer();
+		const ed = createTemplateEditor(server.current, { api: server.api });
+		const mine = withText(STANDARD, 'Изменено');
+		const saved = { ...mine, font_size_pt: 9.25 };
+		const response = Promise.withResolvers<DocumentTemplate>();
+		server.api.saveTemplate.mockReturnValueOnce(response.promise);
+		const pending = ed.saveDraft(mine, 0);
+		await settle();
+		ed.undo();
+		ed.edit(withText(STANDARD, 'Во время записи'));
+		expect(ed.template).toEqual(STANDARD);
+		expect(ed.canUndo).toBe(false);
+		server.elsewhere(saved);
+		response.resolve(server.current);
+		await pending;
+		expect(ed.version).toBe(1);
+		expect(ed.template).toEqual(saved);
+		expect(server.api.saveTemplate).toHaveBeenCalledExactlyOnceWith(STANDARD.kind, mine, 0);
+		ed.undo();
+		expect(ed.template).toEqual(STANDARD);
+		expect(ed.canUndo).toBe(false);
+		await ed.flush();
+		ed.dispose();
+	});
+
+	it('не превращает чужую версию после 409 в шаг отмены и не повторяет запись', async () => {
+		const server = fakeServer();
+		const ed = createTemplateEditor(server.current, { api: server.api });
+		ed.edit(withText(STANDARD, 'Старая версия'));
+		await ed.flush();
+		const theirs = withText(STANDARD, 'Правка коллеги');
+		server.elsewhere(theirs);
+		await expect(ed.saveDraft(withText(STANDARD, 'Своё'), 1)).rejects.toMatchObject({
+			status: 409
+		});
+		expect(ed.template).toEqual(theirs);
+		expect(ed.version).toBe(2);
+		expect(ed.canUndo).toBe(false);
+		ed.undo();
+		await ed.flush();
+		expect(server.current.template).toEqual(theirs);
+		expect(server.api.saveTemplate).toHaveBeenCalledTimes(2);
+		ed.dispose();
+	});
+});

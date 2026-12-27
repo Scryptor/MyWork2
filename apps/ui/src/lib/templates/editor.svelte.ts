@@ -5,23 +5,26 @@ import type { Block } from '$api/Block';
 import type { CodeDiagnostic } from '$api/CodeDiagnostic';
 import type { DocumentKind } from '$api/DocumentKind';
 import type { DocumentTemplate } from '$api/DocumentTemplate';
+import type { DocumentTermsInfo } from '$api/DocumentTermsInfo';
 import type { ErrorField } from '$api/ErrorField';
 import type { FirmLink } from '$api/FirmLink';
 import type { Template } from '$api/Template';
 import type { TemplatePreset } from '$api/TemplatePreset';
-import { ApiError } from '#lib/api/client.js';
+import { ApiError, errorReason } from '#lib/api/client.js';
 import { getTemplate, saveTemplate } from '#lib/api/document-templates.js';
 import {
 	createEntityEditor,
 	type Conflict,
 	type SaveStatus
 } from '#lib/app/entity-editor.svelte.js';
+import { sessionEpoch } from '#lib/app/session-reset.js';
 import { ru } from '#lib/i18n/ru.js';
 import { formatMm } from '#lib/print/settings.svelte.js';
 import { sameValue } from '#lib/orders/merge.js';
 import { toast } from '#lib/ui/toast/toast.svelte.js';
 import { createHistory } from './history.svelte.js';
 import { blockAt, type BlockPath, type Selection } from './ops.js';
+import { createSheetDraft, type SheetDraft } from './sheet-draft.svelte.js';
 import { linkName, qrSource } from './qr.js';
 
 const t = ru.templates;
@@ -38,10 +41,25 @@ export interface TemplateEditorApi {
 export interface TemplateEditorOptions {
 	api?: TemplateEditorApi;
 	delayMs?: number;
+	termsInfo?: DocumentTermsInfo | null;
+	can?: () => boolean;
+	refreshAccess?: () => Promise<void>;
+	current?: () => boolean;
 }
 
 export interface TemplateEditor {
 	readonly kind: DocumentKind;
+	readonly version: number;
+	readonly current: boolean;
+	readonly sheet: SheetDraft | null;
+	readonly canEdit: boolean;
+	readonly checkingAccess: boolean;
+	readonly accessError: string | null;
+	refuse(error: unknown): void;
+	checkAccess(): Promise<void>;
+	saveDraft(next: Template, expectedVersion: number): Promise<void>;
+	/** Закончить правку перед действием, которое меняет модель или выбранный элемент. */
+	transition(action: () => void): void;
 	/** The template as the screen shows it: the current step of the history. */
 	readonly template: Template;
 	readonly standard: Template;
@@ -101,23 +119,76 @@ export function createTemplateEditor(
 ): TemplateEditor {
 	const api = opts.api ?? DEFAULT_API;
 	const kind = initial.kind;
-	const history = createHistory<Template>(initial.template, { limit: 100, mergeMs: 1000 });
+	const epoch = sessionEpoch();
+	let disposed = false;
+	let savingDraft = false;
+	let sentRevision: number | null = null;
+	let sheet: SheetDraft | null = null;
+	let denied = $state.raw<ApiError | null>(null);
+	let refusedWrite = $state.raw<ApiError | null>(null);
+	let checkingAccess = $state(false);
+	let accessError = $state<string | null>(null);
+	const current = () => !disposed && epoch === sessionEpoch() && (opts.current?.() ?? true);
+	const stillSending = () => sentRevision === null || sentRevision === sheet?.revision;
+	const canEdit = () => current() && !denied && (opts.can?.() ?? true);
+	const editable = () => canEdit() && !savingDraft && !sheet?.active && !sheet?.starting;
+	const makeHistory = (template: Template) =>
+		createHistory<Template>(template, { limit: 100, mergeMs: 1000 });
+	let history = $state.raw(makeHistory(initial.template));
 	let chosen = $state.raw<Selection>('page');
 	const selections = new WeakMap<Template, Selection>();
-	selections.set(history.current, 'page');
+	selections.set(initial.template, 'page');
 	let diagnostics = $state.raw<readonly CodeDiagnostic[]>([]);
 
 	/** The answer to the last write of this editor; every other record that arrives was read from the server. */
 	let ownAnswer: DocumentTemplate | null = null;
 
+	async function checkAccess() {
+		if (!current() || checkingAccess || !opts.refreshAccess) return;
+		const refusal = denied;
+		checkingAccess = true;
+		accessError = null;
+		try {
+			await opts.refreshAccess();
+			if (current() && refusal === denied) denied = null;
+		} catch (e) {
+			if (current()) accessError = errorReason(e);
+		} finally {
+			checkingAccess = false;
+		}
+	}
+
+	function refuse(e: unknown) {
+		if (current() && e instanceof ApiError && e.status === 403 && !denied) {
+			denied = e;
+			void checkAccess();
+		}
+	}
+
+	function requireAccess() {
+		if (!canEdit()) throw denied ?? new ApiError(403, 'forbidden', ru.settings.readOnly, null);
+	}
+
 	const ed = createEntityEditor<DocumentTemplate, 'template'>({
 		initial,
 		fields: ['template'],
-		load: () => api.getTemplate(kind),
+		load: () => {
+			requireAccess();
+			return api.getTemplate(kind);
+		},
 		save: async (patch, version) => {
-			const r = await api.saveTemplate(kind, patch.template!, version);
-			ownAnswer = r;
-			return r;
+			// Таймер, flush при уходе и завершение сеанса не повторяют отказанный PUT.
+			if (refusedWrite) throw refusedWrite;
+			try {
+				requireAccess();
+				const r = await api.saveTemplate(kind, patch.template!, version);
+				ownAnswer = r;
+				return r;
+			} catch (e) {
+				if (e instanceof ApiError && e.status === 403) refusedWrite = e;
+				refuse(e);
+				throw e;
+			}
 		},
 		emit: catchUp,
 		lostText,
@@ -129,6 +200,7 @@ export function createTemplateEditor(
 
 	/** The model to the server; one equal to the saved template is nothing to send. */
 	function send(next: Template, typing: boolean) {
+		refusedWrite = null;
 		if (sameValue(next, ed.record.template)) {
 			// Back to what the other computer saved: the dispute is over, theirs is ours.
 			if (ed.conflicts.has('template')) ed.take('template');
@@ -152,10 +224,51 @@ export function createTemplateEditor(
 	 * is written over a version saved elsewhere.
 	 */
 	function catchUp(r: DocumentTemplate) {
-		if (ed.conflicts.size > 0 || owns()) return;
+		if (!current() || !stillSending() || ed.conflicts.size > 0 || owns()) return;
+		if (savingDraft) {
+			// run публикует и ответ PUT, и чтение после 409. Только первое — шаг
+			// истории. После чужой правки старый Undo не должен переписать её.
+			if (r === draftAnswer) follow(r.template);
+			else {
+				history = makeHistory(r.template);
+				selections.set(history.current, chosen);
+			}
+			return;
+		}
 		if (r !== ownAnswer) follow(r.template);
 		else if (!sameValue(history.current, r.template))
 			ed.autosave.commit('template', history.current);
+	}
+
+	let draftAnswer: DocumentTemplate | null = null;
+
+	async function saveDraft(next: Template, expectedVersion: number) {
+		requireAccess();
+		if (savingDraft || ed.unsaved || expectedVersion !== ed.record.version)
+			throw new ApiError(409, 'conflict', t.conflictTitle, null);
+		if (sameValue(next, history.current)) return;
+		const snapshot = structuredClone(next);
+		savingDraft = true;
+		sentRevision = sheet?.active ? sheet.revision : null;
+		try {
+			await ed.run(
+				async (version) => {
+					if (!stillSending()) throw new Error(ru.api.failed);
+					requireAccess();
+					const answer = await api.saveTemplate(kind, snapshot, version);
+					draftAnswer = answer;
+					return answer;
+				},
+				{ expectedVersion }
+			);
+		} catch (e) {
+			if (stillSending()) refuse(e);
+			throw e;
+		} finally {
+			sentRevision = null;
+			savingDraft = false;
+			draftAnswer = null;
+		}
 	}
 
 	/** The model becomes the saved one (taken from elsewhere, own changes dropped): a step to undo. */
@@ -176,7 +289,7 @@ export function createTemplateEditor(
 	}
 
 	function edit(next: Template, mergeKey?: string) {
-		if (sameValue(next, history.current)) return;
+		if (!editable() || sameValue(next, history.current)) return;
 		push(next, mergeKey);
 		send(next, mergeKey !== undefined);
 	}
@@ -186,19 +299,56 @@ export function createTemplateEditor(
 			return ed.saveState;
 		},
 		get lost() {
-			return ed.lost;
+			return refusedWrite && canEdit() ? null : ed.lost;
 		},
-		get autosave() {
-			return ed.autosave;
+		autosave: {
+			get error() {
+				return ed.autosave.error;
+			},
+			retry() {
+				if (!canEdit()) return;
+				refusedWrite = null;
+				ed.autosave.retry();
+			}
 		},
 		drop() {
+			refusedWrite = null;
 			ed.drop();
 			follow(ed.record.template);
 		}
 	};
 
-	return {
+	const editor: TemplateEditor = {
 		kind,
+		get current() {
+			return current();
+		},
+		get canEdit() {
+			return canEdit();
+		},
+		get checkingAccess() {
+			return checkingAccess;
+		},
+		get accessError() {
+			return accessError;
+		},
+		get version() {
+			return ed.record.version;
+		},
+		get sheet() {
+			return sheet;
+		},
+		checkAccess,
+		refuse,
+		saveDraft,
+		transition(action) {
+			if (sheet?.saving) return;
+			if (sheet?.active || sheet?.starting) {
+				void sheet.leave().then((ok) => {
+					if (ok && editable()) action();
+				});
+			} else if (editable()) action();
+		},
 		get template() {
 			return history.current;
 		},
@@ -218,15 +368,16 @@ export function createTemplateEditor(
 			return chosen !== 'page' && blockAt(history.current, chosen) === undefined ? 'page' : chosen;
 		},
 		select(s) {
+			if (!editable()) return;
 			chosen = s;
 			selections.set(history.current, s);
 		},
 		edit,
 		undo() {
-			restore(history.undo());
+			if (editable()) restore(history.undo());
 		},
 		redo() {
-			restore(history.redo());
+			if (editable()) restore(history.redo());
 		},
 		get canUndo() {
 			return history.canUndo;
@@ -235,6 +386,7 @@ export function createTemplateEditor(
 			return history.canRedo;
 		},
 		resetToStandard() {
+			if (!editable()) return;
 			edit(ed.record.standard);
 			// Повреждённая запись уже выглядит стандартной, но её нужно заменить на сервере.
 			if (damaged) ed.autosave.commit('template', ed.record.standard);
@@ -267,8 +419,15 @@ export function createTemplateEditor(
 		},
 		flush: () => ed.flush(),
 		leave: (ask) => ed.leave(ask),
-		dispose: () => ed.dispose()
+		dispose() {
+			disposed = true;
+			sheet?.dispose();
+			ed.dispose();
+		}
 	};
+	if (opts.termsInfo && opts.termsInfo.file_version >= 7 && kind.endsWith('_act'))
+		sheet = createSheetDraft(editor);
+	return editor;
 }
 
 /** Why own changes of the template are not saved: the failed save, or a conflict waiting for a choice. */
@@ -282,10 +441,11 @@ export function unsavedText(ed: TemplateEditor): string {
 
 /** An editor no longer shown: what is left is saved, a failure is told, then it stops. */
 export function closeTemplateEditor(ed: TemplateEditor): void {
+	ed.sheet?.dispose();
 	void ed
 		.flush()
 		.then((ok) => {
-			if (!ok) toast.show({ message: unsavedText(ed), tone: 'danger' });
+			if (!ok && ed.current) toast.show({ message: unsavedText(ed), tone: 'danger' });
 		})
 		.finally(() => ed.dispose());
 }

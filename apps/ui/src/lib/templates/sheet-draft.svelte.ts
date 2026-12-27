@@ -1,0 +1,323 @@
+import { SvelteSet } from 'svelte/reactivity';
+import type { Template } from '$api/Template';
+import type { TermsDraft } from '$api/TermsDraft';
+import type { TermsGroup } from '$api/TermsGroup';
+import type { TermsValue } from '$api/TermsValue';
+import { getSettings } from '#lib/api/catalogs.js';
+import { errorReason } from '#lib/api/client.js';
+import { trackQueue } from '#lib/app/session-reset.js';
+import { sameValue } from '#lib/orders/merge.js';
+import { createDocumentTerms } from '#lib/settings/document-terms.svelte.js';
+import { termsValue } from '#lib/settings/terms-patch.js';
+import type { TemplateEditor } from './editor.svelte.js';
+import { blockAt, type BlockPath } from './ops.js';
+
+type Decision = 'save' | 'discard' | 'stay';
+type Conflict =
+	{ mode: 'template'; version: number; theirs: Template } | { mode: 'terms'; theirs: TermsValue };
+type Operation = {
+	path: BlockPath;
+	version: number;
+	template: Template;
+} & (
+	| { mode: 'template' }
+	| { mode: 'terms'; group: TermsGroup; contract: ReturnType<typeof createDocumentTerms> }
+);
+
+export type SheetDraft = ReturnType<typeof createSheetDraft>;
+export const SHEET_CONTEXT = Symbol('sheet-draft');
+
+// Модель состоит из обычных объектов и массивов. Внешний код не должен
+// изменить проверенный снимок в обход stage и проверки новой ревизии.
+function freeze<T>(value: T): T {
+	if (value && typeof value === 'object') {
+		for (const part of Object.values(value)) freeze(part);
+		Object.freeze(value);
+	}
+	return value;
+}
+
+/** Отдельная правка листа. В очередь записи и в историю не попадает ни один промежуточный шаг. */
+export function createSheetDraft(editor: TemplateEditor) {
+	let operation = $state.raw<Operation | null>(null);
+	let starting = $state(false);
+	let saving = $state(false);
+	let revision = $state(0);
+	let validatedRevision = $state<number | null>(null);
+	let error = $state<string | null>(null);
+	let conflict = $state.raw<Conflict | null>(null);
+	let question = $state.raw<((answer: Decision) => void) | null>(null);
+	const invalid = new SvelteSet<symbol>();
+	let disposed = false;
+	let writing: Promise<boolean> | null = null;
+	let abandon: (() => void) | null = null;
+	const current = () => !disposed && editor.current;
+
+	// Номер не обнуляется при Esc. Старый ответ не проверяет следующую правку того же блока.
+	function invalidate() {
+		revision++;
+		validatedRevision = null;
+		error = null;
+	}
+
+	function clear() {
+		decide('stay');
+		if (operation?.mode === 'terms') operation.contract.dispose();
+		operation = null;
+		starting = false;
+		conflict = null;
+		invalid.clear();
+		invalidate();
+	}
+
+	async function begin(path: BlockPath, group?: TermsGroup): Promise<boolean> {
+		if (!current() || !editor.canEdit || starting || saving || operation) return false;
+		const template = editor.template;
+		const at = [...path];
+		const target = blockAt(template, at);
+		if (!target || target.body.type === 'typst_code') return false;
+		starting = true;
+		invalidate();
+		const mine = revision;
+		const ready = () =>
+			current() &&
+			mine === revision &&
+			editor.canEdit &&
+			editor.template === template &&
+			!editor.unsaved;
+		try {
+			if (!(await editor.flush()) || !ready()) return false;
+			const version = editor.version;
+			const base = {
+				path: Object.freeze(at),
+				version,
+				template: freeze(structuredClone(template))
+			};
+			if (group) {
+				const initial = termsValue(group, await getSettings());
+				if (!ready() || version !== editor.version) return false;
+				operation = {
+					...base,
+					mode: 'terms',
+					group,
+					contract: createDocumentTerms(group, initial)
+				};
+			} else {
+				operation = { ...base, mode: 'template' };
+			}
+			invalidate();
+			starting = false;
+			return true;
+		} catch (e) {
+			if (current() && mine === revision) {
+				error = errorReason(e);
+				editor.refuse(e);
+			}
+			return false;
+		} finally {
+			if (mine === revision) starting = false;
+		}
+	}
+
+	const editable = () => current() && editor.canEdit && !saving && !question;
+	function stage(next: Template, path?: BlockPath) {
+		if (operation?.mode !== 'template' || !editable() || next.kind !== editor.kind) return;
+		operation = {
+			...operation,
+			template: freeze(structuredClone(next)),
+			path: path ? Object.freeze([...path]) : operation.path
+		};
+		invalidate();
+	}
+
+	function stageTerms(next: TermsDraft) {
+		if (operation?.mode !== 'terms' || !editable() || next.group !== operation.group) return;
+		operation.contract.preview(next.value);
+		invalidate();
+	}
+
+	function validate(number: number, valid: boolean, cause?: unknown) {
+		if (!current() || number !== revision || saving) return;
+		if (cause) {
+			editor.refuse(cause);
+			if (operation) error = errorReason(cause);
+		} else if (operation && valid) error = null;
+		if (operation) validatedRevision = valid && editor.canEdit ? number : null;
+	}
+
+	const canConfirm = () =>
+		current() &&
+		editor.canEdit &&
+		operation !== null &&
+		!saving &&
+		!conflict &&
+		!invalid.size &&
+		validatedRevision === revision &&
+		operation.version === editor.version;
+
+	async function write(op: Operation): Promise<boolean> {
+		try {
+			if (op.mode === 'template') {
+				if (!sameValue(op.template, editor.template))
+					await editor.saveDraft(op.template, op.version);
+			} else if (!(await op.contract.save())) {
+				if (op.contract.conflict && current() && operation === op)
+					conflict = { mode: 'terms', theirs: op.contract.conflict };
+				throw op.contract.error;
+			}
+			if (!current() || operation !== op) return false;
+			clear();
+			if (op.mode === 'template') editor.select(op.path);
+			return true;
+		} catch (e) {
+			if (!current() || operation !== op) return false;
+			if (op.mode === 'template' && editor.version !== op.version) {
+				conflict = { mode: 'template', version: editor.version, theirs: editor.template };
+			}
+			error = errorReason(e);
+			if (op.mode === 'terms') editor.refuse(e);
+			return false;
+		}
+	}
+
+	function confirm(): Promise<boolean> {
+		if (!operation || !canConfirm() || question) return Promise.resolve(false);
+		saving = true;
+		error = null;
+		// Внутренний run после смены сеанса намеренно оставляет старое действие
+		// без ответа. Уход и смена пароля в таком случае не должны ждать его.
+		const ended = new Promise<boolean>((resolve) => {
+			abandon = () => resolve(false);
+		});
+		writing = Promise.race([write(operation), ended]).finally(() => {
+			saving = false;
+			writing = null;
+			abandon = null;
+		});
+		return writing;
+	}
+
+	/** Пользователь сравнил версии. Даже после его выбора нужен новый просмотр и явное ✓. */
+	function keepMine() {
+		if (!conflict || !operation || !editable()) return;
+		if (conflict.mode === 'template' && operation.mode === 'template') {
+			if (editor.version !== conflict.version) return;
+			operation = { ...operation, version: conflict.version };
+		} else if (conflict.mode === 'terms' && operation.mode === 'terms') {
+			const next = createDocumentTerms(operation.group, conflict.theirs);
+			next.preview(operation.contract.value);
+			operation.contract.dispose();
+			operation = { ...operation, contract: next };
+		} else return;
+		conflict = null;
+		invalidate();
+	}
+
+	function decide(answer: Decision) {
+		const resolve = question;
+		question = null;
+		resolve?.(answer);
+	}
+
+	async function leave(): Promise<boolean> {
+		if (!current() || question) return false;
+		if (saving) return writing ?? false;
+		if (starting) clear();
+		if (!operation) return true;
+		const before = operation;
+		const answer = await new Promise<Decision>((resolve) => {
+			question = resolve;
+		});
+		if (!current() || operation !== before || answer === 'stay') return false;
+		if (answer === 'save') return confirm();
+		clear();
+		return true;
+	}
+
+	function discard() {
+		abandon?.();
+		clear();
+	}
+
+	// Выход и смена пароля ждут уже подтверждённую запись. Локальный ввод
+	// разрешается отбросить явно, но settleQueues не является подтверждением.
+	const untrack = trackQueue({
+		beforeSessionEnd: leave,
+		unsaved: () => !!operation,
+		flush: async () => {
+			if (starting) clear();
+			return saving ? (writing ?? false) : !operation;
+		},
+		discard
+	});
+
+	return {
+		get active() {
+			return !!operation;
+		},
+		get starting() {
+			return starting;
+		},
+		get saving() {
+			return saving;
+		},
+		get mode() {
+			return operation?.mode ?? null;
+		},
+		get path() {
+			return operation?.path ?? null;
+		},
+		get version() {
+			return operation?.version ?? null;
+		},
+		get template() {
+			return operation?.template ?? editor.template;
+		},
+		get terms(): TermsDraft | null {
+			return operation?.mode === 'terms'
+				? { group: operation.group, value: operation.contract.value }
+				: null;
+		},
+		get revision() {
+			return revision;
+		},
+		get validatedRevision() {
+			return validatedRevision;
+		},
+		get error() {
+			return error;
+		},
+		get conflict() {
+			return conflict;
+		},
+		get invalid() {
+			return invalid.size > 0;
+		},
+		invalidField(id: symbol, wrong: boolean) {
+			if (wrong && operation) invalid.add(id);
+			else invalid.delete(id);
+		},
+		get canConfirm() {
+			return canConfirm();
+		},
+		get asking() {
+			return !!question;
+		},
+		begin,
+		stage,
+		stageTerms,
+		validate,
+		confirm,
+		keepMine,
+		leave,
+		decide,
+		cancel() {
+			if (!saving) clear();
+		},
+		dispose() {
+			disposed = true;
+			untrack();
+			discard();
+		}
+	};
+}
