@@ -1,4 +1,4 @@
-MyWork 3.0.2 — лицензии и уведомления сторонних авторов
+MyWork 3.0.3 — лицензии и уведомления сторонних авторов
 
 Для поиска по пакету и версии используйте RUST.txt и NPM.txt.
 Перед каждым текстом перечислены пакеты и источники. Совпадающие
@@ -851,7 +851,7 @@ color@0.3.3 — LICENSE-APACHE
 fdeflate@0.3.7 — LICENSE-APACHE
 fearless_simd@0.4.1 — LICENSE-APACHE
 fearless_simd@1.2.0 — LICENSE-APACHE
-field-offset@0.3.6 — LICENSE-APACHE
+field-offset@0.3.8 — LICENSE-APACHE
 half@2.7.1 — LICENSE-APACHE
 hayro-ccitt@0.3.0 — LICENSE-APACHE
 hayro-ccitt@0.4.0 — LICENSE-APACHE
@@ -10165,7 +10165,7 @@ Copyright 2026 the Fearless_SIMD Authors
 
 ============================================================================
 [T169]
-field-offset@0.3.6 — LICENSE-MIT
+field-offset@0.3.8 — LICENSE-MIT
 ----------------------------------------------------------------------------
 
 MIT License
@@ -31267,7 +31267,7 @@ DEALINGS IN THE SOFTWARE.
 
 ============================================================================
 [T576]
-curve25519-dalek@4.1.3 — LICENSE
+curve25519-dalek@4.1.4 — LICENSE
 ----------------------------------------------------------------------------
 
 Copyright (c) 2016-2021 isis agora lovecruft. All rights reserved.
@@ -31338,7 +31338,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ============================================================================
 [T577]
-curve25519-dalek@4.1.3 — уведомления из исходных файлов
+curve25519-dalek@4.1.4 — уведомления из исходных файлов
 ----------------------------------------------------------------------------
 
 Copyright (c) 2016-2018 Henry de Valence
