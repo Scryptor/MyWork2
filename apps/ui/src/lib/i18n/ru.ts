@@ -4646,6 +4646,10 @@ export const ru = {
 		newerFile: 'Файл сделан в более новой версии программы',
 		misfitFile: 'Шаблон из файла не подходит этому документу',
 		fileLoaded: 'Шаблон загружен из файла',
+		filePreview: 'Черновик из файла',
+		fileTooLarge: 'Размер файла шаблона превышает 1 МиБ.',
+		chooseFile: 'Выбрать файл…',
+		chooseFileHint: 'Выберите файл шаблона MyWork для предпросмотра.',
 		legacyMenu: 'Шаблон из MyWork 2…',
 		legacyTitle: 'Шаблон из MyWork 2',
 		legacyHint:

@@ -1017,3 +1017,66 @@ async fn editor_preview_terms_only_count_direct_substitutions() -> Result<(), Co
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn act_file_and_reset_keep_local_terms() -> Result<(), CoreError> {
+    use mw_core::SettingsPatch;
+
+    let kind = DocumentKind::IntakeAct;
+    let source = DocumentKind::WarrantyIntakeAct;
+    let local = "УсловияПолучателя";
+    let file = serde_json::json!(TemplateFile::new(standard_template(source)));
+    for t in cores().await {
+        let core = t.core;
+        core.update_settings(
+            &admin(),
+            SettingsPatch {
+                intake_terms: Some(local.into()),
+                intake_terms_guard: Some(TermsGuard {
+                    expected: initial_terms(None),
+                    formatted: false,
+                }),
+                ..Default::default()
+            },
+        )
+        .await?;
+        assert_validation(
+            core.import_document_template(&admin(), DocumentKind::Sticker, file.clone())
+                .await,
+            &[
+                ("layout", "not_allowed"),
+                ("blocks.0.print.band", "not_allowed"),
+            ],
+        );
+        let imported = core
+            .import_document_template(&admin(), kind, file.clone())
+            .await?;
+        assert_eq!(imported.kind, kind);
+        assert_eq!(imported.blocks, standard_template(source).blocks);
+        assert_eq!(count_audit(&core, "document_template.updated").await, 0);
+        let saved = core
+            .save_document_template(&admin(), kind, save(imported, 0))
+            .await?;
+        let exported = serde_json::to_string(&TemplateFile::new(saved.template)).unwrap();
+        assert!(exported.contains("{фирма.договор_приёма}"));
+        assert!(!exported.contains(local));
+        let rendered = core
+            .render_document(&admin(), sample(kind, None))
+            .await?
+            .text();
+        assert!(rendered.contains(local), "{}", t.label);
+        let reset = core
+            .save_document_template(&admin(), kind, save(standard_template(kind), saved.version))
+            .await?;
+        assert!(!reset.custom);
+        assert_eq!(core.settings().intake_terms, local);
+        assert!(!core.settings().intake_terms_formatted);
+        let rendered = core
+            .render_document(&admin(), sample(kind, None))
+            .await?
+            .text();
+        assert!(rendered.contains(local), "{}", t.label);
+        assert!(!rendered.contains("*Правила"));
+    }
+    Ok(())
+}

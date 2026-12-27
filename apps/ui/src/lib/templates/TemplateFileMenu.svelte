@@ -1,6 +1,3 @@
-<!-- «Файл» in the top line of the editor: «Сохранить в файл…» gives the saved template as a `.mwtemplate`
-     file, «Загрузить из файла…» takes one the user picks. A file that is taken is an edit that can be
-     undone; one that is not leaves the template as it is and says why. -->
 <script lang="ts">
 	import { onDestroy } from 'svelte';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
@@ -9,25 +6,32 @@
 	import History from '@lucide/svelte/icons/history';
 	import Upload from '@lucide/svelte/icons/upload';
 	import { errorMessage } from '#lib/api/client.js';
-	import { exportTemplateFile, legacyTemplate } from '#lib/api/document-templates.js';
+	import {
+		exportTemplateFile,
+		importTemplateFile,
+		legacyTemplate
+	} from '#lib/api/document-templates.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import { downloadBlob } from '#lib/platform/download.js';
 	import Button from '#lib/ui/Button.svelte';
+	import Dialog from '#lib/ui/Dialog.svelte';
 	import DropdownMenu, { type MenuItem } from '#lib/ui/DropdownMenu.svelte';
 	import IconButton from '#lib/ui/IconButton.svelte';
 	import { toast } from '#lib/ui/toast/toast.svelte.js';
 	import type { TemplateEditor } from './editor.svelte.js';
 	import LegacyTemplateDialog from './LegacyTemplateDialog.svelte';
-	import { readTemplateFile } from './file.js';
+	import { readTemplateFile, TEMPLATE_FILE_MAX_BYTES } from './file.js';
 	import { insertTextBlock } from './ops.js';
 
 	let {
 		editor,
 		compact = false,
+		orderId = null,
 		onmisfit
 	}: {
 		editor: TemplateEditor;
 		compact?: boolean;
+		orderId?: number | null;
 		/** The texts of what the file lacks for this document; null when the file was taken. */
 		onmisfit: (messages: string[] | null) => void;
 	} = $props();
@@ -35,67 +39,142 @@
 	const t = ru.templates;
 	let input = $state<HTMLInputElement | null>(null);
 	let closed = false;
+
+	// Номер черновика меняется и после отмены. Пока читается файл, можно
+	// выбрать другой заказ, начать правку на листе или в обычных свойствах.
+	const scope = $derived({
+		editor,
+		orderId,
+		template: editor.template,
+		selected: editor.selected,
+		part: editor.selectedPart,
+		revision: editor.sheet?.revision,
+		allowed: editor.canEdit
+	});
+	type Scope = typeof scope;
+	let picked: Scope | null = null;
+	let resume = $state.raw<Scope | null>(null);
+	let reading: { source: Scope; controller: AbortController } | null = null;
+	function current(ed: TemplateEditor) {
+		return !closed && editor === ed && ed.current && ed.canEdit;
+	}
+	function cancelRead() {
+		reading?.controller.abort();
+		reading = null;
+	}
+	$effect(() => {
+		const source = scope;
+		return () => {
+			if (reading?.source === source) cancelRead();
+		};
+	});
 	onDestroy(() => {
 		closed = true;
+		cancelRead();
 	});
 
-	async function save(ed = editor) {
-		const current = () => !closed && editor === ed && ed.current && ed.canEdit;
-		if (!current()) return;
+	// Повтор из уведомления проходит тот же вопрос о незаконченной правке.
+	function exchange(ed: TemplateEditor, action: (source: Scope) => void) {
+		if (!current(ed)) return;
+		ed.transition(() => {
+			if (!current(ed)) return;
+			cancelRead();
+			action(scope);
+		});
+	}
+
+	async function download(source: Scope) {
+		const ed = source.editor;
+		const active = () => current(ed) && source === scope;
 		try {
-			// The file is what the server has: the edits still waiting are sent first.
 			const saved = await ed.flush();
-			if (!current()) return;
+			if (!active()) return;
 			if (!saved) {
 				toast.show({
 					message: ru.save.failed,
 					tone: 'danger',
-					action: { label: ru.common.retry, run: () => save(ed) }
+					action: { label: ru.common.retry, run: () => exchange(ed, download) }
 				});
 				return;
 			}
 			const { blob, filename } = await exportTemplateFile(ed.kind);
-			if (!current()) return;
+			if (!active()) return;
 			downloadBlob(filename, blob);
 			toast.show({ message: t.fileSaved(filename), tone: 'success' });
 		} catch (e) {
-			if (!current()) return;
+			if (!active()) return;
+			ed.refuse(e);
 			toast.show({ message: errorMessage(e), tone: 'danger' });
 		}
 	}
 
+	// После долгой записи браузер может потребовать новое нажатие.
+	function chooseFile(source: Scope) {
+		if (navigator.userActivation?.isActive === false) resume = source;
+		else openPicker(source);
+	}
+
+	function openPicker(source: Scope) {
+		if (!input || source !== scope || !current(source.editor)) return;
+		picked = source;
+		resume = null;
+		input.click();
+	}
+
 	async function load(e: Event & { currentTarget: HTMLInputElement }) {
 		const file = e.currentTarget.files?.[0];
-		// The same file may be picked again.
 		e.currentTarget.value = '';
-		if (!file) return;
-		const ed = editor;
+		const source = picked ?? scope;
+		picked = null;
+		cancelRead();
+		const ed = source.editor;
+		if (!file || !current(ed) || source !== scope || ed.sheet?.active || ed.sheet?.starting) return;
+		if (file.size > TEMPLATE_FILE_MAX_BYTES) {
+			onmisfit(null);
+			toast.show({ message: t.fileTooLarge, tone: 'danger' });
+			return;
+		}
+		const controller = new AbortController();
+		reading = { source, controller };
+		const active = () => current(ed) && source === scope && !controller.signal.aborted;
 		try {
 			const text = await file.text();
-			if (closed || editor !== ed || !ed.current) return;
-			const read = await readTemplateFile(ed.kind, text);
-			if (closed || editor !== ed || !ed.current) return;
+			if (!active()) return;
+			const read = await readTemplateFile(ed.kind, text, (kind, body) =>
+				importTemplateFile(kind, body, controller.signal)
+			);
+			if (!active()) return;
 			if (read.ok) {
-				// Пока файл читался, на листе могла начаться ещё одна правка.
-				ed.transition(() => {
-					if (closed || editor !== ed) return;
-					onmisfit(null);
-					// Номер строки старого шаблона не определяет строку из файла.
+				onmisfit(null);
+				if (ed.sheet) {
+					// Обычные свойства могут ещё ждать автосохранения. Начинаем
+					// черновик только поверх успешно записанной версии.
+					const saved = await ed.flush();
+					if (!active()) return;
+					if (!saved) toast.show({ message: ru.save.failed, tone: 'danger' });
+					else ed.sheet.previewFile(read.template);
+				} else {
+					// Наклейки и старый сервер используют прежний редактор блоков.
 					ed.edit(read.template, undefined, null);
 					toast.show({ message: t.fileLoaded, tone: 'success' });
-				});
+				}
 			} else if (read.problem === 'misfit') {
 				onmisfit(read.messages);
 			} else {
 				onmisfit(null);
-				toast.show({
-					message: read.problem === 'newer' ? t.newerFile : t.notTemplateFile,
-					tone: 'danger'
-				});
+				const messages = {
+					newer: t.newerFile,
+					too_large: t.fileTooLarge,
+					not_template: t.notTemplateFile
+				};
+				toast.show({ message: messages[read.problem], tone: 'danger' });
 			}
 		} catch (err) {
-			if (closed || editor !== ed || !ed.current) return;
+			if (!active()) return;
+			ed.refuse(err);
 			toast.show({ message: errorMessage(err), tone: 'danger' });
+		} finally {
+			if (reading?.controller === controller) reading = null;
 		}
 	}
 
@@ -129,8 +208,8 @@
 	}
 
 	const items = $derived<MenuItem[]>([
-		{ label: t.saveFile, icon: Download, onselect: () => void save() },
-		{ label: t.loadFile, icon: Upload, onselect: () => editor.transition(() => input?.click()) },
+		{ label: t.saveFile, icon: Download, onselect: () => exchange(editor, download) },
+		{ label: t.loadFile, icon: Upload, onselect: () => exchange(editor, chooseFile) },
 		...(legacy === null
 			? []
 			: [
@@ -163,7 +242,19 @@
 	tabindex="-1"
 	aria-hidden="true"
 	onchange={load}
+	oncancel={() => (picked = null)}
 />
+<Dialog
+	size="sm"
+	bind:open={() => resume === scope, (open) => !open && (resume = null)}
+	title={t.loadFile}
+>
+	{t.chooseFileHint}
+	{#snippet footer()}
+		<Button onclick={() => (resume = null)}>{ru.common.cancel}</Button>
+		<Button variant="primary" onclick={() => resume && openPicker(resume)}>{t.chooseFile}</Button>
+	{/snippet}
+</Dialog>
 {#if legacy !== null}
 	<LegacyTemplateDialog bind:open={legacyOpen} text={legacy} oninsert={insertLegacy} />
 {/if}

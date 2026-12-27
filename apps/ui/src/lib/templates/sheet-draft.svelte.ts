@@ -18,15 +18,12 @@ type Decision = 'save' | 'discard' | 'stay';
 type Question = { resolve: (answer: Decision) => void; onStay?: () => void };
 type Conflict =
 	{ mode: 'template'; version: number; theirs: Template } | { mode: 'terms'; theirs: TermsValue };
-type Operation = {
+type BlockEdit = {
 	originPath: BlockPath;
 	originBlock: Block;
 	temporaryBand: number | null;
 	path: BlockPath;
 	part: SheetPart | null;
-	baseVersion: number;
-	version: number;
-	template: Template;
 } & (
 	| { mode: 'template' }
 	| {
@@ -34,6 +31,23 @@ type Operation = {
 			group: TermsGroup;
 			initial: TermsValue;
 			contract: ReturnType<typeof createDocumentTerms>;
+	  }
+);
+
+// Файл заменяет весь лист. В нём может не быть ни одного блока.
+type Operation = {
+	baseVersion: number;
+	version: number;
+	template: Template;
+} & (
+	| BlockEdit
+	| {
+			mode: 'file';
+			path: null;
+			part: null;
+			originPath?: never;
+			originBlock?: never;
+			temporaryBand: null;
 	  }
 );
 
@@ -150,6 +164,30 @@ export function createSheetDraft(editor: TemplateEditor) {
 		}
 	}
 
+	function previewFile(template: Template) {
+		if (
+			!current() ||
+			!editor.canEdit ||
+			editor.unsaved ||
+			starting ||
+			saving ||
+			operation ||
+			template.kind !== editor.kind
+		)
+			return false;
+		operation = {
+			mode: 'file',
+			path: null,
+			part: null,
+			temporaryBand: null,
+			baseVersion: editor.version,
+			version: editor.version,
+			template: freeze(structuredClone(template))
+		};
+		invalidate();
+		return true;
+	}
+
 	const editable = () => current() && editor.canEdit && !saving && !question;
 	function stage(
 		next: Template,
@@ -201,7 +239,7 @@ export function createSheetDraft(editor: TemplateEditor) {
 
 	async function write(op: Operation): Promise<boolean> {
 		try {
-			if (op.mode === 'template') {
+			if (op.mode !== 'terms') {
 				await editor.saveDraft(op.template, op.version);
 			} else if (!(await op.contract.save())) {
 				if (op.contract.conflict && current() && operation === op)
@@ -210,11 +248,11 @@ export function createSheetDraft(editor: TemplateEditor) {
 			}
 			if (!current() || operation !== op) return false;
 			clear();
-			if (op.mode === 'template') editor.select(op.path, op.part);
+			if (op.mode !== 'terms') editor.select(op.path ?? 'page', op.part);
 			return true;
 		} catch (e) {
 			if (!current() || operation !== op) return false;
-			if (op.mode === 'template' && editor.version !== op.version) {
+			if (op.mode !== 'terms' && editor.version !== op.version) {
 				conflict = { mode: 'template', version: editor.version, theirs: editor.template };
 			}
 			error = errorReason(e);
@@ -243,7 +281,7 @@ export function createSheetDraft(editor: TemplateEditor) {
 	/** Пользователь сравнил версии. Даже после его выбора нужен новый просмотр и явное ✓. */
 	function keepMine() {
 		if (!conflict || !operation || !editable()) return;
-		if (conflict.mode === 'template' && operation.mode === 'template') {
+		if (conflict.mode === 'template' && operation.mode !== 'terms') {
 			if (editor.version !== conflict.version) return;
 			operation = { ...operation, version: conflict.version };
 		} else if (conflict.mode === 'terms' && operation.mode === 'terms') {
@@ -387,6 +425,7 @@ export function createSheetDraft(editor: TemplateEditor) {
 			return true;
 		},
 		begin,
+		previewFile,
 		stage,
 		stageTerms,
 		validate,

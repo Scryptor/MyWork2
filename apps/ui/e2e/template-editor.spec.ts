@@ -7,6 +7,8 @@ import {
 	type PlaywrightWorkerArgs,
 	type TestInfo
 } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
+import type { TemplateFile } from '$api/TemplateFile';
 import type { AppSettings } from '$api/AppSettings';
 import type { Block } from '$api/Block';
 import type { DocumentKind } from '$api/DocumentKind';
@@ -38,6 +40,27 @@ const KINDS: Record<string, { kind: DocumentKind; name: string }> = {
 	webkit: { kind: 'warranty_issue_act', name: 'Акт выдачи после гарантии' }
 };
 const documentOf = (info: TestInfo) => KINDS[info.project.name] ?? KINDS.chromium!;
+
+async function fileMenu(page: Page, action: 'Сохранить в файл…' | 'Загрузить из файла…') {
+	await page.getByRole('button', { name: 'Файл', exact: true }).click();
+	await page.getByRole('menuitem', { name: action }).click();
+}
+
+async function pickFile(page: Page, file: string | Buffer) {
+	const pending = page.waitForEvent('filechooser');
+	await fileMenu(page, 'Загрузить из файла…');
+	await (
+		await pending
+	).setFiles(
+		typeof file === 'string'
+			? file
+			: {
+					name: 'акт.mwtemplate',
+					mimeType: 'application/json',
+					buffer: file
+				}
+	);
+}
 
 async function fetchTemplate(request: APIRequestContext, kind: DocumentKind) {
 	const response = await request.get(`/api/v1/document-templates/${kind}`);
@@ -278,17 +301,9 @@ test.describe('выделенная строка на листе', () => {
 		const n = await start(page, info);
 		await props(page).getByRole('button', { name: 'Переместить „Клиент“' }).press('ArrowDown');
 		await pair(page, n + 1);
-		const loading = page.waitForEvent('filechooser');
-		await button(page, 'Файл').click();
-		await page.getByRole('menuitem', { name: 'Загрузить из файла…' }).click();
-		await (
-			await loading
-		).setFiles({
-			name: 'original.mwtemplate',
-			mimeType: 'application/json',
-			buffer: await original.body()
-		});
-		await expect(page.getByText('Шаблон загружен из файла')).toBeVisible();
+		await pickFile(page, await original.body());
+		await button(page, 'Сохранить').click();
+		await expect(button(page, 'Сохранить')).toBeHidden();
 		await loaded(page);
 		await expect(selected(page)).toHaveCount(0);
 		await button(page, 'Отменить').click();
@@ -959,12 +974,13 @@ test.describe('the editor', () => {
 
 		await addText(page, mark);
 		await expect(item(page, `Текст · ${mark}`)).toBeVisible();
-		const loading = page.waitForEvent('filechooser');
-		await page.getByRole('button', { name: 'Файл' }).click();
-		await page.getByRole('menuitem', { name: 'Загрузить из файла…' }).click();
-		await (await loading).setFiles(path);
-		await expect(page.getByText('Шаблон загружен из файла')).toBeVisible();
+		await pickFile(page, path);
+		const save = page.getByRole('button', { name: 'Сохранить', exact: true });
+		await expect(save).toBeEnabled();
 		await expect(item(page, `Текст · ${mark}`)).toHaveCount(0);
+		expect(textsOf((await fetchTemplate(request, kind)).template)).toContain(mark);
+		await save.click();
+		await expect(save).toBeHidden();
 		await expect
 			.poll(async () => textsOf((await fetchTemplate(request, kind)).template))
 			.toEqual(textsOf(before));
@@ -975,22 +991,66 @@ test.describe('the editor', () => {
 		await expect(item(page, `Текст · ${mark}`)).toBeVisible();
 	});
 
-	test('bad_file_leaves_editor_unchanged', async ({ page }, info) => {
+	test('файл с ошибкой Typst не заменяет исправный бланк', async ({ page, request }, info) => {
+		const { kind } = documentOf(info);
+		const initial = await fetchTemplate(request, kind);
+		const file: TemplateFile = {
+			format: 'mwtemplate',
+			format_version: 7,
+			template: {
+				...initial.template,
+				blocks: [
+					{ copies: 'both', body: { type: 'typst_code', code: 'Проба\n#unknown_type_name' } }
+				]
+			}
+		};
+		const puts: string[] = [];
+		page.on('request', (r) => {
+			if (r.method() === 'PUT') puts.push(r.url());
+		});
+		await openEditor(page, info);
+		await pickFile(page, Buffer.from(JSON.stringify(file)));
+		const failure = page.getByRole('region', { name: 'Превью' }).getByRole('alert');
+		await expect(failure).toContainText('Typst-код · Проба · строка 2');
+		expect(puts).toEqual([]);
+		await expect(page.getByRole('button', { name: 'Сохранить', exact: true })).toBeDisabled();
+		await page.keyboard.press('Escape');
+		await expect(failure).toHaveCount(0);
+		await expect(page.getByRole('button', { name: 'Отменить', exact: true })).toBeDisabled();
+		expect(await fetchTemplate(request, kind)).toEqual(initial);
+	});
+
+	test('bad_file_leaves_editor_unchanged', async ({ page, request }, info) => {
+		const { kind } = documentOf(info);
+		const original = await fetchTemplate(request, kind);
+		const file = { format: 'mwtemplate', format_version: 7, template: original.template };
+		const content = Buffer.from(JSON.stringify(file));
+		const padded = (bytes: number) =>
+			Buffer.concat([content, Buffer.alloc(bytes - content.length, 32)]);
+		const posts: string[] = [];
+		page.on('request', (req) => {
+			if (req.method() === 'POST' && req.url().endsWith('/file')) posts.push(req.url());
+		});
 		await openEditor(page, info);
 		const handles = blocks(page).getByRole('button', { name: /^Переместить / });
 		const count = await handles.count();
-		const loading = page.waitForEvent('filechooser');
-		await page.getByRole('button', { name: 'Файл' }).click();
-		await page.getByRole('menuitem', { name: 'Загрузить из файла…' }).click();
-		await (
-			await loading
-		).setFiles({
-			name: 'bad.mwtemplate',
-			mimeType: 'application/json',
-			buffer: Buffer.from('{"format":"x"}')
-		});
+		await pickFile(page, Buffer.from('{"format":"x"}'));
 		await expect(page.getByText('Это не файл шаблона MyWork')).toBeVisible();
+		await pickFile(page, Buffer.from(JSON.stringify({ ...file, format_version: 8 })));
+		await expect(page.getByText('Файл сделан в более новой версии программы')).toBeVisible();
+		await pickFile(page, padded(1_048_577));
+		await expect(page.getByText(/превышает 1 МиБ/)).toBeVisible();
+		expect(posts).toHaveLength(2);
 		await expect(handles).toHaveCount(count);
+		const save = page.getByRole('button', { name: 'Сохранить', exact: true });
+		await expect(save).toBeHidden();
+		await pickFile(page, padded(1_048_576));
+		await expect(save).toBeEnabled();
+		expect(posts).toHaveLength(3);
+		await page.keyboard.press('Escape');
+		await expect(save).toBeHidden();
+		await expect(page.getByRole('button', { name: 'Отменить', exact: true })).toBeDisabled();
+		expect(await fetchTemplate(request, kind)).toEqual(original);
 	});
 
 	test('block_menu_actions', async ({ page, request }, info) => {
@@ -1612,6 +1672,77 @@ test.describe('перемещение на листе', () => {
 		});
 	}
 	test.afterEach(({ request }) => restoreStandard(request, kind));
+	test('act_file_preserves_layout', async ({ page, request }) => {
+		const logoPath = '/api/v1/settings/logo';
+		const png = Buffer.from(
+			'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
+			'base64'
+		);
+		expect((await request.put(logoPath, { data: png })).ok()).toBe(true);
+		try {
+			const client = uniq('Заказчик');
+			const order = await createOrder(request, { clientName: client });
+			const writes = await start(page);
+			const combo = page.getByRole('combobox', { name: 'Заказ для примера' });
+			const rendered = page.waitForRequest(
+				(r) => r.url().endsWith('/preview') && r.postDataJSON().order_id === order.id
+			);
+			await combo.fill(client);
+			await page.getByRole('option', { name: new RegExp('№ ' + order.id + '\\b') }).click();
+			await rendered;
+			const logo = shown(page, /Логотип.*клиента/);
+			const startY = (await position(logo)).y;
+			await logo.click();
+			await page.keyboard.press('Shift+ArrowDown');
+			await save(page).click();
+			await expect(save(page)).toBeHidden();
+			const confirmed = (await fetchTemplate(request, kind)).template;
+			expect((await position(logo)).y).toBeCloseTo(startY + 1, 1);
+			await logo.click();
+			await page.keyboard.press('ArrowDown');
+			await expect(save(page)).toBeEnabled();
+			expect((await position(logo)).y).toBeCloseTo(startY + 1.5, 1);
+			await fileMenu(page, 'Сохранить в файл…');
+			const question = page.getByRole('dialog', { name: 'Сохранить правку листа?' });
+			await expect(question).toBeVisible();
+			const download = page.waitForEvent('download');
+			await question.getByRole('button', { name: 'Отменить правку' }).click();
+			const path = await (await download).path();
+			const exported = JSON.parse(await readFile(path, 'utf8')) as TemplateFile;
+			expect(exported.format_version).toBe(7);
+			expect(exported.template).toEqual(confirmed);
+			expect(JSON.stringify(exported)).not.toContain(client);
+			expect(writes).toEqual([confirmed]);
+			const reset = page.getByRole('button', { name: 'Сбросить к стандартному' });
+			await reset.click();
+			await expect(reset).toBeDisabled();
+			await expect.poll(async () => (await fetchTemplate(request, kind)).custom).toBe(false);
+			const standard = await fetchTemplate(request, kind);
+			expect((await position(logo)).y).toBeCloseTo(startY, 1);
+			await pickFile(page, path);
+			await expect(save(page)).toBeEnabled();
+			expect((await position(logo)).y).toBeCloseTo(startY + 1, 1);
+			expect(await fetchTemplate(request, kind)).toEqual(standard);
+			await page.keyboard.press('Escape');
+			await expect(save(page)).toBeHidden();
+			expect((await position(logo)).y).toBeCloseTo(startY, 1);
+			await pickFile(page, path);
+			await expect(save(page)).toBeEnabled();
+			expect(writes).toEqual([confirmed, standard.template]);
+			await save(page).click();
+			await expect(save(page)).toBeHidden();
+			await page.reload();
+			expect((await position(logo)).y).toBeCloseTo(startY + 1, 1);
+			expect((await fetchTemplate(request, kind)).template).toEqual(confirmed);
+			expect(writes).toEqual([confirmed, standard.template, confirmed]);
+		} finally {
+			expect(
+				(
+					await request.delete(logoPath, { headers: { 'Content-Type': 'application/json' } })
+				).status()
+			).toBe(204);
+		}
+	});
 	test('мышь, быстрые стрелки, Shift, Esc и одна запись для обеих копий', async ({
 		page,
 		request

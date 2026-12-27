@@ -413,6 +413,7 @@ export function createTemplateEditor(
 			return ed.record.print_warning;
 		},
 		get selected() {
+			if (sheet?.mode === 'file') return 'page';
 			const { block } = chosen;
 			return block !== 'page' && blockAt(history.current, block) === undefined ? 'page' : block;
 		},

@@ -1557,3 +1557,112 @@ async fn accepted_diagnostics_survive_restore_with_original_and_history() -> Res
     }
     Ok(())
 }
+
+async fn change_contracts(
+    core: &Core,
+    intake: &str,
+    issue: &str,
+    formatted: bool,
+) -> Result<(), CoreError> {
+    use mw_core::{SettingsPatch, TermsGuard};
+    use mw_domain::act_terms::TermsValue;
+
+    let old = core.settings();
+    let guard = |text, previous| {
+        Some(TermsGuard {
+            expected: TermsValue {
+                text,
+                formatted: previous,
+            },
+            formatted,
+        })
+    };
+    core.update_settings(
+        &admin(),
+        SettingsPatch {
+            intake_terms: Some(intake.into()),
+            intake_terms_guard: guard(old.intake_terms, old.intake_terms_formatted),
+            issue_terms: Some(issue.into()),
+            issue_terms_guard: guard(old.issue_terms, old.issue_terms_formatted),
+            ..Default::default()
+        },
+    )
+    .await?;
+    assert_eq!(core.settings().intake_terms, intake);
+    assert_eq!(core.settings().issue_terms, issue);
+    Ok(())
+}
+
+#[tokio::test]
+async fn act_terms_survive_restore() -> Result<(), CoreError> {
+    let html = "  <p>Условия <b>выдачи</b></p>\r\n";
+    for env in envs().await.into_iter().filter(Env::sqlite) {
+        let (core, db) = env.open().await;
+        let who = admin();
+        change_contracts(&core, "", html, false).await?;
+        let copy = core.create_backup(&who, BackupKind::Manual).await?;
+        change_contracts(&core, "Другой приём", "Другая выдача", true).await?;
+        core.request_restore(&who, &copy.name).await?;
+        close(core, db).await;
+        assert!(apply_pending_restore(&env.data).await.unwrap().unwrap().ok);
+        let (core, db) = env.open().await;
+        let settings = core.settings();
+        assert_eq!(settings.intake_terms, "");
+        assert!(!settings.intake_terms_formatted);
+        assert_eq!(settings.issue_terms, html);
+        assert!(!settings.issue_terms_formatted);
+        close(core, db).await;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn act_terms_restore_before_migration_fills_only_missing_contract() -> Result<(), CoreError> {
+    use mw_db::entity::setting;
+    use mw_domain::act_terms::TERMS_V1;
+    use sea_orm::Set;
+
+    const BEFORE_ACT_TERMS: u32 = 55;
+    let html = "  <p>До обновления</p>\r\n";
+    for env in envs().await.into_iter().filter(Env::sqlite) {
+        let db = mw_db::connect(&mw_db::sqlite_url(&env.data.join("mywork.db"))).await?;
+        mw_db::migrate_up_to(&db, BEFORE_ACT_TERMS).await?;
+        setting::Entity::delete_by_id("intake_terms")
+            .exec(&db)
+            .await?;
+        setting::Entity::delete_by_id("issue_terms")
+            .exec(&db)
+            .await?;
+        setting::Entity::insert(setting::ActiveModel {
+            key: Set("issue_terms".into()),
+            value: Set(serde_json::json!(html).to_string()),
+        })
+        .exec(&db)
+        .await?;
+        let core = Core::open(db.clone(), clock(), "UTC")
+            .await?
+            .with_attachments_dir(env.data.clone())
+            .with_backups();
+        let copy = core.create_backup(&admin(), BackupKind::Manual).await?;
+        assert!(
+            setting::Entity::find_by_id("intake_terms")
+                .one(&db)
+                .await?
+                .is_none()
+        );
+        close(core, db).await;
+
+        let (core, db) = env.open().await;
+        change_contracts(&core, "Другой приём", "Другая выдача", true).await?;
+        core.request_restore(&admin(), &copy.name).await?;
+        close(core, db).await;
+        assert!(apply_pending_restore(&env.data).await.unwrap().unwrap().ok);
+        let (core, db) = env.open().await;
+        assert_eq!(core.settings().intake_terms, TERMS_V1);
+        assert!(core.settings().intake_terms_formatted);
+        assert_eq!(core.settings().issue_terms, html);
+        assert!(!core.settings().issue_terms_formatted);
+        close(core, db).await;
+    }
+    Ok(())
+}

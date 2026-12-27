@@ -454,7 +454,7 @@
 											}
 										: undefined}
 									guide={motion.guide}
-									ondrag={draft && draft.mode !== 'terms'
+									ondrag={draft && draft.mode !== 'terms' && draft.mode !== 'file'
 										? (region, delta, drop) => motion.pointer(page, region, delta, drop)
 										: undefined}
 									onhold={motion.hold}

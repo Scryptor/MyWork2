@@ -823,3 +823,87 @@ async fn transfer_to_postgres_drops_nul() -> Result<(), CoreError> {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn act_terms_and_picture_survive_transfer() -> Result<(), CoreError> {
+    use mw_core::{SettingsPatch, TemplateSave, TermsGuard};
+    use mw_domain::act_terms::initial_terms;
+    use mw_domain::document_template::BlockBody;
+    use mw_domain::documents::DocumentKind;
+
+    let kind = DocumentKind::IntakeAct;
+    let html = "  <b>Свои условия выдачи</b>\r\n";
+    for (t, (backend, target)) in cores()
+        .await
+        .into_iter()
+        .zip(mw_db::testing::all_backends_up_to(0).await)
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("мастерская");
+        let package = dir.path().join("копия");
+        let server = dir.path().join("сервер");
+        fs::create_dir(&data).unwrap();
+        fs::create_dir(&server).unwrap();
+        let source = t.core.with_attachments_dir(data);
+        let guard = TermsGuard {
+            expected: initial_terms(None),
+            formatted: false,
+        };
+        source
+            .update_settings(
+                &admin(),
+                SettingsPatch {
+                    intake_terms: Some(String::new()),
+                    intake_terms_guard: Some(guard.clone()),
+                    issue_terms: Some(html.into()),
+                    issue_terms_guard: Some(guard),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        let mut template = mw_docs::standard_template(kind);
+        let BlockBody::Columns { columns, .. } = &mut template.blocks[0].body else {
+            panic!("Нет шапки")
+        };
+        let logo = columns
+            .iter_mut()
+            .flatten()
+            .find(|block| matches!(block.body, BlockBody::Logo { .. }))
+            .unwrap();
+        logo.print.as_mut().unwrap().picture.as_mut().unwrap().y_mm = 2.5;
+        let saved = source
+            .save_document_template(
+                &admin(),
+                kind,
+                TemplateSave {
+                    template,
+                    version: 0,
+                },
+            )
+            .await?;
+
+        source.export_workshop(&admin(), &package).await?;
+        let verified = Core::verify_transfer_package(&package).await?;
+        let db = mw_db::connect(&mw_db::sqlite_url(&package.join("mywork.db"))).await?;
+        let copy = Core::open(db.clone(), t.clock.clone(), "UTC")
+            .await?
+            .with_attachments_dir(package);
+        copy.transfer_verified_workshop(&admin(), &target, &server, verified)
+            .await?;
+        mw_db::migrate(&target).await?;
+        let reopened = Core::open(target.clone(), t.clock, "UTC").await?;
+        let settings = reopened.settings();
+        assert_eq!(settings.intake_terms, "", "{backend}");
+        assert!(!settings.intake_terms_formatted);
+        assert_eq!(settings.issue_terms, html, "{backend}");
+        assert!(!settings.issue_terms_formatted);
+        assert_eq!(
+            reopened.get_document_template(&admin(), kind).await?,
+            saved,
+            "{backend}"
+        );
+        db.close().await?;
+        target.close().await?;
+    }
+    Ok(())
+}

@@ -5,7 +5,9 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { toast } from '#lib/ui/toast/toast.svelte.js';
 import TemplateFileMenu from './TemplateFileMenu.svelte';
-import type { TemplateEditor } from './editor.svelte.js';
+import { createTemplateEditor, type TemplateEditorOptions } from './editor.svelte.js';
+import { newBlock } from './defaults.js';
+import { ApiError } from '#lib/api/client.js';
 
 const download = vi.hoisted(() => vi.fn());
 vi.mock('#lib/platform/download.js', () => ({ downloadBlob: download }));
@@ -18,7 +20,62 @@ vi.mock('#lib/api/document-templates.js', async (original) => ({
 	legacyTemplate: async () => null
 }));
 
+const editors: ReturnType<typeof createTemplateEditor>[] = [];
+function openAct(options: TemplateEditorOptions = {}) {
+	const template = templateOf('intake_act', [newBlock('text')]);
+	const initial = {
+		id: 1,
+		kind: template.kind,
+		template,
+		standard: template,
+		version: 2,
+		print_warning: null,
+		updated_at: null,
+		custom: false,
+		presets: []
+	};
+	const writes: Template[] = [];
+	const editor = createTemplateEditor(initial, {
+		termsInfo: {
+			file_version: 7,
+			intake_kinds: ['intake_act'],
+			issue_kinds: [],
+			standard: { text: 'Общие условия', formatted: true },
+			has_custom_code: false
+		},
+		api: {
+			getTemplate: async () => initial,
+			saveTemplate: async (_kind, t, version) => {
+				writes.push(t);
+				return { ...initial, template: t, version: version + 1 };
+			}
+		},
+		...options
+	});
+	editors.push(editor);
+	const onmisfit = vi.fn();
+	const view = render(TemplateFileMenu, { editor, onmisfit });
+	const input = view.container.querySelector<HTMLInputElement>('input[type=file]')!;
+	const load = (text = async () => '{}', size = 2) =>
+		fireEvent.change(input, { target: { files: [{ text, size }] } });
+	const draft = editor.sheet!;
+	async function move() {
+		expect(await draft.begin([0])).toBe(true);
+		draft.stage({
+			...template,
+			blocks: [{ ...template.blocks[0]!, print: { left_mm: 2, band: false, keep_next: false } }]
+		});
+		draft.validate(draft.revision, true);
+	}
+	return { editor, draft, template, writes, load, onmisfit, input, move, view };
+}
+async function menu(file: 'Сохранить в файл…' | 'Загрузить из файла…') {
+	await userEvent.click(screen.getByRole('button', { name: 'Файл' }));
+	await userEvent.click(await screen.findByText(file));
+}
+
 afterEach(() => {
+	for (const editor of editors.splice(0)) editor.dispose();
 	toast.clear();
 	download.mockReset();
 	exportFile.mockReset();
@@ -55,13 +112,8 @@ it.each([
 describe('TemplateFileMenu: «Сохранить в файл»', () => {
 	it('when the edits cannot be saved first it says «Не сохранено» and offers to try again', async () => {
 		const flush = vi.fn<() => Promise<boolean>>().mockResolvedValue(false);
-		const editor = {
-			kind: 'intake_act',
-			current: true,
-			canEdit: true,
-			flush
-		} as unknown as TemplateEditor;
-		render(TemplateFileMenu, { editor, onmisfit: () => {} });
+		const { editor } = openAct();
+		editor.flush = flush;
 		await userEvent.click(screen.getByRole('button', { name: 'Файл' }));
 		await userEvent.click(await screen.findByText('Сохранить в файл…'));
 		const notice = toast.items.find((t) => t.message === 'Не сохранено');
@@ -74,8 +126,8 @@ describe('TemplateFileMenu: «Сохранить в файл»', () => {
 		exportFile.mockResolvedValue({ blob, filename: 'x.json' });
 		await notice!.action!.run();
 		expect(flush).toHaveBeenCalledTimes(2);
-		expect(exportFile).toHaveBeenCalled();
-		expect(download).toHaveBeenCalledWith('x.json', blob);
+		await waitFor(() => expect(download).toHaveBeenCalledWith('x.json', blob));
+		expect(exportFile).toHaveBeenCalledOnce();
 	});
 });
 
@@ -104,5 +156,219 @@ it('при смене сеанса во время экспорта не пре�
 	waiting.resolve({ blob: new Blob(['{}']), filename: 'old.json' });
 	await new Promise((resolve) => setTimeout(resolve, 0));
 	expect(download).not.toHaveBeenCalled();
+	expect(toast.items).toHaveLength(0);
+});
+
+it.each(['stay', 'discard', 'save'] as const)(
+	'незавершённое перемещение перед экспортом — %s',
+	async (decision) => {
+		const { editor, draft, template, writes, move } = openAct();
+		await move();
+		const moved = draft.template;
+		exportFile.mockResolvedValue({ blob: new Blob(['{}']), filename: 'акт.mwtemplate' });
+		await menu('Сохранить в файл…');
+		expect(draft.asking).toBe(true);
+		expect(exportFile).not.toHaveBeenCalled();
+		expect(writes).toEqual([]);
+		draft.decide(decision);
+		if (decision === 'stay') {
+			await new Promise((resolve) => setTimeout(resolve, 0));
+			expect(draft.template).toEqual(moved);
+			expect(draft.active).toBe(true);
+			expect(download).not.toHaveBeenCalled();
+		} else {
+			await waitFor(() => expect(download).toHaveBeenCalledOnce());
+			expect(draft.active).toBe(false);
+		}
+		expect(writes).toEqual(decision === 'save' ? [moved] : []);
+		expect(editor.template).toEqual(decision === 'save' ? moved : template);
+	}
+);
+
+it('«Повторить» после неудачного экспорта тоже предлагает завершить начатую позже правку', async () => {
+	const { editor, draft, writes, move } = openAct();
+	vi.spyOn(editor, 'flush').mockResolvedValueOnce(false);
+	await menu('Сохранить в файл…');
+	const retry = toast.items.find(({ action }) => action?.label === 'Повторить')!.action!;
+	await move();
+	await retry.run();
+	expect(draft.asking).toBe(true);
+	expect(exportFile).not.toHaveBeenCalled();
+	expect(writes).toEqual([]);
+	draft.decide('stay');
+});
+
+it('после долгого сохранения можно снова вызвать выбор файла без повторной записи', async () => {
+	const { draft, input, writes, move } = openAct();
+	await move();
+	const picker = vi.spyOn(input, 'click');
+	const activation = { isActive: false };
+	Object.defineProperty(navigator, 'userActivation', { configurable: true, value: activation });
+	try {
+		await menu('Загрузить из файла…');
+		expect(draft.asking).toBe(true);
+		draft.decide('save');
+		const choose = await screen.findByRole('button', { name: /Выбрать файл/ });
+		expect(picker).not.toHaveBeenCalled();
+		activation.isActive = true;
+		await userEvent.click(choose);
+		expect(picker).toHaveBeenCalledOnce();
+		expect(writes).toHaveLength(1);
+	} finally {
+		Reflect.deleteProperty(navigator, 'userActivation');
+	}
+});
+
+it('загрузка пустого бланка оставляет выбор и историю до подтверждения проверенного листа', async () => {
+	const { editor, draft, template, writes, load } = openAct();
+	editor.select([0], { part: 'text', row: null });
+	const imported = { ...template, blocks: [] };
+	importFile.mockResolvedValue(imported);
+	await load();
+	await waitFor(() => expect(importFile).toHaveBeenCalledOnce());
+	expect(writes).toEqual([]);
+	expect(draft.active).toBe(true);
+	expect(draft.template).toEqual(imported);
+	expect(draft.canConfirm).toBe(false);
+	expect(editor.template).toEqual(template);
+	expect(editor.canUndo).toBe(false);
+	draft.cancel();
+	expect(editor.selectedPart).toEqual({ part: 'text', row: null });
+	expect(editor.canUndo).toBe(false);
+	await load();
+	await waitFor(() => expect(draft.active).toBe(true));
+	draft.validate(draft.revision, true);
+	expect(await draft.confirm()).toBe(true);
+	expect(writes).toEqual([imported]);
+	expect(editor.selected).toBe('page');
+	expect(editor.selectedPart).toBeNull();
+	editor.undo();
+	await editor.flush();
+	expect(editor.template).toEqual(template);
+	expect(editor.selectedPart).toEqual({ part: 'text', row: null });
+	expect(editor.canUndo).toBe(false);
+});
+
+it('старый редактор принимает проверенную старым сервером модель одним шагом с отменой', async () => {
+	const { editor, template, writes, load } = openAct({ termsInfo: null });
+	const imported = { ...template, font_size_pt: 13 };
+	importFile.mockResolvedValue(imported);
+	await load();
+	await waitFor(() => expect(writes).toEqual([imported]));
+	editor.undo();
+	await editor.flush();
+	expect(writes).toEqual([imported, template]);
+});
+
+it('файл больше 1 МиБ не читается и не отправляется', async () => {
+	const { editor, draft, load, writes } = openAct();
+	const read = vi.fn(async () => '{}');
+	await load(read, 1_048_577);
+	expect(read).not.toHaveBeenCalled();
+	expect(importFile).not.toHaveBeenCalled();
+	expect(toast.items.at(-1)?.message).toContain('1 МиБ');
+	expect(draft.active).toBe(false);
+	expect(editor.canUndo).toBe(false);
+	expect(writes).toEqual([]);
+});
+
+it.each(['файл', 'неверный файл', 'подтверждение', 'отмена', 'свойства', 'отзыв права'] as const)(
+	'старое подтверждение разбора игнорируется после нового действия — %s',
+	async (action) => {
+		let allowed = true;
+		const { editor, draft, template, writes, load, move } = openAct({ can: () => allowed });
+		const old = Promise.withResolvers<Template>();
+		importFile.mockReturnValueOnce(old.promise);
+		await load();
+		await waitFor(() => expect(importFile).toHaveBeenCalledOnce());
+		const other = { ...template, font_size_pt: 11 };
+		switch (action) {
+			case 'файл':
+				importFile.mockResolvedValueOnce(other);
+				await load();
+				await waitFor(() => expect(importFile).toHaveBeenCalledTimes(2));
+				break;
+			case 'неверный файл':
+				await load(async () => '{');
+				break;
+			case 'подтверждение':
+				await move();
+				expect(await draft.confirm()).toBe(true);
+				break;
+			case 'отмена':
+				await move();
+				draft.cancel();
+				break;
+			case 'свойства':
+				editor.edit(other);
+				await editor.flush();
+				break;
+			case 'отзыв права':
+				allowed = false;
+				break;
+		}
+		const expected = editor.template;
+		const notices = toast.items.slice();
+		const count = writes.length;
+		old.resolve({ ...template, font_size_pt: 18 });
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(editor.template).toEqual(expected);
+		expect(writes).toHaveLength(count);
+		expect(draft.active).toBe(action === 'файл');
+		expect(draft.template).toEqual(action === 'файл' ? other : expected);
+		expect(toast.items).toEqual(notices);
+	}
+);
+
+it('поздняя ошибка чтения не заменяет сообщение о новом файле', async () => {
+	const { load, onmisfit } = openAct();
+	const text = Promise.withResolvers<string>();
+	await load(() => text.promise);
+	await load(async () => '{');
+	text.reject(new Error('Ошибка чтения'));
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	expect(onmisfit).toHaveBeenCalledOnce();
+	expect(toast.items.map((t) => t.message)).toEqual(['Это не файл шаблона MyWork']);
+});
+
+it('отказ в доступе при разборе файла обновляет права редактора и не меняет шаблон', async () => {
+	const { editor, draft, load, writes } = openAct();
+	importFile.mockRejectedValue(new ApiError(403, 'forbidden', 'Нет доступа', null));
+	await load();
+	await waitFor(() => expect(toast.items).toHaveLength(1));
+	expect(editor.canEdit).toBe(false);
+	expect(editor.canUndo).toBe(false);
+	expect(draft.active).toBe(false);
+	expect(writes).toEqual([]);
+});
+
+it('смена документа во время вопроса не открывает диалог выбора в новом редакторе', async () => {
+	const { draft, input, view, move } = openAct();
+	await move();
+	const click = vi.spyOn(input, 'click');
+	await menu('Загрузить из файла…');
+	expect(draft.asking).toBe(true);
+	const next = editorOf(templateOf('sticker', []));
+	editors.push(next);
+	await view.rerender({ editor: next });
+	draft.decide('discard');
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	expect(click).not.toHaveBeenCalled();
+});
+
+it.each(['заказ', 'блок'] as const)('смена цели прерывает запрос файла — %s', async (target) => {
+	const { editor, draft, load, view, onmisfit } = openAct();
+	const pending = Promise.withResolvers<Template>();
+	importFile.mockReturnValue(pending.promise);
+	await load();
+	await waitFor(() => expect(importFile).toHaveBeenCalledOnce());
+	const signal = importFile.mock.calls[0]![2] as AbortSignal;
+	if (target === 'заказ') await view.rerender({ orderId: 2 });
+	else editor.select([0]);
+	pending.reject(new Error('Ошибка после перехода'));
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	expect(signal.aborted).toBe(true);
+	expect(draft.active).toBe(false);
+	expect(onmisfit).not.toHaveBeenCalled();
 	expect(toast.items).toHaveLength(0);
 });

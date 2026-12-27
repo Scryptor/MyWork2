@@ -32,7 +32,7 @@
 
 {#if draft.active || draft.starting}
 	<div class="confirmation">
-		<strong>{t.sheetDraft}</strong>
+		<strong>{draft.mode === 'file' ? t.filePreview : t.sheetDraft}</strong>
 		{#if group}
 			<strong>{group === 'intake' ? ru.settings.intakeTerms : ru.settings.issueTerms}</strong>
 		{/if}

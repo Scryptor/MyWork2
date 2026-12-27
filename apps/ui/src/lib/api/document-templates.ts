@@ -69,8 +69,11 @@ export async function exportTemplateFile(
 }
 
 /** Checks a parsed file on the server and returns its template; nothing is saved. */
-export const importTemplateFile = (kind: DocumentKind, file: unknown): Promise<Template> =>
-	request('POST', `${base(kind)}/file`, { body: file });
+export const importTemplateFile = (
+	kind: DocumentKind,
+	file: unknown,
+	signal?: AbortSignal
+): Promise<Template> => request('POST', `${base(kind)}/file`, { body: file, signal });
 
 /** The fields of a document kind (`?kind=`); without a kind, those of an order's documents. */
 export const documentFields = (kind?: DocumentKind): Promise<DocumentField[]> =>

@@ -147,3 +147,20 @@ describe('readTemplateFile', () => {
 		).rejects.toBe(down);
 	});
 });
+
+it.each([1_048_575, 1_048_576, 1_048_577])(
+	'проверяет исходный размер в UTF-8 до разбора JSON — %i байт',
+	async (size) => {
+		const json = '{"текст":"Гарантия"}';
+		const text = json + ' '.repeat(size - Buffer.byteLength(json));
+		const send = vi.fn(async () => template);
+		const result = await readTemplateFile('issue_act', text, send);
+		if (size > 1_048_576) {
+			expect(result).toEqual({ ok: false, problem: 'too_large' });
+			expect(send).not.toHaveBeenCalled();
+		} else {
+			expect(result).toEqual({ ok: true, template });
+			expect(send).toHaveBeenCalledOnce();
+		}
+	}
+);

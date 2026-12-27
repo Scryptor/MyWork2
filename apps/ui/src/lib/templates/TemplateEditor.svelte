@@ -132,6 +132,7 @@
 	const shown = $derived(sheet?.template ?? editor.template);
 	const properties = $derived.by((): TemplateEditor => {
 		const draft = sheet;
+		if (draft?.mode === 'file') return { ...editor, template: draft.template, selectedPart: null };
 		if (!draft?.path || draft.mode !== 'template') return editor;
 		return {
 			...editor,
@@ -276,6 +277,9 @@
 
 	type Pane = 'blocks' | 'properties' | 'preview';
 	let pane = $state<Pane>(untrack(() => (sheet ? 'preview' : 'blocks')));
+	$effect(() => {
+		if (sheet?.mode === 'file') pane = 'preview';
+	});
 	let blocksOpen = $state(false);
 	let propertiesOpen = $state(false);
 	const desktop = $derived(!!sheet && !display.narrow);
@@ -573,7 +577,7 @@
 					disabled={!editor.canRedo}
 					onclick={redo}
 				/>
-				<TemplateFileMenu {editor} {compact} onmisfit={(m) => (misfit = m)} />
+				<TemplateFileMenu {editor} {compact} {orderId} onmisfit={(m) => (misfit = m)} />
 				{#if presetItems.length > 0}
 					<DropdownMenu items={presetItems} label={t.presets}>
 						{#snippet trigger(props)}
@@ -733,7 +737,7 @@
 			aria-label={t.properties}
 			bind:this={propertyPane}
 			oninputcapture={rememberField}
-			inert={locked || busy || (!!sheet && !fields)}
+			inert={locked || busy || sheet?.mode === 'file' || (!!sheet && !fields)}
 		>
 			{#if sheet && !sheet.active && info && editor.selected !== 'page'}
 				<div class="begin">

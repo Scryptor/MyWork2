@@ -4,10 +4,13 @@ import { ApiError } from '#lib/api/client.js';
 import { importTemplateFile } from '#lib/api/document-templates.js';
 import { templateErrors } from './editor.svelte.js';
 
+// Тот же предел для исходного файла, что и у TemplateFile::parse в mw-domain.
+export const TEMPLATE_FILE_MAX_BYTES = 1_048_576;
+
 /** What a `.mwtemplate` file the user picked came to. */
 export type FileRead =
 	| { ok: true; template: Template }
-	| { ok: false; problem: 'not_template' | 'newer' }
+	| { ok: false; problem: 'not_template' | 'newer' | 'too_large' }
 	| { ok: false; problem: 'misfit'; messages: string[] };
 
 /**
@@ -19,6 +22,9 @@ export async function readTemplateFile(
 	text: string,
 	send: (kind: DocumentKind, file: unknown) => Promise<Template> = importTemplateFile
 ): Promise<FileRead> {
+	// JSON.parse удаляет пробелы, поэтому проверяем исходный UTF-8 до разбора.
+	if (new TextEncoder().encode(text).byteLength > TEMPLATE_FILE_MAX_BYTES)
+		return { ok: false, problem: 'too_large' };
 	let parsed: unknown;
 	try {
 		parsed = JSON.parse(text);
