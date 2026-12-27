@@ -78,12 +78,21 @@ jobs:
       - name: Собрать интерфейс
         working-directory: apps/ui
         run: npm ci && npm run build
-      - name: Проверить архитектуру и собрать сервер
+      - name: Установить Rust и проверить архитектуру
         shell: bash
         run: |
           rustup toolchain install
           rustc -vV | tr -d '\r' | grep -Fx 'host: ${{ matrix.host }}'
-          cargo build --locked --release -p mw-server --bin mw-server
+      - name: Кеш зависимостей Rust для серверных архивов
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: release-server-${{ matrix.host }}
+          workspaces: .
+          cache-bin: false
+          cache-workspace-crates: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Собрать сервер
+        run: cargo build --locked --release -p mw-server --bin mw-server
       - uses: actions/setup-python@v6
         with:
           python-version: '3.13'

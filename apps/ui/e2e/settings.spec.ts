@@ -294,21 +294,20 @@ test.describe('server settings', () => {
 	// The time zone moves the clock of every test on the server: the save is answered here, the server's
 	// zone stays as it is.
 	test('«Часовой пояс» is a list with «Россия» first; another zone is chosen and saved', async ({
-		page
+		page,
+		request
 	}) => {
-		let patched: Partial<AppSettings> = {};
+		// После перезагрузки страница снова запрашивает настройки перед закрытием контекста.
+		// Отвечаем из своей копии, чтобы не читать уже закрытый ответ route.fetch().
+		let settings = await currentSettings(request);
 		const sent: unknown[] = [];
 		await page.route('**/api/v1/settings', async (route) => {
-			const patch = route.request().method() === 'PATCH';
-			if (patch) {
+			if (route.request().method() === 'PATCH') {
 				const body = route.request().postDataJSON() as Partial<AppSettings>;
 				sent.push(body);
-				patched = { ...patched, ...body };
+				settings = { ...settings, ...body };
 			}
-			// What the server has, with what was «saved» here on top.
-			const response = patch ? await page.request.get('/api/v1/settings') : await route.fetch();
-			const json = { ...((await response.json()) as AppSettings), ...patched };
-			await route.fulfill({ response, json });
+			await route.fulfill({ json: settings });
 		});
 		await page.goto('/settings/general');
 		const zone = page.getByRole('combobox', { name: 'Часовой пояс' });
@@ -322,10 +321,12 @@ test.describe('server settings', () => {
 				name: /— Europe\/Berlin$/
 			})
 		).toHaveText(/^Центральная Европа, .* \(UTC\+0[12]:00\) — Europe\/Berlin$/);
+		const saved = settingsSaved(page);
 		await list.getByRole('option', { name: 'Самара (UTC+04:00)', exact: true }).click();
+		expect((await saved).ok()).toBe(true);
 		await expect(list).toBeHidden();
 		await expect(zone).toHaveText('Самара (UTC+04:00)');
-		await expect.poll(() => sent).toEqual([{ timezone: 'Europe/Samara' }]);
+		expect(sent).toEqual([{ timezone: 'Europe/Samara' }]);
 		await page.reload();
 		await expect(page.getByRole('combobox', { name: 'Часовой пояс' })).toHaveText(
 			'Самара (UTC+04:00)'

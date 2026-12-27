@@ -83,6 +83,8 @@ jobs:
     if: needs.tested.outputs.skip != 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: ${{ matrix.os == 'windows-latest' && 65 || 40 }}
+    env:
+      CARGO_PROFILE_TEST_DEBUG: '0'
     strategy:
       fail-fast: false
       matrix:
@@ -92,10 +94,6 @@ jobs:
       - name: Install toolchain from rust-toolchain.toml
         shell: bash
         run: rustup toolchain install
-      # Без полных отладочных символов все тестовые файлы помещаются на диске Ubuntu.
-      - name: Уменьшить размер тестовых сборок на Ubuntu
-        if: matrix.os == 'ubuntu-latest'
-        run: echo "CARGO_PROFILE_TEST_DEBUG=0" >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -107,7 +105,10 @@ jobs:
         run: cargo check --workspace --locked
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      # На Linux весь набор выполняется в postgres. При заданном MW_TEST_PG_URL
+      # all_backends() добавляет PostgreSQL к обязательной SQLite.
       - name: Test
+        if: runner.os == 'Windows'
         run: cargo test --workspace --locked
 
   postgres:
@@ -141,8 +142,36 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Test
         run: cargo test --workspace --locked
+      # С тем же набором пакетов Cargo повторно использует исполняемые файлы clients.
       - name: Скорость фильтра «Похожие» на 20 000 клиентов
-        run: cargo test --locked -p mw-core --test clients duplicates_filter_is_fast_on_many_clients -- --ignored
+        run: cargo test --locked --workspace --test clients duplicates_filter_is_fast_on_many_clients -- --ignored --exact --show-output
+
+  # Один и тот же статический интерфейс нужен Tauri и всем частям Playwright.
+  # Публикуем его сразу, чтобы они не ждали окончания Vitest на двух ОС.
+  ui-build:
+    name: ui-build (ubuntu-24.04)
+    needs: tested
+    if: needs.tested.outputs.skip != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: apps/ui
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/ui/package-lock.json
+      - run: npm ci
+      - run: npm run build
+      - uses: actions/upload-artifact@v5
+        with:
+          name: ui-build
+          path: apps/ui/build
+          retention-days: 1
+          if-no-files-found: error
 
   ui:
     name: ui (${{ matrix.os }})
@@ -165,17 +194,21 @@ jobs:
           cache: npm
           cache-dependency-path: apps/ui/package-lock.json
       - run: npm ci
-      - run: npm run verify
+      - run: npm run verify:checks
+      - run: npm run build
+        if: runner.os == 'Windows'
 
   # Tauri 2 использует отдельный проект Cargo, чтобы сервер в Linux собирался без WebKitGTK.
-  # Сначала собираем интерфейс, который tauri-build копирует из apps/ui/build в ресурсы программы.
+  # tauri-build копирует apps/ui/build в ресурсы программы.
   # Установщики собирает desktop-release.yml.
   desktop:
     name: desktop (${{ matrix.os }})
-    needs: tested
-    if: needs.tested.outputs.skip != 'true'
+    needs: ui-build
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
     strategy:
       fail-fast: false
       matrix:
@@ -205,16 +238,15 @@ jobs:
           workspaces: apps/desktop/src-tauri
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: actions/setup-node@v5
+        if: runner.os == 'Linux'
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: apps/ui/package-lock.json
-      - name: Install the interface's packages
-        working-directory: apps/ui
-        run: npm ci
-      - name: Build the interface
-        working-directory: apps/ui
-        run: npm run build
+          cache-dependency-path: apps/desktop/package-lock.json
+      - uses: actions/download-artifact@v6
+        with:
+          name: ui-build
+          path: apps/ui/build
       - name: Format
         run: cargo fmt --all --check
       - name: Проверить рабочую сборку без тестовых зависимостей
@@ -238,6 +270,8 @@ jobs:
     if: needs.tested.outputs.skip != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
     steps:
       - uses: actions/checkout@v5
       - name: Install toolchain from rust-toolchain.toml
@@ -260,11 +294,10 @@ jobs:
   # The image carries the browsers and their system libraries (no apt); its tag must equal the @playwright/test version
   # in apps/ui/package-lock.json (`npm run verify` runs scripts/check-playwright-image.mjs, which fails on a mismatch).
   ui-e2e:
-    name: ui-e2e (${{ matrix.project }})
-    needs: e2e-server
+    name: ui-e2e (${{ matrix.project }} · ${{ matrix.shard }})
+    needs: [e2e-server, ui-build]
     runs-on: ubuntu-24.04
-    # Время всего задания включает подготовку окружения, сборку и загрузку снимков.
-    timeout-minutes: ${{ matrix.project == 'webkit' && 65 || 40 }}
+    timeout-minutes: 40
     container:
       image: mcr.microsoft.com/playwright:v1.65.1-noble
       options: --ipc=host
@@ -272,6 +305,7 @@ jobs:
       fail-fast: false
       matrix:
         project: [chromium, webkit]
+        shard: [1, 2, 3]
     defaults:
       run:
         working-directory: apps/ui
@@ -279,23 +313,29 @@ jobs:
       - uses: actions/checkout@v5
       - run: node --version
       - run: npm ci
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@v6
         with:
           name: mw-server-linux
           path: mw-server-bin
       - run: chmod +x "$GITHUB_WORKSPACE/mw-server-bin/mw-server" "$GITHUB_WORKSPACE/mw-server-bin/examples/make_fixture"
-      - run: npm run build
+      - uses: actions/download-artifact@v6
+        with:
+          name: ui-build
+          path: apps/ui/build
       # $GITHUB_WORKSPACE, not github.workspace: inside the container only the variable has the container's path.
-      - run: >-
+      - env:
+          MW_E2E_PROJECT: ${{ matrix.project }}
+        run: >-
           MW_E2E_SERVER_BIN="$GITHUB_WORKSPACE/mw-server-bin/mw-server"
           MW_E2E_FIXTURE_BIN="$GITHUB_WORKSPACE/mw-server-bin/examples/make_fixture"
-          npx playwright test --project=${{ matrix.project }}
+          npx playwright test --project=${{ matrix.project }} --shard=${{ matrix.shard }}/3
       # Screenshots of the screen sweep (layout-<case>-<scene>.png) and the traces of failed tests: a person looks
       # at them, they are not compared with a reference.
       - name: Upload e2e results
         if: always()
         uses: actions/upload-artifact@v5
         with:
-          name: ui-e2e-results-${{ matrix.project }}
+          name: ui-e2e-results-${{ matrix.project }}-${{ matrix.shard }}
           path: apps/ui/test-results
           retention-days: 7
+          if-no-files-found: ignore

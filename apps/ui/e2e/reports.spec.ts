@@ -505,8 +505,13 @@ test('столбик открывает состав выручки с возв�
 			getComputedStyle(el).getPropertyValue('--chart-3').trim()
 		);
 		const bar = chart.locator(`svg path[fill="${color}" i]`).first();
-		await bar.hover();
-		await expect(chart.getByText(/^Выручка:/)).toBeVisible();
+		// Сетевое уведомление о созданных заказах может перерисовать график под курсором.
+		// При смене SVG наводим мышь заново, пока не увидим настоящую подсказку.
+		await expect(async () => {
+			await page.mouse.move(0, 0);
+			await bar.hover({ timeout: 1500 });
+			await expect(chart.getByText(/^Выручка:/)).toBeVisible({ timeout: 1000 });
+		}).toPass({ timeout: 5000 });
 		const panel = page.getByRole('dialog', { name: /^Выданные заказы за/ });
 		await expect(panel).toBeHidden();
 		// Пока отчёт был открыт, на другом рабочем месте поправили цену заказа.

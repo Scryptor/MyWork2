@@ -367,8 +367,14 @@ test('an edit goes out before signing out, and the next user sees nothing of the
 			subscriptions.push(r.headers()['authorization'] ?? '');
 		else writes.push(path);
 	});
-	await page.getByLabel('Логин').fill(second.login);
-	await page.getByLabel('Пароль').fill(SECOND_PASSWORD);
+	// После выхода WebKit ещё возвращает фокус на логин. Иначе туда может попасть пароль.
+	const login = page.getByLabel('Логин', { exact: true });
+	const password = page.getByLabel('Пароль', { exact: true });
+	await expect(login).toBeFocused();
+	await login.fill(second.login);
+	await password.fill(SECOND_PASSWORD);
+	await expect(login).toHaveValue(second.login);
+	await expect(password).toHaveValue(SECOND_PASSWORD);
 	await page.getByRole('button', { name: 'Войти' }).click();
 	await expect(page).toHaveURL(/\/orders$/);
 	await expect(page.getByRole('button', { name: new RegExp(second.display) })).toBeVisible();

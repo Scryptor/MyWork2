@@ -37,8 +37,10 @@ export MW_TEST_PG_URL=postgres://postgres:postgres@localhost:55432/postgres
 После общих тестов Rust из корня проекта отдельно проверьте фильтр «Похожие» на 20 000 клиентов. В обеих СУБД страница должна открываться быстрее трёх секунд.
 
 ```sh
-cargo test --locked -p mw-core --test clients duplicates_filter_is_fast_on_many_clients -- --ignored
+cargo test --locked --workspace --test clients duplicates_filter_is_fast_on_many_clients -- --ignored --exact --show-output
 ```
+
+В [CI](../../.github/workflows/ci.yml) задание `postgres` выполняет весь набор Rust на Linux с обеими базами и отдельный замер фильтра. Задание `rust` на Linux проверяет форматирование, сборку без тестовых зависимостей и Clippy. На Windows в `rust` входят Clippy и весь набор тестов с SQLite.
 
 ### Rust и Tauri
 
@@ -56,8 +58,10 @@ cargo test --workspace
 Из `apps/ui` выполните
 
 ```sh
-npm run verify && npm run test:e2e
+npm run verify && npx playwright test
 ```
+
+Команда `npm run verify` уже собирает интерфейс. Для отдельного прогона со сборкой используйте `npm run test:e2e`. В CI задание `ui-build` передаёт одну сборку Linux в Tauri и Playwright. В обоих заданиях `ui` выполняется `npm run verify:checks`, а на Windows дополнительно проверяется сборка интерфейса.
 
 Сквозные сценарии должны пройти в Chromium и WebKit на актуальных сборках сервера и интерфейса. [Правила для данных и камеры](frontend.md#сквозные-тесты) учитывают различия браузеров.
 

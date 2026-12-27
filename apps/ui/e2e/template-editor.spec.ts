@@ -75,15 +75,18 @@ async function choose(radio: Locator) {
 
 /** «Добавить блок» → the type; the new block is chosen. */
 async function addBlock(page: Page, type: string) {
-	await blocks(page).getByRole('button', { name: 'Добавить блок' }).click();
+	const trigger = blocks(page).getByRole('button', { name: 'Добавить блок' });
+	await trigger.click();
 	await page.getByRole('menuitem', { name: type, exact: true }).click();
+	// Меню возвращает фокус на кнопку уже после появления свойств блока.
+	// Если начать ввод раньше, WebKit может оставить исходное значение.
+	await expect(trigger).toBeFocused();
 	await expect(props(page).getByRole('heading', { name: type, exact: true })).toBeVisible();
 }
 
 /** «Добавить блок» → «Текст», with `text` typed into it. */
 async function addText(page: Page, text: string) {
-	await blocks(page).getByRole('button', { name: 'Добавить блок' }).click();
-	await page.getByRole('menuitem', { name: 'Текст', exact: true }).click();
+	await addBlock(page, 'Текст');
 	const field = page
 		.getByRole('region', { name: 'Свойства' })
 		.getByRole('textbox', { name: 'Текст', exact: true });
@@ -386,16 +389,9 @@ test.describe('the editor', () => {
 			expect(of('copy_label').at(-1)?.align).toBe('center');
 			expect(of('separator').length).toBeGreaterThan(0);
 		};
-		await expect
-			.poll(async () => {
-				try {
-					check((await fetchTemplate(request, kind)).template);
-					return true;
-				} catch {
-					return false;
-				}
-			})
-			.toBe(true);
+		await expect(async () => {
+			check((await fetchTemplate(request, kind)).template);
+		}).toPass({ timeout: 5000 });
 
 		await page.reload();
 		await item(page, 'Отступ · 8 мм').click();

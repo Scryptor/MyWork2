@@ -17,15 +17,21 @@ const server = (port: number, extra = '') => ({
 	stderr: 'pipe' as const
 });
 
-const portsOf = (kinds: Record<string, Record<string, number>>) =>
-	Object.values(kinds).flatMap((ports) => Object.values(ports));
+// В отдельном задании CI серверы второго браузера не используются.
+type Browser = 'chromium' | 'webkit';
+function selectedProject(value?: string): Browser | undefined {
+	if (value === undefined || value === 'chromium' || value === 'webkit') return value;
+	throw new Error(`Неизвестный браузер MW_E2E_PROJECT: ${value}`);
+}
+const project = selectedProject(process.env.MW_E2E_PROJECT);
+const portsOf = (kinds: Record<string, Record<Browser, number>>) =>
+	Object.values(kinds).flatMap((ports) => (project ? [ports[project]] : Object.values(ports)));
 const freshPorts = portsOf(FRESH_PORTS);
 const freshWithAdmin: number[] = Object.values(FRESH_PORTS.importWithAdmin);
 // Set up, in open mode, one per spec and engine (e2e/support/fresh.ts): the firm's own state, such as the logo.
 const ownPorts = portsOf(OWN_PORTS);
 // With an administrator, one per spec and engine: the sign-in limiter is theirs alone.
 const adminPorts = portsOf(ADMIN_PORTS);
-const ports = [4173, 4174, ...freshPorts, ...ownPorts, ...adminPorts];
 
 // Предпросмотр после приёма закроет заказ в сценариях, где печать не проверяется.
 // Для выдачи способ печати явно выбирают в каждом сценарии.
@@ -33,13 +39,21 @@ const printOff = JSON.stringify({
 	v: 1,
 	onIntake: { act: false, sticker: false }
 });
-const storageState = {
+// Playwright открывает каждый адрес при создании каждого контекста.
+// Убираем предпросмотр только там, где сценарии принимают заказ через форму.
+const storageState = (browser: Browser) => ({
 	cookies: [],
-	origins: ports.map((port) => ({
+	origins: [
+		4173,
+		4174,
+		OWN_PORTS.partnerOrder[browser],
+		OWN_PORTS.phoneCountries[browser],
+		ADMIN_PORTS.mobile[browser]
+	].map((port) => ({
 		origin: `http://127.0.0.1:${port}`,
 		localStorage: [{ name: 'mw.print', value: printOff }]
 	}))
-};
+});
 
 export default defineConfig({
 	testDir: 'e2e',
@@ -48,7 +62,6 @@ export default defineConfig({
 	globalSetup: './e2e/support/global-setup.ts',
 	use: {
 		baseURL: 'http://127.0.0.1:4173',
-		storageState,
 		// В CI экономим место на промежуточных кадрах. Снимок при ошибке сохраняем отдельно.
 		trace: process.env.CI ? { mode: 'retain-on-failure', screenshots: false } : 'retain-on-failure',
 		screenshot: 'only-on-failure'
@@ -67,11 +80,12 @@ export default defineConfig({
 			name: 'chromium',
 			use: {
 				...devices['Desktop Chrome'],
+				storageState: storageState('chromium'),
 				launchOptions: {
 					args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream']
 				}
 			}
 		},
-		{ name: 'webkit', use: { ...devices['Desktop Safari'] } }
-	]
+		{ name: 'webkit', use: { ...devices['Desktop Safari'], storageState: storageState('webkit') } }
+	].filter((entry) => !project || entry.name === project)
 });

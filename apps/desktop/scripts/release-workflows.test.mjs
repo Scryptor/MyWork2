@@ -88,13 +88,88 @@ test('Cargo в CI не меняет файлы блокировки', () => {
 	}
 });
 
-test('PostgreSQL проверяет скорость фильтра «Похожие»', () => {
+test('Rust проходит один раз на каждой ОС, на Linux сразу с обеими БД', () => {
+	const { rust, postgres } = workflow('ci.yml').jobs;
+	const tests = job => job.steps.filter(step => step.run?.startsWith('cargo test --workspace --locked'));
+	assert.deepEqual(tests(rust).map(step => step.if), ["runner.os == 'Windows'"]);
+	assert.deepEqual(tests(postgres).map(step => step.if), [undefined]);
+	assert.equal(rust.if, postgres.if);
+	assert.ok(postgres.services.postgres);
+	assert.ok(postgres.env.MW_TEST_PG_URL);
+	assert.ok(rust.steps.some(step => step.run === 'cargo check --workspace --locked'));
+	assert.ok(rust.steps.some(step => step.run?.startsWith('cargo clippy --workspace --all-targets')));
+	for (const job of [rust, postgres]) assert.equal(job.env.CARGO_PROFILE_TEST_DEBUG, '0');
+});
+
+test('замер фильтра «Похожие» использует уже собранные тесты всего рабочего пространства', () => {
 	const { postgres } = workflow('ci.yml').jobs;
 	assert.ok(postgres.env.MW_TEST_PG_URL);
 	const commands = postgres.steps.map(step => step.run?.trim());
 	const all = commands.findIndex(command => command?.startsWith('cargo test --workspace'));
-	const speed = commands.indexOf('cargo test --locked -p mw-core --test clients duplicates_filter_is_fast_on_many_clients -- --ignored');
+	const speed = commands.indexOf('cargo test --locked --workspace --test clients duplicates_filter_is_fast_on_many_clients -- --ignored --exact --show-output');
 	assert.ok(all >= 0 && speed > all);
+});
+
+test('обеим платформам Tauri и всем частям Playwright достаётся одна сборка интерфейса', () => {
+	const jobs = workflow('ci.yml').jobs;
+	const build = jobs['ui-build'];
+	assert.ok(build?.steps.some(step => step.run === 'npm run build'));
+	const upload = build.steps.find(step => step.uses?.startsWith('actions/upload-artifact@'));
+	assert.equal(upload.with.path, 'apps/ui/build');
+	for (const job of [jobs.desktop, jobs['ui-e2e']]) {
+		assert.ok(job.needs.includes('ui-build'));
+		assert.ok(!job.steps.some(step => step.run === 'npm run build'));
+		const download = job.steps.find(step => step.uses?.startsWith('actions/download-artifact@')
+			&& step.with.name === upload.with.name);
+		assert.equal(download.with.path, upload.with.path);
+	}
+	const ui = JSON.parse(readFileSync(new URL('../../apps/ui/package.json', root), 'utf8'));
+	assert.ok(ui.scripts.verify.includes('npm run verify:checks'));
+	assert.ok(ui.scripts.verify.includes('npm run build'));
+	assert.ok(!ui.scripts['verify:checks'].includes('npm run build'));
+	assert.ok(jobs.ui.steps.some(step => step.run === 'npm run verify:checks'));
+	assert.ok(jobs.ui.steps.some(step => step.run === 'npm run build' && step.if === "runner.os == 'Windows'"));
+});
+
+test('части Playwright проверяют оба браузера и не затирают результаты друг друга', () => {
+	const job = workflow('ci.yml').jobs['ui-e2e'];
+	assert.equal(job.strategy['fail-fast'], false);
+	const { project, shard } = job.strategy.matrix;
+	assert.deepEqual(project, ['chromium', 'webkit']);
+	assert.ok(shard?.length > 1);
+	assert.deepEqual(shard, Array.from({ length: shard.length }, (_, i) => i + 1));
+	const play = job.steps.find(step => step.run?.includes('npx playwright test'));
+	assert.equal(play.env?.MW_E2E_PROJECT, '${{ matrix.project }}');
+	const command = play.run;
+	assert.ok(command.includes('--project=${{ matrix.project }}'));
+	assert.ok(command.includes('--shard=${{ matrix.shard }}/' + shard.length));
+	const results = job.steps.find(step => step.uses?.startsWith('actions/upload-artifact@'));
+	assert.equal(results.if, 'always()');
+	assert.equal(results.with.path, 'apps/ui/test-results');
+	for (const axis of ['project', 'shard']) assert.ok(results.with.name.includes('matrix.' + axis));
+});
+
+test('кеши Cargo для пакетов изолированы от CI и подписания', () => {
+	const desktop = workflow('desktop-release.yml').jobs;
+	const server = workflow('server-release.yml').jobs;
+	const caches = job => (job.steps ?? []).filter(step => step.uses?.startsWith('Swatinem/rust-cache@'));
+	const keys = new Set();
+	for (const [job, dir] of [[desktop.bundle, 'apps/desktop/src-tauri'], [server.binary, '.']]) {
+		const steps = caches(job);
+		assert.equal(steps.length, 1);
+		const options = steps[0].with;
+		assert.equal(options.workspaces, dir);
+		assert.equal(options['cache-bin'], false);
+		assert.equal(options['cache-workspace-crates'], false);
+		assert.ok(!options['cache-all-crates'] && !options['cache-directories']);
+		assert.match(options['save-if'], /refs\/heads\/main/);
+		assert.match(options['shared-key'], /^release-/);
+		keys.add(options['shared-key']);
+	}
+	assert.equal(keys.size, 2);
+	for (const job of [desktop.notes, desktop.sign, ...Object.values(workflow('sign-release.yml').jobs)]) {
+		assert.deepEqual(caches(job), []);
+	}
 });
 
 test('CI проверяет сценарии развёртывания вместе с сервером', () => {
