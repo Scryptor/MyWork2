@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, it } from 'vitest';
 import { seriesSegments, extent, elapsed, reading, nearest } from './chart.js';
 

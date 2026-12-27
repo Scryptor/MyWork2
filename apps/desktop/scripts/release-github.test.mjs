@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { artifact, downloadArgs, extract, id, signingRun, verifyHead } from './release-github.mjs';
@@ -39,7 +39,12 @@ test('используем только подписывающий коммит,
 		return 'AGENTS.md\0';
 	};
 	verifyHead(sha, head, git);
-	assert.throws(() => verifyHead(sha, 'not-a-commit', git));
+	let calls = 0;
+	const record = () => { calls++; return ''; };
+	for (const pair of [[sha, 'not-a-commit'], ['short', head]]) {
+		assert.throws(() => verifyHead(...pair, record), /Неизвестен коммит/);
+	}
+	assert.equal(calls, 0);
 	assert.throws(() => verifyHead(sha, head, () => { throw Error('вне истории'); }));
 	assert.throws(() => verifyHead(sha, head, () => 'AGENTS.md\0apps/ui/src/ui.ts\0'));
 });
@@ -79,15 +84,25 @@ test('из архива действий берём только обычные 
 	const dir = mkdtempSync(join(tmpdir(), 'mywork-zip-'));
 	t.after(() => rmSync(dir, { recursive: true, force: true }));
 	const zip = join(dir, 'test.zip');
-	const fixture = names => execFileSync('python3', ['-c', [
-		'import sys,zipfile',
+	const fixture = (names, kind = 'file') => execFileSync('python3', ['-c', [
+		'import stat,sys,zipfile',
 		'with zipfile.ZipFile(sys.argv[1], "w") as archive:',
-		'    for name in sys.argv[2:]: archive.writestr(name, "ok")'
-	].join('\n'), zip, ...names], { stdio: 'ignore' });
+		'    for name in sys.argv[3:]:',
+		'        entry = zipfile.ZipInfo(name)',
+		'        if sys.argv[2] == "link": entry.external_attr = (stat.S_IFLNK | 0o777) << 16',
+		'        archive.writestr(entry, "" if sys.argv[2] == "empty" else "ok")'
+	].join('\n'), zip, kind, ...names], { stdio: 'ignore' });
 	const expected = ['x.bin'];
+	const wrong = join(dir, 'wrong');
 	for (const names of [['../x.bin'], ['x.bin', 'y.bin'], ['x.bin', 'x.bin'], ['inner/x.bin']]) {
 		fixture(names);
-		assert.throws(() => extract(zip, join(dir, 'wrong'), expected));
+		assert.throws(() => extract(zip, wrong, expected), /Неожиданный состав ZIP/);
+		assert.ok(!existsSync(wrong));
+	}
+	for (const kind of ['empty', 'link']) {
+		fixture(expected, kind);
+		assert.throws(() => extract(zip, wrong, expected), /Неверное имя, размер или тип файла/);
+		assert.ok(!existsSync(wrong));
 	}
 	fixture(expected);
 	extract(zip, join(dir, 'good'), expected);

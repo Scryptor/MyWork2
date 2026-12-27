@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from './client.js';
 import { getLogoInfo, logoUrl, releaseLogoUrl, removeLogo, uploadLogo } from './logo.js';

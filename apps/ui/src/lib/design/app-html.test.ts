@@ -55,8 +55,10 @@ function run(
 afterEach(() => vi.unstubAllGlobals());
 
 describe('app.html inline script', () => {
-	it('exists', () => {
+	it('применяет настройки в head до показа содержимого страницы', () => {
+		const { head } = new DOMParser().parseFromString(html, 'text/html');
 		expect(script).toBeTruthy();
+		expect(head.querySelector('script:not([src])')?.textContent).toBe(script);
 	});
 	it('the screens below reach every «Авто» step and, «Авто», every width band', () => {
 		const steps = new Set(SCREENS.map((s) => autoScale(s.sw, s.sh)));

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, it } from 'vitest';
 import { client } from '#lib/app/fixtures.test-helper.js';
 import { clientSuggestion } from './client-suggestions.js';

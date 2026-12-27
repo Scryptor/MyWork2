@@ -1,3 +1,4 @@
+// @vitest-environment node
 import type { AuditEntry } from '$api/AuditEntry';
 import type { AuditPage } from '$api/AuditPage';
 import type { HistoryQuery } from '$api/HistoryQuery';

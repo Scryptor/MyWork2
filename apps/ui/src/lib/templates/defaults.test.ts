@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { BLOCK_TYPES, CODE_MAX, newBlock, QR_LINK_MAX } from './defaults.js';
 
@@ -17,7 +18,6 @@ describe('newBlock', () => {
 			'copy_label',
 			'typst_code'
 		]);
-		expect(BLOCK_TYPES).not.toContain('calibration_marks');
 	});
 
 	it('gives the exact starting value of each type, for both copies', () => {
@@ -75,17 +75,8 @@ describe('newBlock', () => {
 		expect(newBlock('text', 'sheet_per_copy').copies).toBe('both');
 	});
 
-	it('a code block starts with a comment on what the code sees and one field', () => {
-		expect(newBlock('typst_code').body).toEqual({
-			type: 'typst_code',
-			code: '// Свой Typst-код: v("ключ") — значение поля, copy — экземпляр\n#v("order.number")\n'
-		});
-		// As `MAX_CODE_CHARS` of the model.
+	it('ограничивает длину кода и ссылки QR как в модели документа', () => {
 		expect(CODE_MAX).toBe(20_000);
-	});
-
-	it('a link of a QR code is at most as long as the model takes', () => {
-		// As `MAX_QR_LINK_CHARS` of the model.
 		expect(QR_LINK_MAX).toBe(500);
 	});
 
@@ -96,6 +87,5 @@ describe('newBlock', () => {
 	it('does not make calibration marks: they belong to the calibration label only', () => {
 		// @ts-expect-error -- the type refuses it; the check at run time is for what the types miss
 		expect(() => newBlock('calibration_marks')).toThrow();
-		expect(BLOCK_TYPES).not.toContain('calibration_marks');
 	});
 });

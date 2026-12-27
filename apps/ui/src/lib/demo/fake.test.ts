@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { formatRelative } from '#lib/format/date.js';
 import { DEMO_NOW, DEMO_POINTS, DEMO_STATUSES, makeOrders, sortOrders } from './fake.js';
@@ -5,6 +6,8 @@ import type { OrderListItem } from '$api/OrderListItem';
 import { item } from '#lib/app/fixtures.test-helper.js';
 
 const orders = makeOrders(2000);
+const invalidIds = (invalid: (order: OrderListItem) => boolean) =>
+	orders.filter(invalid).map((order) => order.id);
 
 describe('makeOrders', () => {
 	it('готовит дополнительные поля для строк витрины с прежними данными о приёме и оплате', () => {
@@ -21,7 +24,7 @@ describe('makeOrders', () => {
 	});
 
 	it('не назначает автора по имени мастера', () => {
-		expect(orders[0]).toMatchObject({ received_by: null, issued_by: null });
+		expect(invalidIds((o) => o.received_by !== null || o.issued_by !== null)).toEqual([]);
 	});
 
 	it('is deterministic for a seed', () => {
@@ -42,27 +45,26 @@ describe('makeOrders', () => {
 	});
 
 	it('every phone starts with 7000', () => {
-		for (const o of orders) expect(o.client_phone).toMatch(/^7000\d{7}$/);
+		expect(invalidIds((o) => !/^7000\d{7}$/.test(o.client_phone))).toEqual([]);
 	});
 
 	it('every name is in capitals', () => {
-		for (const o of orders) {
-			expect(o.client_name).not.toBe('');
-			expect(o.client_name).toBe(o.client_name.toUpperCase());
-			expect(o.master).toBe(o.master.toUpperCase());
-		}
+		expect(
+			invalidIds((o) => !o.client_name || o.client_name !== o.client_name.toUpperCase())
+		).toEqual([]);
+		expect(invalidIds((o) => o.master !== o.master.toUpperCase())).toEqual([]);
 	});
 
 	it('every order has a status from DEMO_STATUSES', () => {
 		const ids = new Set(DEMO_STATUSES.map((s) => s.id));
-		for (const o of orders) expect(ids.has(o.status_id)).toBe(true);
+		expect(invalidIds((o) => !ids.has(o.status_id))).toEqual([]);
 	});
 
 	it('only issued statuses carry an issue date', () => {
 		const kind = new Map(DEMO_STATUSES.map((s) => [s.id, s.kind]));
-		for (const o of orders) {
-			expect(o.issued_at !== null, `№ ${o.id}`).toBe(kind.get(o.status_id) === 'issued');
-		}
+		expect(
+			invalidIds((o) => (o.issued_at !== null) !== (kind.get(o.status_id) === 'issued'))
+		).toEqual([]);
 	});
 
 	it('has the fixed fictional client with phone 70000000001', () => {
@@ -72,11 +74,10 @@ describe('makeOrders', () => {
 		expect(makeOrders(1)[0]?.client_phone).toBe('70000000001');
 	});
 
-	it('uses only demo service points', () => {
-		const points = new Set(DEMO_POINTS.map((p) => p.id));
-		for (const o of orders) {
-			if (o.service_point_id !== null) expect(points.has(o.service_point_id)).toBe(true);
-		}
+	it('заказы есть на каждой демонстрационной точке и без точки', () => {
+		expect(new Set(orders.map((o) => o.service_point_id))).toEqual(
+			new Set([null, ...DEMO_POINTS.map((p) => p.id)])
+		);
 	});
 });
 
@@ -87,10 +88,12 @@ describe('DEMO_NOW', () => {
 
 	it('no order is received after it, the newest ones are «сегодня»', () => {
 		const now = '2026-11-15T18:00:00';
-		for (const o of orders) {
-			expect(o.received_at <= now, `№ ${o.id}`).toBe(true);
-			if (o.issued_at !== null) expect(o.issued_at <= now, `№ ${o.id}`).toBe(true);
-		}
+		expect(invalidIds((o) => !(o.received_at <= now))).toEqual([]);
+		expect(
+			invalidIds(
+				(o) => o.issued_at !== null && !(o.received_at <= o.issued_at && o.issued_at <= now)
+			)
+		).toEqual([]);
 		expect(formatRelative(orders[orders.length - 1]!.received_at, DEMO_NOW)).toMatch(/^сегодня /);
 	});
 });

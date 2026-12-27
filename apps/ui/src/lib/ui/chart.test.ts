@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { chartOption } from './chart.js';
 
@@ -62,6 +63,8 @@ describe('chartOption', () => {
 		const html = build().tooltip.formatter([
 			{ axisValueLabel: '<u>', seriesName: '<i>', value: 1, marker: '' }
 		]);
+		expect(html).toContain('&lt;u&gt;');
+		expect(html).toContain('&lt;i&gt;');
 		expect(html).not.toContain('<u>');
 		expect(html).not.toContain('<i>');
 	});

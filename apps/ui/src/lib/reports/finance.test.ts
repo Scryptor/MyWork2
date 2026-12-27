@@ -1,3 +1,4 @@
+// @vitest-environment node
 import type { FinanceHistory } from '$api/FinanceHistory';
 import { expect, it } from 'vitest';
 import {

@@ -153,6 +153,8 @@ it('a lost connection repeats with the same key, a success takes a new one', asy
 	const keys = api.addOrderPayment.mock.calls.map((c) => c[1].request_key);
 	expect(keys[0]).toMatch(/^[a-z0-9-]+$/i);
 	expect(keys[0]).toBe(keys[1]);
+	expect(keys).toHaveLength(3);
+	expect(keys[2]).toMatch(/^[a-z0-9-]+$/i);
 	expect(keys[2]).not.toBe(keys[0]);
 	expect(api.addOrderPayment.mock.calls[0]).toEqual([7, { ...input, request_key: keys[0] }]);
 });

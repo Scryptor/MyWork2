@@ -170,8 +170,10 @@ it('можно отменить чтение и проверку при смен
 
 it('не подтверждает запись при обрыве или неполном ответе', async () => {
 	const send = transport();
-	send.mockResolvedValueOnce(new Response('{"id":'));
-	await expect(createStockEntry(entry)).rejects.toThrow();
+	for (const response of [new Response('{"id":'), Response.json({}), Response.json({ id: 0 })]) {
+		send.mockResolvedValueOnce(response);
+		await expect(createStockEntry(entry)).rejects.toThrow();
+	}
 	send.mockResolvedValueOnce(Response.json({ summary, rows: [] }));
 	await expect(applyStockLoad(batch)).rejects.toThrow();
 });

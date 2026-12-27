@@ -18,12 +18,12 @@ import { orderPanel as panelOf } from './support/ui';
 test.use({ screen: { width: 1280, height: 720 }, viewport: { width: 1280, height: 720 } });
 
 /** Opens the hint `name` inside `scope`, checks its words, closes it with Esc: focus is back on the icon. */
-async function expectHint(page: Page, scope: Locator | Page, name: string, words: string) {
+async function expectHint(page: Page, scope: Locator | Page, name: string, ...words: string[]) {
 	const icon = scope.getByRole('button', { name: `Что такое «${name}»` });
 	await icon.click();
 	const hint = page.getByRole('dialog', { name, exact: true });
 	await expect(hint).toBeVisible();
-	await expect(hint).toContainText(words);
+	for (const phrase of words) await expect(hint).toContainText(phrase);
 	await page.keyboard.press('Escape');
 	await expect(hint).toBeHidden();
 	await expect(icon).toBeFocused();
@@ -66,11 +66,11 @@ test('the order panel explains the money and the marks', async ({ page, request 
 	const panel = panelOf(page, o.id);
 	await expect(panel.getByRole('textbox', { name: 'Неисправность' })).toBeVisible();
 
-	await expectHint(page, panel, 'Расходы сервиса', '«К оплате» не входит');
 	await expectHint(
 		page,
 		panel,
 		'Расходы сервиса',
+		'«К оплате» не входит',
 		'Себестоимость заказа = «Расходы сервиса» + запчасти со склада'
 	);
 	await expect(panel).toBeVisible();
@@ -193,6 +193,11 @@ for (const path of [
 	'/orders',
 	'/clients',
 	'/stock',
+	'/settings/general',
+	'/settings/appearance',
+	'/settings/orders',
+	'/settings/points',
+	'/settings/dictionaries',
 	'/settings/statuses',
 	'/settings/import',
 	'/settings/about'
@@ -205,6 +210,8 @@ for (const path of [
 			await page.setViewportSize({ width, height: 800 });
 			await page.goto(path);
 			await expect(page.getByRole('button', { name: /^Что такое/ }).first()).toBeVisible();
+			await expect(page.locator('html')).toHaveCSS('font-size', '24px');
+			expect(await page.evaluate(() => window.innerWidth)).toBe(width);
 			const fits = await page.evaluate(
 				() => document.documentElement.scrollWidth <= window.innerWidth
 			);

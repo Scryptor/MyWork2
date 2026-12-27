@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { beforeEach, expect, it, vi } from 'vitest';
 import type { StockLoadInput } from '$api/StockLoadInput';
 import type { StockLoadPreview } from '$api/StockLoadPreview';

@@ -12,10 +12,10 @@ import { downloadName } from './support/download';
 import { adminOrigin } from './support/fresh';
 import { mod, orderPanel, signInAdmin } from './support/ui';
 
-// «Отчёты»: the orders A, Б, В of `report_sums_issued_orders` (crates/mw-core/tests/reports.rs) made through
-// the API under a brand of their own, then the screen: the tiles, the table, the grouping, the address and
-// the file of Excel. A server of this spec's own per engine: «Обязательно при выдаче» is relaxed on it so
-// that Б is issued without a master, and no other spec shares the setting.
+// Через API создаём заказы А, Б и В из report_sums_issued_orders
+// (crates/mw-core/tests/reports/reports.rs) с отдельной маркой. Проверяем сводку, таблицу,
+// группировку, адрес страницы и файл Excel. У каждого браузера свой сервер, поскольку
+// для выдачи заказа Б без мастера меняем настройку «Обязательно при выдаче».
 const test = base.extend({
 	baseURL: async ({ browserName }, use) => use(adminOrigin('reports', browserName))
 });

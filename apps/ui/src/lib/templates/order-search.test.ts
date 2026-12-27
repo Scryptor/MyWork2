@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createOrderSearch, type OrderChoice } from './order-search.svelte.js';
 
@@ -27,6 +28,8 @@ describe('createOrderSearch', () => {
 		const find = vi.fn(async () => [choice(1)]);
 		const s = setup(find);
 		s.setText(SAMPLE);
+		await vi.advanceTimersByTimeAsync(500);
+		expect(find).not.toHaveBeenCalled();
 		s.setText('  ');
 		await vi.advanceTimersByTimeAsync(500);
 		expect(find).not.toHaveBeenCalled();

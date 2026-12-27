@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { settlement } from '#lib/orders/payments.test-helper.js';
 import type { OrderListDetails } from '$api/OrderListDetails';
 import type { OrderSummary } from '$api/OrderSummary';

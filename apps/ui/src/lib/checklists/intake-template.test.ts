@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { beforeEach, expect, it, vi } from 'vitest';
 import type { ChecklistTemplates } from '$api/ChecklistTemplates';
 import { ApiError } from '#lib/api/client.js';

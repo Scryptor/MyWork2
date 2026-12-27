@@ -17,7 +17,10 @@ vi.mock('#lib/api/catalogs.js', async (importOriginal) => ({
 }));
 const rights = vi.hoisted(() => ({ manage: true, refreshCatalogs: vi.fn(async () => {}) }));
 vi.mock('#lib/app/context.svelte.js', () => ({
-	app: { can: () => rights.manage, refreshCatalogs: rights.refreshCatalogs }
+	app: {
+		can: (permission: string) => permission === 'settings_manage' && rights.manage,
+		refreshCatalogs: rights.refreshCatalogs
+	}
 }));
 
 import Page from './StatusesPageHarness.test-helper.svelte';
@@ -60,6 +63,7 @@ describe('«Статусы»', () => {
 		]);
 		render(Page);
 		expect(await screen.findByText('Приём по гарантии — «Повторный ремонт».')).toBeVisible();
+		expect(api.statusUsage).toHaveBeenCalledOnce();
 	});
 
 	it('a change of one status keeps the select of the other as it is', async () => {

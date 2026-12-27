@@ -16,6 +16,7 @@ vi.mock('#lib/api/document-templates.js', async (original) => ({
 
 afterEach(() => {
 	vi.useRealTimers();
+	vi.unstubAllGlobals();
 	previewTemplate.mockReset();
 });
 
@@ -46,21 +47,29 @@ const codeError = (diagnostics: CodeDiagnostic[]) =>
 describe('TemplatePreview: the errors of own code', () => {
 	it('повтор после обрыва показывает тот же шаблон без правки', async () => {
 		vi.useFakeTimers();
+		const revokeObjectURL = vi.fn();
+		vi.stubGlobal('URL', { createObjectURL: () => 'blob:act', revokeObjectURL });
 		previewTemplate
 			.mockRejectedValueOnce(new ApiError(0, 'network', 'Нет сети', null))
-			.mockResolvedValueOnce(PAGES);
-		render(TemplatePreview, {
-			kind: 'intake_act',
-			template: templateOf('intake_act', []),
-			orderId: 7
-		});
+			.mockResolvedValueOnce({ ...PAGES, pages: ['iVBORw0KGgo='] });
+		const template = templateOf('intake_act', []);
+		const { unmount } = render(TemplatePreview, { kind: 'intake_act', template, orderId: 7 });
 		await vi.advanceTimersByTimeAsync(400);
 		expect(screen.getByText('Нет сети')).toBeVisible();
 		await fireEvent.click(screen.getByRole('button', { name: 'Повторить' }));
 		await vi.advanceTimersByTimeAsync(400);
 		expect(previewTemplate).toHaveBeenCalledTimes(2);
-		expect(previewTemplate.mock.calls[1]?.[1]).toEqual(previewTemplate.mock.calls[0]?.[1]);
+		for (const [kind, body] of previewTemplate.mock.calls) {
+			expect(kind).toBe('intake_act');
+			expect(body).toMatchObject({ template, order_id: 7 });
+		}
+		expect(previewTemplate.mock.calls[1]![1]).toEqual(previewTemplate.mock.calls[0]![1]);
 		expect(screen.queryByText('Нет сети')).toBeNull();
+		const image = screen.getByRole('img', { name: 'Страница 1 из 1' });
+		expect(image).toBeVisible();
+		expect(image).toHaveAttribute('src', 'blob:act');
+		unmount();
+		expect(revokeObjectURL).toHaveBeenCalledExactlyOnceWith('blob:act');
 	});
 
 	it('повреждённая страница завершает загрузку и допускает повтор', async () => {

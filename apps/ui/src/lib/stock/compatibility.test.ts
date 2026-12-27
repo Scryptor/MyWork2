@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { searchDevice } from './compatibility.js';
 import { stockItem } from './places.test-helper.js';

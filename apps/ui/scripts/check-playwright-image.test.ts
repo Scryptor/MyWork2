@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -38,7 +39,7 @@ describe('check-playwright-image', () => {
 			ciCopy((t) => t.replace(/playwright:v\d+\.\d+\.\d+-noble/, 'playwright:v1.0.0-noble')),
 			lock
 		);
-		expect(r.status).not.toBe(0);
+		expect(r.status).toBe(1);
 		expect(r.stderr).toContain('1.0.0');
 	});
 
@@ -47,6 +48,7 @@ describe('check-playwright-image', () => {
 			ciCopy((t) => t.replace(/mcr\.microsoft\.com\/playwright:\S+/, 'node:22')),
 			lock
 		);
-		expect(r.status).not.toBe(0);
+		expect(r.status).toBe(1);
+		expect(r.stderr).toContain('в ci.yml нет образа mcr.microsoft.com/playwright');
 	});
 });

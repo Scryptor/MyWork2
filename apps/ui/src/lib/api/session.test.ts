@@ -39,13 +39,20 @@ it('remember keeps the session in localStorage, otherwise sessionStorage, with i
 	expect(localStorage.getItem(KEY)).toBeNull();
 	expect(sessionStorage.getItem(KEY)).toBe(value('b', 8));
 	expect(getToken()).toBe('b');
+	setToken('c', true, 8);
+	expect(sessionStorage.getItem(KEY)).toBeNull();
+	expect(localStorage.getItem(KEY)).toBe(value('c', 8));
+	expect(getToken()).toBe('c');
 });
 
-it('clearToken removes the token everywhere', () => {
-	setToken('a', true, 7);
+it.each([true, false])('clearToken removes the token everywhere (remember=%s)', (remember) => {
+	setToken('a', remember, 7);
+	expect((remember ? localStorage : sessionStorage).getItem(KEY)).toBe(value('a', 7));
 	clearToken();
 	expect(getToken()).toBeNull();
 	expect(localStorage.getItem(KEY)).toBeNull();
+	expect(sessionStorage.getItem(KEY)).toBeNull();
+	expect(adoptStored()).toBeNull();
 });
 
 it('a new sign-in is written in one step: the shared session is not removed first', () => {

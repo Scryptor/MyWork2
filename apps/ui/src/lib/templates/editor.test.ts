@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Block } from '$api/Block';
 import type { DocumentTemplate } from '$api/DocumentTemplate';
@@ -276,7 +277,11 @@ describe('createTemplateEditor', () => {
 		ed.undo();
 		server.release();
 		await settle();
+		await settle();
+		expect(server.api.saveTemplate).toHaveBeenCalledTimes(2);
+		expect(server.current.template).toEqual(STANDARD);
 		await ed.flush();
+		expect(server.api.saveTemplate).toHaveBeenCalledTimes(2);
 		expect(server.current.template).toEqual(STANDARD);
 		expect(ed.template).toEqual(STANDARD);
 		ed.dispose();
@@ -391,21 +396,6 @@ describe('createTemplateEditor', () => {
 		expect(server.api.saveTemplate).toHaveBeenCalledTimes(1);
 		expect(server.current.template).toEqual(theirs);
 		expect(ed.template).toEqual(theirs);
-		ed.dispose();
-	});
-
-	it('an undo while a write is on its way: the write lands, then the model shown goes again', async () => {
-		const server = fakeServer();
-		const ed = createTemplateEditor(server.current, { api: server.api });
-		server.hold();
-		ed.edit(withText(ed.template, 'Своя строка'));
-		await settle();
-		ed.undo();
-		server.release();
-		await settle();
-		await settle();
-		expect(server.current.template).toEqual(STANDARD);
-		expect(ed.template).toEqual(STANDARD);
 		ed.dispose();
 	});
 

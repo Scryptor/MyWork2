@@ -1,3 +1,4 @@
+// @vitest-environment node
 import type { Order } from '$api/Order';
 import type { OrderListItem } from '$api/OrderListItem';
 import { describe, expect, it, vi } from 'vitest';

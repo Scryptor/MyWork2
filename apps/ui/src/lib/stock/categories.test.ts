@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { category, data } from './categories.test-helper.js';
 import { categoryPath, categoryRows, categoryBranch, suggestCategory } from './categories.js';

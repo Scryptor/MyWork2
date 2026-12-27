@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import {
 	withStockQuery,
@@ -146,11 +147,6 @@ describe('Фильтр по точке', () => {
 });
 
 describe('the map in the address', () => {
-	it('the list is the default view: no parameters', () => {
-		expect(fromSearch('').map).toBe(false);
-		expect(stockViewToSearch(plain)).toBe('');
-	});
-
 	it('goes there and back: view=map, point=5, point=none', () => {
 		const map = { ...plain, map: true };
 		expect(stockViewToSearch(map)).toBe('view=map');

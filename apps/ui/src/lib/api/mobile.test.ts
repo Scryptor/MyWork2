@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { afterEach, expect, it, vi } from 'vitest';
 import { createTicket, openCamera, redeemLogin } from './mobile.js';
 import { setToken, clearToken, getToken } from './session.js';

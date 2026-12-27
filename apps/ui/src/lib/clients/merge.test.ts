@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { client } from '#lib/app/fixtures.test-helper.js';
 import { phoneKey } from '#lib/format/phone.js';

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import type { ErrorBody } from '$api/ErrorBody';
 import { describe, expect, it } from 'vitest';
 import { ApiError } from '#lib/api/client.js';

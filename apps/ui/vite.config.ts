@@ -18,7 +18,7 @@ export default defineConfig({
 			},
 			adapter: adapter({ fallback: 'index.html', pages: 'build', assets: 'build' })
 		}),
-		svelteTesting()
+		svelteTesting({ autoCleanup: false })
 	],
 	server: {
 		proxy: { '/api': { target: process.env.MW_API_URL ?? 'http://127.0.0.1:8080', ws: true } }

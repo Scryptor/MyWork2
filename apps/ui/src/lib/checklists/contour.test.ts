@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, it } from 'vitest';
 import type { ChecklistItem } from '$api/ChecklistItem';
 import { Contour, clearance, layout } from './contour.js';

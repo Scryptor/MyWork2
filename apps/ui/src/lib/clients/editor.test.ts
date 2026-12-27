@@ -1,3 +1,4 @@
+// @vitest-environment node
 import type { Client } from '$api/Client';
 import type { ClientPatch } from '$api/ClientPatch';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { OrderParts } from '$api/OrderParts';
 import { ApiError } from '#lib/api/client.js';
@@ -57,10 +58,22 @@ describe('createOrderParts', () => {
 			const state = createOrderParts(7);
 			await state.load();
 			expect(changed).not.toHaveBeenCalled();
+			expect(state.revision).toBe(0);
 			await state.add(5, 2);
 			expect(changed).toHaveBeenCalledOnce();
+			expect(count.refresh).toHaveBeenCalledOnce();
+			expect(state.revision).toBe(1);
 			await state.giveBack(1);
 			expect(changed).toHaveBeenCalledTimes(2);
+			expect(count.refresh).toHaveBeenCalledTimes(2);
+			expect(state.revision).toBe(2);
+			expect(state.parts).toEqual([]);
+			expect(state.total).toBe(0);
+			api.returnOrderPart.mockRejectedValueOnce(new ApiError(404, 'not_found', 'нет', null));
+			api.listOrderParts.mockResolvedValueOnce(parts());
+			await state.giveBack(1);
+			expect(state.revision).toBe(3);
+			expect(count.refresh).toHaveBeenCalledTimes(3);
 		} finally {
 			stop();
 		}
@@ -112,6 +125,8 @@ describe('createOrderParts', () => {
 		await p.add(5, 2);
 		const keys = api.addOrderPart.mock.calls.map((c) => c[1].request_key);
 		expect(keys[0]).toBe(keys[1]);
+		expect(keys).toHaveLength(3);
+		expect(keys[2]).toMatch(/^[0-9a-f-]{36}$/);
 		expect(keys[2]).not.toBe(keys[0]);
 		expect(api.addOrderPart.mock.calls[0]).toEqual([
 			7,
@@ -154,14 +169,18 @@ describe('createOrderParts', () => {
 		expect(other.request_key).not.toBe(first.request_key);
 	});
 
-	it('a refusal of the server drops the key', async () => {
+	it('отказ сбрасывает ключ, не меняет счётчик и ревизию', async () => {
 		api.addOrderPart
 			.mockRejectedValueOnce(new ApiError(422, 'validation', 'x', null))
 			.mockResolvedValueOnce(parts(1));
 		const p = createOrderParts(7);
-		await expect(p.add(5, 2)).rejects.toBeInstanceOf(ApiError);
+		await expect(p.add(5, 2)).rejects.toMatchObject({ status: 422, code: 'validation' });
+		expect(count.refresh).not.toHaveBeenCalled();
+		expect(p.revision).toBe(0);
 		await p.add(5, 2);
 		const keys = api.addOrderPart.mock.calls.map((c) => c[1].request_key);
+		expect(keys).toHaveLength(2);
+		for (const key of keys) expect(key).toMatch(/^[0-9a-f-]{36}$/);
 		expect(keys[0]).not.toBe(keys[1]);
 	});
 
@@ -214,25 +233,6 @@ describe('createOrderParts', () => {
 		}
 	);
 
-	it('the counter «Докупить» is asked again after adding and giving back', async () => {
-		api.addOrderPart.mockResolvedValue(parts(1));
-		api.returnOrderPart.mockResolvedValue(parts());
-		const p = createOrderParts(7);
-		await p.add(5, 2);
-		expect(count.refresh).toHaveBeenCalledTimes(1);
-		await p.giveBack(1);
-		expect(count.refresh).toHaveBeenCalledTimes(2);
-		expect(p.parts).toEqual([]);
-		expect(p.total).toBe(0);
-	});
-
-	it('a refused write-off does not touch the counter', async () => {
-		api.addOrderPart.mockRejectedValue(new ApiError(422, 'validation', 'x', null));
-		const p = createOrderParts(7);
-		await expect(p.add(5, 2)).rejects.toBeInstanceOf(ApiError);
-		expect(count.refresh).not.toHaveBeenCalled();
-	});
-
 	it('giving back a part that is already gone (404) reads the list again, without an error', async () => {
 		api.returnOrderPart.mockRejectedValue(new ApiError(404, 'not_found', 'нет', null));
 		api.listOrderParts.mockResolvedValue(parts(2));
@@ -272,28 +272,5 @@ describe('createOrderParts', () => {
 		await done;
 		await flush();
 		expect(p.parts).toEqual([]);
-	});
-
-	it('the revision grows after a write-off, a return and a return that was done already', async () => {
-		api.addOrderPart.mockResolvedValue(parts(1));
-		api.returnOrderPart
-			.mockResolvedValueOnce(parts())
-			.mockRejectedValueOnce(new ApiError(404, 'not_found', 'нет', null));
-		api.listOrderParts.mockResolvedValue(parts());
-		const p = createOrderParts(7);
-		expect(p.revision).toBe(0);
-		await p.add(5, 2);
-		expect(p.revision).toBe(1);
-		await p.giveBack(1);
-		expect(p.revision).toBe(2);
-		await p.giveBack(1);
-		expect(p.revision).toBe(3);
-	});
-
-	it('a refused write-off leaves the revision', async () => {
-		api.addOrderPart.mockRejectedValue(new ApiError(422, 'validation', 'x', null));
-		const p = createOrderParts(7);
-		await expect(p.add(5, 2)).rejects.toBeInstanceOf(ApiError);
-		expect(p.revision).toBe(0);
 	});
 });

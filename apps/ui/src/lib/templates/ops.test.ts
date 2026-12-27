@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import type { Block } from '$api/Block';
 import type { Template } from '$api/Template';
@@ -284,9 +285,14 @@ describe('intoColumnTargets', () => {
 		expect(intoColumnTargets(t, [0])).toEqual([]);
 		expect(intoColumnTargets(t, [2])).toEqual([]);
 	});
-	it('the moves it offers are the moves canMove allows', () => {
+	it('для каждой колонки указывает позицию после удаления исходного блока', () => {
 		const t = tpl([text('a'), columns([], []), text('b'), columns([text('y')], [])]);
-		for (const target of intoColumnTargets(t, [0])) expect(canMove(t, [0], target.to)).toBe(true);
+		expect(intoColumnTargets(t, [0]).map((target) => target.to)).toEqual([
+			[0, 0, 0],
+			[0, 1, 0],
+			[2, 0, 1],
+			[2, 1, 0]
+		]);
 	});
 
 	it('insertTextBlock puts a text block with the starting style after the chosen block', () => {

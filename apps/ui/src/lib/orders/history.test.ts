@@ -1,3 +1,4 @@
+// @vitest-environment node
 import Banknote from '@lucide/svelte/icons/banknote';
 import type { AuditEntry } from '$api/AuditEntry';
 import MapPin from '@lucide/svelte/icons/map-pin';

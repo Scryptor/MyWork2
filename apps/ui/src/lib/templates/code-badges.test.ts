@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import type { FirmLink } from '$api/FirmLink';
 import { badgeText, linkBadges, staticBadges } from './code-badges.js';

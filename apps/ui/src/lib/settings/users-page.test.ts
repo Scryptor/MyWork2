@@ -1,5 +1,6 @@
 import { render, screen, waitFor, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
+import { editName } from './edit-name.test-helper.js';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, setUnauthenticatedHandler } from '#lib/api/client.js';
 import { clearLoginNotices, takeLoginNotices } from '#lib/app/login-notice.js';
@@ -25,7 +26,7 @@ const rights = vi.hoisted(() => ({
 }));
 vi.mock('#lib/app/context.svelte.js', () => ({
 	app: {
-		can: () => rights.manage,
+		can: (permission: string) => permission === 'users_manage' && rights.manage,
 		me: rights.me,
 		refreshMe: rights.refreshMe,
 		refreshCatalogs: vi.fn(async () => {})
@@ -72,9 +73,8 @@ describe('«Пользователи»', () => {
 		render(Page);
 		await ui.click(await screen.findByRole('button', { name: 'Изменить: Имя ' + id }));
 		const field = await screen.findByRole('textbox', { name: 'Имя' });
-		await ui.clear(field);
-		await ui.type(field, 'Олег');
-		await waitFor(() => expect(api.updateUser).toHaveBeenCalledOnce(), { timeout: 2000 });
+		await editName(field, 'Олег');
+		expect(api.updateUser).toHaveBeenCalledOnce();
 		expect(rights.refreshMe).toHaveBeenCalledTimes(id === 99 ? 1 : 0);
 	});
 	it('lists users, marks no sign-in and no password, groups the disabled', async () => {
@@ -99,6 +99,7 @@ describe('«Пользователи»', () => {
 		render(Page);
 		expect(screen.getByText('Пользователей настраивает администратор')).toBeInTheDocument();
 		expect(screen.queryByRole('button', { name: 'Добавить пользователя' })).toBeNull();
+		expect(api.listRoles).not.toHaveBeenCalled();
 		expect(api.listUsers).not.toHaveBeenCalled();
 	});
 
@@ -431,8 +432,7 @@ it.each([0, 409])('отказ в сохранении имени виден в �
 	await ui.click(await screen.findByRole('button', { name: 'Изменить: Имя 1' }));
 	const dialog = within(await screen.findByRole('dialog', { name: 'Пользователь' }));
 	const name = dialog.getByRole('textbox', { name: 'Имя' });
-	await ui.clear(name);
-	await ui.type(name, 'Моё');
+	await editName(name, 'Моё');
 	expect(await dialog.findByText('Не сохранено', {}, { timeout: 2000 })).toBeVisible();
 	if (status === 409) {
 		expect(dialog.getByRole('button', { name: 'Оставить моё' })).toBeVisible();

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { afterEach, expect, it, vi } from 'vitest';
 import { request } from '#lib/api/client.js';
 import { createPagedList, type Paged } from './paged-list.svelte.js';

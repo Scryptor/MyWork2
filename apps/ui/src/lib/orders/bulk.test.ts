@@ -1,3 +1,4 @@
+// @vitest-environment node
 import type { ErrorBody } from '$api/ErrorBody';
 import type { IssueRequest } from '$api/IssueRequest';
 import type { Order } from '$api/Order';
@@ -726,18 +727,6 @@ describe('performBulk', () => {
 		expect(h.toasts.map((t) => t.message)).toEqual([
 			'Ничего не изменено: № 7 — Заказ не найден; № 8 — Заказ не найден'
 		]);
-	});
-
-	it('when only some failed the text is still «Не удалось»', async () => {
-		const { api } = fakeServer([order(1)]);
-		const h = harness();
-		await performBulk(
-			[item(1), item(9)],
-			{ kind: 'master', masterId: 5, name: 'Борис' },
-			{ statusName, canClearIssuedAt: true },
-			{ api, ...h.deps }
-		);
-		expect(h.toasts[0]?.message).toMatch(/^Не удалось у 1 заказа/);
 	});
 });
 

@@ -176,14 +176,6 @@ it('prepares the local workshop and requires checking the result before connecti
 	expect(bridge.useWorkshop).not.toHaveBeenCalled();
 });
 
-it('does not offer a database copy outside the local administrator settings', async () => {
-	render(Network, { manage: false, settings: true });
-	await choose('Этот компьютер');
-	await choose('Вставить ссылку или IP-адрес');
-	await screen.findByRole('textbox', { name: 'Адрес сервера' });
-	expect(screen.queryByRole('button', { name: 'Перенести вручную' })).toBeNull();
-});
-
 it('вошедший сотрудник может подключить свой телефон, до нажатия QR не создаётся', async () => {
 	bridge.status.mockResolvedValue({
 		mode: 'host',
@@ -649,10 +641,17 @@ it.each([
 	{ manage: true, settings: true, openMode: true }
 ])('не предлагает перенос без прав, до входа и в открытом режиме %s', async (props) => {
 	render(Network, props);
-	if (props.settings) await choose('Этот компьютер');
+	if (props.settings) {
+		expect(await screen.findByRole('button', { name: 'Этот компьютер' })).toBeVisible();
+		expect(screen.queryByRole('button', { name: 'Свой сервер (VPS)' })).toBeNull();
+		await choose('Этот компьютер');
+	}
 	await choose('Вставить ссылку или IP-адрес');
 	await screen.findByRole('textbox', { name: 'Адрес сервера' });
-	expect(screen.queryByRole('button', { name: 'Перенести на свой сервер' })).toBeNull();
+	for (const name of ['Свой сервер (VPS)', 'Перенести на свой сервер', 'Перенести вручную']) {
+		expect(screen.queryByRole('button', { name })).toBeNull();
+	}
+	expect(bridge.prepareTransfer).not.toHaveBeenCalled();
 });
 
 it('в браузере не печатает форму SSH и не обращается к Tauri', () => {

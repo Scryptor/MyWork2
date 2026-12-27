@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { copyStockDraft, sameStockDescription } from './entry.js';
 import { place, stockItem } from './places.test-helper.js';

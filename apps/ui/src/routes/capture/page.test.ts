@@ -143,7 +143,7 @@ it('оставляет последнее место для исправного
 	expect(upload).toHaveBeenLastCalledWith('camera', last);
 	expect(screen.getByRole('alert')).toHaveTextContent(heic.name);
 	expect(screen.queryByText(/Не отправлено из-за лимита/)).toBeNull();
-	expect(screen.queryByText(/Все снимки отправлены/)).toBeNull();
+	expect(screen.getByText('Отправка завершена. Можно закрыть эту страницу.')).toBeVisible();
 });
 
 it('считает оставшиеся места и предупреждает о лишних фото в конце передачи', async () => {
@@ -156,7 +156,12 @@ it('считает оставшиеся места и предупреждает
 	expect(upload).toHaveBeenCalledTimes(10);
 	expect(upload).toHaveBeenLastCalledWith('camera', heic);
 	expect(screen.getByText(/Не отправлено из-за лимита: 1/)).toBeVisible();
-	expect(screen.queryByText(/Все снимки отправлены/)).toBeNull();
+	expect(
+		screen.getByText(
+			'Для остальных снимков откройте заказ на компьютере и отсканируйте новый QR-код.'
+		)
+	).toBeVisible();
+	expect(screen.queryByText('Отправка завершена. Можно закрыть эту страницу.')).toBeNull();
 });
 
 it('останавливает очередь при заполнении черновика на компьютере', async () => {

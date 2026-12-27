@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { resetSession } from './session-reset.js';
 import { clearLoginNotices, queueLoginNotice, takeLoginNotices } from './login-notice.js';

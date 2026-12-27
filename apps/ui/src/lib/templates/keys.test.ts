@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import type { Block } from '$api/Block';
 import type { Template } from '$api/Template';

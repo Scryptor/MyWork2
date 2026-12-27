@@ -24,7 +24,7 @@ describe('Button', () => {
 	});
 	it('shortcut renders kbd', () => {
 		const { container } = render(Button, { shortcut: 'N', children: label });
-		expect(container.querySelector('kbd')).not.toBeNull();
+		expect(container.querySelector('kbd')).toHaveTextContent(/^N$/);
 	});
 	it('href renders a link', () => {
 		render(Button, { href: '/x', children: label });
@@ -55,6 +55,9 @@ describe('Button rest attributes', () => {
 	});
 	it('iconEnd renders after the text', () => {
 		const { container } = render(Button, { children: label, iconEnd: Phone });
-		expect(container.querySelector('svg')).not.toBeNull();
+		const text = screen.getByText('Сохранить');
+		const icon = container.querySelector('svg');
+		expect(icon).toBeInTheDocument();
+		expect(text.compareDocumentPosition(icon!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
 	});
 });

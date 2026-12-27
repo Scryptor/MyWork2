@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { isHttpError } from '@sveltejs/kit';
 import { describe, expect, it } from 'vitest';
 import { ApiError } from '#lib/api/client.js';

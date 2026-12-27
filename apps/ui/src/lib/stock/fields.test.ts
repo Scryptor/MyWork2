@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { ApiError } from '#lib/api/client.js';
 import { STOCK_FIELDS, generatedStockName, stockFieldErrors, stockFieldMessage } from './fields.js';

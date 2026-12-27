@@ -1,9 +1,10 @@
 import { render, screen, waitFor } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ApiError } from '#lib/api/client.js';
 import { serverClock } from '#lib/api/server-clock.svelte.js';
 import { order } from '#lib/app/fixtures.test-helper.js';
+import { toast } from '#lib/ui/toast/toast.svelte.js';
 import PaymentDialog from './PaymentDialog.svelte';
 
 const me = vi.hoisted(() => ({ open_mode: false, name: 'Тестовый' }));
@@ -18,6 +19,10 @@ vi.mock('#lib/app/context.svelte.js', () => ({
 beforeEach(() => {
 	me.open_mode = false;
 	serverClock.sync('2026-11-26T23:15:00');
+});
+
+afterEach(() => {
+	for (const item of [...toast.items]) toast.dismiss(item.id);
 });
 
 function show(onaccept = vi.fn().mockResolvedValue(undefined), balance: number | null = 150_000) {
@@ -169,6 +174,11 @@ it('устаревшую оплату перечитывает без автом
 	});
 	await userEvent.keyboard('{Control>}{Enter}{/Control}');
 	await waitFor(() => expect(onverify).toHaveBeenCalledOnce());
+	await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+	expect(toast.items.at(-1)).toMatchObject({
+		tone: 'danger',
+		message: 'Расчёт изменился. Проверьте обновлённые суммы и подтвердите заново.'
+	});
 	expect(onaccept).toHaveBeenCalledWith(
 		expect.objectContaining({ expected_paid: 30_000, expected_decision: 3 })
 	);

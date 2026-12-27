@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { afterEach, expect, it, vi } from 'vitest';
 import type { ErrorBody } from '$api/ErrorBody';
 import { downloadBlob } from '#lib/platform/download.js';

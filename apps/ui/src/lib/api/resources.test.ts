@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { afterEach, expect, it, vi } from 'vitest';
 import { listClients, mergeClients, similarClients, updateClient } from './clients.js';
 import {
@@ -154,19 +155,29 @@ it.each([false, true])(
 	}
 );
 
-it.each([{}, { id: 6, version: 3 }, { id: 7, version: 1 }, { id: 7 }])(
+const reverse = {
+	request_key: 'one-request',
+	version: 1,
+	note: 'Выбрана не та точка',
+	operation: { kind: 'reverse', operation_id: 10 }
+} as const;
+
+it('отправляет команду отмены и принимает следующую версию той же позиции', async () => {
+	const fn = stubFetch();
+	const item = { id: 7, version: 2 };
+	fn.mockResolvedValueOnce(Response.json(item));
+	await expect(postStockOperation(7, reverse)).resolves.toEqual(item);
+	const [url, init] = call(fn);
+	expect(url).toBe('/api/v1/stock/7/operations');
+	expect(init.method).toBe('POST');
+	expect(JSON.parse(String(init.body))).toEqual(reverse);
+});
+
+it.each([{}, { id: 6, version: 3 }, { id: 7, version: 1 }, { id: 7 }, { id: 7, version: 2.5 }])(
 	'не принимает неподтверждённую складскую операцию при HTTP 200 с %j',
 	async (answer) => {
 		const fn = stubFetch();
-		fn.mockResolvedValueOnce(new Response(JSON.stringify(answer), { status: 200 }));
-		await expect(
-			postStockOperation(7, {
-				request_key: 'one-request',
-				version: 1,
-				note: 'Выбрана не та точка',
-				operation: { kind: 'reverse', operation_id: 10 }
-			})
-		).rejects.toThrow();
-		expect(call(fn)[0]).toBe('/api/v1/stock/7/operations');
+		fn.mockResolvedValueOnce(Response.json(answer));
+		await expect(postStockOperation(7, reverse)).rejects.toThrow();
 	}
 );

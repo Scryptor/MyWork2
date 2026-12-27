@@ -23,9 +23,8 @@ import {
 } from './support/layout';
 import { mod, orderPanel } from './support/ui';
 
-// Every screen case (spec 5.3) goes through the main scenes on one page and checks the geometry; each
-// scene leaves a screenshot `layout-<case>-<scene>.png` for a person to look at (not compared with a
-// reference: fonts draw differently on every OS, decision 50). Server of 4173: open mode, every right.
+// Геометрию проверяем на каждом экране. Полный комплект снимков нужен для ручного
+// просмотра, сравнения с эталоном нет. При сбое снимок сохраняет сам Playwright.
 
 test.describe.configure({ mode: 'parallel' });
 
@@ -211,7 +210,7 @@ function watchRequests(page: Page): () => number {
 	return () => pending;
 }
 
-/** Screenshot first (also for a failing scene), then the five checks. */
+/** Убираем курсор и ждём завершения переходов независимо от режима снимков. */
 async function scene(
 	page: Page,
 	c: ScreenCase,
@@ -223,16 +222,29 @@ async function scene(
 		// Off every control: no hover, no tooltip in the picture.
 		await page.mouse.move(0, c.viewport.height - 1);
 		await settle(page, pending);
-		await page.screenshot({ path: test.info().outputPath(`layout-${c.name}-${name}.png`) });
-		await expectTidyLayout(page, bars, { rootPx: c.rootPx, band: c.band });
-		// The bodies of panels and dialogs that scroll: once more at their end, where the last fields are.
-		if ((await scrollBodiesToEnd(page)) > 0) {
-			await settle(page, pending);
+		const info = test.info();
+		const saveAll = info.config.metadata.layoutScreenshots;
+		const capture = (suffix = '') =>
+			page.screenshot({
+				path: info.outputPath(`layout-${c.name}-${name}${suffix}.png`)
+			});
+		// Мягкая проверка продолжает обход. К концу теста на экране будет другая сцена.
+		async function check(scrolled: boolean) {
+			const before = info.errors.length;
 			await expectTidyLayout(page, bars, {
 				rootPx: c.rootPx,
 				band: c.band,
-				label: ' [scrolled to the end]'
+				label: scrolled ? ' [scrolled to the end]' : ''
 			});
+			if (info.errors.length > before && (scrolled || !saveAll)) {
+				await capture(scrolled ? '-end' : '');
+			}
+		}
+		if (saveAll) await capture();
+		await check(false);
+		if ((await scrollBodiesToEnd(page)) > 0) {
+			await settle(page, pending);
+			await check(true);
 		}
 	});
 }

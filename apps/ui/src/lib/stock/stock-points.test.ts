@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { POINTS } from '#lib/app/fixtures.test-helper.js';
 import { stockItem, place } from './places.test-helper.js';

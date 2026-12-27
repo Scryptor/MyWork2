@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, it } from 'vitest';
 import { builtins } from './catalog.js';
 import { combineTemplates, matchesDevice, modelDevice, suggestion } from './suggestions.js';

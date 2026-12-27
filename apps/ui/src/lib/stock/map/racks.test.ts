@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import type { ServicePoint } from '$api/ServicePoint';
 import type { StockRack } from '$api/StockRack';

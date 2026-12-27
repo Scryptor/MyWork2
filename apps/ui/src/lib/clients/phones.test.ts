@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { asPrimary, keptPhones, MIN_PHONE_DIGITS, savedPhones, typedNumber } from './phones.js';
 

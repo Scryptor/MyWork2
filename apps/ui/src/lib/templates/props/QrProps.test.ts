@@ -3,7 +3,6 @@ import userEvent from '@testing-library/user-event';
 import { tick } from 'svelte';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Block } from '$api/Block';
-import { forOrder } from '#lib/print/print.svelte.js';
 import { editorOf, templateOf } from '../editor-fixtures.test-helper.js';
 import QrProps from './QrProps.svelte';
 
@@ -52,15 +51,20 @@ function setup(link: string) {
 }
 
 describe('QrProps', () => {
-	it.each(['intake_act', 'sticker', 'blank_intake_act', 'cell_sticker'] as const)(
+	it.each([
+		['intake_act', true],
+		['sticker', true],
+		['blank_intake_act', false],
+		['cell_sticker', false]
+	] as const)(
 		'предлагает ссылку на статус только для документа заказа (%s)',
-		async (kind) => {
+		async (kind, allowed) => {
 			const editor = editorOf(templateOf(kind, [qr('{ссылка.telegram}')]));
 			render(QrProps, { editor, path: [0] });
 			screen.getByRole('combobox', { name: 'Откуда ссылка' }).focus();
 			await userEvent.keyboard('{Enter}');
 			const options = await screen.findAllByRole('option', { hidden: true });
-			expect(options.some((o) => o.textContent?.trim() === 'Статус заказа')).toBe(forOrder(kind));
+			expect(options.some((o) => o.textContent?.trim() === 'Статус заказа')).toBe(allowed);
 		}
 	);
 
@@ -75,29 +79,17 @@ describe('QrProps', () => {
 		expect(body().link).toBe('https://');
 	});
 
-	it('«Своя ссылка» shows the link field and starts it from https://', async () => {
-		const { body } = setup('{ссылка.telegram}');
+	it('выбор своей ссылки начинает адрес с https://, отмена возвращает ссылку мастерской', async () => {
+		const { editor, body } = setup('{ссылка.telegram}');
 		expect(screen.queryByRole('textbox', { name: 'Ссылка' })).toBeNull();
-		// Opened from the keyboard: jsdom does not place the list, so its options are hidden.
-		screen.getByRole('combobox', { name: 'Откуда ссылка' }).focus();
-		await userEvent.keyboard('{Enter}');
-		const options = await screen.findAllByRole('option', { hidden: true });
-		await userEvent.click(options.find((o) => o.textContent?.trim() === 'Своя ссылка')!);
-		const field = await screen.findByRole('textbox', { name: 'Ссылка' });
-		expect(field).toHaveValue('https://');
+		await choose('Своя ссылка');
+		expect(await screen.findByRole('textbox', { name: 'Ссылка' })).toHaveValue('https://');
 		expect(body().link).toBe('https://');
-	});
-
-	it('the list and the field are named apart', () => {
-		setup('https://a.b');
-		expect(screen.getByRole('combobox', { name: 'Откуда ссылка' })).toBeInTheDocument();
-		expect(screen.queryByRole('combobox', { name: 'Ссылка' })).toBeNull();
-		expect(screen.getByRole('textbox', { name: 'Ссылка' })).toBeInTheDocument();
-	});
-
-	it('the field takes no more than the model', () => {
-		setup('https://a.b');
-		expect(screen.getByRole('textbox', { name: 'Ссылка' })).toHaveAttribute('maxlength', '500');
+		editor.undo();
+		await tick();
+		expect(body().link).toBe('{ссылка.telegram}');
+		expect(screen.queryByRole('textbox', { name: 'Ссылка' })).toBeNull();
+		expect(screen.getByRole('combobox', { name: 'Откуда ссылка' })).toHaveTextContent('Telegram');
 	});
 
 	it('a link typed into the firm one stays its own: the field does not go', async () => {
@@ -120,17 +112,6 @@ describe('QrProps', () => {
 		await choose('Своя ссылка');
 		expect(body().link).toBe('{ссылка.telegram}');
 		expect(screen.getByRole('textbox', { name: 'Ссылка' })).toHaveValue('{ссылка.telegram}');
-	});
-
-	it('an undo back to a firm link shows it as the firm one', async () => {
-		const { editor, body } = setup('{ссылка.telegram}');
-		await choose('Своя ссылка');
-		expect(body().link).toBe('https://');
-		editor.undo();
-		await tick();
-		expect(body().link).toBe('{ссылка.telegram}');
-		expect(screen.queryByRole('textbox', { name: 'Ссылка' })).toBeNull();
-		expect(screen.getByRole('combobox', { name: 'Откуда ссылка' })).toHaveTextContent('Telegram');
 	});
 
 	it('a link chosen in the list hides the field', async () => {
@@ -183,9 +164,13 @@ describe('QrProps', () => {
 		);
 	});
 
-	it('a link of its own is typed into the field', async () => {
+	it('для своей ссылки есть отдельное поле с ограничением длины и без предупреждения', async () => {
 		const { body } = setup('https://a.b');
+		expect(screen.getByRole('combobox', { name: 'Откуда ссылка' })).toBeInTheDocument();
+		expect(screen.queryByRole('combobox', { name: 'Ссылка' })).toBeNull();
+		expect(screen.queryByText(/не печатается/)).toBeNull();
 		const field = screen.getByRole('textbox', { name: 'Ссылка' });
+		expect(field).toHaveAttribute('maxlength', '500');
 		await userEvent.type(field, '/c');
 		expect(body().link).toBe('https://a.b/c');
 	});
@@ -220,11 +205,6 @@ describe('QrProps', () => {
 	it('a filled setting shows no hint', () => {
 		settings.firm_links[1]!.url = 'https://t.me/firm';
 		setup('{ссылка.telegram}');
-		expect(screen.queryByText(/не печатается/)).toBeNull();
-	});
-
-	it('a link of its own shows no hint', () => {
-		setup('https://a.b');
 		expect(screen.queryByText(/не печатается/)).toBeNull();
 	});
 });

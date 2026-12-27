@@ -1,5 +1,6 @@
 import { render, screen, waitFor, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
+import { editName } from './edit-name.test-helper.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '#lib/api/client.js';
 
@@ -18,7 +19,9 @@ const rights = vi.hoisted(() => ({
 	me: { user_id: 1 },
 	refreshMe: vi.fn(async () => {})
 }));
-vi.mock('#lib/app/context.svelte.js', () => ({ app: { ...rights, can: () => rights.manage } }));
+vi.mock('#lib/app/context.svelte.js', () => ({
+	app: { ...rights, can: (permission: string) => permission === 'users_manage' && rights.manage }
+}));
 
 import Page from './RolesPageHarness.test-helper.svelte';
 
@@ -94,6 +97,7 @@ describe('«Роли»', () => {
 		expect(screen.getByText('Роли настраивает администратор')).toBeInTheDocument();
 		expect(screen.queryByRole('button', { name: 'Добавить роль' })).toBeNull();
 		expect(api.listRoles).not.toHaveBeenCalled();
+		expect(api.listUsers).not.toHaveBeenCalled();
 	});
 
 	it('shows the rights of a built-in role in groups and saves a ticked one at once', async () => {
@@ -341,8 +345,7 @@ it.each([0, 409])('отказ в сохранении имени виден в �
 	await ui.click(await screen.findByRole('button', { name: 'Изменить: Мастер' }));
 	const dialog = within(await screen.findByRole('dialog', { name: 'Роль' }));
 	const name = dialog.getByRole('textbox', { name: 'Название' });
-	await ui.clear(name);
-	await ui.type(name, 'Моё');
+	await editName(name, 'Моё');
 	expect(await dialog.findByText('Не сохранено', {}, { timeout: 2000 })).toBeVisible();
 	if (status === 409) {
 		expect(dialog.getByRole('button', { name: 'Оставить моё' })).toBeVisible();

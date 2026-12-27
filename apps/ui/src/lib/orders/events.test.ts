@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
 import { order } from '#lib/app/fixtures.test-helper.js';
 import { emitOrderChanged, emitOrderPaid, onOrderChanged, onOrderPaid } from './events.js';

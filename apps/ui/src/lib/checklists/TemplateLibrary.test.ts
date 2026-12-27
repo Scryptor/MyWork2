@@ -532,6 +532,10 @@ it('при копировании встроенного шаблона сохр
 	await submit();
 	await waitFor(() => expect(onchange).toHaveBeenCalled());
 	const copy = onchange.mock.calls[0]![0].templates[1]!;
+	expect(copy.id).toBeTruthy();
+	expect(builtins.map((t) => t.id)).not.toContain(copy.id);
 	expect(copy.outline).toBe('laptop');
-	expect(copy.items.find((i) => i.icon === 'usb-c')?.key).not.toBe('usb-c');
+	const usb = copy.items.find((i) => i.icon === 'usb-c');
+	expect(usb?.key).toBeTruthy();
+	expect(usb!.key).not.toBe('usb-c');
 });

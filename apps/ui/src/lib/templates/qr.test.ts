@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import type { FirmLink } from '$api/FirmLink';
 import { ru } from '#lib/i18n/ru.js';

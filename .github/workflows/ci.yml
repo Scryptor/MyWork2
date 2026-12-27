@@ -305,7 +305,7 @@ jobs:
       fail-fast: false
       matrix:
         project: [chromium, webkit]
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4]
     defaults:
       run:
         working-directory: apps/ui
@@ -325,12 +325,13 @@ jobs:
       # $GITHUB_WORKSPACE, not github.workspace: inside the container only the variable has the container's path.
       - env:
           MW_E2E_PROJECT: ${{ matrix.project }}
+          MW_E2E_LAYOUT_SCREENSHOTS: ${{ vars.MW_E2E_LAYOUT_SCREENSHOTS }}
         run: >-
           MW_E2E_SERVER_BIN="$GITHUB_WORKSPACE/mw-server-bin/mw-server"
           MW_E2E_FIXTURE_BIN="$GITHUB_WORKSPACE/mw-server-bin/examples/make_fixture"
-          npx playwright test --project=${{ matrix.project }} --shard=${{ matrix.shard }}/3
-      # Screenshots of the screen sweep (layout-<case>-<scene>.png) and the traces of failed tests: a person looks
-      # at them, they are not compared with a reference.
+          npx playwright test --project=${{ matrix.project }} --shard=${{ matrix.shard }}/4
+      # При ошибке сохраняем снимок и трассировку. Полный набор для ручной проверки
+      # добавляется по запросу через переменную репозитория MW_E2E_LAYOUT_SCREENSHOTS=1.
       - name: Upload e2e results
         if: always()
         uses: actions/upload-artifact@v5

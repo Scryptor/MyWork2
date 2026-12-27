@@ -24,6 +24,7 @@ function selectedProject(value?: string): Browser | undefined {
 	throw new Error(`Неизвестный браузер MW_E2E_PROJECT: ${value}`);
 }
 const project = selectedProject(process.env.MW_E2E_PROJECT);
+const screenshots = process.env.MW_E2E_LAYOUT_SCREENSHOTS;
 const portsOf = (kinds: Record<string, Record<Browser, number>>) =>
 	Object.values(kinds).flatMap((ports) => (project ? [ports[project]] : Object.values(ports)));
 const freshPorts = portsOf(FRESH_PORTS);
@@ -58,6 +59,9 @@ const storageState = (browser: Browser) => ({
 export default defineConfig({
 	testDir: 'e2e',
 	forbidOnly: !!process.env.CI,
+	metadata: {
+		layoutScreenshots: screenshots === '1' || (!process.env.CI && screenshots !== '0')
+	},
 	// Builds `make_fixture` once, before the tests (the import tests run it).
 	globalSetup: './e2e/support/global-setup.ts',
 	use: {

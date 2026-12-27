@@ -1,10 +1,15 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { builtins, catalog, hintFor, searchCatalog, suggestTemplate } from './catalog.js';
 import { portShapes } from './ports.js';
 
 describe('Справочник проверок', () => {
 	it('для USB не требует отдельных результатов для зарядки и других функций', () => {
-		for (const port of searchCatalog('USB', 'ports'))
+		const ports = searchCatalog('USB', 'ports');
+		expect(ports.map((p) => p.key)).toEqual(
+			expect.arrayContaining(['usb-a', 'usb-c', 'micro-usb', 'mini-usb', 'usb-b'])
+		);
+		for (const port of ports)
 			expect(hintFor(port.key)).not.toMatch(/отдельно отметьте|отметьте отдельно/i);
 	});
 

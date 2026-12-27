@@ -1,3 +1,4 @@
+// @vitest-environment node
 import type { OrderSummary } from '$api/OrderSummary';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { STATUSES } from './fixtures.test-helper.js';

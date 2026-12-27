@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
 import type { ImportJob } from '$api/ImportJob';
 import type { ServerInfo } from '$api/ServerInfo';

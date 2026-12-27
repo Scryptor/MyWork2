@@ -48,7 +48,11 @@ it('после ошибки запрашивает отчёт повторно �
 	await screen.findByText('Не удалось построить отчёт');
 	await fireEvent.click(screen.getByRole('button', { name: 'Повторить' }));
 	expect(orderReport).toHaveBeenCalledTimes(2);
-	expect(orderReport.mock.calls[1]?.[0]).toEqual(orderReport.mock.calls[0]?.[0]);
+	const filter = orderReport.mock.calls[0]![0];
+	expect(filter).toMatchObject({ brand: 'Марка' });
+	expect(filter.from).toBeUndefined();
+	expect(filter.to).toBeUndefined();
+	expect(orderReport.mock.calls[1]![0]).toEqual(filter);
 	expect(screen.queryByText('Не удалось построить отчёт')).toBeNull();
 });
 

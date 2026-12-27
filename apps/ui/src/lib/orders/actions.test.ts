@@ -314,10 +314,11 @@ describe('printing an order', () => {
 
 	it('у гарантийного обращения после диагностики печатается акт по решению', async () => {
 		for (const state of ['covered', 'extras', 'rejected'] as const) {
+			print.printDocument.mockClear();
 			const o = order(19, { status_id: 3, device: { ...pending, warranty_state: state } });
 			await shown(o, { ...o, status_id: ISSUED, version: 2 }).actions.issue(issueValues);
 			await settle();
-			expect(print.printDocument).toHaveBeenLastCalledWith(
+			expect(print.printDocument).toHaveBeenCalledExactlyOnceWith(
 				state === 'rejected' ? 'issue_act' : 'warranty_issue_act',
 				{ orderId: 19 }
 			);
@@ -342,9 +343,7 @@ describe('printing an order', () => {
 			settings: {} as AppSettings
 		});
 		const { actions } = shown(order(9, { status_id: ISSUED }));
-		expect(actions.menuItems.map((it) => ('label' in it ? it.label : ''))).not.toContain(
-			'Принять по гарантии…'
-		);
+		expect(actions.menuItems).toMatchObject([{ label: 'Вернуть в работу…', disabled: false }]);
 	});
 
 	it('не печатает акт предыдущего сотрудника после смены сеанса при переходе', async () => {

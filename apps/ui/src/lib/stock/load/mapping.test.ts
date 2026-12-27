@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, it } from 'vitest';
 import { assignColumn, columnLabel, defaultMapping, mapSource, replaceCell } from './mapping.js';
 import { table } from './fixtures.test-helper.js';

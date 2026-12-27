@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
 import { ApiError } from '#lib/api/client.js';
 import { createNextOrder } from './next-order.svelte.js';
@@ -122,7 +123,7 @@ describe('createNextOrder', () => {
 		n.text = '60';
 		first.reject(tooSmall());
 		await running;
-		expect(n.text).not.toBe('100');
+		expect(n.text).toBe('60');
 		expect(n.error).toBeUndefined();
 	});
 

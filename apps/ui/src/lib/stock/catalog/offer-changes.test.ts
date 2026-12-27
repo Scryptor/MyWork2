@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { beforeEach, expect, it, vi } from 'vitest';
 import { offer, offers } from './offers.test-helper.js';
 import { matchingOffer, reloadOffer } from './offer-changes.js';

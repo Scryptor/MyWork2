@@ -1,3 +1,4 @@
+// @vitest-environment node
 import type { StockItem } from '$api/StockItem';
 import type { StockItemPatch } from '$api/StockItemPatch';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';

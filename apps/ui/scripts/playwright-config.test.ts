@@ -10,6 +10,7 @@ test.each(['1', undefined])(
 	'сквозные тесты используют свои серверы и сохраняют причину сбоя (CI=%s)',
 	async (ci) => {
 		vi.stubEnv('CI', ci);
+		vi.stubEnv('MW_E2E_LAYOUT_SCREENSHOTS', undefined);
 		const { default: config } = await import('../playwright.config.js');
 		if (ci) expect(config.forbidOnly).toBe(true);
 		const servers = [config.webServer].flat();
@@ -20,6 +21,22 @@ test.each(['1', undefined])(
 		} else {
 			expect(config.use?.trace).toBe('retain-on-failure');
 		}
+		expect(config.use?.screenshot).toBe('only-on-failure');
+		expect(config.metadata?.layoutScreenshots).toBe(!ci);
+	}
+);
+
+test.each([
+	['1', '', false],
+	['1', '1', true],
+	[undefined, '0', false]
+] as const)(
+	'набор снимков вёрстки при CI=%s и MW_E2E_LAYOUT_SCREENSHOTS=%s',
+	async (ci, flag, expected) => {
+		vi.stubEnv('CI', ci);
+		vi.stubEnv('MW_E2E_LAYOUT_SCREENSHOTS', flag);
+		const { default: config } = await import('../playwright.config.js');
+		expect(config.metadata?.layoutScreenshots).toBe(expected);
 		expect(config.use?.screenshot).toBe('only-on-failure');
 	}
 );

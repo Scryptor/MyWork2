@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, it } from 'vitest';
 import { countryOptions, phoneCountries } from './phone-countries.js';
 

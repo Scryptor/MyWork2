@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
 import type { Status } from '$api/Status';
 import { ApiError } from '#lib/api/client.js';

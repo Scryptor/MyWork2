@@ -23,12 +23,35 @@ test('ни одно задание GitHub не требует Mac, включа�
 			// Разрешены только два вида фиксированных машин и матрицы из них.
 			const matrix = job.strategy?.matrix;
 			const os = runner === '${{ matrix.os }}'
-				? (matrix.os ?? matrix.include.map(item => item.os))
+				? [...(matrix.os ?? []), ...(matrix.include ?? []).filter(item => Object.hasOwn(item, 'os')).map(item => item.os)]
 				: [runner];
 			assert.ok(os.length);
 			for (const machine of os) assert.match(machine, /^(windows|ubuntu)-(latest|\d+(?:\.\d+)?)$/, file + ' / ' + name + ' / ' + machine);
 		}
 	}
+});
+
+test('диагностика проверяется на Windows при изменениях её кода и сборки', () => {
+	const config = workflow('diagnostics.yml');
+	const events = config.on ?? config.true;
+	assert.deepEqual(events.push.branches, ['**']);
+	for (const event of [events.push, events.pull_request]) {
+		assert.deepEqual(event.paths, ['apps/pc-diagnostics/**', '!**/*.md', 'rust-toolchain.toml', '.github/workflows/diagnostics.yml']);
+	}
+	assert.deepEqual(config.permissions, { contents: 'read' });
+	const job = config.jobs.diagnostics;
+	assert.equal(job['runs-on'], 'windows-latest');
+	assert.equal(job.defaults.run['working-directory'], 'apps/pc-diagnostics');
+	const commands = job.steps.map(s => s.run).join('\n');
+	for (const check of ['MWDIAG_TEST_SIGNED_DLL',
+		'dotnet restore sensors/tests/ProbeHost.Tests.csproj --locked-mode',
+		'dotnet test sensors/tests/ProbeHost.Tests.csproj --no-restore',
+		'packaging/tests/package.ps1', 'packaging/tests/notices.ps1']) assert.ok(commands.includes(check), check);
+	assert.ok(job.steps.some(s => s.run === 'cargo test --locked --features loopback-tests'));
+	const signature = job.steps.find(s => s.run?.includes('MWDIAG_TEST_SIGNED_DLL'))?.run;
+	assert.match(signature, /--lib win::elevation::tests::check_public_runtime_signature -- --ignored --exact/);
+	assert.match(signature, /\$LASTEXITCODE.*1 passed/);
+	assert.doesNotMatch(JSON.stringify(config), /secrets\.|--features signed-package/);
 });
 
 test('зависимости проверяются на известные уязвимости', () => {
@@ -140,6 +163,7 @@ test('части Playwright проверяют оба браузера и не �
 	assert.deepEqual(shard, Array.from({ length: shard.length }, (_, i) => i + 1));
 	const play = job.steps.find(step => step.run?.includes('npx playwright test'));
 	assert.equal(play.env?.MW_E2E_PROJECT, '${{ matrix.project }}');
+	assert.equal(play.env?.MW_E2E_LAYOUT_SCREENSHOTS, '${{ vars.MW_E2E_LAYOUT_SCREENSHOTS }}');
 	const command = play.run;
 	assert.ok(command.includes('--project=${{ matrix.project }}'));
 	assert.ok(command.includes('--shard=${{ matrix.shard }}/' + shard.length));
@@ -167,6 +191,9 @@ test('кеши Cargo для пакетов изолированы от CI и п�
 		keys.add(options['shared-key']);
 	}
 	assert.equal(keys.size, 2);
+	for (const job of Object.values(workflow('ci.yml').jobs)) {
+		for (const step of caches(job)) assert.doesNotMatch(step.with?.['shared-key'] ?? '', /^release-/);
+	}
 	for (const job of [desktop.notes, desktop.sign, ...Object.values(workflow('sign-release.yml').jobs)]) {
 		assert.deepEqual(caches(job), []);
 	}
@@ -349,7 +376,8 @@ test('при быстрой сборке Mac Rust подменяет пути е
 	const build = readFileSync(new URL('build-macos.sh', import.meta.url), 'utf8');
 	const verify = readFileSync(new URL('verify-macos.sh', import.meta.url), 'utf8');
 	assert.ok(build.includes('--remap-path-prefix='));
-	assert.ok(build.indexOf('export CARGO_ENCODED_RUSTFLAGS') < build.indexOf('npm run tauri build'));
+	const flags = build.indexOf('export CARGO_ENCODED_RUSTFLAGS');
+	assert.ok(flags >= 0 && flags < build.indexOf('npm run tauri build'));
 	assert.ok(build.includes('cargo build --locked --release --target aarch64-apple-darwin'));
 	assert.ok(build.includes('CARGO_TARGET_DIR="$CARGO_TARGET_DIR/aarch64-apple-darwin"'));
 	assert.ok(verify.includes('check_build_paths('));
@@ -414,9 +442,10 @@ test('сборки Windows, Linux и Mac получают проверенный
 	const prepare = steps.findIndex(s => s.run?.includes('diagnostics-kit.mjs'));
 	assert.ok(prepare >= 0);
 	assert.ok(!steps[prepare].if, 'архив нужен для каждого установщика');
-	for (const step of steps.filter(s => s.run?.includes('npm run tauri build'))) {
-		assert.ok(steps.indexOf(step) > prepare);
-	}
+	const builds = steps.filter(s => s.run?.includes('npm run tauri build'));
+	assert.ok(builds.some(s => s.run.includes('--bundles')));
+	assert.ok(builds.some(s => s.run.includes('--no-bundle')));
+	for (const step of builds) assert.ok(steps.indexOf(step) > prepare);
 	const mac = readFileSync(new URL('build-macos.sh', import.meta.url), 'utf8');
 	assert.match(mac, /export MW_DIAGNOSTICS_ZIP=.*\nnode "\$scripts\/diagnostics-kit\.mjs" "\$MW_DIAGNOSTICS_ZIP"/);
 	assert.ok(mac.indexOf('diagnostics-kit.mjs') < mac.indexOf('npm run tauri build'));

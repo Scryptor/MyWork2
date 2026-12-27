@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DictionaryItem } from '$api/DictionaryItem';
 import { ApiError } from '#lib/api/client.js';

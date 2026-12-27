@@ -93,10 +93,16 @@ describe('SortableList', () => {
 	});
 
 	it('ArrowUp on the first row does nothing', async () => {
+		vi.useFakeTimers();
+		const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
 		const onorder = vi.fn();
 		render(Harness, { onorder });
-		screen.getByRole('button', { name: 'Переместить „Первый“' }).focus();
-		await userEvent.keyboard('{ArrowUp}');
+		const first = screen.getByRole('button', { name: 'Переместить „Первый“' });
+		first.focus();
+		await user.keyboard('{ArrowUp}');
+		await vi.advanceTimersByTimeAsync(1000);
+		expect(titles()).toEqual(['Первый', 'Второй', 'Третий']);
+		expect(first).toHaveFocus();
 		expect(onorder).not.toHaveBeenCalled();
 	});
 

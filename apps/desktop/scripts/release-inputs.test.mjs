@@ -39,6 +39,13 @@ test('подпись разрешена для исходного запуска
 		assert.throws(() => verifyBuild(input, { ...run, ...change }, jobs));
 	}
 	for (const item of jobs) {
+		if (['windows-x64', 'linux-x64'].includes(item.name)) {
+			const build = { name: 'Собрать пакет', conclusion: 'success' };
+			for (const steps of [[build], [build, { ...item.steps[0], conclusion: 'skipped' }]]) {
+				assert.throws(() => verifyBuild(input, run, jobs.map(j => j === item ? { ...j, steps } : j)),
+					/Пропущена подпись пакета/);
+			}
+		}
 		assert.throws(() => verifyBuild(input, run, jobs.filter(j => j !== item)));
 		for (const changes of [{ run_id: 987 }, { head_sha: 'c'.repeat(40) }, { conclusion: 'skipped' }, { steps: [] }]) {
 			assert.throws(() => verifyBuild(input, run, jobs.map(j => j === item ? { ...j, ...changes } : j)));

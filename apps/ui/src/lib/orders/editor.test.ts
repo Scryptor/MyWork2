@@ -1,3 +1,4 @@
+// @vitest-environment node
 import type { Order } from '$api/Order';
 import type { OrderPatch } from '$api/OrderPatch';
 import type { StatusChange } from '$api/StatusChange';

@@ -99,7 +99,7 @@ describe('«Справочники» without «settings_manage»', () => {
 		render(Page);
 		expect(await screen.findByText('Alpha')).toBeInTheDocument();
 		expect(screen.getByText('Old')).toBeInTheDocument();
-		await waitFor(() => expect(api.listDictionary).toHaveBeenCalled());
+		expect(api.listDictionary).toHaveBeenCalledExactlyOnceWith('brand', true);
 		expect(api.dictionaryUsage).not.toHaveBeenCalled();
 		expect(screen.queryAllByText(/^в \d+ заказ/)).toHaveLength(0);
 		expect(screen.queryByText(t403)).not.toBeInTheDocument();
@@ -119,10 +119,11 @@ describe('«Справочники» without «settings_manage»', () => {
 		expect(screen.queryByRole('button', { name: /^Переместить/ })).not.toBeInTheDocument();
 		expect(screen.queryByRole('button', { name: 'Alpha' })).not.toBeInTheDocument();
 		expect(screen.getByText('Изменять настройки может администратор')).toBeInTheDocument();
-		// The search still works: it only reads.
-		expect(screen.getByRole('textbox', { name: 'Найти' })).toBeEnabled();
-
-		await waitFor(() => expect(api.listDictionary).toHaveBeenCalled());
+		await userEvent.type(screen.getByRole('textbox', { name: 'Найти' }), 'beta');
+		expect(screen.getByText('Beta')).toBeVisible();
+		expect(screen.queryByText('Alpha')).toBeNull();
+		expect(screen.queryByText('Old')).toBeNull();
+		expect(api.listDictionary).toHaveBeenCalledOnce();
 		for (const name of [
 			'addDictionaryItem',
 			'updateDictionaryItem',

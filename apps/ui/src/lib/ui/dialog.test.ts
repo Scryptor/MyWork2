@@ -76,14 +76,15 @@ describe('dialogFocus', () => {
 	});
 
 	it('a key since the last click: the focused element opened the dialog, not the clicked one', () => {
-		const { a, b } = page();
+		const { main, a } = page();
 		const f = dialogFocus();
+		main.focus();
 		press(a);
-		b.focus();
 		key('k');
 		f.opened();
+		main.blur();
 		f.closed(closeEvent());
-		expect(document.activeElement).toBe(b);
+		expect(document.activeElement).toBe(main);
 	});
 
 	it('a click that moved focus elsewhere (a menu returns focus to its trigger): the focused one wins', () => {
@@ -92,6 +93,7 @@ describe('dialogFocus', () => {
 		press(a);
 		b.focus();
 		f.opened();
+		b.blur();
 		f.closed(closeEvent());
 		expect(document.activeElement).toBe(b);
 	});

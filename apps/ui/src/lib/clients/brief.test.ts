@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { settlement } from '#lib/orders/payments.test-helper.js';
 import { describe, expect, it } from 'vitest';
 import { item } from '#lib/app/fixtures.test-helper.js';

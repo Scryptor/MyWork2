@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
 import type { FirmLink } from '$api/FirmLink';
 import { BUILTIN_IDS, isBuiltin, newLinkId, newLinkName } from './firm-links.js';

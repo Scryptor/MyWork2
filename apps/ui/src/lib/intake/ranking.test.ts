@@ -1,3 +1,4 @@
+// @vitest-environment node
 import type { CatalogUsage } from '$api/CatalogUsage';
 import { describe, expect, it, vi } from 'vitest';
 import { loadDictionaries, rankByUsage } from './ranking.js';

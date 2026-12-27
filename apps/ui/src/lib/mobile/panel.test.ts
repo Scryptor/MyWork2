@@ -4,6 +4,7 @@ import { tick } from 'svelte';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ApiError } from '#lib/api/client.js';
 import { resetSupport, supportReport } from '#lib/support/journal.js';
+import * as address from './address.js';
 import Panel from './MobileTicketPanel.svelte';
 const net = vi.hoisted(() => ({ status: vi.fn() }));
 const events = vi.hoisted(() => ({
@@ -29,7 +30,10 @@ beforeEach(() => {
 	api.revokeTicket.mockResolvedValue(undefined);
 	api.status.mockResolvedValue({ kind: 'pending' });
 });
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+	vi.restoreAllMocks();
+	vi.useRealTimers();
+});
 
 function checkNow() {
 	document.dispatchEvent(new Event('visibilitychange'));
@@ -142,6 +146,7 @@ it('после последнего снимка убирает подтверж
 });
 
 it('в начале выбирает адрес с сертификатом телефона и сохраняет порт в QR', async () => {
+	const rows = vi.spyOn(address, 'qrRows');
 	net.status.mockResolvedValue({
 		mode: 'host',
 		port: 8443,
@@ -156,6 +161,8 @@ it('в начале выбирает адрес с сертификатом те
 	render(Panel, { props: { target: { kind: 'login' } } });
 	const qr = await screen.findByRole('img', { name: 'QR-код для входа' });
 	const original = qr.querySelector('path')?.getAttribute('d');
+	expect(original).toMatch(/^M/);
+	expect(rows).toHaveBeenLastCalledWith('https://192.168.10.2:9443/pair#' + code);
 	expect(screen.getByText('https://192.168.10.2:9443')).toBeVisible();
 	expect(screen.queryByRole('combobox')).toBeNull();
 	expect(screen.getByRole('button', { name: 'Изменить адрес' })).toHaveAttribute(
@@ -170,7 +177,10 @@ it('в начале выбирает адрес с сертификатом те
 	field.focus();
 	await userEvent.keyboard('{Enter}{ArrowDown}{Enter}');
 	expect(field).toHaveTextContent('https://192.168.10.2:8443');
-	expect(qr.querySelector('path')?.getAttribute('d')).not.toBe(original);
+	expect(rows).toHaveBeenLastCalledWith('https://192.168.10.2:8443/pair#' + code);
+	const changed = qr.querySelector('path')?.getAttribute('d');
+	expect(changed).toMatch(/^M/);
+	expect(changed).not.toBe(original);
 	expect(screen.getByText('000–752')).toBeVisible();
 	expect(api.createTicket).toHaveBeenCalledOnce();
 	expect(api.revokeTicket).not.toHaveBeenCalled();

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
 import { item } from '#lib/app/fixtures.test-helper.js';
 import { resolveScan } from '#lib/app/scan.js';

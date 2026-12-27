@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { afterEach, expect, it, vi } from 'vitest';
 import { logout } from './auth.js';
 import { clearToken, getToken, setToken } from './session.js';

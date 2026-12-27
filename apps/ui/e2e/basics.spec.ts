@@ -3,18 +3,21 @@ import { expect, test } from '@playwright/test';
 test('status badge fill and text come from its hue tokens', async ({ page }) => {
 	await page.goto('/design');
 	const badge = page.locator('#basics .badge.st-violet').first();
-	const [actual, expected] = await badge.evaluate((el) => {
+	const { actual, expected, tokens } = await badge.evaluate((el) => {
 		const probe = document.createElement('div');
 		const root = getComputedStyle(document.documentElement);
-		probe.style.background = root.getPropertyValue('--st-violet-bg');
+		probe.style.backgroundColor = root.getPropertyValue('--st-violet-bg');
 		probe.style.color = root.getPropertyValue('--st-violet-fg');
+		const tokens = [probe.style.backgroundColor, probe.style.color];
 		document.body.append(probe);
 		const p = getComputedStyle(probe);
 		const e = { bg: p.backgroundColor, fg: p.color };
 		probe.remove();
 		const c = getComputedStyle(el);
-		return [{ bg: c.backgroundColor, fg: c.color }, e];
+		return { actual: { bg: c.backgroundColor, fg: c.color }, expected: e, tokens };
 	});
+	expect(tokens).not.toContain('');
+	expect(expected.fg).not.toBe(expected.bg);
 	expect(actual).toEqual(expected);
 });
 

@@ -18,11 +18,20 @@ function iconSizes(source: string): number[] {
 
 /** The sizes `base.css` maps to rem, on both attributes. */
 function mapped(css: string, attr: 'width' | 'height'): Set<number> {
-	return new Set(
-		[...css.matchAll(new RegExp(String.raw`\.lucide\[${attr}='(\d+)'\]`, 'g'))].map((m) =>
-			Number(m[1])
-		)
+	const values = new Set<number>();
+	const rule = new RegExp(
+		'\\.lucide\\[' +
+			attr +
+			"='(\\d+)'\\]\\s*\\{\\s*" +
+			attr +
+			':\\s*(\\d+(?:\\.\\d+)?)rem;?\\s*\\}',
+		'g'
 	);
+	for (const match of css.matchAll(rule)) {
+		const pixels = Number(match[1]);
+		if (Number(match[2]) === pixels / 16) values.add(pixels);
+	}
+	return values;
 }
 
 // Lucide writes `size` as width and height in px, which would not grow with the UI scale: base.css maps
@@ -46,5 +55,8 @@ it('the size check reads what it should', () => {
 	expect(iconSizes('<Phone\n\tsize={22}\n/>')).toEqual([22]);
 	expect(iconSizes('<p style:font-size={`var(--text-${size})`}>')).toEqual([]);
 	expect(iconSizes('<Button size="sm">')).toEqual([]);
-	expect(mapped(".lucide[width='14'] {} .lucide[height='14'] {}", 'height')).toEqual(new Set([14]));
+	expect(mapped(".lucide[height='14'] { height: 0.875rem; }", 'height')).toEqual(new Set([14]));
+	for (const declaration of ['', 'width: 0.875rem;', 'height: 14px;', 'height: 2rem;']) {
+		expect(mapped(".lucide[height='14'] { " + declaration + ' }', 'height').size).toBe(0);
+	}
 });

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, it } from 'vitest';
 import type { DiagnosticCandidate } from '$api/DiagnosticCandidate';
 import type { DiagnosticTarget } from '$api/DiagnosticTarget';

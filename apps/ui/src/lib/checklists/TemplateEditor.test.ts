@@ -163,7 +163,14 @@ it('в режиме разовой проверки подписывает де�
 	const template = { id: 'device', name: 'Разово', items: [catalog[0]!] };
 	render(
 		TemplateEditor,
-		{ template, onsave, oncancel: vi.fn(), busy: false, saveLabel: 'Применить к заказу' },
+		{
+			template,
+			onsave,
+			oncancel: vi.fn(),
+			busy: false,
+			local: true,
+			saveLabel: 'Применить к заказу'
+		},
 		{ wrapper: Tooltip.Provider }
 	);
 	expect(button('Применить к заказу')).toBeEnabled();
@@ -181,19 +188,20 @@ it('в заполненном списке объясняет лимит, доб
 	expect(screen.getByLabelText('Добавить HDMI')).toBeEnabled();
 });
 
-it('при сохранении для мастерской не помечает правку как локальную', () => {
+it('при сохранении для мастерской меняет название того же шаблона', async () => {
+	const template = builtins[0]!;
+	const onsave = vi.fn();
 	render(
 		TemplateEditor,
-		{
-			template: builtins[0]!,
-			busy: false,
-			onsave: vi.fn(),
-			oncancel: vi.fn(),
-			saveLabel: 'Сохранить шаблон'
-		},
+		{ template, busy: false, onsave, oncancel: vi.fn(), saveLabel: 'Сохранить шаблон' },
 		{ wrapper: Tooltip.Provider }
 	);
-	expect(screen.queryByText(/только этого заказа/)).toBeNull();
+	expect(screen.queryByRole('button', { name: 'Применить к заказу' })).toBeNull();
+	await fireEvent.input(screen.getByLabelText('Название шаблона'), {
+		target: { value: ' Проверка ' }
+	});
+	await fireEvent.click(button('Сохранить шаблон'));
+	expect(onsave).toHaveBeenCalledExactlyOnceWith({ ...template, name: 'Проверка' });
 });
 
 it('в настройках привязывает шаблон к модели только при заполнении всех полей', async () => {
@@ -246,7 +254,7 @@ it('показывает текущую привязку при редактир
 	expect(onsave.mock.calls[0]![0].device).toBeUndefined();
 });
 
-it('сохраняет встроенный шаблон без привязки', () => {
+it('сохраняет встроенный шаблон без привязки', async () => {
 	const onsave = vi.fn();
 	render(
 		TemplateEditor,
@@ -254,6 +262,10 @@ it('сохраняет встроенный шаблон без привязки
 		{ wrapper: Tooltip.Provider }
 	);
 	expect(screen.queryByRole('checkbox', { name: /Предлагать/ })).toBeNull();
+	await fireEvent.click(button('Сохранить шаблон'));
+	expect(onsave).toHaveBeenCalledExactlyOnceWith(builtins[0]);
+	expect(onsave.mock.calls[0]![0]).not.toHaveProperty('device');
+	expect(onsave.mock.calls[0]![0]).not.toHaveProperty('other_devices');
 });
 
 const x550 = { device_type: 'Ноутбук', brand: 'Lenovo', model: 'X550' };

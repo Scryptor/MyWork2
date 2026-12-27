@@ -162,18 +162,17 @@ export const SCREEN_CASES: readonly ScreenCase[] = [
 type Check = 'scroll' | 'edges' | 'bars' | 'labels' | 'root';
 
 interface CheckArg {
-	check: Check;
 	bars: Node[][];
 	barNames: string[];
-	rootPx: number;
-	band: string;
+	rootPx?: number;
+	band?: string;
 }
 
 /**
- * Runs one check inside the page and returns its offenders as text: role, name, rectangle, why.
+ * Проверяем все условия на одном и том же состоянии страницы за один вызов браузера.
  * Self-contained: Playwright sends the source of this function to the page.
  */
-function inPage({ check, bars, barNames, rootPx, band }: CheckArg): string[] {
+function inPage({ bars, barNames, rootPx, band }: CheckArg): Record<Check, string[]> {
 	// What the user clicks or types into: buttons, links, fields, tabs, menu items, and the windows.
 	const INTERACTIVE = [
 		'button',
@@ -372,9 +371,16 @@ function inPage({ check, bars, barNames, rootPx, band }: CheckArg): string[] {
 	const all = (selector: string, root: ParentNode = document) =>
 		[...root.querySelectorAll(selector)].filter(visible);
 
-	const out: string[] = [];
+	const violations: Record<Check, string[]> = {
+		scroll: [],
+		edges: [],
+		bars: [],
+		labels: [],
+		root: []
+	};
 
-	if (check === 'scroll') {
+	{
+		const out = violations.scroll;
 		const page = document.scrollingElement ?? document.documentElement;
 		const sticking = (beyond: (r: DOMRect) => boolean) => {
 			const els = [...document.body.querySelectorAll('*')].filter(
@@ -424,7 +430,8 @@ function inPage({ check, bars, barNames, rootPx, band }: CheckArg): string[] {
 		}
 	}
 
-	if (check === 'edges') {
+	{
+		const out = violations.edges;
 		for (const el of all(INTERACTIVE)) {
 			const r = el.getBoundingClientRect();
 			const clips = clipsOf(el);
@@ -446,7 +453,8 @@ function inPage({ check, bars, barNames, rootPx, band }: CheckArg): string[] {
 		}
 	}
 
-	if (check === 'bars') {
+	{
+		const out = violations.bars;
 		bars.forEach((els, i) => {
 			const name = barNames[i] ?? `bar ${i}`;
 			if (els.length === 0) out.push(`bar not found: ${name}`);
@@ -478,7 +486,8 @@ function inPage({ check, bars, barNames, rootPx, band }: CheckArg): string[] {
 		});
 	}
 
-	if (check === 'labels') {
+	{
+		const out = violations.labels;
 		/** A box of text that is narrower than its text: the text is cut (or spills out of it). */
 		const cut = (el: Element): boolean => {
 			if (!(el instanceof HTMLElement) || el.matches('input, textarea, select')) return false;
@@ -503,7 +512,8 @@ function inPage({ check, bars, barNames, rootPx, band }: CheckArg): string[] {
 		}
 	}
 
-	if (check === 'root') {
+	if (rootPx !== undefined) {
+		const out = violations.root;
 		const size = parseFloat(getComputedStyle(document.documentElement).fontSize);
 		if (Math.abs(size - rootPx) > 0.01)
 			out.push(`<html> font-size ${size}px, expected ${rootPx}px`);
@@ -511,7 +521,7 @@ function inPage({ check, bars, barNames, rootPx, band }: CheckArg): string[] {
 		if (band && width !== band) out.push(`<html> data-width ${width}, expected ${band}`);
 	}
 
-	return out;
+	return violations;
 }
 
 const CHECKS: { check: Check; title: string }[] = [
@@ -557,19 +567,15 @@ export async function layoutOffenders(
 ): Promise<{ title: string; offenders: string[] }[]> {
 	const handles = await Promise.all(bars.map((b) => b.elementHandles()));
 	try {
-		const found: { title: string; offenders: string[] }[] = [];
-		for (const { check, title } of CHECKS) {
-			if (check === 'root' && rootPx === undefined) continue;
-			const offenders = await page.evaluate(inPage, {
-				check,
-				bars: handles,
-				barNames: bars.map((b) => b.toString()),
-				rootPx: rootPx ?? 0,
-				band: band ?? ''
-			});
-			found.push({ title, offenders });
-		}
-		return found;
+		const violations = await page.evaluate(inPage, {
+			bars: handles,
+			barNames: bars.map((b) => b.toString()),
+			rootPx,
+			band
+		});
+		return CHECKS.filter(({ check }) => check !== 'root' || rootPx !== undefined).map(
+			({ check, title }) => ({ title, offenders: violations[check] })
+		);
 	} finally {
 		await Promise.all(handles.flat().map((h) => h.dispose()));
 	}
@@ -587,20 +593,7 @@ export async function expectTidyLayout(
 	bars: Locator[],
 	{ rootPx, band, label = '' }: { rootPx?: number; band?: ScreenCase['band']; label?: string } = {}
 ): Promise<void> {
-	const handles = await Promise.all(bars.map((b) => b.elementHandles()));
-	try {
-		for (const { check, title } of CHECKS) {
-			if (check === 'root' && rootPx === undefined) continue;
-			const offenders = await page.evaluate(inPage, {
-				check,
-				bars: handles,
-				barNames: bars.map((b) => b.toString()),
-				rootPx: rootPx ?? 0,
-				band: band ?? ''
-			});
-			expect.soft(offenders, `${title}${label} (${page.url()})`).toEqual([]);
-		}
-	} finally {
-		await Promise.all(handles.flat().map((h) => h.dispose()));
+	for (const { title, offenders } of await layoutOffenders(page, bars, { rootPx, band })) {
+		expect.soft(offenders, `${title}${label} (${page.url()})`).toEqual([]);
 	}
 }
