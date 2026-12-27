@@ -235,6 +235,56 @@ it('не смешивает страницы, если между запроса
 	expect(screen.queryByRole('button', { name: /^Показать ещё/ })).toBeNull();
 });
 
+it.each([true, false])(
+	'дозагрузка при сдвиге страниц опирается на принятые строки, фоновое чтение прервано — %s',
+	async (interrupt) => {
+		const rows = Array.from({ length: 200 }, (_, index) => ({
+			...previous,
+			id: 200 - index,
+			order_id: 200 - index,
+			amount: 100
+		}));
+		const added = { ...previous, id: 201, order_id: 201 };
+		const cancelled = { ...added, id: 202, amount: -12345, kind: 'payment_cancel' as const };
+		const fresh = [cancelled, added, ...rows];
+		const pending = Promise.withResolvers<CashOpening>();
+		const started = Promise.withResolvers<AbortSignal>();
+		cashBook.mockReset().mockImplementation(async () => emptyBook(20000));
+		cashOpening
+			.mockResolvedValueOnce({ amount: 20000, total: 200, items: rows.slice(0, 100) })
+			.mockResolvedValueOnce({ amount: 20000, total: 202, items: fresh.slice(0, 100) })
+			.mockImplementationOnce((_, signal) => {
+				started.resolve(signal);
+				return pending.promise;
+			})
+			.mockImplementationOnce(async ({ offset, limit }) => ({
+				amount: 20000,
+				total: 202,
+				items: fresh.slice(offset, offset + limit)
+			}))
+			.mockRejectedValue(new ApiError(0, 'network', 'Сеть недоступна', null));
+		render(Page, {}, { wrapper: Tooltip.Provider });
+		await userEvent.click(await screen.findByRole('button', opening));
+		const more = await screen.findByRole('button', { name: /^Показать ещё · 100 из 200/ });
+		window.dispatchEvent(new Event('focus'));
+		const signal = await started.promise;
+		expect(cashOpening.mock.calls[2]![0]).toMatchObject({ offset: 100, limit: 2 });
+		expect(screen.queryByText('Отмена платежа')).toBeNull();
+		if (interrupt) await userEvent.click(more);
+		pending.resolve({ amount: 20000, total: 202, items: fresh.slice(100, 102) });
+		if (interrupt) {
+			expect(signal.aborted).toBe(true);
+			expect(screen.getByText('Состав операций изменился')).toBeVisible();
+			expect(screen.queryByRole('table', { name: 'Операции в остатке' })).toBeNull();
+		} else {
+			expect(await screen.findByText('Отмена платежа')).toBeVisible();
+			await userEvent.click(screen.getByRole('button', { name: /^Показать ещё · 102 из 202/ }));
+			expect(await screen.findByText('Заказ № 1')).toBeVisible();
+			expect(screen.queryByRole('button', { name: /^Показать ещё/ })).toBeNull();
+		}
+	}
+);
+
 it('после расхождения перечитывает сводку и расшифровку вместе', async () => {
 	cashBook.mockReset().mockResolvedValueOnce(emptyBook(500)).mockResolvedValue(emptyBook(12345));
 	cashOpening.mockResolvedValue({ amount: 12345, total: 1, items: [previous] });

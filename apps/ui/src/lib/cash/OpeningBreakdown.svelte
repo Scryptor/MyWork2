@@ -34,16 +34,19 @@
 	} = $props();
 
 	let changed = $state('');
-	let expectedCount = 0;
+	// Все страницы одного фонового чтения запрашиваются с общим сигналом.
+	// У ручной дозагрузки свой сигнал, для неё важен итог уже показанного списка.
+	const readingTotals = new WeakMap<AbortSignal, number>();
 	let restarting = $state(false);
 	const list = createPagedList<CashLine, CashOpeningQuery>(async (page, signal) => {
 		const result = await cashOpening(page, signal);
 		if (!signal?.aborted) {
 			restarting = false;
 			// Оплата и её отмена оставят сумму прежней, но сдвинут границы страниц.
-			if (!page.offset) expectedCount = result.total;
+			if (!page.offset && signal) readingTotals.set(signal, result.total);
+			const expectedCount = (signal && readingTotals.get(signal)) ?? list.total;
 			if (result.amount !== book.totals.opening) changed = 'Остаток изменился';
-			else if (result.total !== expectedCount) changed = 'Состав операций изменился';
+			else if (page.offset && result.total !== expectedCount) changed = 'Состав операций изменился';
 		}
 		return result;
 	});
