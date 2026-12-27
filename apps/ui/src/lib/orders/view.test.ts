@@ -766,7 +766,9 @@ describe('quick filters', () => {
 			WITH_AGREED.filter((s) => s.kind !== 'issued'),
 			summaryOf({ 1: 4, 2: 3, 3: 10 })
 		);
-		expect(moreFilterMenu(more, []).every((e) => 'item' in e)).toBe(true);
+		expect(moreFilterMenu(more, [])).toEqual([
+			{ item: { id: '5', label: 'Согласовано', count: 0, color: 'indigo' } }
+		]);
 	});
 
 	it('one issued status and nothing else: no menu', () => {
@@ -787,7 +789,11 @@ describe('quick filters', () => {
 			}
 		];
 		const both = quickFilterItems(two, summaryOf({ 1: 4, 2: 3, 5: 1, 3: 10 })).more;
-		expect(moreFilterMenu(both, []).length).toBe(3);
+		expect(moreFilterMenu(both, [])).toMatchObject([
+			{ heading: 'Выданные по статусам' },
+			{ item: { id: '4', label: 'Выдан' } },
+			{ item: { id: '7', label: 'Выдан по гарантии' } }
+		]);
 		// A picked one is on the chips, so one is left.
 		expect(moreFilterMenu(both, ['4'])).toEqual([]);
 	});

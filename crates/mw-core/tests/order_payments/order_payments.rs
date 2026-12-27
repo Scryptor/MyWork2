@@ -8,7 +8,7 @@ use crate::common::{
 use chrono::{Duration, NaiveDate};
 use mw_core::{
     Actor, CoreError, IssueRequest, LegacyWarrantyCase, NewOrder, NewOrderPayment, NewStatus,
-    Order, OrderPatch, SettingsPatch,
+    Order, OrderPatch, OrderPayments, SettingsPatch,
 };
 use mw_db::entity::order_payment;
 use mw_domain::money::Money;
@@ -736,6 +736,17 @@ async fn repeated_issue_takes_no_second_payment() -> Result<(), CoreError> {
     Ok(())
 }
 
+fn assert_before_issue(result: &OrderPayments, amounts: &[Money], label: &str) {
+    assert_eq!(
+        result.payments.iter().map(|p| p.amount).collect::<Vec<_>>(),
+        amounts,
+        "{label}"
+    );
+    for payment in &result.payments {
+        assert_eq!(payment.stage, PaymentStage::BeforeIssue, "{label}");
+    }
+}
+
 #[tokio::test]
 async fn reissue_after_return_to_work_counts_every_payment() -> Result<(), CoreError> {
     for t in cores().await {
@@ -751,13 +762,7 @@ async fn reissue_after_return_to_work_counts_every_payment() -> Result<(), CoreE
             .change_status(&admin(), o.id, issued.version, ready)
             .await?;
         let r = t.core.list_order_payments(&admin(), o.id).await?;
-        assert!(
-            r.payments
-                .iter()
-                .all(|p| p.stage == PaymentStage::BeforeIssue),
-            "{}",
-            t.label
-        );
+        assert_before_issue(&r, &[500, 3000].map(Money::from_rubles), t.label);
         assert_eq!(r.prepayment, Money::from_rubles(3500));
         assert_eq!(back.prepayment, Money::from_rubles(3500));
         let again = t
@@ -808,13 +813,7 @@ async fn warranty_case_restages_at_issue_payments() -> Result<(), CoreError> {
             )
             .await?;
         let r = t.core.list_order_payments(&admin(), o.id).await?;
-        assert!(
-            r.payments
-                .iter()
-                .all(|p| p.stage == PaymentStage::BeforeIssue),
-            "{}",
-            t.label
-        );
+        assert_before_issue(&r, &[500, 3000].map(Money::from_rubles), t.label);
         assert_eq!(r.prepayment, Money::from_rubles(3500));
     }
     Ok(())
@@ -901,12 +900,7 @@ async fn changing_an_issued_status_kind_restages_its_orders_including_deleted()
         for id in [live.id, deleted.id] {
             let payments = t.core.list_order_payments(&admin(), id).await?;
             assert_eq!(payments.prepayment, Money::from_rubles(3550), "{}", t.label);
-            assert!(
-                payments
-                    .payments
-                    .iter()
-                    .all(|p| p.stage == PaymentStage::BeforeIssue)
-            );
+            assert_before_issue(&payments, &[500, 3000, 50].map(Money::from_rubles), t.label);
             assert_eq!(
                 t.core.get_order(&admin(), id).await?.prepayment,
                 payments.paid

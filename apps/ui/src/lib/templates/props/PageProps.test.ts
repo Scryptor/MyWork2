@@ -113,7 +113,8 @@ describe('PageProps: the layout «Два рядом на альбомном A4»
 				}
 			};
 			const original = templateOf('intake_act', [newBlock('pattern', 'one_per_page'), columns]);
-			const editor = editorOf({ ...original, layout: 'one_per_page' });
+			original.layout = 'one_per_page';
+			const editor = editorOf(structuredClone(original));
 			render(PageProps, { editor });
 			await openLayouts();
 			const option = screen
@@ -127,8 +128,7 @@ describe('PageProps: the layout «Два рядом на альбомном A4»
 				'service'
 			]);
 			editor.undo();
-			expect(editor.template.layout).toBe('one_per_page');
-			expect(flatten(editor.template).every(({ block }) => block.copies === 'both')).toBe(true);
+			expect(editor.template).toEqual(original);
 		}
 	);
 
