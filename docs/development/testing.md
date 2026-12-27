@@ -60,7 +60,9 @@ cargo test --workspace
 
 ### Диагностика ПК
 
-В `apps/pc-diagnostics` выполните `cargo test --locked --features loopback-tests`. Для сборщика датчиков и упаковщика нужны Windows, .NET SDK 10 и PowerShell 7.4 или новее. [Отдельное задание Windows](../../.github/workflows/diagnostics.yml) запускается при изменениях утилиты, версии Rust или самого задания. Оно проверяет Rust, C#, сценарии упаковки и подпись установленной библиотеки .NET без ключей выпуска.
+В `apps/pc-diagnostics` выполните `cargo test --locked --features loopback-tests`. В набор входит проверка условий допуска [примера чтения датчиков](../../apps/pc-diagnostics/examples/read_sensors.rs). Сами датчики она не опрашивает.
+
+Для сборщика датчиков и упаковщика нужны Windows, .NET SDK 10 и PowerShell 7.4 или новее. [Отдельное задание Windows](../../.github/workflows/diagnostics.yml) запускается при изменениях утилиты, версии Rust или самого задания. Оно проверяет Rust, C#, сценарии упаковки и подпись установленной библиотеки .NET без ключей выпуска.
 
 При ручной проверке подписи задайте в `MWDIAG_TEST_SIGNED_DLL` абсолютный путь к подписанной `coreclr.dll` установленной среды .NET 10 и выполните
 

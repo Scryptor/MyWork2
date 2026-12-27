@@ -15,6 +15,11 @@ name = "pcd"
 name = "MyWorkDiagnostics"
 path = "src/main.rs"
 
+# Обычный cargo test должен проверять и допуск стендовой пробы.
+[[example]]
+name = "read_sensors"
+test = true
+
 [[test]]
 name = "connected"
 required-features = ["loopback-tests"]
