@@ -55,7 +55,10 @@ fn run(root: &Path, files: &BTreeMap<String, Vec<u8>>, pins: Pins<'_>, foreign: 
 #[test]
 fn signed_launch_requires_the_complete_pinned_package_even_with_rewritten_sums() {
     let dir = tempfile::tempdir().unwrap();
-    let root = local_path(dir.path()).unwrap();
+    // TEMP может содержать короткое имя каталога. Готовим файлы по полному пути,
+    // который затем проходит те же проверки, что и каталог установленной программы.
+    let path = dir.path().canonicalize().unwrap();
+    let root = local_path(&path).expect("Комплекту нужен локальный каталог Windows");
     fs::create_dir_all(root.join(PROBE_DIR)).unwrap();
     fs::create_dir(root.join("notices")).unwrap();
     let mut files = BTreeMap::new();

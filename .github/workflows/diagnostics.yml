@@ -38,7 +38,7 @@ jobs:
       - run: dotnet test sensors/tests/ProbeHost.Tests.csproj --no-restore
       - run: pwsh -NoProfile -File packaging/tests/package.ps1
       - run: pwsh -NoProfile -File packaging/tests/notices.ps1
-      - run: cargo test --locked --features loopback-tests
+      - run: cargo test --locked --features loopback-tests --no-fail-fast
       - name: Проверить подпись установленной среды .NET
         run: |
           $root = Split-Path (Get-Command dotnet.exe).Source

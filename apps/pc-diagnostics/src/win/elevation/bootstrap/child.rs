@@ -178,10 +178,27 @@ mod tests {
         let child = process.as_raw_handle();
         unsafe {
             assert_ne!(AssignProcessToJobObject(job.as_raw_handle(), child), 0);
-            let owner = GetCurrentProcess();
+            // Загрузчик ждёт настоящий дескриптор процесса окна вместе с другими
+            // объектами. Открываем такой же дескриптор на собственный процесс.
+            let handle = OpenProcess(PROCESS_SYNCHRONIZE, 0, GetCurrentProcessId());
+            assert!(!handle.is_null(), "{}", std::io::Error::last_os_error());
+            let window = OwnedHandle::from_raw_handle(handle);
+            let owner = window.as_raw_handle();
             let raw = CreateEventW(null(), 1, i32::from(ready), null());
             assert!(!raw.is_null());
             let _event = OwnedHandle::from_raw_handle(raw);
+            // Событие со сбросом вручную. Нулевое ожидание сохраняет его состояние.
+            let startup = [child, owner, raw];
+            assert_eq!(
+                WaitForMultipleObjects(3, startup.as_ptr(), 0, 0),
+                if ready {
+                    WAIT_OBJECT_0 + 2
+                } else {
+                    WAIT_TIMEOUT
+                },
+                "Подготовка объектов ожидания: {}",
+                std::io::Error::last_os_error()
+            );
             let result = supervise(job, [child, owner], raw, 50, true);
             assert_eq!(WaitForSingleObject(owner, 0), WAIT_TIMEOUT);
             assert_eq!(WaitForSingleObject(child, 0), WAIT_OBJECT_0);

@@ -47,7 +47,7 @@ test('диагностика проверяется на Windows при изме
 		'dotnet restore sensors/tests/ProbeHost.Tests.csproj --locked-mode',
 		'dotnet test sensors/tests/ProbeHost.Tests.csproj --no-restore',
 		'packaging/tests/package.ps1', 'packaging/tests/notices.ps1']) assert.ok(commands.includes(check), check);
-	assert.ok(job.steps.some(s => s.run === 'cargo test --locked --features loopback-tests'));
+	assert.ok(job.steps.some(s => s.run === 'cargo test --locked --features loopback-tests --no-fail-fast'));
 	const signature = job.steps.find(s => s.run?.includes('MWDIAG_TEST_SIGNED_DLL'))?.run;
 	assert.match(signature, /--lib win::elevation::tests::check_public_runtime_signature -- --ignored --exact/);
 	assert.match(signature, /\$LASTEXITCODE.*1 passed/);
