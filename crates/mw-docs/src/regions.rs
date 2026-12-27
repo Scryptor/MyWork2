@@ -11,6 +11,7 @@ use typst::introspection::{Location, Tag};
 use typst::layout::{Abs, Frame, FrameItem, GridCell, Point, Rect, Transform};
 use typst::model::TableCell;
 use typst::utils::Numeric;
+use typst::visualize::{Curve, CurveItem};
 use typst_layout::PagedDocument;
 
 use crate::typst_gen::markers::MarkerIndex;
@@ -29,6 +30,7 @@ pub(crate) fn collect_regions(doc: &PagedDocument, marks: &MarkerIndex) -> Vec<E
             Space {
                 transform: Transform::identity(),
                 clip: bounds,
+                clipped: false,
             },
             marks,
             &mut flow,
@@ -117,7 +119,17 @@ impl Collector {
                     let mut child = at;
                     child.transform = child.transform.pre_concat(group.transform);
                     if let Some(clip) = &group.clip {
+                        child.clipped = true;
                         child.clip = child.intersect(clip.bbox(None));
+                    }
+                    // При наклонной или скруглённой обрезке в углах охватывающего
+                    // прямоугольника могут остаться полностью невидимые элементы.
+                    if child.clipped
+                        && let Some(id) = *flow
+                        && (!child.axis_aligned()
+                            || group.clip.as_ref().is_some_and(|c| !rectangular(c)))
+                    {
+                        self.ambiguous.insert(id);
                     }
                     if let Some(parent) = group.parent {
                         if let Some(&id) = self.cells.get(&parent.location)
@@ -180,13 +192,28 @@ fn inline_bottom(items: &[(Point, FrameItem)], loc: Location, start: Abs) -> Abs
     bottom
 }
 
+fn rectangular(clip: &Curve) -> bool {
+    use CurveItem::{Close, Line, Move};
+    matches!(
+        clip.0.as_slice(),
+        [Move(a), Line(b), Line(c), Line(d), Close]
+            if a.y == b.y && b.x == c.x && c.y == d.y && d.x == a.x
+    )
+}
+
 #[derive(Clone, Copy)]
 struct Space {
     transform: Transform,
     clip: Rect,
+    clipped: bool,
 }
 
 impl Space {
+    fn axis_aligned(self) -> bool {
+        let t = self.transform;
+        (t.kx.is_zero() && t.ky.is_zero()) || (t.sx.is_zero() && t.sy.is_zero())
+    }
+
     fn at(self, pos: Point) -> Self {
         Self {
             transform: self

@@ -15,6 +15,8 @@ use typst::{Library, LibraryExt, World};
 use crate::fonts::FontSet;
 use crate::render::DocsError;
 
+pub(crate) const MAIN_PATH: &str = "/main.typ";
+
 fn library() -> &'static LazyHash<Library> {
     static LIBRARY: OnceLock<LazyHash<Library>> = OnceLock::new();
     LIBRARY.get_or_init(|| LazyHash::new(Library::default()))
@@ -41,8 +43,7 @@ impl<'a> DocsWorld<'a> {
         files: Vec<(String, Vec<u8>)>,
         fonts: &'a FontSet,
     ) -> Result<Self, DocsError> {
-        let main_id =
-            file_id("/main.typ").unwrap_or_else(|| unreachable!("constant path is valid"));
+        let main_id = file_id(MAIN_PATH).unwrap_or_else(|| unreachable!("constant path is valid"));
         let id_of = |name: String| file_id(&name).ok_or(DocsError::BadFileName(name));
         let mut by_id = HashMap::from([(main_id, Source::new(main_id, main))]);
         for (name, text) in sources {
@@ -84,6 +85,13 @@ impl World for DocsWorld<'_> {
     }
 
     fn file(&self, id: FileId) -> FileResult<Bytes> {
+        // При предпросмотре компилятор получает служебные границы через source,
+        // а авторский read("/main.typ") — тот же текст, что и при печати.
+        if id == self.main
+            && let Some(main) = self.files.get(&id)
+        {
+            return Ok(main.clone());
+        }
         if let Some(source) = self.sources.get(&id) {
             return Ok(Bytes::from_string(source.text().to_owned()));
         }

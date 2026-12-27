@@ -187,7 +187,12 @@ fn render_document(
         files.push((format!("qr-{name}.svg"), svg.into_bytes()));
     }
     let (main, code) = typst_source(template, &generator);
-    let marks = generator.marks.map(std::cell::RefCell::into_inner);
+    let marks = generator.marks.take().map(std::cell::RefCell::into_inner);
+    if marks.is_some() && code.is_some() {
+        // Только для read в авторском коде. Второй исходник не компилируем.
+        let (plain, _) = typst_source(template, &generator);
+        files.push((crate::world::MAIN_PATH.to_owned(), plain.into_bytes()));
+    }
     let doc = compile_document(main, code, files, fonts, marks)?;
     Ok((doc, generator.barcode_text_only.get()))
 }

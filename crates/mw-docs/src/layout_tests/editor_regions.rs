@@ -1,5 +1,7 @@
 //! Карта редактирования и сравнение с обычной печатью на тех же данных.
 use mw_domain::document_regions::{LayoutIssueCode, PageRole, RectMm, RegionPart};
+use typst::layout::{Rect, Size};
+use typst::visualize::Geometry;
 
 use super::*;
 
@@ -53,6 +55,10 @@ fn editor_regions_match_print() -> Result<(), crate::DocsError> {
 }
 
 fn editor_preview(t: &Template, data: &DocumentData) -> Rendered {
+    editor_and_print(t, data).0
+}
+
+fn editor_and_print(t: &Template, data: &DocumentData) -> (Rendered, Rendered) {
     let opts = RenderOptions::default();
     let plain = render(t, data, &opts).expect("обычная печать");
     let (marked, _) =
@@ -72,16 +78,84 @@ fn editor_preview(t: &Template, data: &DocumentData) -> Rendered {
         marked.png_pages(110).expect("PNG листа") == plain.png_pages(110).expect("PNG печати"),
         "разметка изменила печать"
     );
-    marked
+    (marked, plain)
 }
 
 fn assert_region(rect: RectMm, expected: (f64, f64, f64, f64)) {
-    let actual = [rect.x, rect.y, rect.width, rect.height];
-    for (a, b) in actual
-        .into_iter()
-        .zip([expected.0, expected.1, expected.2, expected.3])
-    {
+    let sides = |x, y, w, h| [x, y, w, h, x + w, y + h];
+    let actual = sides(rect.x, rect.y, rect.width, rect.height);
+    let expected = sides(expected.0, expected.1, expected.2, expected.3);
+    for (a, b) in actual.into_iter().zip(expected) {
         assert!((a - b).abs() <= 0.1, "{actual:?} и {expected:?}");
+    }
+}
+
+/// Независимые измерения обычной печати без служебных тегов редактора.
+/// В этих образцах сетка нарисована прямыми, поле для письма — нижней гранью box.
+#[derive(Default)]
+struct Printed {
+    vertical: Vec<f64>,
+    horizontal: Vec<f64>,
+    lines: Vec<(Point, Size)>,
+    text: Vec<(String, Point, Rect)>,
+}
+
+impl Printed {
+    fn page(doc: &Rendered, index: usize) -> Self {
+        let mut page = Self::default();
+        page.measure(&doc.document().pages()[index].frame, Point::zero());
+        page.vertical.sort_by(f64::total_cmp);
+        page.horizontal.sort_by(f64::total_cmp);
+        page
+    }
+
+    fn measure(&mut self, frame: &Frame, origin: Point) {
+        for (pt, item) in frame.items() {
+            let at = origin + *pt;
+            match item {
+                FrameItem::Group(g) => {
+                    assert!(g.transform.is_identity());
+                    self.measure(&g.frame, at);
+                }
+                FrameItem::Shape(s, _) => match &s.geometry {
+                    Geometry::Line(end) if end.x.to_mm() == 0.0 => self.vertical.push(at.x.to_mm()),
+                    Geometry::Line(end) if end.y.to_mm() == 0.0 => {
+                        self.horizontal.push(at.y.to_mm())
+                    }
+                    Geometry::Curve(_) => self.lines.push((origin, frame.size())),
+                    _ => panic!("неожиданный рисунок"),
+                },
+                FrameItem::Text(t) => self.text.push((t.text.to_string(), at, t.bbox())),
+                _ => {}
+            }
+        }
+    }
+
+    fn cell(&self, col: usize, row: usize) -> (f64, f64, f64, f64) {
+        let x = self.vertical[col];
+        let y = self.horizontal[row];
+        (
+            x,
+            y,
+            self.vertical[col + 1] - x,
+            self.horizontal[row + 1] - y,
+        )
+    }
+
+    fn words(&self, word: &str) -> (f64, f64, f64, f64) {
+        let (min, max) = self
+            .text
+            .iter()
+            .filter(|(text, ..)| text.contains(word))
+            .map(|(_, at, r)| (*at + r.min.min(r.max), *at + r.min.max(r.max)))
+            .reduce(|(a, b), (c, d)| (a.min(c), b.max(d)))
+            .expect("напечатанный текст");
+        (
+            min.x.to_mm(),
+            min.y.to_mm(),
+            (max.x - min.x).to_mm(),
+            (max.y - min.y).to_mm(),
+        )
     }
 }
 
@@ -104,7 +178,7 @@ fn editor_regions_blank_grid_and_signature_lines() {
         blank: true,
         ..Default::default()
     };
-    let marked = editor_preview(&t, &data);
+    let (marked, plain) = editor_and_print(&t, &data);
     let regions = &marked.editor_pages().expect("карта")[0].regions;
     let get = |part| {
         regions
@@ -113,73 +187,39 @@ fn editor_regions_blank_grid_and_signature_lines() {
             .expect("область")
             .rect_mm
     };
-    let mut vertical = vec![];
-    let mut horizontal = vec![];
-    let mut lines = vec![];
-    fn edges(
-        frame: &Frame,
-        origin: Point,
-        x: &mut Vec<f64>,
-        y: &mut Vec<f64>,
-        lines: &mut Vec<(f64, f64)>,
-    ) {
-        for (pt, item) in frame.items() {
-            let at = origin + *pt;
-            match item {
-                FrameItem::Group(g) => edges(&g.frame, at, x, y, lines),
-                FrameItem::Shape(s, _) => {
-                    let bbox = s.bbox(true);
-                    if bbox.size().x.to_mm() < 1.0 {
-                        x.push(at.x.to_mm());
-                    } else if bbox.size().x.to_mm() > 150.0 {
-                        y.push(at.y.to_mm());
-                    } else {
-                        lines.push(((at.x + bbox.max.x).to_mm(), (at.y + bbox.max.y).to_mm()));
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-    edges(
-        &marked.document().pages()[0].frame,
-        Point::zero(),
-        &mut vertical,
-        &mut horizontal,
-        &mut lines,
+    let printed = Printed::page(&plain, 0);
+    assert_eq!(
+        (
+            printed.vertical.len(),
+            printed.horizontal.len(),
+            printed.lines.len()
+        ),
+        (3, 2, 2)
     );
-    vertical.sort_by(f64::total_cmp);
-    horizontal.sort_by(f64::total_cmp);
-    assert_eq!((vertical.len(), horizontal.len(), lines.len()), (3, 2, 2));
-    for (col, part) in [RegionPart::Label, RegionPart::Value]
-        .into_iter()
-        .enumerate()
-    {
-        assert_region(
-            get(part),
-            (
-                vertical[col],
-                horizontal[0],
-                vertical[col + 1] - vertical[col],
-                horizontal[1] - horizontal[0],
-            ),
-        );
-    }
+    assert_region(get(RegionPart::Label), printed.cell(0, 0));
+    assert_region(get(RegionPart::Value), printed.cell(1, 0));
+    let starts: Vec<_> = printed
+        .text
+        .iter()
+        .filter(|(text, ..)| text.trim() == "Подпись")
+        .map(|(_, at, _)| at.x)
+        .collect();
+    assert_eq!(starts.len(), 2);
     for (col, part) in [RegionPart::SignatureLeft, RegionPart::SignatureRight]
         .into_iter()
         .enumerate()
     {
-        let r = get(part);
+        let (at, size) = printed.lines[col];
+        let width = at.x + size.x - starts[col];
         assert_region(
-            r,
+            get(part),
             (
-                10.0 + col as f64 * 100.0,
-                lines[col].1 - r.height,
-                90.0,
-                r.height,
+                starts[col].to_mm(),
+                at.y.to_mm(),
+                width.to_mm(),
+                size.y.to_mm(),
             ),
         );
-        assert!((lines[col].0 - r.x - r.width).abs() < 0.1 && r.height > 2.0);
     }
 }
 
@@ -281,7 +321,7 @@ fn editor_regions_wrap_across_pages_and_copies() {
         page,
         Layout::SheetPerCopy,
         vec![
-            plain_text(&"Начало строки ".repeat(65)),
+            plain_text(&"Начало ".repeat(130)),
             block(BlockBody::Fields {
                 rows: vec![FieldRow {
                     value: "Результат ".repeat(80),
@@ -291,10 +331,11 @@ fn editor_regions_wrap_across_pages_and_copies() {
             }),
         ],
     );
-    let doc = editor_preview(&t, &DocumentData::default());
+    let (doc, plain) = editor_and_print(&t, &DocumentData::default());
     let pages = doc.editor_pages().expect("карта");
     assert!(pages.len() > 4);
-    for (i, text) in page_texts(&doc).iter().enumerate() {
+    for (i, text) in page_texts(&plain).iter().enumerate() {
+        let printed = Printed::page(&plain, i);
         let role = if i < pages.len() / 2 {
             PageRole::Service
         } else {
@@ -311,9 +352,11 @@ fn editor_regions_wrap_across_pages_and_copies() {
                     .find(|r| r.path == path && r.part == part)
                     .expect("продолжение на странице");
                 assert_eq!(r.role, role);
-                assert!(r.rect_mm.width > 10.0 && r.rect_mm.height > 1.0);
                 if part == RegionPart::Value {
                     assert_eq!(r.row, Some(0));
+                    assert_region(r.rect_mm, printed.cell(1, 0));
+                } else {
+                    assert_region(r.rect_mm, printed.words(piece));
                 }
             }
         }
@@ -454,9 +497,10 @@ fn editor_regions_follow_two_independent_columns() {
             gap_mm: 3.0,
         })],
     );
-    let doc = editor_preview(&t, &DocumentData::default());
+    let (doc, plain) = editor_and_print(&t, &DocumentData::default());
     assert!(doc.page_count() > 2);
-    for (i, text) in page_texts(&doc).iter().enumerate() {
+    for (i, text) in page_texts(&plain).iter().enumerate() {
+        let printed = Printed::page(&plain, i);
         let page = &doc.editor_pages().expect("карта")[i];
         for (c, word) in ["Первый", "Второй"].into_iter().enumerate() {
             let target = page
@@ -470,11 +514,7 @@ fn editor_regions_follow_two_independent_columns() {
                 page.regions
             );
             if let Some(region) = target {
-                let rect = region.rect_mm;
-                assert!(
-                    (rect.x - (5.0 + 44.0 * c as f64)).abs() < 0.1 && rect.width <= 41.1,
-                    "лист {i} {word} {region:?}"
-                );
+                assert_region(region.rect_mm, printed.words(word));
             }
         }
     }
@@ -645,12 +685,16 @@ fn editor_regions_blank_text_takes_the_whole_write_in_box() {
         blank: true,
         ..Default::default()
     };
-    let doc = editor_preview(&t, &data);
+    let (doc, plain) = editor_and_print(&t, &data);
     let regions = &doc.editor_pages().expect("карта")[0].regions;
     assert_eq!(regions.len(), 1);
-    let rect = regions[0].rect_mm;
-    let line_height = 0.7 * f64::from(t.font_size_pt) * 25.4 / 72.0;
-    assert_region(rect, (10.0, rect.y, 190.0, line_height));
+    let printed = Printed::page(&plain, 0);
+    assert_eq!(printed.lines.len(), 1);
+    let (at, size) = printed.lines[0];
+    assert_region(
+        regions[0].rect_mm,
+        (at.x.to_mm(), at.y.to_mm(), size.x.to_mm(), size.y.to_mm()),
+    );
 }
 
 #[test]
@@ -706,4 +750,116 @@ fn editor_regions_reject_a_partial_map_over_the_page_limit() {
     assert!(pages[0].regions.is_empty());
     assert_eq!(pages[0].issues.len(), 1);
     assert_eq!(pages[0].issues[0].code, LayoutIssueCode::RegionLimit);
+}
+
+#[test]
+fn editor_regions_author_reads_the_same_main_source() {
+    let t = logo_template(vec![
+        plain_text("Штатная строка"),
+        block(BlockBody::TypstCode {
+            code: r#"#str(read("/main.typ").len())"#.into(),
+        }),
+    ]);
+    let doc = editor_preview(&t, &DocumentData::default());
+    let source = crate::to_typst(&t, &RenderOptions::default());
+    assert!(doc.text().contains(&source.len().to_string()));
+}
+
+#[test]
+fn editor_regions_no_false_hit_outside_rotated_or_rounded_clip() {
+    let custom = |code: &str| block(BlockBody::TypstCode { code: code.into() });
+    let t = logo_template(vec![
+        custom(
+            "#rotate(45deg, reflow: true, block(width: 20mm, height: 20mm, clip: true,
+                place(top + left, dx: -4mm, dy: 9mm,
+                    rect(width: 1mm, height: 1mm, stroke: none, fill: black))))",
+        ),
+        custom(
+            "#block(width: 20mm, height: 20mm, radius: 10mm, clip: true,
+                place(top + left, rect(width: 1mm, height: 1mm, stroke: none, fill: black)))",
+        ),
+        plain_text("Обычный текст"),
+    ]);
+    let data = DocumentData::default();
+    let opts = RenderOptions::default();
+    let plain = render(&t, &data, &opts).expect("печать");
+    let (doc, _) =
+        crate::render_marked(&t, &data, None, &opts, crate::fonts::shared()).expect("предпросмотр");
+    assert!(doc.png_pages(110).expect("PNG листа") == plain.png_pages(110).expect("PNG печати"));
+    let page = &doc.editor_pages().expect("карта")[0];
+    assert_eq!(page.regions.len(), 1, "{page:?}");
+    assert_eq!(page.regions[0].path, [2]);
+    assert_eq!(page.issues.len(), 2);
+    for (i, issue) in page.issues.iter().enumerate() {
+        assert_eq!(issue.path, [i]);
+        assert_eq!(issue.code, LayoutIssueCode::Ambiguous);
+    }
+}
+
+#[test]
+fn editor_regions_measure_each_fragment_after_a_hidden_row_in_both_copies() {
+    let t = template_of(
+        DocumentKind::IntakeAct,
+        page_of(
+            PageSize::Custom {
+                width_mm: 80.0,
+                height_mm: 48.0,
+            },
+            5.0,
+        ),
+        Layout::SheetPerCopy,
+        vec![block(BlockBody::Fields {
+            rows: vec![
+                row("Поле", false),
+                FieldRow {
+                    value: "{клиент.фио}".into(),
+                    hide_if_empty: true,
+                    ..row("Скрыто", false)
+                },
+                FieldRow {
+                    value: "Результат ".repeat(65),
+                    ..row("Поле", false)
+                },
+            ],
+            grid: true,
+        })],
+    );
+    let (doc, plain) = editor_and_print(&t, &DocumentData::default());
+    let pages = doc.editor_pages().expect("карта");
+    let per_copy = pages.len() / 2;
+    assert!(per_copy >= 3 && pages.len() == 2 * per_copy);
+    for (i, page) in pages.iter().enumerate() {
+        let printed = Printed::page(&plain, i);
+        let role = if i < per_copy {
+            PageRole::Service
+        } else {
+            PageRole::Client
+        };
+        let first = i % per_copy == 0;
+        assert_eq!(printed.vertical.len(), 3);
+        assert_eq!(printed.horizontal.len(), if first { 3 } else { 2 });
+        assert!(
+            page.regions
+                .iter()
+                .all(|r| r.role == role && r.path == [0] && r.row != Some(1))
+        );
+        let get = |row, part| {
+            let mut found = page
+                .regions
+                .iter()
+                .filter(|r| r.part == part && r.row == Some(row));
+            let region = found.next().expect("фрагмент строки");
+            assert!(found.next().is_none());
+            region.rect_mm
+        };
+        if first {
+            assert_region(get(0, RegionPart::Label), printed.cell(0, 0));
+            assert_region(get(0, RegionPart::Value), printed.cell(1, 0));
+            assert_region(get(2, RegionPart::Label), printed.cell(0, 1));
+        }
+        assert_region(
+            get(2, RegionPart::Value),
+            printed.cell(1, usize::from(first)),
+        );
+    }
 }
