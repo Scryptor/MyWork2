@@ -22,6 +22,8 @@ pub(super) struct PrintArea {
     left: f32,
     width: f32,
     height: f32,
+    font_size_pt: f32,
+    has_offsets: bool,
     slot: PrintSlot,
 }
 
@@ -42,6 +44,8 @@ impl PrintArea {
             left: 0.0,
             width,
             height,
+            font_size_pt: template.font_size_pt,
+            has_offsets: false,
             slot: PrintSlot::Root,
         }
     }
@@ -57,10 +61,12 @@ impl PrintArea {
         at: &str,
         errors: &mut Vec<FieldError>,
     ) -> Self {
-        // Прежние колонки и узкие этикетки сохраняют свои ограничения.
-        let Some(print) = block.print else {
+        // Учитываем и отступы родительских колонок. У прежних моделей
+        // без print, включая узкие этикетки, ограничения не меняются.
+        if block.print.is_none() && !self.has_offsets {
             return self;
-        };
+        }
+        let print = block.print.unwrap_or_default();
         let size_pt = match block.body {
             BlockBody::Text {
                 size_pt: Some(size),
@@ -116,6 +122,7 @@ impl PrintArea {
             }
             return self;
         }
+        self.has_offsets |= left != 0.0 || right != 0.0 || before != 0.0;
         self.left += left;
         self.width -= left + right;
         self.height -= before;
@@ -131,7 +138,26 @@ impl PrintArea {
                 "Уменьшите вертикальные отступы блока",
             ));
         }
+        if self.has_offsets && !self.fits_flow(&block.body) {
+            errors.push(FieldError::with_message(
+                format!("{at}.print"),
+                "no_room",
+                "Уменьшите отступы или размер блока, чтобы он помещался в экземпляре",
+            ));
+        }
         self
+    }
+
+    fn fits_flow(self, body: &BlockBody) -> bool {
+        let (width, height) = match *body {
+            BlockBody::Pattern { size_mm, .. } => (0.0, size_mm.min(self.width)),
+            BlockBody::Spacer { mm } => (0.0, mm),
+            _ => match picture_size(body, self.width, self.font_size_pt) {
+                Some(size) => size,
+                None => return true,
+            },
+        };
+        width <= self.width + EDGE_TOLERANCE_MM && height <= self.height + EDGE_TOLERANCE_MM
     }
 
     pub(super) fn for_column(
@@ -173,6 +199,65 @@ fn no_text_room(at: &str) -> FieldError {
     )
 }
 
+/// Генератор передаёт длины и кегли в Typst с тремя знаками после запятой.
+/// При касании границы важно округлить каждую переданную величину отдельно.
+fn printed(value: f64) -> f32 {
+    ((value * 1000.0).round_ties_even() / 1000.0) as f32
+}
+
+/// Высота одной строки от верха прописных до базовой линии в Libertinus Serif.
+/// Переносы, подстановки, другие коды и DPI проверяются при вёрстке. Сверка
+/// с настоящим Typst в act_static_height_matches_the_printed_baseline_under_codes.
+fn line_mm(size_pt: f32) -> f32 {
+    const CAP_HEIGHT_EM: f32 = 658.0 / 1000.0;
+    size_pt * CAP_HEIGHT_EM * 25.4 / 72.0
+}
+
+/// Минимальная ширина и занимаемая высота на данной ширине без DPI.
+fn picture_size(body: &BlockBody, width: f32, font_size_pt: f32) -> Option<(f32, f32)> {
+    match *body {
+        BlockBody::Logo {
+            width_mm,
+            height_mm,
+            ..
+        } => Some((width_mm, height_mm)),
+        BlockBody::Qr {
+            size_mm,
+            ref caption,
+            ..
+        } => {
+            let side = f64::from(size_mm.min(width));
+            let extra = if caption.trim().is_empty() {
+                0.0
+            } else {
+                printed(qr_caption_gap_mm(side)) + line_mm(0.85 * printed(font_size_pt.into()))
+            };
+            Some((10.0, printed(side) + extra))
+        }
+        BlockBody::Barcode {
+            height_mm,
+            digits,
+            stretch,
+            ..
+        } => {
+            // UPC-A с тихими зонами. Защитные штрихи на пять модулей длиннее.
+            const MODULES: f64 = 95.0 + 2.0 * 9.0;
+            const MIN_MODULE_MM: f64 = 0.25;
+            let widest = (f64::from(width) / MODULES).max(MIN_MODULE_MM);
+            let module = if stretch { widest } else { widest.min(0.33) };
+            let bars = printed(f64::from(height_mm) + 5.0 * module);
+            let extra = if digits {
+                let digits_pt = printed((module * 24.0).clamp(7.0, 14.0));
+                BARCODE_DIGITS_GAP_MM + line_mm(digits_pt)
+            } else {
+                0.0
+            };
+            Some(((MODULES * MIN_MODULE_MM) as f32, bars + extra))
+        }
+        _ => None,
+    }
+}
+
 fn validate_pictures(
     pictures: &[Block],
     at: &str,
@@ -191,38 +276,10 @@ fn validate_pictures(
             errors.push(FieldError::required(field));
             continue;
         };
-        // Резервируем место для самой графики. Точную высоту штрихкода с цифрами
-        // и QR с подставленной подписью можно измерить только при вёрстке заказа.
-        let (min_width, height) = match block.body {
-            BlockBody::Logo {
-                width_mm,
-                height_mm,
-                ..
-            } => (width_mm, height_mm),
-            BlockBody::Qr {
-                size_mm,
-                ref caption,
-                ..
-            } => {
-                let side = size_mm.min(pos.width_mm);
-                let gap = if caption.trim().is_empty() {
-                    0.0
-                } else {
-                    qr_caption_gap_mm(side.into()) as f32
-                };
-                (10.0, side + gap)
-            }
-            // UPC-A с тихими зонами, 113 модулей по 0,25 мм без заданного DPI.
-            BlockBody::Barcode {
-                height_mm, digits, ..
-            } => {
-                let gap = if digits { BARCODE_DIGITS_GAP_MM } else { 0.0 };
-                (113.0 * 0.25, height_mm + gap)
-            }
-            _ => {
-                errors.push(FieldError::new(field, "not_allowed"));
-                continue;
-            }
+        let Some((min_width, height)) = picture_size(&block.body, pos.width_mm, area.font_size_pt)
+        else {
+            errors.push(FieldError::new(field, "not_allowed"));
+            continue;
         };
         if !in_range(pos.width_mm, min_width, area.width + EDGE_TOLERANCE_MM)
             || !in_range(

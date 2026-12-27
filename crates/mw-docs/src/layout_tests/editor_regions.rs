@@ -532,6 +532,71 @@ fn editor_regions_measure_rotated_and_scaled_code_block() {
     assert_region(regions[0].rect_mm, (10.0, 10.0, 9.0, 16.0));
 }
 
+#[test]
+fn act_static_height_matches_the_printed_baseline_under_codes() {
+    use crate::model::BlockPrint;
+
+    let data = DocumentData {
+        barcode: Some(BARCODE.to_owned()),
+        ..Default::default()
+    };
+    let qr = block(BlockBody::Qr {
+        link: "https://example.org".into(),
+        size_mm: 20.0,
+        caption: "Сайт".into(),
+        align: Align::Left,
+    });
+    let digits = |stretch| {
+        block(BlockBody::Barcode {
+            height_mm: 10.0,
+            digits: true,
+            align: Align::Left,
+            fill: false,
+            stretch,
+        })
+    };
+    for (picture, width_mm, font_size_pt) in [
+        (qr.clone(), 20.0, 10.0),
+        (qr, 15.0, 8.0),
+        (digits(false), 28.25, 10.0),
+        (digits(false), 33.0, 10.0),
+        (digits(false), 40.0, 10.0),
+        (digits(true), 56.5, 10.0),
+        (digits(true), 90.0, 10.0),
+    ] {
+        let mut t = logo_template(vec![picture]);
+        t.page = page_of(
+            PageSize::Custom {
+                width_mm,
+                height_mm: 204.0,
+            },
+            0.0,
+        );
+        t.font_size_pt = font_size_pt;
+        let doc = render(&t, &data, &RenderOptions::default()).expect("печать кода с подписью");
+        let page = Printed::page(&doc, 0);
+        // Нижняя граница строки в Typst проходит по базовой линии.
+        let baseline = page
+            .text
+            .first()
+            .expect("одна строка под кодом")
+            .1
+            .y
+            .to_mm() as f32;
+        for offset in [-0.001, 0.0, 0.001] {
+            t.blocks[0].print = Some(BlockPrint {
+                before_mm: Some(204.0 - baseline + offset),
+                ..Default::default()
+            });
+            assert_eq!(
+                t.validate().is_ok(),
+                offset <= 0.0,
+                "{width_mm} мм, высота {baseline} мм, сдвиг {offset} мм"
+            );
+        }
+    }
+}
+
 fn act_sheet() -> PageSetup {
     PageSetup {
         margins_mm: Margins {

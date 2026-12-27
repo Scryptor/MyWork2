@@ -283,6 +283,154 @@ fn act_picture_reserves_fixed_spacing_before_digits_or_caption() {
     assert!(act_band(vec![image, code]).validate().is_err());
 }
 
+fn upc(digits: bool, stretch: bool) -> Block {
+    Block {
+        body: BlockBody::Barcode {
+            height_mm: 10.0,
+            digits,
+            stretch,
+            align: Align::Left,
+            fill: false,
+        },
+        ..barcode(false)
+    }
+}
+
+fn captioned_qr() -> Block {
+    qr(20.0, "https://example.org".into(), "Сайт".into())
+}
+
+#[test]
+fn act_picture_reserves_one_caption_line_and_guard_bars_at_the_edge() {
+    let fits = |block, width, y| {
+        act_band(vec![positioned(block, 0.0, y, width)])
+            .validate()
+            .is_ok()
+    };
+    assert!(fits(
+        qr(20.0, "https://example.org".into(), String::new()),
+        20.0,
+        184.0
+    ));
+    // 20 мм + 2 мм зазора + одна строка 8,5 пт высотой около 1,973 мм.
+    assert!(fits(captioned_qr(), 20.0, 180.0));
+    assert!(!fits(captioned_qr(), 20.0, 180.1));
+    assert!(!fits(captioned_qr(), 20.0, 182.0));
+    // 10 мм + 5 модулей по 0,33 мм + 0,5 мм зазора + строка цифр 7,92 пт.
+    assert!(fits(upc(true, false), 40.0, 190.0));
+    assert!(!fits(upc(true, false), 40.0, 190.1));
+    assert!(!fits(upc(true, false), 40.0, 193.5));
+}
+
+#[test]
+fn act_picture_guard_bars_follow_the_fitted_or_stretched_module() {
+    for (width, stretch, last_y) in [
+        (28.25, false, 192.75), // 113 × 0,25 мм
+        (33.0, false, 192.54),  // 5 × 33 / 113 мм в Typst округляется до 1,460 мм
+        (33.9, false, 192.5),   // 113 × 0,30 мм
+        (56.5, false, 192.35),  // 113 × 0,33 мм и свободное место
+        (56.5, true, 191.5),    // 113 × 0,50 мм
+    ] {
+        let t = |y| act_band(vec![positioned(upc(false, stretch), 0.0, y, width)]);
+        assert_eq!(t(last_y).validate(), Ok(()));
+        assert_eq!(
+            errs(&t(last_y + 0.1)),
+            [pair("blocks.0.columns.1.0.print.picture", "outside")]
+        );
+        assert!(t(194.0).validate().is_err());
+    }
+}
+
+#[test]
+fn act_picture_caption_digits_and_guards_must_not_cover_a_logo() {
+    for (block, width, y) in [
+        (captioned_qr(), 20.0, 22.0),
+        (upc(false, false), 40.0, 11.6),
+        (upc(true, false), 40.0, 13.9),
+        (upc(true, true), 56.5, 15.7),
+    ] {
+        let top = positioned(block, 0.0, 0.0, width);
+        let bottom = positioned(logo(10.0, 10.0), 0.0, y, 10.0);
+        for pictures in [vec![top.clone(), bottom.clone()], vec![bottom, top]] {
+            let t = act_band(pictures);
+            assert_eq!(
+                errs(&t),
+                [pair("blocks.0.columns.1.1.print.picture", "overlap")]
+            );
+        }
+    }
+}
+
+#[test]
+fn act_flow_offsets_leave_room_for_fixed_graphics() {
+    let fits = |mut block: Block, left, before| {
+        block.print = Some(BlockPrint {
+            left_mm: Some(left),
+            before_mm: Some(before),
+            ..Default::default()
+        });
+        let mut t = act_band(vec![]);
+        t.blocks = vec![block];
+        t.validate().is_ok()
+    };
+    assert!(fits(logo(100.0, 15.0), 38.5, 189.0));
+    assert!(!fits(logo(100.0, 15.0), 70.0, 0.0));
+    assert!(!fits(logo(100.0, 15.0), 0.0, 200.0));
+    assert!(!fits(upc(false, false), 110.3, 0.0));
+    assert!(fits(upc(false, false), 110.25, 192.75));
+    assert!(!fits(upc(true, false), 0.0, 190.1));
+    // QR сужается до оставшихся 15 мм. Нужны ещё 1,5 мм и одна строка.
+    assert!(fits(captioned_qr(), 123.5, 185.5));
+    assert!(!fits(captioned_qr(), 123.5, 185.6));
+}
+
+#[test]
+fn act_flow_before_preserves_the_height_of_spacers_and_unlock_patterns() {
+    for (body, height) in [
+        (BlockBody::Spacer { mm: 10.0 }, 10.0),
+        (
+            BlockBody::Pattern {
+                size_mm: 20.0,
+                align: Align::Left,
+            },
+            15.0,
+        ),
+    ] {
+        let mut t = act_band(vec![]);
+        t.blocks = vec![Block { body, ..spacer() }];
+        let print = BlockPrint {
+            left_mm: Some(123.5),
+            before_mm: Some(204.0 - height),
+            ..Default::default()
+        };
+        t.blocks[0].print = Some(print);
+        assert_eq!(t.validate(), Ok(()));
+        t.blocks[0].print = Some(BlockPrint {
+            before_mm: Some(204.1 - height),
+            ..print
+        });
+        assert!(t.validate().is_err());
+    }
+}
+
+#[test]
+fn act_flow_graphics_respect_parent_offsets_but_preserve_legacy_columns() {
+    let mut t = act_band(vec![]);
+    let column = |width| columns(vec![vec![logo(width, 15.0)], vec![]]);
+    t.blocks = vec![logo(150.0, 15.0), column(100.0)];
+    assert_eq!(t.validate(), Ok(()));
+    t.blocks = vec![column(65.0)];
+    assert_eq!(t.validate(), Ok(()));
+    for (right_mm, before_mm) in [(Some(8.0), None), (None, Some(190.0))] {
+        t.blocks[0].print = Some(BlockPrint {
+            right_mm,
+            before_mm,
+            ..Default::default()
+        });
+        assert!(t.validate().is_err());
+    }
+}
+
 #[test]
 fn act_band_margins_bound_absolute_x_in_the_copy() {
     let with_margins = |x| {

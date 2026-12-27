@@ -223,22 +223,73 @@ async fn file_export_and_import() {
     }
 }
 
+fn act_band(pictures: Value) -> Value {
+    json!({
+        "copies": "both",
+        "body": {"type": "columns", "gap_mm": 2, "columns": [[], pictures]},
+        "print": {"band": true}
+    })
+}
+
 #[tokio::test]
 async fn act_format_v7_rejects_overlapping_pictures_before_save_and_import() {
+    let logo = json!({
+        "copies": "both",
+        "body": {"type": "logo", "width_mm": 20, "height_mm": 10, "align": "left"},
+        "print": {"picture": {"x_mm": 15, "y_mm": 2, "width_mm": 20}}
+    });
+    let band = act_band(json!([logo, logo]));
+    assert_rejected_act(band, "blocks.0.columns.1.1.print.picture", "overlap").await;
+}
+
+#[tokio::test]
+async fn act_format_v7_rejects_clipped_qr_caption_before_save_and_import() {
+    let band = act_band(json!([{
+        "copies": "both",
+        "body": {
+            "type": "qr", "size_mm": 20, "link": "https://example.org",
+            "caption": "Сайт", "align": "left"
+        },
+        "print": {"picture": {"x_mm": 0, "y_mm": 182, "width_mm": 20}}
+    }]));
+    assert_rejected_act(band, "blocks.0.columns.1.0.print.picture", "outside").await;
+}
+
+#[tokio::test]
+async fn act_format_v7_rejects_logo_over_barcode_digits_before_save_and_import() {
+    let band = act_band(json!([{
+        "copies": "both",
+        "body": {"type": "barcode", "height_mm": 10, "digits": true, "align": "left"},
+        "print": {"picture": {"x_mm": 0, "y_mm": 0, "width_mm": 40}}
+    }, {
+        "copies": "both",
+        "body": {"type": "logo", "width_mm": 20, "height_mm": 10, "align": "left"},
+        "print": {"picture": {"x_mm": 0, "y_mm": 13, "width_mm": 20}}
+    }]));
+    assert_rejected_act(band, "blocks.0.columns.1.1.print.picture", "overlap").await;
+}
+
+#[tokio::test]
+async fn act_format_v7_rejects_impossible_logo_offsets_before_save_and_import() {
+    let logo = json!({
+        "copies": "both",
+        "body": {"type": "logo", "width_mm": 100, "height_mm": 15, "align": "left"},
+        "print": {"left_mm": 70, "before_mm": 200}
+    });
+    assert_rejected_act(logo, "blocks.0.print", "no_room").await;
+}
+
+async fn assert_rejected_act(block: Value, field: &str, code: &str) {
     for t in apis(Listen::Network).await {
         let token = t.admin_token().await;
         let url = format!("{BASE}/intake_act");
         let mut template = t.get(&url, Some(&token)).await.body["template"].clone();
-        let logo = json!({
-            "copies": "both",
-            "body": {"type": "logo", "width_mm": 20, "height_mm": 10, "align": "left"},
-            "print": {"picture": {"x_mm": 15, "y_mm": 2, "width_mm": 20}}
+        template["layout"] = json!("two_across");
+        template["page"] = json!({
+            "size": "a4", "landscape": true,
+            "margins_mm": {"top": 6, "left": 6, "right": 6, "bottom": 0}
         });
-        template["blocks"] = json!([{
-            "copies": "both",
-            "body": {"type": "columns", "gap_mm": 2, "columns": [[], [logo, logo]]},
-            "print": {"band": true}
-        }]);
+        template["blocks"] = json!([block]);
         for (method, target, request) in [
             (
                 Method::PUT,
@@ -256,10 +307,11 @@ async fn act_format_v7_rejects_overlapping_pictures_before_save_and_import() {
             let r = t.send(method, &target, Some(&token), Some(request)).await;
             assert_eq!(r.status, 422, "{}: {}", t.label, r.body);
             assert_eq!(
-                r.body["fields"][0]["field"],
-                "blocks.0.columns.1.1.print.picture"
+                r.body["fields"][0]["field"], field,
+                "{}: {}",
+                t.label, r.body
             );
-            assert_eq!(r.body["fields"][0]["code"], "overlap");
+            assert_eq!(r.body["fields"][0]["code"], code, "{}: {}", t.label, r.body);
         }
         let current = t.get(&url, Some(&token)).await;
         assert_eq!(current.body["version"], 0);
