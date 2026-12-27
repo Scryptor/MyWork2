@@ -1421,6 +1421,55 @@ test('узкий экран показывает лист первым, пане
 test.describe('сенсорный экран редактора', () => {
 	test.use({ hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
 
+	test('масштаб листа целиком виден рядом со стрелками на 320 пикселях', async ({ page }) => {
+		await page.setViewportSize({ width: 320, height: 585 });
+		await page.goto('/templates/issue_act');
+		const preview = page.getByRole('region', { name: 'Превью' });
+		const zoom = preview.getByRole('combobox', { name: 'Масштаб' });
+		const fit = preview.getByRole('button', { name: 'Вписать' });
+		await expect(preview.getByRole('img').first()).toBeVisible();
+		for (const size of ['125 %', '300 %']) {
+			await zoom.tap();
+			await page.getByRole('option', { name: size, exact: true }).tap();
+			const text = zoom.getByText(size, { exact: true });
+			await expect(text).toBeVisible();
+			expect(await text.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+			expect(Math.abs((await zoom.boundingBox())!.y - (await fit.boundingBox())!.y)).toBeLessThan(
+				2
+			);
+			expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+				320
+			);
+		}
+	});
+
+	test('перемещение на листе пальцем доступно по всей выбранной таблице', async ({ page }) => {
+		await page.setViewportSize({ width: 390, height: 844 });
+		await page.goto('/templates/issue_act');
+		const preview = page.getByRole('region', { name: 'Превью' });
+		const value = preview.getByRole('button', {
+			name: /Значение · Строка 9 · Выполненные работы.*клиента/
+		});
+		const first = preview.getByRole('button', {
+			name: /Значение · Строка 1 · Дата выдачи.*сервиса/
+		});
+		await expect(value).toBeVisible();
+		await preview.getByRole('combobox', { name: 'Масштаб' }).tap();
+		await page.getByRole('option', { name: '125 %', exact: true }).tap();
+		await value.tap();
+		await expect(value).toHaveCSS('touch-action', 'none');
+		await expect(first).toHaveCSS('touch-action', 'auto');
+		await preview.getByRole('button', { name: 'Вся таблица', exact: true }).tap();
+		await expect(first).toHaveCSS('touch-action', 'none');
+		await expect(value).toHaveCSS('touch-action', 'none');
+		await expect(preview.getByRole('button', { name: /Штрихкод.*клиента/ })).toHaveCSS(
+			'touch-action',
+			'auto'
+		);
+		await preview.getByRole('button', { name: 'Сдвинуть вниз', exact: true }).tap();
+		await expect(page.getByRole('button', { name: 'Сохранить', exact: true })).toBeEnabled();
+		await page.keyboard.press('Escape');
+	});
 	test('команды помещаются в строку на планшете и телефоне', async ({ page }) => {
 		await page.goto('/templates/warranty_issue_act');
 		const image = page.getByRole('region', { name: 'Превью' }).getByRole('img').first();
@@ -1493,5 +1542,328 @@ test.describe('сенсорный экран редактора', () => {
 		await expect(save).toBeHidden();
 		await expect(barcode).toHaveAttribute('aria-pressed', 'true');
 		expect(writes).toEqual([]);
+	});
+});
+
+test.describe('перемещение на листе', () => {
+	const kind = 'issue_act';
+	const figure = (page: Page) => page.getByRole('region', { name: 'Превью' }).getByRole('figure');
+	const save = (page: Page) => page.getByRole('button', { name: 'Сохранить', exact: true });
+	const shown = (page: Page, name: RegExp) => figure(page).getByRole('button', { name });
+	const shifted = (page: Page) => figure(page).getByRole('button', { pressed: true });
+	const barcode = (page: Page) => shown(page, /Штрихкод.*клиента/);
+	async function start(page: Page) {
+		const writes: Template[] = [];
+		page.on('request', (req) => {
+			if (req.method() === 'PUT' && req.url().endsWith('/document-templates/' + kind)) {
+				writes.push((req.postDataJSON() as { template: Template }).template);
+			}
+		});
+		await page.goto('/templates/' + kind);
+		await expect(barcode(page)).toBeVisible();
+		return writes;
+	}
+	async function position(target: Locator) {
+		await expect(target).toBeVisible();
+		return target.evaluate((button) => {
+			const rect = button.getBoundingClientRect();
+			const png = button.closest('figure')!.querySelector('img')!.getBoundingClientRect();
+			return {
+				x: ((rect.left - png.left) * 297) / png.width,
+				y: ((rect.top - png.top) * 210) / png.height
+			};
+		});
+	}
+	async function drag(page: Page, from: Locator, dx: number, dy: number) {
+		await from.scrollIntoViewIfNeeded();
+		const box = (await from.boundingBox())!;
+		const image = (await figure(page).first().getByRole('img').boundingBox())!;
+		const x = box.x + box.width / 2,
+			y = box.y + box.height / 2;
+		await page.mouse.move(x, y);
+		await page.mouse.down();
+		await page.mouse.move(x + (dx * image.width) / 297, y + (dy * image.height) / 210, {
+			steps: 5
+		});
+	}
+	test.afterEach(({ request }) => restoreStandard(request, kind));
+	test('мышь, быстрые стрелки, Shift, Esc и одна запись для обеих копий', async ({
+		page,
+		request
+	}) => {
+		const writes = await start(page);
+		const client = barcode(page);
+		const service = shown(page, /Штрихкод.*сервиса/);
+		const c = await position(client),
+			s = await position(service);
+		await client.click();
+		await page.keyboard.press('Shift+ArrowLeft');
+		await page.keyboard.press('ArrowLeft');
+		await page.keyboard.press('ArrowLeft');
+		await expect(save(page)).toBeEnabled();
+		expect((await position(client)).x).toBeCloseTo(c.x - 2, 1);
+		expect((await position(service)).x).toBeCloseTo(s.x - 2, 1);
+		await page.keyboard.press('ArrowRight');
+		await expect(save(page)).toBeEnabled();
+		expect((await position(client)).x).toBeCloseTo(c.x - 1.5, 1);
+		await page.keyboard.press('Escape');
+		await expect(save(page)).toBeHidden();
+		expect((await position(client)).x).toBeCloseTo(c.x, 1);
+		await drag(page, client, -5, 2);
+		await expect(figure(page).locator('svg rect')).toHaveCount(2);
+		await page.mouse.up();
+		await expect(save(page)).toBeEnabled();
+		const result = await position(client);
+		expect(Math.abs(result.x - c.x + 5)).toBeLessThan(0.35);
+		expect(Math.abs(result.y - c.y - 2)).toBeLessThan(0.35);
+		expect((await position(service)).x - s.x).toBeCloseTo(result.x - c.x, 1);
+		expect(writes).toHaveLength(0);
+		await save(page).click();
+		await expect(save(page)).toBeHidden();
+		await expect(shifted(page)).toHaveCount(2);
+		expect(writes).toHaveLength(1);
+		const picture = allBlocks(writes[0]!).find((b) => b.body.type === 'barcode')!.print!.picture!;
+		expect(picture.x_mm * 10).toBeCloseTo(Math.round(picture.x_mm * 10), 6);
+		await page.getByRole('button', { name: 'Отменить', exact: true }).click();
+		expect((await position(client)).x).toBeCloseTo(c.x, 1);
+		await page.getByRole('button', { name: 'Повторить', exact: true }).click();
+		await expect.poll(async () => (await fetchTemplate(request, kind)).template).toEqual(writes[0]);
+		await page.reload();
+		expect((await position(client)).x).toBeCloseTo(result.x, 1);
+	});
+	test('переход строки через скрытые, выбор всей таблицы и каретка', async ({ page }) => {
+		const writes = await start(page);
+		const source = shown(page, /Значение · Строка 9 · Выполненные работы.*клиента/);
+		await source.click();
+		await page.keyboard.press('ArrowUp');
+		await expect(save(page)).toBeEnabled();
+		await expect(shown(page, /Значение · Строка 6 · Выполненные работы/)).toHaveCount(2);
+		await expect(shifted(page)).toHaveCount(2);
+		await page.keyboard.press('Escape');
+		await expect(source).toBeVisible();
+		const old = await position(source);
+		await page.getByRole('button', { name: 'Вся таблица', exact: true }).click();
+		await page.keyboard.press('Shift+ArrowDown');
+		await expect(save(page)).toBeEnabled();
+		expect((await position(source)).y).toBeCloseTo(old.y + 1, 1);
+		await page.getByRole('button', { name: 'Свойства', exact: true }).click();
+		const input = props(page)
+			.getByRole('group', { name: 'Строка 9', exact: true })
+			.getByRole('textbox', { name: 'Название' });
+		await input.focus();
+		await input.press('End');
+		await input.press('ArrowLeft');
+		expect(await input.evaluate((e) => (e as HTMLInputElement).selectionStart)).toBe(
+			'Выполненные работы'.length - 1
+		);
+		await save(page).click();
+		await expect(save(page)).toBeHidden();
+		expect(writes).toHaveLength(1);
+		expect(writes[0]!.blocks[2]!.print?.before_mm).toBe(1);
+	});
+	test('за границей, в защитном поле QR и после прерывания жеста', async ({ page, request }) => {
+		const { firm_links: links } = (await (await request.get('/api/v1/settings')).json()) as {
+			firm_links: { id: string; name: string; url: string; enabled: boolean }[];
+		};
+		const update = async (firm_links: typeof links) =>
+			expect((await request.patch('/api/v1/settings', { data: { firm_links } })).ok()).toBe(true);
+		await update(
+			links.map((l) =>
+				l.id === 'yandex_maps'
+					? { ...l, url: 'https://example.test/' + uniq('maps'), enabled: true }
+					: l
+			)
+		);
+		try {
+			const writes = await start(page);
+			const qr = shown(page, /QR-код.*клиента/);
+			await qr.click();
+			await page.keyboard.press('ArrowRight');
+			await expect(page.getByText(/выходит за границы экземпляра/)).toBeVisible();
+			await expect(save(page)).toBeDisabled();
+			await page.keyboard.press('Escape');
+			await expect(qr).toBeVisible();
+			await qr.click();
+			await page.keyboard.press('Shift+ArrowLeft');
+			await expect(save(page)).toBeEnabled();
+			const before = await position(qr);
+			await drag(page, qr, -8, 4);
+			await qr.dispatchEvent('pointercancel', { pointerId: 1 });
+			await page.mouse.up();
+			await expect(save(page)).toBeEnabled();
+			expect((await position(qr)).x).toBeCloseTo(before.x, 1);
+			await qr.click();
+			await page.keyboard.press('ArrowLeft');
+			await expect(page.getByText(/перекрывают друг друга/)).toBeVisible();
+			await expect(save(page)).toBeDisabled();
+			await page.keyboard.press('ArrowRight');
+			await expect(save(page)).toBeEnabled();
+			expect((await position(qr)).x).toBeCloseTo(before.x, 1);
+			expect(writes).toHaveLength(0);
+			await page.keyboard.press('Escape');
+		} finally {
+			await update(links);
+		}
+	});
+	test('перетаскивание в новый участок и защита его структуры в списке', async ({ page }) => {
+		const writes = await start(page);
+		const code = barcode(page);
+		await drag(page, code, -8, 36);
+		await page.mouse.up();
+		await expect(save(page)).toBeEnabled();
+		await expect(shifted(page)).toHaveCount(2);
+		expect(writes).toHaveLength(0);
+		await save(page).click();
+		await expect(save(page)).toBeHidden();
+		expect(writes).toHaveLength(1);
+		const model = writes[0]!;
+		expect(model.blocks.filter((b) => b.print?.band)).toHaveLength(2);
+		expect(allBlocks(model).filter((b) => b.body.type === 'barcode')).toHaveLength(1);
+		await openPanels(page);
+		await blocks(page).getByRole('button', { name: 'Действия: Штрихкод', exact: true }).click();
+		await expect(page.getByRole('menuitem', { name: 'Удалить' })).toBeVisible();
+		await expect(page.getByRole('menuitem', { name: /Вынести|Дублировать/ })).toHaveCount(0);
+		await page.keyboard.press('Escape');
+		await addBlock(page, 'Текст');
+		await expect.poll(() => writes.length).toBe(2);
+		const added = writes[1]!;
+		expect(added.blocks.some((b) => b.body.type === 'text' && b.body.text === 'Текст')).toBe(true);
+	});
+
+	test('несколько быстрых нажатий переносят строку и сохраняют её выбор до ответа', async ({
+		page
+	}) => {
+		const writes = await start(page);
+		const source = shown(page, /Значение · Строка 9 · Выполненные работы.*клиента/);
+		await source.click();
+		await page.keyboard.press('ArrowUp');
+		await page.keyboard.press('ArrowUp');
+		await page.keyboard.press('ArrowUp');
+		await expect(save(page)).toBeEnabled();
+		await expect(shown(page, /Значение · Строка 4 · Выполненные работы/)).toHaveCount(2);
+		await expect(shifted(page)).toHaveCount(2);
+		expect(writes).toHaveLength(0);
+		await save(page).click();
+		await expect(save(page)).toBeHidden();
+		expect(writes).toHaveLength(1);
+		const rows = writes[0]!.blocks[2]!.body;
+		expect(rows.type === 'fields' && rows.rows[3]?.label).toBe('Выполненные работы');
+		await page.getByRole('button', { name: 'Отменить', exact: true }).click();
+		await expect(source).toHaveAttribute('aria-pressed', 'true');
+	});
+	test('Esc во время жеста не создаёт черновик при отпускании мыши', async ({ page }) => {
+		const writes = await start(page);
+		const code = barcode(page);
+		const initial = await position(code);
+		await drag(page, code, -9, 1);
+		await expect(figure(page).locator('svg rect')).toHaveCount(2);
+		await page.keyboard.press('Escape');
+		await page.mouse.up();
+		await expect(figure(page).locator('svg rect')).toHaveCount(0);
+		await expect(save(page)).toHaveCount(0);
+		expect(await position(code)).toEqual(initial);
+		expect(writes).toHaveLength(0);
+	});
+	test('строка мышью переходит через две скрытые с линией вставки в каждой копии', async ({
+		page
+	}) => {
+		const writes = await start(page);
+		const source = shown(page, /Значение · Строка 9 · Выполненные работы.*клиента/);
+		const prior = shown(page, /Значение · Строка 6 · Серийный номер.*клиента/);
+		const from = await position(source);
+		const to = await position(prior);
+		await drag(page, source, 0, to.y - from.y);
+		await expect(figure(page).locator('svg line')).toHaveCount(2);
+		await page.mouse.up();
+		await expect(save(page)).toBeEnabled();
+		await expect(shown(page, /Значение · Строка 6 · Выполненные работы/)).toHaveCount(2);
+		await expect(shifted(page)).toHaveCount(2);
+		expect(writes).toHaveLength(0);
+		await save(page).click();
+		await expect(save(page)).toBeHidden();
+		expect(writes).toHaveLength(1);
+		const body = writes[0]!.blocks[2]!.body;
+		expect(body.type === 'fields' && body.rows.slice(5, 9).map((r) => r.label)).toEqual([
+			'Выполненные работы',
+			'Серийный номер',
+			'Исходный заказ',
+			'Решение по гарантии'
+		]);
+	});
+	test('перетаскивание заголовка за таблицу показывает линию и меняет порядок', async ({
+		page
+	}) => {
+		const writes = await start(page);
+		const heading = shown(page, /Текст · Акт выдачи.*клиента/);
+		const table = shown(page, /Значение · Строка 9 · Выполненные работы.*клиента/);
+		const dy = (await position(table)).y - (await position(heading)).y;
+		await drag(page, heading, 0, dy);
+		await expect(figure(page).locator('svg line')).toHaveCount(2);
+		await page.mouse.up();
+		await expect(save(page)).toBeEnabled();
+		expect((await position(heading)).y).toBeGreaterThan((await position(table)).y);
+		await expect(shifted(page)).toHaveCount(2);
+		expect(writes).toHaveLength(0);
+		await save(page).click();
+		await expect(save(page)).toBeHidden();
+		expect(writes[0]!.blocks[2]!.body.type).toBe('text');
+		expect(writes[0]!.blocks[1]!.body.type).toBe('fields');
+	});
+
+	test('серия в обратную сторону возвращает строку без записи, смена пути не теряет блок', async ({
+		page
+	}) => {
+		const writes = await start(page);
+		const source = shown(page, /Значение · Строка 9 · Выполненные работы.*клиента/);
+		await source.click();
+		for (const key of ['ArrowUp', 'ArrowDown'])
+			for (let i = 0; i < 3; i++) await page.keyboard.press(key);
+		await expect(save(page)).toBeEnabled();
+		await expect(source).toHaveAttribute('aria-pressed', 'true');
+		await save(page).click();
+		await expect(save(page)).toBeHidden();
+		expect(writes).toHaveLength(0);
+		const fault = shown(page, /Текст · Неисправность.*клиента/);
+		await fault.click();
+		await page.keyboard.press('ArrowUp');
+		await page.keyboard.press('ArrowUp');
+		await page.keyboard.press('ArrowRight');
+		await expect(save(page)).toBeEnabled();
+		await expect(fault).toHaveAttribute('aria-pressed', 'true');
+		await save(page).click();
+		await expect(save(page)).toBeHidden();
+		expect(writes).toHaveLength(1);
+		expect(writes[0]!.blocks[2]!.body).toMatchObject({
+			type: 'text',
+			text: expect.stringMatching(/^Неисправность/)
+		});
+		expect(writes[0]!.blocks[2]!.print?.left_mm).toBe(0.5);
+	});
+	test('первый сдвиг прежнего шаблона объясняет перенос экземпляра вправо и отменяется', async ({
+		page,
+		request
+	}) => {
+		const current = await fetchTemplate(request, kind);
+		const preset = current.presets.find((p) => p.name === 'Как в MyWork 2')!.template;
+		const response = await request.put('/api/v1/document-templates/' + kind, {
+			data: { version: current.version, template: preset }
+		});
+		expect(response.ok()).toBe(true);
+		const writes = await start(page);
+		const code = barcode(page);
+		const old = await position(code);
+		expect(old.x).toBeLessThan(148.5);
+		await code.click();
+		await page.keyboard.press('ArrowLeft');
+		await expect(save(page)).toBeEnabled();
+		const note = page.getByText(/Экземпляр клиента перенесён вправо/);
+		await expect(note).toBeVisible();
+		expect((await position(code)).x - old.x).toBeCloseTo(144, 1);
+		await page.keyboard.press('Escape');
+		await expect(save(page)).toBeHidden();
+		await expect(note).toHaveCount(0);
+		expect(await position(code)).toEqual(old);
+		expect(writes).toHaveLength(0);
+		expect((await fetchTemplate(request, kind)).template).toEqual(preset);
 	});
 });

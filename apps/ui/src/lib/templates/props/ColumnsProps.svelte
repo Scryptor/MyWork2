@@ -22,7 +22,7 @@
 	const counts = COUNTS.map((n) => ({ value: n, label: String(n) }));
 
 	function resize(n: number) {
-		if (!body || n === body.columns.length) return;
+		if (!body || p.block?.print?.band || n === body.columns.length) return;
 		const columns = body.columns.slice(0, n);
 		while (columns.length < n) columns.push([]);
 		set({ columns });
@@ -31,15 +31,19 @@
 
 {#if body}
 	<div class="props">
-		<div class="field">
-			<span class="label">{t.columnCount}</span>
-			<SegmentedControl
-				label={t.columnCount}
-				options={counts}
-				bind:value={() => body.columns.length, resize}
-			/>
-			<p class="hint">{t.columnsShrinkHint}</p>
-		</div>
+		{#if p.block?.print?.band}
+			<p class="hint">{t.sheetBand}</p>
+		{:else}
+			<div class="field">
+				<span class="label">{t.columnCount}</span>
+				<SegmentedControl
+					label={t.columnCount}
+					options={counts}
+					bind:value={() => body.columns.length, resize}
+				/>
+				<p class="hint">{t.columnsShrinkHint}</p>
+			</div>
+		{/if}
 		<NumberField
 			label={t.columnGap}
 			value={body.gap_mm}

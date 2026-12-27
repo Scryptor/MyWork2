@@ -1,0 +1,232 @@
+import type { EditorPage } from '$api/EditorPage';
+import type { EditorRegion } from '$api/EditorRegion';
+import type { Template } from '$api/Template';
+import { ru } from '#lib/i18n/ru.js';
+import { blockAt, type BlockPath } from './ops.js';
+import type { SheetDraft } from './sheet-draft.svelte.js';
+import { sameTarget, sheetRegions, type SheetTarget } from './sheet-geometry.js';
+import { arrowStep, moveOnSheet, type Delta, type MoveResult } from './sheet-move.js';
+import {
+	destinationFor,
+	selectedRegions,
+	tableRegion,
+	type SheetGuide
+} from './sheet-placement.js';
+
+type Context = {
+	draft?: SheetDraft | null;
+	pages?: EditorPage[];
+	template: Template;
+	selected?: SheetTarget | null;
+	enabled: boolean;
+	fresh: boolean;
+	failed: boolean;
+};
+type Focus = { page: EditorPage; target: EditorRegion };
+type Proposal = Focus & {
+	model: Template;
+	guide: SheetGuide;
+	result: MoveResult;
+	steps: number;
+	keyboard: boolean;
+};
+export type OnSheetMove = (
+	before: Template,
+	after: Template,
+	from: BlockPath,
+	to: BlockPath
+) => void;
+
+const t = ru.templates;
+const reasons = {
+	outside: t.sheetOutside,
+	overlap: t.sheetOverlap,
+	unsupported: t.sheetMoveUnsupported
+};
+
+/** Пока Typst проверяет новую позицию, допускаем только продолжение того же
+ * движения стрелками. Любая другая правка или выход меняет ревизию черновика. */
+export function createSheetMotion(
+	read: () => Context,
+	selectPart: (target: EditorRegion) => void,
+	focusViewport: () => void,
+	moved: OnSheetMove
+) {
+	let last = $state.raw<Focus | null>(null);
+	let drag = $state.raw<Proposal | null>(null);
+	let pending = $state.raw<{ draft: SheetDraft; revision: number; proposal: Proposal } | null>(
+		null
+	);
+
+	const chosen = $derived.by((): Focus | null => {
+		const { pages, template, selected, enabled, fresh } = read();
+		if (!pages || !selected || !enabled || !fresh) return null;
+		let first: Focus | null = null;
+		for (const page of pages) {
+			const targets = selectedRegions(page, sheetRegions(page, template), selected);
+			for (const target of targets) {
+				if (
+					last &&
+					target.role === last.target.role &&
+					(page === last.page || !pages.includes(last.page))
+				)
+					return { page, target };
+				first ??= { page, target };
+			}
+		}
+		return first;
+	});
+	const current = $derived.by(() => {
+		const { draft, failed } = read();
+		if (
+			!draft ||
+			failed ||
+			draft.saving ||
+			draft.asking ||
+			draft.conflict ||
+			pending?.draft !== draft ||
+			pending.revision !== draft.revision
+		)
+			return null;
+		return pending.proposal;
+	});
+	const guide = $derived.by(() => {
+		const { fresh, enabled, pages, template, draft } = read();
+		if (drag && fresh && enabled && pages?.includes(drag.page) && drag.model === template)
+			return drag.guide;
+		if (current && (!fresh || draft?.placementError)) return current.guide;
+		return null;
+	});
+	function select(page: EditorPage, target: EditorRegion) {
+		last = { target, page };
+		selectPart(target);
+	}
+	function selectTable() {
+		if (!chosen) return;
+		const table = tableRegion(chosen.page, chosen.target);
+		if (table) {
+			select(chosen.page, table);
+			focusViewport();
+		}
+	}
+	function proposal(
+		model: Template,
+		{ page, target }: Focus,
+		delta: Delta,
+		keyboard: boolean,
+		steps: number
+	): Proposal {
+		const destination = destinationFor(model, page, target, delta, keyboard, steps, read().pages);
+		const result = moveOnSheet(model, target, destination);
+		return {
+			model,
+			page,
+			target,
+			guide: { target, delta, destination, invalid: !result.ok },
+			steps,
+			result,
+			keyboard
+		};
+	}
+	function apply(draft: SheetDraft, p: Proposal) {
+		if (draft.mode !== 'template' || draft.saving || draft.asking || draft.conflict) return;
+		const {
+			result,
+			target,
+			model,
+			guide: { destination }
+		} = p;
+		if (!result.ok) draft.rejectPosition(reasons[result.reason]);
+		else {
+			const row = destination.type === 'row' ? destination.index : null;
+			draft.stage(result.model, result.path, { part: target.part, row });
+			if (
+				!sameTarget(target, { ...target, path: result.path }) ||
+				model.blocks.length !== result.model.blocks.length
+			)
+				moved(model, draft.template, target.path, result.path);
+		}
+		pending = { draft, revision: draft.revision, proposal: p };
+	}
+	function commit(p: Proposal, continuing = false) {
+		const { draft, enabled, fresh, selected } = read();
+		if (!draft || draft.saving || draft.asking || draft.conflict || draft.mode === 'terms') return;
+		if (draft.starting) {
+			if (current) pending = { draft, revision: draft.revision, proposal: p };
+			return;
+		}
+		if (!enabled) return;
+		if (draft.active) {
+			// Внутри серии выбранный путь меняется вместе с блоком. Право
+			// продолжить даёт совпавшая ревизия, а не уже занятый соседями путь.
+			if (!continuing && (!selected || !sameTarget(selected, p.target))) {
+				if (fresh) select(p.page, p.target);
+				return;
+			}
+			focusViewport();
+			apply(draft, p);
+			return;
+		}
+		if (!fresh) return;
+		select(p.page, p.target);
+		focusViewport();
+		const starting = draft.begin(p.target.path);
+		const revision = draft.revision;
+		pending = { draft, revision, proposal: p };
+		void starting.then((ok) => {
+			if (
+				ok &&
+				pending?.draft === draft &&
+				read().draft === draft &&
+				pending.revision === revision &&
+				draft.revision === revision + 1
+			)
+				apply(draft, pending.proposal);
+		});
+	}
+	function step(key: string, shift: boolean) {
+		const { fresh, draft, template } = read();
+		const delta = arrowStep(key, shift);
+		if (!delta || !draft || draft.mode === 'terms') return false;
+		// Только однородная серия нажатий использует снимок начала жеста.
+		const repeat = !fresh && current?.keyboard ? current : null;
+		if (!repeat && !chosen) return false;
+		const point = repeat ?? chosen!;
+		const model = repeat?.model ?? template;
+		if (blockAt(model, point.target.path)?.body.type === 'typst_code') return false;
+		if (point.target.row !== null && !delta.dy) return false;
+		const previous = repeat?.guide.delta;
+		const sum = { dx: (previous?.dx ?? 0) + delta.dx, dy: (previous?.dy ?? 0) + delta.dy };
+		const steps = (repeat?.steps ?? 0) + Math.sign(delta.dy);
+		commit(proposal(model, point, sum, true, steps), !!repeat);
+		return true;
+	}
+	function pointer(page: EditorPage, target: EditorRegion, delta: Delta, drop: boolean) {
+		const { enabled, fresh, template, draft, pages } = read();
+		if (!enabled || !fresh || !draft || !pages?.includes(page)) return;
+		const p = proposal(template, { page, target }, delta, false, 0);
+		drag = drop ? null : p;
+		if (drop) commit(p);
+	}
+	return {
+		get target() {
+			return chosen?.target ?? null;
+		},
+		get guide() {
+			return guide;
+		},
+		get warning() {
+			return drag && !drag.result.ok ? reasons[drag.result.reason] : null;
+		},
+		get moving() {
+			return !!drag;
+		},
+		cancel() {
+			drag = null;
+		},
+		select,
+		selectTable,
+		step,
+		pointer
+	};
+}

@@ -194,7 +194,7 @@ fn header() -> Block {
                 fill: false,
                 stretch: false,
             },
-            79.5,
+            78.5,
             40.0,
         ),
         picture(

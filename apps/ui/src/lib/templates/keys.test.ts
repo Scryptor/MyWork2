@@ -110,3 +110,34 @@ describe('createBlockKeys', () => {
 		expect(keys.of(out).columns).toEqual(k.columns);
 	});
 });
+
+it('рисунок сохраняет ключ при переносе с листа в новый участок и обратно', () => {
+	const keys = createBlockKeys();
+	const band = structuredClone(columns);
+	if (band.body.type !== 'columns') throw Error();
+	band.body.columns = [[], []];
+	band.print = { band: true, keep_next: false };
+	const source = structuredClone(band);
+	if (source.body.type !== 'columns') throw Error();
+	source.body.columns = [
+		[text('Фирма')],
+		[
+			{
+				copies: 'both',
+				body: { type: 'logo', width_mm: 17, height_mm: 17, align: 'left' },
+				print: { band: false, keep_next: false, picture: { x_mm: 0, y_mm: 0, width_mm: 17 } }
+			}
+		]
+	];
+	const initial = replaceBlock(T, [1], source);
+	const original = keys.of(initial);
+	const expanded = insertBlock(initial, [1], band);
+	const moved = moveBlock(expanded, [2, 1, 0], [1, 1, 0]);
+	keys.moved(initial, moved, [1, 1, 0], [1, 1, 0]);
+	const after = keys.of(moved);
+	expect(after.top.toSpliced(1, 1)).toEqual(original.top);
+	expect(after.columns[1]?.[1]).toEqual(original.columns[1]?.[1]);
+	expect(after.columns[2]?.[0]).toEqual(original.columns[1]?.[0]);
+	expect(after.columns[2]?.[1]).toEqual([]);
+	expect(keys.of(initial)).toEqual(original);
+});

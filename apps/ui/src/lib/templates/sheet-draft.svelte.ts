@@ -48,6 +48,7 @@ export function createSheetDraft(editor: TemplateEditor) {
 	let revision = $state(0);
 	let validatedRevision = $state<number | null>(null);
 	let error = $state<string | null>(null);
+	let placementError = $state<string | null>(null);
 	let conflict = $state.raw<Conflict | null>(null);
 	let question = $state.raw<((answer: Decision) => void) | null>(null);
 	const invalid = new SvelteSet<symbol>();
@@ -60,6 +61,7 @@ export function createSheetDraft(editor: TemplateEditor) {
 	function invalidate() {
 		revision++;
 		validatedRevision = null;
+		placementError = null;
 		error = null;
 	}
 
@@ -159,6 +161,7 @@ export function createSheetDraft(editor: TemplateEditor) {
 		!saving &&
 		!conflict &&
 		!invalid.size &&
+		!placementError &&
 		validatedRevision === revision &&
 		operation.version === editor.version;
 
@@ -299,6 +302,14 @@ export function createSheetDraft(editor: TemplateEditor) {
 		},
 		get error() {
 			return error;
+		},
+		get placementError() {
+			return placementError;
+		},
+		// Последний допустимый снимок остаётся доступен для исправления, но
+		// после неудачного перемещения галочка не должна сохранить его молча.
+		rejectPosition(message: string) {
+			if (operation?.mode === 'template' && editable()) placementError = message;
 		},
 		get conflict() {
 			return conflict;

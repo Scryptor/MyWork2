@@ -29,10 +29,27 @@
 	// (an undo) gets new ones. The keys are state set by an explicit update, not by a `$derived`.
 	let ids = $state.raw<number[]>([]);
 	let nextId = 0;
+	let previousRow: number | null = null;
+	let previousRows: FieldRow[] | undefined;
 	const fresh = (n: number) => Array.from({ length: n }, () => nextId++);
 	$effect.pre(() => {
 		const n = body?.rows.length ?? 0;
+		const selected = editor.selectedPart?.row ?? null;
 		if (untrack(() => ids.length) !== n) ids = fresh(n);
+		else if (
+			previousRows !== body?.rows &&
+			previousRow !== null &&
+			selected !== null &&
+			previousRow !== selected
+		) {
+			// Перестановка с листа сохраняет ключ перемещённой строки, даже
+			// если две строки имеют одинаковые названия и подстановки.
+			const order = untrack(() => [...ids]);
+			order.splice(selected, 0, order.splice(previousRow, 1)[0]!);
+			ids = order;
+		}
+		previousRow = selected;
+		previousRows = body?.rows;
 	});
 	const rows = $derived((body?.rows ?? []).map((row, i) => ({ row, i, id: ids[i] ?? -1 - i })));
 
@@ -43,6 +60,7 @@
 			// from[newIndex] — индекс исходной строки до перемещения или удаления.
 			const row = from.indexOf(part.row);
 			part = row < 0 ? null : { ...part, row };
+			previousRow = part?.row ?? null;
 		}
 		editor.edit(
 			replaceBlock(editor.template, path, { ...block, body: { ...body, rows: next } as Body }),

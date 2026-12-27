@@ -108,6 +108,11 @@ export function createBlockKeys() {
 				top.splice(i, 0, key);
 				columns.splice(i, 0, own);
 			} else {
+				// При переносе свободного рисунка между абзацами появляется новый участок.
+				if (after.blocks.length === top.length + 1 && after.blocks[to[0]!]?.print?.band) {
+					top.splice(to[0]!, 0, next++);
+					columns.splice(to[0]!, 0, [[], []]);
+				}
 				const list = columns[to[0]!]?.[to[1]!];
 				if (list === undefined) return;
 				list.splice(at(list, to[2]!), 0, key);

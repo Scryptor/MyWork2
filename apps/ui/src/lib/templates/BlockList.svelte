@@ -67,6 +67,8 @@
 	const selected = $derived(editor.sheet?.path ?? editor.selected);
 	// The rows follow their blocks: a handle moved with the arrows keeps the focus on its block.
 	const blockKeys = createBlockKeys();
+	// В черновике stage создаёт новую модель. Переносим ключи именно на её снимок.
+	export const movedOnSheet = blockKeys.moved;
 	// The keys are set by an explicit update: `of` remembers the template it was asked for, which is a
 	// write that does not belong in a `$derived`.
 	let keys = $state.raw(blockKeys.of(untrack(() => template)));
@@ -114,6 +116,7 @@
 
 	function duplicate(path: BlockPath) {
 		const next = duplicateBlock(template, path);
+		if (next === template) return;
 		const at = selectionAfterDuplicate(path);
 		blockKeys.inserted(template, next, at);
 		editor.edit(next);
@@ -180,6 +183,7 @@
 	function add(type: (typeof BLOCK_TYPES)[number]) {
 		const at = placeForNew(template, selected, type);
 		const next = insertBlock(template, at, newBlock(type, template.layout));
+		if (next === template) return;
 		blockKeys.inserted(template, next, at);
 		editor.edit(next);
 		editor.select(at);
@@ -207,15 +211,15 @@
 
 	function menuOf(e: Entry): MenuItem[] {
 		const target = { template, path: e.path };
-		const out: MenuItem[] = [
-			{
+		const out: MenuItem[] = [];
+		if (!e.block.print?.picture)
+			out.push({
 				label: t.duplicate,
 				icon: Copy,
 				onselect: () => editor.transition(() => duplicate(e.path), target)
-			},
-			...intoColumns(e.path)
-		];
-		if (e.path.length === 3) {
+			});
+		out.push(...intoColumns(e.path));
+		if (e.path.length === 3 && !e.block.print?.picture) {
 			const to = [e.path[0]! + 1];
 			out.push({
 				label: t.outOfColumns,
@@ -230,15 +234,13 @@
 				onselect: () => editor.transition(() => void toCode(e.path), target)
 			});
 		}
-		out.push(
-			{ separator: true },
-			{
-				label: t.remove,
-				icon: Trash2,
-				danger: true,
-				onselect: () => editor.transition(() => remove(e.path), target)
-			}
-		);
+		if (out.length) out.push({ separator: true });
+		out.push({
+			label: t.remove,
+			icon: Trash2,
+			danger: true,
+			onselect: () => editor.transition(() => remove(e.path), target)
+		});
 		return out;
 	}
 </script>

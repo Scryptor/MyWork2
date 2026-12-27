@@ -38,11 +38,31 @@ export const replaceBlock = (t: Template, path: BlockPath, block: Block): Templa
 		if (i >= 0 && i < list.length) list[i] = structuredClone(block);
 	});
 
-/** `at` is the place of the new block. */
-export const insertBlock = (t: Template, at: BlockPath, block: Block): Template =>
-	edit(t, at, (list, i) => {
+const graphic = (type: Block['body']['type']) =>
+	['logo', 'qr', 'barcode', 'pattern'].includes(type);
+
+/** У участка первая колонка занята потоком, вторая — рисунками с координатами. */
+function accepts(template: Template, at: BlockPath, block: Block) {
+	const { body, print } = block;
+	if (at.length === 1) return !print?.picture;
+	const parent = template.blocks[at[0]!];
+	if (body.type === 'columns' || (body.type === 'barcode' && body.fill)) return false;
+	if (parent?.print?.band) {
+		if (at[1] === 1) return !!print?.picture && graphic(body.type) && body.type !== 'pattern';
+		return !print?.picture && !graphic(body.type);
+	}
+	return !print?.picture;
+}
+
+function insert(t: Template, at: BlockPath, block: Block) {
+	return edit(t, at, (list, i) => {
 		list.splice(Math.max(0, Math.min(i, list.length)), 0, structuredClone(block));
 	});
+}
+
+/** Новые рисунки получают координаты при переносе с листа. Вставка в списке их не назначает. */
+export const insertBlock = (t: Template, at: BlockPath, block: Block): Template =>
+	!block.print?.picture && accepts(t, at, block) ? insert(t, at, block) : t;
 
 export const removeBlock = (t: Template, path: BlockPath): Template =>
 	edit(t, path, (list, i) => {
@@ -51,21 +71,19 @@ export const removeBlock = (t: Template, path: BlockPath): Template =>
 
 /** A copy right after the original. */
 export const duplicateBlock = (t: Template, path: BlockPath): Template =>
-	edit(t, path, (list, i) => {
-		if (i >= 0 && i < list.length) list.splice(i + 1, 0, structuredClone(list[i]!));
-	});
+	blockAt(t, path)?.print?.picture
+		? t
+		: edit(t, path, (list, i) => {
+				if (i >= 0 && i < list.length) list.splice(i + 1, 0, structuredClone(list[i]!));
+			});
 
 /** A column holds neither columns nor a barcode that fills the page. */
 export function canMove(t: Template, from: BlockPath, to: BlockPath): boolean {
 	const block = blockAt(t, from);
 	if (!block) return false;
-	// The place must exist once the block is out of the way.
-	if (!listOf(removeBlock(t, from), to)) return false;
-	if (to.length === 3) {
-		if (block.body.type === 'columns') return false;
-		if (block.body.type === 'barcode' && block.body.fill) return false;
-	}
-	return true;
+	// Индексы места вставки считаются после удаления исходного блока.
+	const without = removeBlock(t, from);
+	return !!listOf(without, to) && accepts(without, to, block);
 }
 
 /**
@@ -108,7 +126,7 @@ function convertibleBody(block: Block): boolean {
 /** `to` is the place in the resulting template. */
 export function moveBlock(t: Template, from: BlockPath, to: BlockPath): Template {
 	if (!canMove(t, from, to)) return t;
-	return insertBlock(removeBlock(t, from), to, blockAt(t, from)!);
+	return insert(removeBlock(t, from), to, blockAt(t, from)!);
 }
 
 const isPermutation = (order: number[]) =>
@@ -166,7 +184,10 @@ export const selectionAfterDuplicate = (path: BlockPath): BlockPath =>
 /** Where a new block goes: after the chosen one, in its column unless it is columns itself. */
 export function placeForNew(t: Template, sel: Selection, type: Block['body']['type']): BlockPath {
 	if (sel === 'page') return [t.blocks.length];
-	if (sel.length === 3 && type !== 'columns') return [sel[0]!, sel[1]!, sel[2]! + 1];
+	if (sel.length === 3 && type !== 'columns') {
+		if (t.blocks[sel[0]!]?.print?.band && (sel[1] === 1 || graphic(type))) return [sel[0]! + 1];
+		return [sel[0]!, sel[1]!, sel[2]! + 1];
+	}
 	return [sel[0]! + 1];
 }
 

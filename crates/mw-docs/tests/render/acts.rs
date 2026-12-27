@@ -593,3 +593,59 @@ fn act_pair_write_off_is_separate_from_discount() {
         }
     }
 }
+
+#[test]
+fn act_pair_keeps_qr_margin_after_one_arrow_step() {
+    use mw_docs::model::BlockBody;
+    use mw_domain::document_regions::LayoutIssueCode;
+
+    let fonts = FontSet::new(&Default::default());
+    let data = full_sample(IntakeAct);
+    for step in [0.5, 1.0, 1.5] {
+        let mut template = landscape_act(IntakeAct).unwrap();
+        let BlockBody::Columns { columns, .. } = &mut template.blocks[0].body else {
+            panic!("шапка");
+        };
+        columns[1][2]
+            .print
+            .as_mut()
+            .unwrap()
+            .picture
+            .as_mut()
+            .unwrap()
+            .x_mm -= step;
+        template.validate().unwrap();
+        let (editor, _) = render_marked(
+            &template,
+            &data,
+            data.logo.as_deref(),
+            &RenderOptions::default(),
+            &fonts,
+        )
+        .unwrap();
+        let pages = editor.editor_pages().unwrap();
+        assert_eq!(pages.len(), 1);
+        let page = &pages[0];
+        if step > 1.0 {
+            assert!(
+                page.issues
+                    .iter()
+                    .any(|issue| issue.code == LayoutIssueCode::Overlap)
+            );
+            continue;
+        }
+        assert!(page.issues.is_empty(), "шаг {step} мм: {:?}", page.issues);
+        for (role, start) in [(PageRole::Service, 6.0), (PageRole::Client, 152.5)] {
+            let at = |i| {
+                page.regions
+                    .iter()
+                    .find(|r| r.role == role && r.path == [0, 1, i])
+                    .unwrap()
+                    .rect_mm
+            };
+            let qr = at(2);
+            assert!((qr.x - (start + 121.5 - f64::from(step))).abs() < 0.01);
+            assert!((qr.y - at(1).y).abs() < 0.01);
+        }
+    }
+}

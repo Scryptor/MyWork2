@@ -5,6 +5,9 @@
 	import { ru } from '#lib/i18n/ru.js';
 	import { blockLabel } from './editor.svelte.js';
 	import { blockAt } from './ops.js';
+	import { onDestroy } from 'svelte';
+	import { guideFor, selectedRegions, tableRegion, type SheetGuide } from './sheet-placement.js';
+	import type { Delta } from './sheet-move.js';
 	import { sameTarget, sheetRegions, toSheetPoint, type SheetTarget } from './sheet-geometry.js';
 
 	let {
@@ -13,6 +16,9 @@
 		revision,
 		enabled,
 		onselect,
+		ondrag,
+		oncancel,
+		guide = null,
 		template,
 		selected = null,
 		alt = ru.templates.page
@@ -22,6 +28,9 @@
 		revision: number;
 		enabled: boolean;
 		onselect: (region: EditorRegion) => void;
+		ondrag?: (region: EditorRegion, delta: Delta, drop: boolean) => void;
+		oncancel?: () => void;
+		guide?: SheetGuide | null;
 		template?: Template;
 		selected?: SheetTarget | null;
 		alt?: string;
@@ -30,7 +39,11 @@
 	const t = ru.templates;
 	let image: HTMLImageElement;
 	const regions = $derived(enabled ? sheetRegions(page, template) : []);
-	const highlights = $derived(regions.filter((r) => selected && sameTarget(selected, r)));
+	const highlights = $derived(selectedRegions(page, regions, selected));
+	const guides = $derived(guide ? guideFor(page, guide, template) : []);
+	const outlines = $derived(
+		guides.length ? guides : highlights.map((r) => ({ rect: r.rect_mm, line: undefined }))
+	);
 
 	function label(r: EditorRegion) {
 		const block = template && blockAt(template, r.path);
@@ -52,10 +65,7 @@
 		return name + ' · ' + t.sheetRole[r.role];
 	}
 
-	function select(event: MouseEvent, region: EditorRegion) {
-		if (!enabled || !regions.includes(region)) return;
-		// Клавиатурный выбор адресует саму кнопку, у него нет координат на листе.
-		if (!event.detail) return onselect(region);
+	function hit(event: MouseEvent, region: EditorRegion) {
 		const { x, y } = toSheetPoint(
 			event.clientX,
 			event.clientY,
@@ -70,10 +80,78 @@
 				b.path.length - a.path.length ||
 				a.rect_mm.width * a.rect_mm.height - b.rect_mm.width * b.rect_mm.height
 		);
-		onselect(hits[0] ?? region);
+		return hits[0] ?? region;
 	}
+
+	let skipClick = false;
+	function select(event: MouseEvent, region: EditorRegion) {
+		if (!enabled || !regions.includes(region) || (event.detail && skipClick)) return;
+		// В WebKit щелчок мышью не всегда передаёт фокус кнопке.
+		(event.currentTarget as HTMLButtonElement).focus({ preventScroll: true });
+		onselect(event.detail ? hit(event, region) : region);
+	}
+
+	// До отпускания указателя двигаем только контур, поэтому ни новая картинка,
+	// ни строка подтверждения не меняют геометрию в середине жеста.
+	let pointer: {
+		id: number;
+		target: EditorRegion;
+		origin: { x: number; y: number };
+		moving: boolean;
+	} | null = null;
+	function movesTable(region: EditorRegion) {
+		return (
+			selected?.part === 'block' &&
+			region.row !== null &&
+			sameTarget(selected, { ...region, part: 'block', row: null })
+		);
+	}
+	function down(event: PointerEvent, region: EditorRegion) {
+		if (pointer || event.button !== 0 || !event.isPrimary) return;
+		skipClick = false;
+		if (!enabled || !ondrag || !template) return;
+		let target = hit(event, region);
+		if (blockAt(template, target.path)?.body.type === 'typst_code') return;
+		if (movesTable(target)) target = tableRegion(page, target) ?? target;
+		const button = event.currentTarget as HTMLButtonElement;
+		button.setPointerCapture(event.pointerId);
+		pointer = {
+			id: event.pointerId,
+			target,
+			origin: toSheetPoint(event.clientX, event.clientY, image.getBoundingClientRect(), page),
+			moving: false
+		};
+	}
+	function move(event: PointerEvent, drop: boolean) {
+		if (!pointer || event.pointerId !== pointer.id) return;
+		if (!enabled || !ondrag) return cancel();
+		const { origin, target } = pointer;
+		const point = toSheetPoint(event.clientX, event.clientY, image.getBoundingClientRect(), page);
+		const delta = { dx: point.x - origin.x, dy: point.y - origin.y, point };
+		if (!pointer.moving && Math.hypot(delta.dx, delta.dy) < 0.1) {
+			if (drop) pointer = null;
+			return;
+		}
+		pointer.moving = true;
+		skipClick = true;
+		if (drop) pointer = null;
+		ondrag(target, delta, drop);
+	}
+	function cancel(event?: PointerEvent) {
+		if (!pointer || (event && event.pointerId !== pointer.id && event.type !== 'pointercancel'))
+			return;
+		if (pointer.moving) oncancel?.();
+		pointer = null;
+	}
+	onDestroy(cancel);
 </script>
 
+<svelte:window
+	onkeydown={(event) => {
+		if (event.key === 'Escape') cancel();
+	}}
+	onblur={() => cancel()}
+/>
 <div class="sheet">
 	<img bind:this={image} {src} {alt} draggable="false" />
 	{#key revision}
@@ -89,16 +167,24 @@
 				style:top={(100 * r.y) / page.height_mm + '%'}
 				style:width={(100 * r.width) / page.width_mm + '%'}
 				style:height={(100 * r.height) / page.height_mm + '%'}
+				class:draggable={!!ondrag}
+				class:selected={!!selected && (sameTarget(selected, region) || movesTable(region))}
+				onpointerdown={(event) => down(event, region)}
+				onpointermove={(event) => move(event, false)}
+				onpointerup={(event) => move(event, true)}
+				onpointercancel={cancel}
+				onlostpointercapture={cancel}
 				onclick={(event) => select(event, region)}
 			></button>
 		{/each}
-		{#if highlights.length}
+		{#if outlines.length}
 			<svg
 				aria-hidden="true"
+				class:invalid={guide?.invalid}
 				viewBox="0 0 {page.width_mm} {page.height_mm}"
 				preserveAspectRatio="none"
 			>
-				{#each highlights as { rect_mm: r }, i (i)}
+				{#each outlines as { rect: r, line }, i (i)}
 					<rect
 						x={r.x}
 						y={r.y}
@@ -106,6 +192,15 @@
 						height={r.height}
 						vector-effect="non-scaling-stroke"
 					/>
+					{#if line}
+						<line
+							x1={line.x}
+							x2={line.x + line.width}
+							y1={line.y}
+							y2={line.y}
+							vector-effect="non-scaling-stroke"
+						/>
+					{/if}
 				{/each}
 			</svg>
 		{/if}
@@ -131,6 +226,15 @@
 		cursor: pointer;
 		scroll-margin: var(--space-3);
 	}
+	button.draggable {
+		cursor: grab;
+	}
+	button.draggable.selected {
+		touch-action: none;
+	}
+	button.draggable:active {
+		cursor: grabbing;
+	}
 	button:hover,
 	button:focus-visible {
 		background: color-mix(in srgb, var(--accent) 15%, transparent);
@@ -146,6 +250,14 @@
 		width: 100%;
 		height: 100%;
 		pointer-events: none;
+	}
+	line {
+		stroke: var(--accent-active);
+		stroke-width: 3px;
+	}
+	.invalid rect {
+		stroke: var(--danger-text);
+		fill: var(--danger-text);
 	}
 	rect {
 		stroke: var(--accent-active);

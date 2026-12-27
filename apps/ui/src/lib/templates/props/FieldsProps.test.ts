@@ -133,3 +133,21 @@ describe('FieldsProps', () => {
 		expect(grid()).toBe(false);
 	});
 });
+
+it('выбор соседней строки на листе не переставляет поля, само перемещение переносит их вместе со строкой', async () => {
+	const { editor } = setup([row('Первая'), row('Вторая')]);
+	const names = () => screen.getAllByRole('textbox', { name: 'Название' });
+	const second = names()[1];
+	editor.select([0], { part: 'value', row: 0 });
+	await tick();
+	editor.select([0], { part: 'value', row: 1 });
+	await tick();
+	expect(names()[1]).toBe(second);
+	editor.edit({ ...editor.template, blocks: [fields([row('Вторая'), row('Первая')])] }, undefined, {
+		part: 'value',
+		row: 0
+	});
+	await tick();
+	expect(names()[0]).toBe(second);
+	editor.dispose();
+});

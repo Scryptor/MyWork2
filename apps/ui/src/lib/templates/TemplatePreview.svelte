@@ -25,7 +25,15 @@
 	import { onDestroy, untrack, type Snippet } from 'svelte';
 	import { templateErrors } from './editor.svelte.js';
 	import { createPreviewQueue } from './preview-queue.js';
-	import { matchesImage, sameTarget, sheetRegions, type SheetTarget } from './sheet-geometry.js';
+	import { matchesImage, type SheetTarget } from './sheet-geometry.js';
+	import { isEditableTarget } from '#lib/design/editable.js';
+	import { layers } from '#lib/design/layers.svelte.js';
+	import { formatMm } from '#lib/print/settings.svelte.js';
+	import type { SheetDraft } from './sheet-draft.svelte.js';
+	import { blockAt } from './ops.js';
+	import { mm } from './sheet-move.js';
+	import { createSheetMotion, type OnSheetMove } from './sheet-motion.svelte.js';
+	import SheetActions from './SheetActions.svelte';
 	import SheetPage from './SheetPage.svelte';
 
 	let {
@@ -37,6 +45,8 @@
 		onvalidate,
 		ondiagnostics,
 		onselect,
+		draft,
+		onmoved,
 		selected,
 		enabled = true,
 		zoomable = false,
@@ -52,6 +62,8 @@
 		/** Только у актов на сервере с поддержкой редактора листа. */
 		onselect?: (region: EditorRegion, revision: number) => void;
 		selected?: SheetTarget | null;
+		draft?: SheetDraft | null;
+		onmoved?: OnSheetMove;
 		enabled?: boolean;
 		/** В сравнении версий доступен масштаб без кнопок поверх образцов. */
 		zoomable?: boolean;
@@ -91,14 +103,38 @@
 		return { kind, body, revision };
 	});
 	const fresh = $derived(view?.request === request && !failure);
-	const hasSelection = $derived(
-		selected &&
-			view?.pages?.some((page) =>
-				sheetRegions(page, request.body.template).some(
-					(region) => !!selected && sameTarget(region, selected)
-				)
-			)
+	let viewport = $state<HTMLDivElement>();
+	let wasLeft = $state(false);
+	const clientPosition = $derived(
+		view?.pages?.flatMap((page) => page.regions).find((r) => r.role === 'client')?.rect_mm.x
 	);
+	const movedRight = $derived(
+		draft?.active && fresh && wasLeft && clientPosition !== undefined && clientPosition > 148.5
+	);
+	const motion = createSheetMotion(
+		() => ({ draft, pages: view?.pages, template, selected, enabled, fresh, failed: !!failure }),
+		(target) => {
+			if (enabled && fresh && view) onselect?.(target, view.request.revision);
+		},
+		() => viewport?.focus({ preventScroll: true }),
+		(...args) => onmoved?.(...args)
+	);
+	function keydown(event: KeyboardEvent) {
+		if (
+			!draft ||
+			event.defaultPrevented ||
+			event.isComposing ||
+			event.altKey ||
+			event.metaKey ||
+			event.ctrlKey ||
+			layers.blocking ||
+			isEditableTarget(event.target) ||
+			!(event.target instanceof Node) ||
+			!viewport?.contains(event.target)
+		)
+			return;
+		if (motion.step(event.key, event.shiftKey)) event.preventDefault();
+	}
 
 	function checkedPages(doc: DocumentPages, images: HTMLImageElement[]) {
 		const pages = doc.editor_pages;
@@ -206,6 +242,14 @@
 			else {
 				if (view) freeUrls(view.urls);
 				view = next;
+				if (!draft?.active && !draft?.starting)
+					wasLeft =
+						template.layout === 'two_across' &&
+						!!next.pages?.length &&
+						next.pages.length > 1 &&
+						next.pages.some((page) =>
+							page.regions.some((r) => r.role === 'client' && r.rect_mm.x < 148.5)
+						);
 			}
 			onvalidate?.(next.request.revision, !next.invalid && !failure);
 		},
@@ -247,6 +291,8 @@
 	const more = $derived(scales.find((s) => s > actual));
 </script>
 
+<svelte:window onkeydown={keydown} />
+
 <div class="preview" class:interactive class:zoomable={canZoom} aria-busy={!fresh && !failure}>
 	{#if canZoom}
 		<div class="controls">
@@ -282,8 +328,11 @@
 			</div>
 			{#if view && view.request !== request}
 				<span class="previous" role="status">{t.sheetPrevious}</span>
-			{:else if fresh && enabled && hasSelection}
+			{:else if fresh && enabled && motion.target}
 				{@render actions?.()}
+				{#if draft && draft.mode !== 'terms' && blockAt(template, motion.target.path)?.body.type !== 'typst_code'}
+					<SheetActions target={motion.target} onstep={motion.step} ontable={motion.selectTable} />
+				{/if}
 			{/if}
 		</div>
 	{/if}
@@ -306,11 +355,18 @@
 			</Callout>
 		</div>
 	{:else if view && fresh}
+		{#if movedRight}<span class="previous" role="status">{t.sheetClientRight}</span>{/if}
 		{#each view.warnings as warning (warning)}<Callout tone="warning">{warning}</Callout>{/each}
 	{/if}
 	{#if view?.urls.length}
 		{@const frame = view}
-		<div class="viewport">
+		{#if motion.moving && motion.guide}
+			{@const delta = motion.guide.delta}
+			<span class="movement" class:wrong={!!motion.warning} role="status">
+				{motion.warning ?? t.sheetDelta(formatMm(mm(delta.dx)), formatMm(mm(delta.dy)))}
+			</span>
+		{/if}
+		<div class="viewport" bind:this={viewport} tabindex="-1">
 			<div class="pages" class:stale={view.request !== request} bind:clientWidth={width}>
 				{#each frame.urls as url, i (url)}
 					{@const page = frame.pages?.[i]}
@@ -332,9 +388,13 @@
 									revision={frame.request.revision}
 									enabled={enabled && fresh}
 									onselect={(region) => {
-										if (enabled && fresh && frame === view)
-											onselect?.(region, frame.request.revision);
+										if (enabled && fresh && frame === view) motion.select(page, region);
 									}}
+									guide={motion.guide}
+									ondrag={draft && draft.mode !== 'terms'
+										? (region, delta, drop) => motion.pointer(page, region, delta, drop)
+										: undefined}
+									oncancel={motion.cancel}
 								/>
 							{:else}
 								<img src={url} {alt} />
@@ -353,7 +413,24 @@
 </div>
 
 <style>
+	.movement {
+		position: absolute;
+		bottom: var(--space-2);
+		left: var(--space-2);
+		right: var(--space-2);
+		z-index: 1;
+		pointer-events: none;
+		background: var(--surface);
+		color: var(--accent-text);
+		padding: var(--space-2);
+		box-shadow: var(--shadow-md);
+		font-size: var(--text-sm);
+	}
+	.movement.wrong {
+		color: var(--danger-text);
+	}
 	.preview {
+		position: relative;
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-2);
@@ -371,6 +448,11 @@
 	}
 	.scale {
 		width: 5.75rem;
+	}
+	@media (pointer: coarse) {
+		.scale {
+			width: 6.25rem;
+		}
 	}
 	.previous {
 		color: var(--text-2);

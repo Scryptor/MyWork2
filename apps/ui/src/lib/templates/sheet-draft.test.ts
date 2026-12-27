@@ -661,3 +661,25 @@ it('перемещение значения между идентичными с
 	expect(ed.selectedPart).toEqual({ part: 'value', row: 1 });
 	await ed.flush();
 });
+
+it('неверное положение исключает запись предыдущей проверенной позиции', async () => {
+	const { api, draft } = open();
+	expect(await draft.begin([0])).toBe(true);
+	draft.stage(moved(3));
+	draft.validate(draft.revision, true);
+	draft.rejectPosition('За краем');
+	expect(draft.placementError).toBe('За краем');
+	expect(draft.canConfirm).toBe(false);
+	expect(await draft.confirm()).toBe(false);
+	expect(api.saveTemplate).not.toHaveBeenCalled();
+	expect(draft.template).toEqual(moved(3));
+	draft.stage(moved(2));
+	expect(draft.placementError).toBeNull();
+	expect(draft.canConfirm).toBe(false);
+	draft.validate(draft.revision, true);
+	expect(draft.canConfirm).toBe(true);
+	draft.rejectPosition('Пересечение');
+	draft.cancel();
+	expect(draft.placementError).toBeNull();
+	expect(ed.template).toBe(original);
+});

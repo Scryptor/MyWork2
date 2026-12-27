@@ -4,6 +4,7 @@
 	import { ru } from '#lib/i18n/ru.js';
 	import type { TemplateEditor } from './editor.svelte.js';
 	import { blockAt } from './ops.js';
+	import { formatMm } from '#lib/print/settings.svelte.js';
 	import BarcodeProps from './props/BarcodeProps.svelte';
 	import ColumnsProps from './props/ColumnsProps.svelte';
 	import CopyLabelProps from './props/CopyLabelProps.svelte';
@@ -23,6 +24,7 @@
 	const t = ru.templates;
 	const selected = $derived(editor.selected);
 	const block = $derived(selected === 'page' ? undefined : blockAt(editor.template, selected));
+	const picture = $derived(block?.print?.picture);
 	const key = $derived(selected === 'page' ? 'page' : selected.join('.'));
 </script>
 
@@ -33,6 +35,9 @@
 			<PageProps {editor} />
 		{:else if block}
 			<h2 class="title">{t.blockTypes[block.body.type]}</h2>
+			{#if picture && editor.sheet}
+				<p class="position">{t.sheetPosition(formatMm(picture.x_mm), formatMm(picture.y_mm))}</p>
+			{/if}
 			{#if block.body.type === 'text'}
 				<TextProps {editor} path={selected} />
 			{:else if block.body.type === 'fields'}
@@ -68,6 +73,11 @@
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-4);
+	}
+	.position {
+		margin: 0;
+		color: var(--text-2);
+		font-size: var(--text-sm);
 	}
 	.title {
 		margin: 0;

@@ -398,3 +398,39 @@ describe('convertible', () => {
 		expect(convertible(columns([barcode], []))).toBe(false);
 	});
 });
+
+describe('участок со свободными рисунками', () => {
+	const picture: Block = {
+		copies: 'both',
+		body: { type: 'logo', width_mm: 17, height_mm: 17, align: 'left' },
+		print: { band: false, keep_next: false, picture: { x_mm: 0, y_mm: 0, width_mm: 17 } }
+	};
+	const band: Block = {
+		...columns([text('Фирма')], [picture]),
+		print: { band: true, keep_next: false }
+	};
+	const t = tpl([band, text('Заголовок'), columns([], [])]);
+	it('не выпускает рисунок с координатами в поток и не дублирует на месте', () => {
+		const path = [0, 1, 0];
+		expect(canMove(t, path, [1])).toBe(false);
+		expect(canMove(t, path, [0, 0, 1])).toBe(false);
+		expect(moveBlock(t, path, [2, 0, 0])).toBe(t);
+		expect(duplicateBlock(t, path)).toBe(t);
+		expect(insertBlock(t, [0, 1, 1], picture)).toBe(t);
+		expect(duplicateBlock(t, [0]).blocks[1]).toEqual(band);
+	});
+	it('при добавлении и сортировке различает текстовую колонку и рисунки', () => {
+		expect(intoColumnTargets(t, [1]).map((item) => item.to)).toEqual([
+			[0, 0, 1],
+			[1, 0, 0],
+			[1, 1, 0]
+		]);
+		expect(moveBlock(t, [1], [0, 1, 0])).toBe(t);
+		expect(insertBlock(t, [0, 1, 1], text('Текст'))).toBe(t);
+		expect(placeForNew(t, [0, 1, 0], 'text')).toEqual([1]);
+		expect(placeForNew(t, [0, 0, 0], 'text')).toEqual([0, 0, 1]);
+		expect(placeForNew(t, [0, 0, 0], 'logo')).toEqual([1]);
+		expect(insertTextBlock(t, [0, 1, 0], 'Из файла').at).toEqual([1]);
+		expect(canMove(t, [0, 0, 0], [1])).toBe(true);
+	});
+});

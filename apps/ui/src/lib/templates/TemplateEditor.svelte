@@ -175,6 +175,7 @@
 		if (editor.canRedo) editor.transition(() => editor.redo());
 	}
 	let propertyPane: HTMLElement;
+	let blockList: ReturnType<typeof BlockList>;
 
 	// The template's undo and redo, outside the fields: in a field the browser undoes what is typed.
 	$effect(() => {
@@ -453,12 +454,14 @@
 			aria-label={t.blocks}
 			inert={locked || busy}
 		>
-			<BlockList {editor} />
+			<BlockList bind:this={blockList} {editor} />
 		</section>
 		<section class="pane preview" class:shown={pane === 'preview'} aria-label={t.preview}>
 			<TemplatePreview
 				{kind}
 				template={shown}
+				draft={sheet}
+				onmoved={(...args) => blockList.movedOnSheet(...args)}
 				onselect={sheet ? selectRegion : undefined}
 				enabled={!locked && !busy && !!info}
 				{selected}
