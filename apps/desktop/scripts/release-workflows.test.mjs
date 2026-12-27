@@ -167,6 +167,7 @@ test('части Playwright проверяют оба браузера и не �
 	assert.equal(play.env?.MW_E2E_PROJECT, '${{ matrix.project }}');
 	assert.equal(play.env?.MW_E2E_LAYOUT_SCREENSHOTS, '${{ vars.MW_E2E_LAYOUT_SCREENSHOTS }}');
 	const command = play.run;
+	assert.match(command, /(?:^|\s)--shuffle=\d+(?:\s|$)/, 'Для перемешивания файлов нужно фиксированное число');
 	assert.ok(command.includes('--project=${{ matrix.project }}'));
 	assert.ok(command.includes('--shard=${{ matrix.shard }}/' + shard.length));
 	const results = job.steps.find(step => step.uses?.startsWith('actions/upload-artifact@'));

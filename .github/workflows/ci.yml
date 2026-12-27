@@ -326,13 +326,15 @@ jobs:
           name: ui-build
           path: apps/ui/build
       # $GITHUB_WORKSPACE, not github.workspace: inside the container only the variable has the container's path.
+      # При алфавитном порядке длинный intake.spec.ts достаётся одному
+      # исполнителю в самом конце. Фиксируем воспроизводимый порядок файлов.
       - env:
           MW_E2E_PROJECT: ${{ matrix.project }}
           MW_E2E_LAYOUT_SCREENSHOTS: ${{ vars.MW_E2E_LAYOUT_SCREENSHOTS }}
         run: >-
           MW_E2E_SERVER_BIN="$GITHUB_WORKSPACE/mw-server-bin/mw-server"
           MW_E2E_FIXTURE_BIN="$GITHUB_WORKSPACE/mw-server-bin/examples/make_fixture"
-          npx playwright test --project=${{ matrix.project }} --shard=${{ matrix.shard }}/4
+          npx playwright test --project=${{ matrix.project }} --shard=${{ matrix.shard }}/4 --shuffle=1
       # При ошибке сохраняем снимок и трассировку. Полный набор для ручной проверки
       # добавляется по запросу через переменную репозитория MW_E2E_LAYOUT_SCREENSHOTS=1.
       - name: Upload e2e results
