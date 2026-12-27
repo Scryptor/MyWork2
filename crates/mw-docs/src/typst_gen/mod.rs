@@ -135,7 +135,6 @@ pub(crate) fn render_with_logo(
 }
 
 /// Предпросмотр с областями для редактора. Пользовательский код требует отдельного процесса.
-#[cfg(feature = "testing")]
 pub fn render_marked(
     template: &Template,
     data: &DocumentData,

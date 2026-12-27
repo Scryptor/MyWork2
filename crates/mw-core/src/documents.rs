@@ -440,6 +440,7 @@ impl Core {
             logo: data.logo.take(),
             docs: vec![data],
             output: output.into(),
+            include_regions: false,
             limits: job_limits(MAX_PAGES),
             pages: req.pages.clone(),
         };
@@ -495,6 +496,7 @@ impl Core {
             logo: self.firm_logo_png().await,
             docs,
             output: JobOutput::Pdf,
+            include_regions: false,
             limits: job_limits(MAX_BATCH_PAGES),
             pages: None,
         };
@@ -528,6 +530,7 @@ impl Core {
             logo,
             docs,
             output: output.into(),
+            include_regions: false,
             limits: job_limits(MAX_BATCH_PAGES),
             pages,
         };

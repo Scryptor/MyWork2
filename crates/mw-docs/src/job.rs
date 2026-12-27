@@ -5,13 +5,14 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use mw_domain::document_regions::EditorPage;
 use mw_domain::pages::PageSelection;
 use serde::{Deserialize, Serialize};
 
 use crate::fonts::{FontSet, shared};
 use crate::model::{Layout, Template};
 use crate::render::{DocsError, check_raster, merge};
-use crate::typst_gen::{DocumentData, RenderOptions, page_size, render_with_logo};
+use crate::typst_gen::{DocumentData, RenderOptions, page_size, render_marked, render_with_logo};
 
 /// Что построить: документы `docs` по шаблону `template`, подряд в одном файле.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -29,6 +30,9 @@ pub struct Job {
     /// без него читается как «все страницы».
     #[serde(default)]
     pub pages: Option<PageSelection>,
+    /// Карта редактора — только для предпросмотра всех страниц одного документа.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub include_regions: bool,
 }
 
 impl Job {
@@ -107,6 +111,8 @@ pub struct JobResult {
     pub barcode_text_only: bool,
     /// Рекомендуемая сторона слишком мелкого QR-кода на выбранных наклейках, мм.
     pub qr_min_size_mm: Option<u16>,
+    /// По одной карте на каждую страницу PNG, в порядке изображений.
+    pub editor_pages: Option<Vec<EditorPage>>,
     pub bytes: JobBytes,
 }
 
@@ -156,12 +162,21 @@ pub fn run_job_with_fonts(
             Ok(())
         }
     };
+    let render = if job.include_regions
+        && matches!(job.output, JobOutput::Png { .. })
+        && job.docs.len() == 1
+        && job.pages.is_none()
+    {
+        render_marked
+    } else {
+        render_with_logo
+    };
     let mut docs = Vec::with_capacity(job.docs.len());
     let mut total = 0;
     let mut barcode_text_only = false;
     for (i, data) in job.docs.iter().enumerate() {
         check_time()?;
-        let (doc, text_only) = render_with_logo(
+        let (doc, text_only) = render(
             &job.template,
             data,
             job.logo.as_deref(),
@@ -212,7 +227,7 @@ pub fn run_job_with_fonts(
 
 /// Для шаблонов и фиксированных форм действуют одни пределы и правила выбора страниц.
 pub(crate) fn export_rendered(
-    doc: crate::Rendered,
+    mut doc: crate::Rendered,
     pages: Option<&PageSelection>,
     output: JobOutput,
     limits: &JobLimits,
@@ -221,6 +236,7 @@ pub(crate) fn export_rendered(
     label_dpi: Option<u32>,
 ) -> Result<JobResult, DocsError> {
     doc.check_pages(pages)?;
+    let editor_pages = doc.take_editor_pages();
     let first = pages
         .and_then(|p| p.as_slice().first())
         .map_or(1, |&page| usize::from(page));
@@ -240,6 +256,7 @@ pub(crate) fn export_rendered(
         page_size_mm,
         barcode_text_only,
         qr_min_size_mm,
+        editor_pages,
         bytes,
     })
 }

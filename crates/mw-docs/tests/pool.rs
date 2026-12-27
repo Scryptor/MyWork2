@@ -51,6 +51,7 @@ fn job() -> Job {
             budget: Duration::from_secs(20),
         },
         pages: None,
+        include_regions: false,
     }
 }
 
@@ -152,6 +153,7 @@ fn fake_workers() {
     match result {
         Ok(result) => {
             assert_eq!(result.page_count, 1);
+            assert!(result.editor_pages.is_none(), "старый ответ без карты");
             assert!(
                 matches!(&result.bytes, JobBytes::Pdf(pdf) if pdf == b"%PDF-fake"),
                 "{:?}",

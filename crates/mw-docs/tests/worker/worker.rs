@@ -108,6 +108,7 @@ fn sticker_job(docs: usize, output: JobOutput) -> Job {
             budget: Duration::from_secs(60),
         },
         pages: None,
+        include_regions: false,
     }
 }
 
@@ -382,4 +383,43 @@ fn broken_input_is_refused() {
         refused(message(&json!("Ready")).as_slice()),
         io::ErrorKind::InvalidData
     );
+}
+
+#[test]
+fn editor_regions_through_worker() {
+    let mut job = sticker_job(1, JobOutput::Png { dpi: 72 });
+    job.include_regions = true;
+    job.template.blocks = vec![Block {
+        print: None,
+        copies: CopyFilter::Both,
+        body: BlockBody::TypstCode {
+            code: r#"Проба #v("order.number")"#.into(),
+        },
+    }];
+    job.docs[0]
+        .values
+        .insert("order.number".into(), "private-order".into());
+    let mut compilations = 0;
+    let local = run_job(&job, &mut |_| compilations += 1).unwrap();
+    assert_eq!(compilations, 1);
+    let replies = serve_all(&[hello(), run(&job)].concat());
+    assert_eq!(replies.len(), 3);
+    assert_eq!(replies[1].message, compiled(0));
+    let done = &replies[2];
+    let map = &done.message["Done"]["editor_pages"];
+    assert_eq!(map.as_array().unwrap().len(), done.frames.len());
+    assert_eq!(map[0]["regions"][0]["path"], json!([0]));
+    assert_eq!(map[0]["regions"][0]["part"], "block");
+    assert!(!map.to_string().contains("private-order"));
+    assert!(!format!("{local:?}").contains("private-order"));
+    assert_eq!(
+        *map,
+        serde_json::from_slice::<Value>(&serde_json::to_vec(&local.editor_pages).unwrap()).unwrap()
+    );
+    assert!(done.frames == png_pages(local));
+    job.include_regions = false;
+    job.output = JobOutput::Pdf;
+    let ordinary = serve_all(&[hello(), run(&job)].concat());
+    assert!(ordinary[2].message["Done"].get("editor_pages").is_none());
+    assert!(ordinary[2].frames[0].starts_with(b"%PDF"));
 }

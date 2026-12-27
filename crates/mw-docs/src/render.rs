@@ -223,6 +223,11 @@ impl Rendered {
         self.editor_pages.as_deref()
     }
 
+    /// Передаём карту в результат задания без копирования её областей.
+    pub(crate) fn take_editor_pages(&mut self) -> Option<Vec<EditorPage>> {
+        self.editor_pages.take()
+    }
+
     /// The laid-out document, for tests that look at the positions of what is printed.
     #[cfg(any(test, feature = "testing"))]
     pub fn document(&self) -> &PagedDocument {

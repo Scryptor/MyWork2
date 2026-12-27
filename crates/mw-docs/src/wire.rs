@@ -35,6 +35,7 @@
 use std::borrow::Cow;
 use std::io::{self, Read, Write};
 
+use mw_domain::document_regions::EditorPage;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
@@ -76,6 +77,9 @@ pub(crate) enum Reply {
         barcode_text_only: bool,
         #[serde(default)]
         qr_min_size_mm: Option<u16>,
+        /// Только при `include_regions`. Старые ответы не содержат карты.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        editor_pages: Option<Vec<EditorPage>>,
         format: Format,
         frames: usize,
     },

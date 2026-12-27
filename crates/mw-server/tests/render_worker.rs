@@ -61,6 +61,7 @@ fn code_job(code: &str, budget: Duration) -> Job {
             budget,
         },
         pages: None,
+        include_regions: false,
     }
 }
 
@@ -289,4 +290,36 @@ async fn http_preview_with_endless_code_times_out() {
             .unwrap()
             .unwrap();
     }
+}
+
+#[test]
+fn editor_regions_through_worker() {
+    let pool = pool(LIMITS);
+    let mut job = good_job();
+    let kind = DocumentKind::IntakeAct;
+    let mut template = standard_template(kind);
+    template.layout = mw_docs::model::Layout::SheetPerCopy;
+    template.blocks = job.template.blocks;
+    job.template = template;
+    job.docs = vec![sample_data(kind)];
+    job.output = JobOutput::Png { dpi: 72 };
+    job.include_regions = true;
+    let worker = pool.run(&job).unwrap();
+    let local = mw_docs::run_job(&job, &mut |_| {}).unwrap();
+    assert_eq!(worker.page_count, 2);
+    let pages = worker.editor_pages.as_ref().unwrap();
+    assert_eq!(pages.len(), worker.page_count);
+    assert_eq!(
+        pages[0].regions[0].role,
+        mw_domain::document_regions::PageRole::Service
+    );
+    assert_eq!(
+        pages[1].regions[0].role,
+        mw_domain::document_regions::PageRole::Client
+    );
+    assert_eq!(worker.editor_pages, local.editor_pages);
+    assert!(matches!((worker.bytes, local.bytes), (JobBytes::Png(a), JobBytes::Png(b)) if a == b));
+    let ordinary = pool.run(&good_job()).unwrap();
+    assert!(ordinary.editor_pages.is_none());
+    assert_eq!(pool.started_for_tests(), 1);
 }

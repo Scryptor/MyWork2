@@ -30,6 +30,7 @@ fn job(template: Template, docs: usize, output: JobOutput) -> Job {
             budget: Duration::from_secs(60),
         },
         pages: None,
+        include_regions: false,
     }
 }
 
@@ -340,7 +341,9 @@ fn job_round_trips_as_json() {
     // Задание без `pages` — все страницы: так читается и кадр, где выбора страниц нет.
     let mut without = serde_json::to_value(&job).unwrap();
     assert!(without.as_object_mut().unwrap().remove("pages").is_some());
+    assert!(without.get("include_regions").is_none());
     let back: Job = serde_json::from_value(without).unwrap();
+    assert!(!back.include_regions);
     assert_eq!(back.pages, None);
 
     // Логотип в JSON не входит: по проводу он идёт отдельно.
@@ -399,4 +402,23 @@ fn debug_never_contains_customer_data_or_logo_bytes() {
             assert!(!text.contains(secret), "утечка в Debug");
         }
     }
+}
+
+#[test]
+fn editor_regions_only_for_a_single_complete_png_preview() {
+    let mut task = job(sticker(), 1, JobOutput::Png { dpi: 72 });
+    let ordinary = run(&task).unwrap();
+    assert!(ordinary.editor_pages.is_none());
+    task.include_regions = true;
+    let marked = run(&task).unwrap();
+    assert!(pages(&marked) == pages(&ordinary));
+    assert!(!marked.editor_pages.unwrap()[0].regions.is_empty());
+    task.pages = Some(PageSelection::parse("1").unwrap());
+    assert!(run(&task).unwrap().editor_pages.is_none());
+    task.pages = None;
+    task.docs.push(sample_data(DocumentKind::Sticker));
+    assert!(run(&task).unwrap().editor_pages.is_none());
+    task.docs.pop();
+    task.output = JobOutput::Pdf;
+    assert!(run(&task).unwrap().editor_pages.is_none());
 }

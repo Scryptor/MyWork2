@@ -503,6 +503,7 @@ fn next_event(input: &mut impl Read) -> io::Result<Option<Event>> {
             page_size_mm,
             barcode_text_only,
             qr_min_size_mm,
+            editor_pages,
             format,
             frames,
         } => {
@@ -515,6 +516,12 @@ fn next_event(input: &mut impl Read) -> io::Result<Option<Event>> {
                 return Err(wire::protocol(format!(
                     "Done: {frames} кадров {format:?} на {page_count} страниц"
                 )));
+            }
+            if editor_pages
+                .as_ref()
+                .is_some_and(|maps| format != Format::Png || maps.len() != page_count)
+            {
+                return Err(wire::protocol("Done: карта не соответствует страницам PNG"));
             }
             let mut pages = Vec::new();
             for _ in 0..frames {
@@ -529,6 +536,7 @@ fn next_event(input: &mut impl Read) -> io::Result<Option<Event>> {
                 page_size_mm,
                 barcode_text_only,
                 qr_min_size_mm,
+                editor_pages,
                 bytes,
             })
         }
@@ -594,6 +602,7 @@ mod tests {
             page_size_mm: (58.0, 40.0),
             barcode_text_only: false,
             qr_min_size_mm: Some(13),
+            editor_pages: None,
             format,
             frames,
         }
@@ -609,6 +618,20 @@ mod tests {
         assert!(
             matches!(png, Ok(Some(Event::Done(JobResult { bytes: JobBytes::Png(ref p), qr_min_size_mm: Some(13), .. }))) if p == &[b"a".to_vec(), b"b".to_vec()])
         );
+    }
+
+    #[test]
+    fn editor_regions_must_match_png_pages() {
+        for format in [Format::Pdf, Format::Png] {
+            let mut reply = done(format, 1, 1);
+            if let Reply::Done { editor_pages, .. } = &mut reply {
+                *editor_pages = Some(Vec::new());
+            }
+            assert_eq!(
+                event(&reply, &[b"x"]).err().map(|e| e.kind()),
+                Some(io::ErrorKind::InvalidData)
+            );
+        }
     }
 
     #[test]
