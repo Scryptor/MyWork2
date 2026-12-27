@@ -308,9 +308,27 @@ async fn handoffs_survive_restore() -> Result<(), CoreError> {
     Ok(())
 }
 
+async fn open_old_for_backup(env: &Env, db: &DatabaseConnection) -> Result<Core, CoreError> {
+    use mw_db::entity::setting;
+    use sea_orm::Set;
+
+    // У работавшей программы уже был индекс. Во время подготовки старой копии
+    // нельзя строить его заново по моделям склада и заказов из новой схемы.
+    setting::Entity::insert(setting::ActiveModel {
+        key: Set("search_index_version".into()),
+        value: Set(mw_core::SEARCH_INDEX_VERSION.to_string()),
+    })
+    .exec(db)
+    .await?;
+    Ok(Core::open(db.clone(), clock(), "UTC")
+        .await?
+        .with_attachments_dir(env.data.clone())
+        .with_backups())
+}
+
 #[tokio::test]
 async fn handoffs_migrate_when_restoring_an_old_backup() -> Result<(), CoreError> {
-    use mw_db::entity::{audit_log, setting, stock_item};
+    use mw_db::entity::{audit_log, stock_item};
     use mw_domain::status::StatusKind;
     use sea_orm::{ActiveModelTrait, Set};
 
@@ -318,18 +336,7 @@ async fn handoffs_migrate_when_restoring_an_old_backup() -> Result<(), CoreError
         // Старая программа сохранила выданный заказ и два события в журнале.
         let db = mw_db::connect(&mw_db::sqlite_url(&env.data.join("mywork.db"))).await?;
         mw_db::migrate_up_to(&db, 34).await?;
-        // У работавшей программы уже был индекс. При подготовке старой копии
-        // нельзя строить его заново по модели склада из более новой схемы.
-        setting::ActiveModel {
-            key: Set("search_index_version".into()),
-            value: Set(mw_core::SEARCH_INDEX_VERSION.to_string()),
-        }
-        .insert(&db)
-        .await?;
-        let old = Core::open(db.clone(), clock(), "UTC")
-            .await?
-            .with_attachments_dir(env.data.clone())
-            .with_backups();
+        let old = open_old_for_backup(&env, &db).await?;
         let client = old
             .create_client(
                 &admin(),
@@ -1639,10 +1646,7 @@ async fn act_terms_restore_before_migration_fills_only_missing_contract() -> Res
         })
         .exec(&db)
         .await?;
-        let core = Core::open(db.clone(), clock(), "UTC")
-            .await?
-            .with_attachments_dir(env.data.clone())
-            .with_backups();
+        let core = open_old_for_backup(&env, &db).await?;
         let copy = core.create_backup(&admin(), BackupKind::Manual).await?;
         assert!(
             setting::Entity::find_by_id("intake_terms")

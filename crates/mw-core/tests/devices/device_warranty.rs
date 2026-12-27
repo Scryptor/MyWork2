@@ -581,7 +581,8 @@ async fn warranty_on_an_earlier_repair_uses_the_current_identification() -> Resu
                         related_version: None,
                         warranty: false,
                     }),
-                    serial: "BOARD-2".into(),
+                    serial: "001234567890123".into(),
+                    serial_kind: Some(mw_core::SerialKind::Sn),
                     color: "Чёрный".into(),
                     ..sample_new_order()
                 },
@@ -594,7 +595,8 @@ async fn warranty_on_an_earlier_repair_uses_the_current_identification() -> Resu
         let again = c
             .accept_warranty_case(a, source.id, source.version, complaint(&older))
             .await?;
-        assert_eq!(again.serial, "BOARD-2");
+        assert_eq!(again.serial, "001234567890123");
+        assert_eq!(again.serial_kind, Some(mw_core::SerialKind::Sn));
         assert_eq!(again.color, "Чёрный");
         assert_eq!(again.device.unwrap().related_order_id, Some(source.id));
         assert_eq!(c.get_order(a, source.id).await?.serial, "SCREEN-1");

@@ -106,6 +106,7 @@ async fn handoffs_survive_transfer() -> Result<(), CoreError> {
                 &who,
                 mw_core::NewOrder {
                     serial: "Тест-781".into(),
+                    serial_kind: Some(mw_core::SerialKind::Sn),
                     ..sample_new_order()
                 },
             )
@@ -133,6 +134,19 @@ async fn handoffs_survive_transfer() -> Result<(), CoreError> {
             },
         )
         .await?;
+        let order = core
+            .change_status(
+                &who,
+                order.id,
+                order.version,
+                status_id_by_name(&core, "Готов").await,
+            )
+            .await?;
+        let hidden_id = core
+            .order_history(&who, order.id, Default::default())
+            .await?
+            .items[0]
+            .id;
         let issued = core.issue_order(&who, order.id, order.version).await?;
         let back = core
             .undo_issue(
@@ -162,8 +176,25 @@ async fn handoffs_survive_transfer() -> Result<(), CoreError> {
                 },
             )
             .await?;
+        core.update_order(
+            &who,
+            order.id,
+            changed.version,
+            mw_core::OrderPatch {
+                status_visibility: Some(mw_core::StatusVisibilityPatch {
+                    audit_id: hidden_id,
+                    hidden: true,
+                }),
+                ..Default::default()
+            },
+        )
+        .await?;
         core.export_workshop(&who, &copy).await?;
         let db = mw_db::connect(&mw_db::sqlite_url(&copy.join("mywork.db"))).await?;
+        let restored = Core::open(db.clone(), t.clock.clone(), "UTC").await?;
+        let copied = restored.get_order(&who, order.id).await?;
+        assert_eq!(copied.hidden_status_ids, [hidden_id]);
+        assert_eq!(copied.serial_kind, Some(mw_core::SerialKind::Sn));
         let device = mw_db::entity::device::Entity::find_by_id(order.device.unwrap().device_id);
         assert_eq!(device.one(&db).await?.unwrap().note, "Старая плата");
         assert_eq!(

@@ -662,6 +662,45 @@ async fn migrate_orders_preserves_renamed_builtin_warranty_status() {
 }
 
 #[tokio::test]
+async fn serial_kind_migration_keeps_legacy_numbers_automatic() -> Result<(), DbErr> {
+    for (label, db) in mw_db::testing::all_backends_up_to(56).await {
+        let client_id = insert_client_row(&db, None).await;
+        let serial = "001234567890123";
+        old_order(
+            &db,
+            client_id,
+            order::ActiveModel {
+                serial: Set(serial.to_owned()),
+                ..Default::default()
+            },
+        )
+        .await;
+        mw_db::migrate(&db).await?;
+        mw_db::migrate(&db).await?;
+        let row = db
+            .query_one_raw(Statement::from_string(
+                db.get_database_backend(),
+                "SELECT serial, serial_kind FROM orders",
+            ))
+            .await?
+            .unwrap();
+        assert_eq!(row.try_get_by_index::<String>(0)?, serial, "{label}");
+        assert_eq!(row.try_get_by_index::<Option<String>>(1)?, None);
+        for sql in [
+            "UPDATE orders SET serial_kind = 'unknown'",
+            "UPDATE orders SET serial = '', serial_kind = 'sn'",
+        ] {
+            assert_constraint(
+                label,
+                sqlx::error::ErrorKind::CheckViolation,
+                db.execute_unprepared(sql).await,
+            );
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn partner_order_number_migration_keeps_old_orders() -> Result<(), DbErr> {
     for (label, db) in mw_db::testing::all_backends_up_to(46).await {
         let client_id = insert_client_row(&db, None).await;

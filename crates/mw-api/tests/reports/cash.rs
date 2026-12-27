@@ -37,6 +37,19 @@ async fn cash_authorization_validation_and_export() {
             .await;
         let spend = json!({"request_key":"spend","operation":{"kind":"expense","point_id":0,"day":"2026-11-11","amount":1955000,"method":"card","category":"Закупка запчастей","contact":"Поставщик","note":"10 шт."}});
         let preview = "/api/v1/cash/warranty-refund/1";
+        let opening = "/api/v1/cash/opening?day=2026-11-12&point_id=0&limit=1&offset=2";
+        assert_eq!(t.get(opening, None).await.status, 401);
+        assert_eq!(t.get(opening, Some(&old)).await.status, 403);
+        for (query, status) in [
+            ("", 400),
+            ("day=2026-11-12&search=1", 400),
+            ("day=2026-11-12&point_id=-1", 422),
+            ("day=2026-11-12&limit=501", 422),
+            ("day=2026-11-12&offset=9223372036854775808", 422),
+        ] {
+            let url = format!("/api/v1/cash/opening?{query}");
+            assert_eq!(t.get(&url, Some(&viewer)).await.status, status, "{url}");
+        }
         assert_eq!(t.get(preview, None).await.status, 401);
         assert_eq!(t.get(preview, Some(&viewer)).await.status, 403);
         assert_eq!(t.get(preview, Some(&full)).await.status, 404);
@@ -88,6 +101,13 @@ async fn cash_authorization_validation_and_export() {
         assert_eq!(report.body["items"].as_array().unwrap().len(), 1);
         assert_eq!(report.body["totals"]["closing"], 4380000);
         assert_eq!(report.body["selected"]["income"], 6335000);
+        let detail = t.get(opening, Some(&viewer)).await;
+        assert_eq!(detail.status, 200);
+        assert_eq!(detail.body["amount"], 4380000);
+        assert_eq!(detail.body["total"], 3);
+        assert_eq!(detail.body["items"].as_array().unwrap().len(), 1);
+        assert_eq!(detail.body["items"][0]["id"], saved.body["id"]);
+        assert_eq!(detail.body["items"][0]["can_reverse"], false);
         let (status, headers, bytes) = t
             .get_raw("/api/v1/cash/xlsx?method=cash&limit=1", &owner)
             .await;

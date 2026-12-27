@@ -1,5 +1,8 @@
 //! Итоги считаются на том же снимке, что и страница журнала. Денежные суммы не проходят через float.
-use super::{CashBook, CashFilter, CashGroup, CashLine, CashTotals, add, invalid, neg};
+use super::{
+    CashBook, CashFilter, CashGroup, CashLine, CashOpening, CashOpeningQuery, CashTotals, add,
+    invalid, neg,
+};
 use crate::{Actor, Core, CoreError};
 use chrono::NaiveDate;
 use mw_db::entity::{cash_entry as entry, service_point, stock_operation};
@@ -8,7 +11,8 @@ use mw_domain::{
     search::normalize_search,
 };
 use sea_orm::{
-    ColumnTrait, Condition, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
+    ColumnTrait, Condition, DatabaseTransaction, EntityTrait, PaginatorTrait, QueryFilter,
+    QueryOrder, QuerySelect,
 };
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -37,6 +41,38 @@ pub(super) fn point_scope(id: i64) -> Condition {
     Condition::any()
         .add(entry::Column::PointId.eq(id))
         .add(entry::Column::TargetPointId.eq(id))
+}
+
+fn point_entries(point: Option<i64>) -> sea_orm::Select<entry::Entity> {
+    let mut query = entry::Entity::find();
+    if let Some(id) = point {
+        query = query.filter(point_scope(id));
+    }
+    query
+}
+
+fn cash_page(
+    point: Option<i64>,
+    limit: Option<u64>,
+    offset: Option<u64>,
+) -> Result<(u64, u64), CoreError> {
+    let (limit, offset) = (limit.unwrap_or(50), offset.unwrap_or(0));
+    crate::page::validate_page(limit, offset)?;
+    if point.is_some_and(|id| id < 0) {
+        return Err(invalid("point_id", "Неизвестная точка"));
+    }
+    Ok((limit, offset))
+}
+
+async fn point_names(tx: &DatabaseTransaction) -> Result<Names, CoreError> {
+    let mut names: Names = service_point::Entity::find()
+        .all(tx)
+        .await?
+        .into_iter()
+        .map(|p| (p.id, crate::reports::point_title(&p.name, p.archived)))
+        .collect();
+    names.insert(0, "Без точки".into());
+    Ok(names)
 }
 
 fn name(names: &Names, id: i64) -> String {
@@ -170,6 +206,38 @@ impl CashTotals {
     }
 }
 
+/// Сводка показывает сверки первого дня и в журнале, поэтому отбирает их отдельно.
+fn opening_parts(day: NaiveDate) -> (Condition, Condition) {
+    let history = Condition::all().add(entry::Column::Day.lt(day));
+    let first = Condition::all()
+        .add(entry::Column::Kind.eq(CashKind::Opening.as_str()))
+        .add(entry::Column::Day.eq(day));
+    (history, first)
+}
+
+fn opening_entries(point: Option<i64>, day: NaiveDate) -> sea_orm::Select<entry::Entity> {
+    let (history, first) = opening_parts(day);
+    let mut query = point_entries(point)
+        .filter(Condition::any().add(history).add(first))
+        .filter(entry::Column::Amount.ne(0));
+    // У перевода и его сторно нет вклада в остаток всей сети.
+    if point.is_none() {
+        query = query.filter(entry::Column::TargetPointId.is_null());
+    }
+    query
+}
+
+async fn opening_amount(
+    tx: &DatabaseTransaction,
+    query: sea_orm::Select<entry::Entity>,
+    point: Option<i64>,
+) -> Result<Money, CoreError> {
+    balances(tx, query)
+        .await?
+        .into_iter()
+        .try_fold(Money::ZERO, |total, row| add(total, row.delta(point)?))
+}
+
 /// Сверка на начало дня под блокировкой писателя.
 pub(super) async fn opening(
     tx: &DatabaseTransaction,
@@ -177,23 +245,11 @@ pub(super) async fn opening(
     day: NaiveDate,
     method: Option<PaymentMethod>,
 ) -> Result<Money, CoreError> {
-    let query = entry::Entity::find()
-        .filter(point_scope(id))
-        .filter(match method {
-            Some(method) => entry::Column::Method.eq(method.as_str()),
-            None => entry::Column::Method.is_null(),
-        })
-        .filter(
-            Condition::any().add(entry::Column::Day.lt(day)).add(
-                Condition::all()
-                    .add(entry::Column::Kind.eq(CashKind::Opening.as_str()))
-                    .add(entry::Column::Day.eq(day)),
-            ),
-        );
-    balances(tx, query)
-        .await?
-        .into_iter()
-        .try_fold(Money::ZERO, |total, row| add(total, row.delta(Some(id))?))
+    let query = opening_entries(Some(id), day).filter(match method {
+        Some(method) => entry::Column::Method.eq(method.as_str()),
+        None => entry::Column::Method.is_null(),
+    });
+    opening_amount(tx, query, Some(id)).await
 }
 
 /// Те же условия, что у `Turnover::selected`, для получения самих строк журнала.
@@ -410,6 +466,41 @@ async fn mark_reversed(tx: &DatabaseTransaction, lines: &mut [CashLine]) -> Resu
 }
 
 impl Core {
+    pub async fn cash_opening(
+        &self,
+        actor: &Actor,
+        f: &CashOpeningQuery,
+    ) -> Result<CashOpening, CoreError> {
+        actor.require(Permission::CashView)?;
+        let (limit, offset) = cash_page(f.point_id, f.limit, f.offset)?;
+        let tx = crate::core::read_snapshot(&self.db).await?;
+        let query = opening_entries(f.point_id, f.day);
+        let amount = opening_amount(&tx, query.clone(), f.point_id).await?;
+        let total = query.clone().count(&tx).await?;
+        let names = point_names(&tx).await?;
+        let rows = query
+            .order_by_desc(entry::Column::Day)
+            .order_by_desc(entry::Column::Id)
+            .offset(offset)
+            .limit(limit)
+            .all(&tx)
+            .await?;
+        let mut items = Vec::with_capacity(rows.len());
+        for row in rows {
+            let kind = kind(&row)?;
+            let delta = Balance::from(&row).delta(f.point_id)?;
+            let mut item = line(row, kind, &names, delta)?;
+            item.can_reverse = false;
+            items.push(item);
+        }
+        tx.rollback().await?;
+        Ok(CashOpening {
+            amount,
+            total,
+            items,
+        })
+    }
+
     pub async fn cash_book(
         &self,
         actor: &Actor,
@@ -426,11 +517,7 @@ impl Core {
     ) -> Result<CashBook, CoreError> {
         actor.require(Permission::CashView)?;
         crate::reports::check_period(f.from, f.to)?;
-        let (limit, offset) = (f.limit.unwrap_or(50), f.offset.unwrap_or(0));
-        crate::page::validate_page(limit, offset)?;
-        if f.point_id.is_some_and(|id| id < 0) {
-            return Err(invalid("point_id", "Неизвестная точка"));
-        }
+        let (limit, offset) = cash_page(f.point_id, f.limit, f.offset)?;
         if f.method
             .as_deref()
             .is_some_and(|m| m != "unknown" && m.parse::<PaymentMethod>().is_err())
@@ -439,40 +526,24 @@ impl Core {
         }
         let search = normalize_search(f.search.as_deref().unwrap_or(""));
         let tx = crate::core::read_snapshot(&self.db).await?;
-        let mut names: Names = service_point::Entity::find()
-            .all(&tx)
-            .await?
-            .into_iter()
-            .map(|p| (p.id, crate::reports::point_title(&p.name, p.archived)))
-            .collect();
-        names.insert(0, "Без точки".into());
+        let names = point_names(&tx).await?;
         let mut view = Overview::default();
-        let mut query = entry::Entity::find();
-        if let Some(id) = f.point_id {
-            query = query.filter(point_scope(id));
-        }
-        if let Some(start) = f.from {
-            let history = query.clone().filter(entry::Column::Day.lt(start));
-            for balance in balances(&tx, history).await? {
-                view.collect_balance(balance, CashKind::Opening, f.point_id, true)?;
-            }
-            query = query.filter(entry::Column::Day.gte(start));
-        }
+        let mut query = point_entries(f.point_id);
         if let Some(end) = f.to {
             query = query.filter(entry::Column::Day.lte(end));
         }
-        // Начальная сверка первого дня входит во входящий остаток. Позднейшие
-        // сверки в том же периоде остаются корректировками.
-        let page_only = !export && search.is_empty();
         let mut period = query.clone();
+        let page_only = !export && search.is_empty();
         if let Some(start) = f.from {
-            let first = Condition::all()
-                .add(entry::Column::Kind.eq(CashKind::Opening.as_str()))
-                .add(entry::Column::Day.eq(start));
+            let (history, first) = opening_parts(start);
+            for balance in balances(&tx, query.clone().filter(history)).await? {
+                view.collect_balance(balance, CashKind::Opening, f.point_id, true)?;
+            }
             for group in turnovers(&tx, query.clone().filter(first.clone())).await? {
                 view.collect(group, f, true, page_only)?;
             }
-            period = period.filter(first.not());
+            query = query.filter(entry::Column::Day.gte(start));
+            period = query.clone().filter(first.not());
         }
         for group in turnovers(&tx, period).await? {
             view.collect(group, f, false, page_only)?;

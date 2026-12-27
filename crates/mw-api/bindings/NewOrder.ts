@@ -4,6 +4,7 @@ import type { ClientRef } from "./ClientRef";
 import type { DeviceSelection } from "./DeviceSelection";
 import type { Money } from "./Money";
 import type { PaymentMethod } from "./PaymentMethod";
+import type { SerialKind } from "./SerialKind";
 
 /**
  * Данные приёма устройства. Чек-лист необязателен. Фото в нём должны принадлежать этому черновику.
@@ -49,6 +50,10 @@ model: string,
  * Серийный номер.
  */
 serial: string, 
+/**
+ * Без явного типа применяется автоматическое распознавание.
+ */
+serial_kind?: SerialKind | null, 
 /**
  * Цвет.
  */

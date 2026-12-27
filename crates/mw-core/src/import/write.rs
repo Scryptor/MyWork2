@@ -5,10 +5,10 @@ use std::collections::{HashMap, HashSet};
 use mw_db::entity::{
     assignment, assignment_notice, attachment, audit_log, client, client_phone, diagnostic,
     dictionary_item, legacy_import, legacy_row, order, order_comment, order_event_time,
-    order_handoff, order_part, order_payment, order_rate_source, order_tracking, payment_request,
-    returned_part_request, role, service_point, session, setting, status, stock_balance,
-    stock_category, stock_compatibility, stock_entry_request, stock_item, stock_offer, stock_place,
-    stock_rack, user,
+    order_handoff, order_hidden_status, order_part, order_payment, order_rate_source,
+    order_tracking, payment_request, returned_part_request, role, service_point, session, setting,
+    status, stock_balance, stock_category, stock_compatibility, stock_entry_request, stock_item,
+    stock_offer, stock_place, stock_rack, user,
 };
 use mw_db::ids::{IdTable, set_next_id};
 use mw_domain::act_terms::initial_terms;
@@ -348,6 +348,9 @@ async fn wipe(conn: &impl ConnectionTrait) -> Result<(), CoreError> {
     legacy_import::Entity::delete_many().exec(conn).await?;
     order_tracking::Entity::delete_many().exec(conn).await?;
     order_event_time::Entity::delete_many().exec(conn).await?;
+    order_hidden_status::Entity::delete_many()
+        .exec(conn)
+        .await?;
     order_handoff::Entity::delete_many().exec(conn).await?;
     audit_log::Entity::delete_many().exec(conn).await?;
     order_comment::Entity::delete_many().exec(conn).await?;
@@ -628,6 +631,7 @@ async fn write_orders(
             brand: o.brand.clone(),
             model: o.model.clone(),
             serial: o.serial.clone(),
+            serial_kind: None,
             color: o.color.clone(),
             device_password: String::new(),
             // В MyWork 2 графического ключа не было.

@@ -70,6 +70,7 @@ function history(version: number, note: string): DeviceHistory {
 			model,
 			color,
 			serial,
+			serial_kind: null,
 			previous_serials: [],
 			open_order_id: 7,
 			active_warranties: []

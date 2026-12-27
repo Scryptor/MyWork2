@@ -341,6 +341,21 @@ describe('createPaletteSearch', () => {
 });
 
 describe('loadRecent', () => {
+	it('сохраняет тип цифрового серийного номера в недавних заказах', async () => {
+		const serial = '001234567890123';
+		const rows = await loadRecent([5], {
+			getOrder: async (id) => order(id, { serial, serial_kind: 'sn' }),
+			getClient: async (id) => client(id)
+		});
+		expect(rows[0]).toMatchObject({ serial, serial_kind: 'sn' });
+	});
+
+	it('оставляет тип пустым в недавнем заказе со старого сервера', () => {
+		const old = order(5);
+		Reflect.deleteProperty(old, 'serial_kind');
+		expect(listItemOf(old, null).serial_kind).toBeNull();
+	});
+
 	it('сохраняет приёмщика и выдающего при загрузке недавнего заказа', async () => {
 		const received_by = { user_id: 3, name: 'Ирина', at: '2026-12-01T10:00:00' };
 		const issued_by = { user_id: 7, name: 'Олег', at: '2026-12-01T13:00:00' };

@@ -63,8 +63,8 @@ pub use backups::{
     BackupSettingsPatch,
 };
 pub use cash::{
-    CashBook, CashCommand, CashFilter, CashGroup, CashLine, CashOperation, CashPosted, CashShift,
-    CashTotals, WarrantyPayment, WarrantyRefund,
+    CashBook, CashCommand, CashFilter, CashGroup, CashLine, CashOpening, CashOpeningQuery,
+    CashOperation, CashPosted, CashShift, CashTotals, WarrantyPayment, WarrantyRefund,
 };
 pub use checklists::{
     Checklist, ChecklistDevice, ChecklistItem, ChecklistOutline, ChecklistPhoto, ChecklistPosition,
@@ -103,6 +103,7 @@ pub use mobile::{
     MobileUpload,
 };
 pub use mw_domain::issue::NoRepairOutcome;
+pub use mw_domain::serial::SerialKind;
 #[cfg(feature = "testing")]
 pub use orders::LegacyWarrantyCase;
 pub use orders::{
@@ -114,7 +115,7 @@ pub use orders::{
     OrderListItem, OrderPatch, OrderPayment, OrderPayments, OrderSettlement, OrderSort,
     OrderSortField, OrderSummary, OrderValueField, OrderWarrantyCase, PaymentStatus,
     PaymentStatusRequest, SettlementAction, SettlementRequest, StatusChange, StatusCount,
-    StatusDatePatch, WarrantyDecision, WithoutRepair,
+    StatusDatePatch, StatusVisibilityPatch, WarrantyDecision, WithoutRepair,
 };
 pub use page::{Page, PageRequest};
 pub use reports::{

@@ -258,6 +258,7 @@ export function listItemOf(o: Order, c: Client | null): PaletteOrder {
 		brand: o.brand,
 		model: o.model,
 		serial: o.serial,
+		serial_kind: o.serial_kind ?? null,
 		malfunction: o.malfunction,
 		master: o.master,
 		master_user_id: o.master_user_id,

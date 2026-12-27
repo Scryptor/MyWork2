@@ -21,6 +21,7 @@ pub mod order_comment;
 pub mod order_device;
 pub mod order_event_time;
 pub mod order_handoff;
+pub mod order_hidden_status;
 pub mod order_part;
 pub mod order_payment;
 pub mod order_rate_source;

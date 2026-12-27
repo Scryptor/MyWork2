@@ -56,6 +56,7 @@ const NULLABLE: &[(&str, &str)] = &[
     ("OrderPatch", "client_part"),
     ("OrderPatch", "client_part_info"),
     ("OrderPatch", "partner_order_number"),
+    ("OrderPatch", "serial_kind"),
     ("OrderPatch", "checklist"),
     ("OrderPatch", "outgoing_checklist"),
     ("OrderPatch", "estimate_from"),
@@ -218,6 +219,8 @@ fn response_types_are_complete_and_hide_secrets() {
     for decl in [
         Order::decl(&c),
         OrderListItem::decl(&c),
+        mw_core::DeviceSummary::decl(&c),
+        mw_core::CashOpening::decl(&c),
         Client::decl(&c),
         User::decl(&c),
         Role::decl(&c),
@@ -328,7 +331,14 @@ where
     let mut expected = props.clone();
     let decl = T::decl(&cfg());
     if name == "NewOrder" {
-        // Прежние клиенты API не передают номер партнёра, чек-лист и отметку о запчасти.
+        // Прежние клиенты API не передают тип номера, номер партнёра, чек-лист и отметку о запчасти.
+        assert!(expected.remove("serial_kind"));
+        assert_eq!(ts_field_type(&decl, "serial_kind"), "SerialKind | null");
+        assert!(
+            schema["properties"]["serial_kind"]
+                .to_string()
+                .contains("\"null\"")
+        );
         assert!(expected.remove("partner_order_number"));
         assert_eq!(
             ts_field_type(&decl, "partner_order_number"),
@@ -430,11 +440,13 @@ fn payments_without_optional_details_round_trip() {
     let order = serde_json::to_value(NewOrder::default()).unwrap();
     assert!(order.get("payment_time").is_none());
     assert!(order.get("payment_method").is_none());
+    assert!(order.get("serial_kind").is_none());
     assert!(serde_json::from_value::<NewOrder>(order).is_ok());
 }
 
 #[test]
 fn request_bodies_agree_on_required_fields() {
+    check_new::<mw_core::StatusVisibilityPatch>(json!({"audit_id":17,"hidden":true}));
     check_new::<mw_core::IssueSettlement>(json!({"kind":"waived","reason":"Гарантия"}));
     check_new::<mw_core::BuyoutRequest>(
         json!({"amount":100,"reason":"Выкуп","diagnostic_price":0,"master_user_id":null}),
@@ -501,7 +513,7 @@ fn request_bodies_agree_on_required_fields() {
         "received_at":"2026-11-10T19:50:00",
         "client": { "existing": 1 }, "service_point_id": null, "status_id": null,
         "partner_order_number":null,
-        "device_type": "", "brand": "", "model": "", "serial": "", "color": "",
+        "device_type": "", "brand": "", "model": "", "serial": "", "serial_kind":null, "color": "",
         "device_password": "", "device_pattern": "", "completeness": "", "device_condition": "", "client_part": null,
         "malfunction": "", "internal_comment": "", "master_user_id": null, "estimate_from": null,
         "estimate_to": null,
@@ -575,6 +587,8 @@ where
 
 #[test]
 fn code_enums_use_wire_codes_everywhere() {
+    use mw_core::SerialKind;
+    check_code_enum(&[SerialKind::Imei, SerialKind::Sn], &["imei", "sn"]);
     use mw_domain::cash::CashKind as C;
     check_code_enum(
         &[

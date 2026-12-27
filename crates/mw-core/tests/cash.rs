@@ -5,7 +5,8 @@ mod common;
 use chrono::Duration;
 use common::{actor_with, admin, assert_validation, cores, count_audit, sample_new_order};
 use mw_core::{
-    CashCommand, CashFilter, CoreError, IssueRequest, NewOrder, NewOrderPayment, OrderPatch,
+    CashCommand, CashFilter, CashOpeningQuery, CoreError, IssueRequest, NewOrder, NewOrderPayment,
+    OrderPatch,
 };
 use mw_domain::money::Money;
 use mw_domain::payment::PaymentMethod::{Card, Cash};
@@ -679,6 +680,191 @@ async fn old_unverified_payment_requires_review() -> Result<(), CoreError> {
                 .is_err()
         );
         assert_eq!(c.cash_book(&a, &CashFilter::default()).await?, book);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn empty_january_explains_the_opening_in_stable_read_only_pages() -> Result<(), CoreError> {
+    for t in cores().await {
+        let c = &t.core;
+        let a = admin();
+        let viewer = actor_with(&[Permission::CashView]);
+        let order = c
+            .create_order(
+                &a,
+                NewOrder {
+                    prepayment: rub(10_000),
+                    request_key: Some("first-payment".into()),
+                    ..sample_new_order()
+                },
+            )
+            .await?;
+        let income = c.post_cash(&a, movement("income", 0, 3_000, false)).await?;
+        let expense = c.post_cash(&a, movement("expense", 0, 400, true)).await?;
+        // Сверка при открытии смены не двигает деньги и не занимает место на странице.
+        let shift = command(
+            "shift",
+            json!({"kind":"open_shift","point_id":0,"counted":rub(3_000),"note":""}),
+        );
+        c.post_cash(&a, shift).await?;
+        let day = "2027-01-01".parse().unwrap();
+        let book = c
+            .cash_book(
+                &viewer,
+                &CashFilter {
+                    from: Some(day),
+                    to: Some("2027-01-31".parse().unwrap()),
+                    ..at(0)
+                },
+            )
+            .await?;
+        assert_eq!((book.total, book.totals.opening), (0, rub(12_600)));
+        let mut query = CashOpeningQuery {
+            day,
+            point_id: Some(0),
+            limit: Some(2),
+            offset: None,
+        };
+        assert!(matches!(
+            c.cash_opening(&actor_with(&[Permission::Cash]), &query)
+                .await,
+            Err(CoreError::Forbidden(Permission::CashView))
+        ));
+        let first = c.cash_opening(&viewer, &query).await?;
+        query.offset = Some(2);
+        let second = c.cash_opening(&viewer, &query).await?;
+        for page in [&first, &second] {
+            assert_eq!((page.total, page.amount), (3, book.totals.opening));
+            assert!(
+                page.items
+                    .iter()
+                    .all(|l| !l.can_reverse && l.refundable == Money::ZERO)
+            );
+        }
+        assert_eq!(
+            first
+                .items
+                .iter()
+                .map(|l| (l.id, l.amount))
+                .collect::<Vec<_>>(),
+            [(expense, rub(-400)), (income, rub(3_000))]
+        );
+        assert_eq!(second.items.len(), 1);
+        let payment = &second.items[0];
+        assert_eq!(
+            (payment.order_id, payment.method, payment.amount),
+            (Some(order.id), None, rub(10_000))
+        );
+        query.offset = Some(3);
+        let end = c.cash_opening(&viewer, &query).await?;
+        assert!(end.items.is_empty());
+        assert_eq!((end.total, end.amount), (3, rub(12_600)));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn opening_scopes_transfers_reversals_and_first_day_reconciliation() -> Result<(), CoreError>
+{
+    for t in cores().await {
+        let c = &t.core;
+        let a = admin();
+        let p = c.create_service_point(&a, "Центр").await?.id;
+        let transfer = c
+            .post_cash(
+                &a,
+                command(
+                    "transfer",
+                    json!({
+                        "kind":"transfer","day":c.now().date(),"point_id":p,"target_point_id":0,
+                        "method":"cash","amount":12_345,"note":"На запчасти"
+                    }),
+                ),
+            )
+            .await?;
+        let income = c.post_cash(&a, movement("income", p, 500, false)).await?;
+        let reversal = c
+            .post_cash(
+                &a,
+                command(
+                    "cancel",
+                    json!({
+                        "kind":"reverse","entry_id":income,"note":"Ошибочный приход"
+                    }),
+                ),
+            )
+            .await?;
+        t.clock.advance(Duration::days(1));
+        let day = c.now().date();
+        let adjustment = c
+            .post_cash(
+                &a,
+                command(
+                    "count",
+                    json!({
+                        "kind":"opening","day":day,"point_id":0,"method":"cash",
+                        "expected":12_345,"counted":12_346,"note":"Пересчитали"
+                    }),
+                ),
+            )
+            .await?;
+        c.create_order(
+            &a,
+            NewOrder {
+                prepayment: rub(100),
+                request_key: Some("today".into()),
+                ..sample_new_order()
+            },
+        )
+        .await?;
+        for (point_id, amount, rows) in [
+            (
+                None,
+                1,
+                vec![(adjustment, 1), (reversal, -50_000), (income, 50_000)],
+            ),
+            (
+                Some(p),
+                -12_345,
+                vec![(reversal, -50_000), (income, 50_000), (transfer, -12_345)],
+            ),
+            (Some(0), 12_346, vec![(adjustment, 1), (transfer, 12_345)]),
+        ] {
+            let book = c
+                .cash_book(
+                    &a,
+                    &CashFilter {
+                        from: Some(day),
+                        point_id,
+                        search: Some("нет совпадений".into()),
+                        ..Default::default()
+                    },
+                )
+                .await?;
+            let detail = c
+                .cash_opening(
+                    &a,
+                    &CashOpeningQuery {
+                        day,
+                        point_id,
+                        limit: None,
+                        offset: None,
+                    },
+                )
+                .await?;
+            assert_eq!(detail.amount, Money::from_kopecks(amount));
+            assert_eq!(detail.amount, book.totals.opening);
+            assert_eq!(detail.total, rows.len() as u64);
+            assert_eq!(
+                detail
+                    .items
+                    .iter()
+                    .map(|l| (l.id, l.amount.kopecks()))
+                    .collect::<Vec<_>>(),
+                rows
+            );
+        }
     }
     Ok(())
 }

@@ -10,6 +10,12 @@ const invalidIds = (invalid: (order: OrderListItem) => boolean) =>
 	orders.filter(invalid).map((order) => order.id);
 
 describe('makeOrders', () => {
+	it('сохраняет тип сгенерированного номера и оставляет его пустым без номера', () => {
+		expect(orders.find((o) => o.serial === '')?.serial_kind).toBeNull();
+		expect(orders.find((o) => o.serial.startsWith('S'))?.serial_kind).toBe('sn');
+		expect(orders.find((o) => o.serial.startsWith('35'))?.serial_kind).toBe('imei');
+	});
+
 	it('готовит дополнительные поля для строк витрины с прежними данными о приёме и оплате', () => {
 		for (const row of orders.slice(0, 20)) {
 			expect(row.details).toMatchObject({

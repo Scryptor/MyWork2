@@ -306,21 +306,30 @@ impl Core {
         // После замены платы или корпуса старый заказ остаётся основанием проверки,
         // но в новом акте нужны идентификаторы из последнего приёма устройства.
         use order::Column as O;
-        let (device_type, brand, model, color, serial) = super::members(&case.device_id)
-            .select_only()
-            .columns([O::DeviceType, O::Brand, O::Model, O::Color, O::Serial])
-            .order_by_desc(O::ReceivedAt)
-            .order_by_desc(O::Id)
-            .into_tuple::<(String, String, String, String, String)>()
-            .one(&self.db)
-            .await?
-            .unwrap_or((
-                source.device_type,
-                source.brand,
-                source.model,
-                source.color,
-                source.serial,
-            ));
+        let (device_type, brand, model, color, serial, serial_kind) =
+            super::members(&case.device_id)
+                .select_only()
+                .columns([
+                    O::DeviceType,
+                    O::Brand,
+                    O::Model,
+                    O::Color,
+                    O::Serial,
+                    O::SerialKind,
+                ])
+                .order_by_desc(O::ReceivedAt)
+                .order_by_desc(O::Id)
+                .into_tuple::<(String, String, String, String, String, Option<String>)>()
+                .one(&self.db)
+                .await?
+                .unwrap_or((
+                    source.device_type,
+                    source.brand,
+                    source.model,
+                    source.color,
+                    source.serial,
+                    source.serial_kind,
+                ));
         self.create_order(
             actor,
             NewOrder {
@@ -331,6 +340,7 @@ impl Core {
                 model,
                 color,
                 serial,
+                serial_kind: crate::orders::types::serial_kind(serial_kind.as_deref()),
                 malfunction: case.complaint,
                 received_at: case.at,
                 request_key: Some(case.request_key),

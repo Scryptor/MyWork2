@@ -38,6 +38,26 @@ pub struct CashFilter {
     pub offset: Option<u64>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, TS, ToSchema, utoipa::IntoParams)]
+#[serde(deny_unknown_fields)]
+#[ts(optional_fields)]
+#[into_params(parameter_in = Query)]
+pub struct CashOpeningQuery {
+    pub day: NaiveDate,
+    /// Без фильтра — сеть, 0 — касса без привязки к точке.
+    pub point_id: Option<i64>,
+    pub limit: Option<u64>,
+    pub offset: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, TS, ToSchema)]
+pub struct CashOpening {
+    /// Остаток по всем страницам.
+    pub amount: Money,
+    pub total: u64,
+    pub items: Vec<CashLine>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, TS, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CashCommand {

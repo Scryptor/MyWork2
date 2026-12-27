@@ -9,6 +9,18 @@ export type ServerInfo = {
  */
 cash_ledger: boolean, 
 /**
+ * Расшифровка остатка на начало периода.
+ */
+cash_opening: boolean, 
+/**
+ * Скрытие и восстановление промежуточных переходов в карточке заказа.
+ */
+status_visibility: boolean, 
+/**
+ * Явный выбор IMEI или S/N при приёме и правке заказа.
+ */
+serial_kind: boolean, 
+/**
  * Списание, возврат поставщику и закупка одной операцией вместе с кассой.
  */
 stock_operations: boolean, 

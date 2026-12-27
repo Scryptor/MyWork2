@@ -21,6 +21,64 @@ fn again(o: &Order) -> NewOrder {
 }
 
 #[tokio::test]
+async fn repeat_intake_keeps_the_selected_number_and_kind_and_rejects_a_stale_choice()
+-> Result<(), CoreError> {
+    use mw_core::SerialKind::{Imei, Sn};
+    for t in cores().await {
+        let c = &t.core;
+        let a = &admin();
+        let first = c
+            .create_order(
+                a,
+                NewOrder {
+                    serial: "001234567890123".into(),
+                    serial_kind: Some(Sn),
+                    ..sample_new_order()
+                },
+            )
+            .await?;
+        let filter = DeviceFilter {
+            client_id: Some(first.client_id),
+            query: first.serial.clone(),
+            serial_only: true,
+        };
+        let list = c.list_devices(a, &filter, PageRequest::default()).await?;
+        assert_eq!(list.total, 1);
+        let selected = &list.items[0];
+        assert_eq!(selected.serial_kind, Some(Sn));
+        assert_eq!(selected.serial, first.serial);
+        let mut next = again(&first);
+        next.serial = selected.serial.clone();
+        next.serial_kind = selected.serial_kind;
+        next.device.as_mut().unwrap().confirm_open = true;
+        let second = c.create_order(a, next).await?;
+        assert_eq!(second.serial_kind, Some(Sn));
+        let mut stale = again(&second);
+        stale.device.as_mut().unwrap().confirm_open = true;
+        c.update_order(
+            a,
+            second.id,
+            second.version,
+            OrderPatch {
+                serial_kind: Some(Some(Imei)),
+                ..Default::default()
+            },
+        )
+        .await?;
+        assert!(matches!(
+            c.create_order(a, stale).await,
+            Err(CoreError::Conflict { .. })
+        ));
+        let history = c.device_history(a, first.id).await?;
+        assert_eq!(history.device.serial_kind, Some(Imei));
+        assert_eq!(history.device.serial, first.serial);
+        assert!(history.device.previous_serials.is_empty());
+        assert_eq!(c.get_order(a, first.id).await?.serial_kind, Some(Sn));
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn separate_without_number_reuse_is_explicit_and_idempotent() -> Result<(), CoreError> {
     for t in cores().await {
         let c = &t.core;

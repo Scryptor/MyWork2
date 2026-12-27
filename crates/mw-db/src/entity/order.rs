@@ -37,6 +37,7 @@ pub struct Model {
     pub brand: String,
     pub model: String,
     pub serial: String,
+    pub serial_kind: Option<String>,
     pub color: String,
     pub device_password: String,
     pub completeness: String,

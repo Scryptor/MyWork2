@@ -245,8 +245,9 @@ fn parameters_match_their_paths() {
                                 required && matches!(name, "after" | "order_id"),
                                 "{at}: нужны второй снимок и заказ"
                             );
-                        } else if (path == "/api/v1/reports/orders/details"
-                            && matches!(name, "from" | "to"))
+                        } else if (path == "/api/v1/cash/opening" && name == "day")
+                            || (path == "/api/v1/reports/orders/details"
+                                && matches!(name, "from" | "to"))
                             || (path == "/api/v1/reports/handoffs/details" && name == "person")
                         {
                             assert!(required, "{at}: для расшифровки нужен параметр {name}");
@@ -284,7 +285,7 @@ fn documented_operations_match_the_api_map() {
             }
         }
     }
-    assert_eq!(ops.len(), 221, "{ops:#?}");
+    assert_eq!(ops.len(), 222, "{ops:#?}");
     for expected in [
         "POST /api/v1/stock/catalog/search",
         "GET /api/v1/stock/catalog/suppliers",
@@ -298,6 +299,7 @@ fn documented_operations_match_the_api_map() {
         "GET /api/v1/stock/{id}/returns",
         "POST /api/v1/stock/{id}/operations",
         "GET /api/v1/cash",
+        "GET /api/v1/cash/opening",
         "POST /api/v1/cash",
         "GET /api/v1/cash/xlsx",
         "GET /api/v1/master-rates",
