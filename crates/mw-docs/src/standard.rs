@@ -31,32 +31,43 @@ const STICKER_NUMBER_PT: f32 = 9.0;
 
 /// The standard template of `kind`.
 pub fn standard_template(kind: DocumentKind) -> Template {
+    portrait_or_label(kind)
+}
+
+pub(crate) fn portrait_or_label(kind: DocumentKind) -> Template {
+    let fault = || row("Неисправность", "{заказ.неисправность}");
+    let issue = || {
+        let mut rows = vec![row("Акт приёма", "№ {заказ.номер} от {заказ.дата_приёма}")];
+        rows.extend(issue_rows(Some(fault())));
+        rows.extend(payment_rows("Уступка"));
+        rows
+    };
     match kind {
         DocumentKind::IntakeAct | DocumentKind::BlankIntakeAct => act(
             kind,
             "Акт приёма № {заказ.номер} от {заказ.дата_приёма}",
-            intake_rows(false),
+            intake_rows(false, Some(fault())),
             "{фирма.договор_приёма}",
             ("Сдал", "Принял"),
         ),
         DocumentKind::WarrantyIntakeAct => act(
             kind,
             "Акт приёма по гарантии № {заказ.номер} от {заказ.дата_приёма}",
-            intake_rows(true),
+            intake_rows(true, Some(fault())),
             "{фирма.договор_приёма}",
             ("Сдал", "Принял"),
         ),
         DocumentKind::IssueAct => act(
             kind,
             "Акт выдачи № {заказ.номер} от {заказ.дата_выдачи}",
-            issue_rows(),
+            issue(),
             "{фирма.договор_выдачи}",
             ("Получил", "Выдал"),
         ),
         DocumentKind::WarrantyIssueAct => act(
             kind,
             "Акт выдачи после гарантийного ремонта № {заказ.номер} от {заказ.дата_выдачи}",
-            issue_rows(),
+            issue(),
             "{фирма.договор_выдачи}",
             ("Получил", "Выдал"),
         ),
@@ -105,24 +116,21 @@ pub fn sample_data(kind: DocumentKind) -> DocumentData {
         DocumentKind::CellSticker => DocumentData {
             values: samples().collect(),
             barcode: Some("B-2-4".to_owned()),
-            logo: None,
-            blank: false,
+            ..Default::default()
         },
         DocumentKind::BlankIntakeAct => DocumentData {
             values: samples()
                 .filter(|(key, _)| !key.starts_with("order.") && !key.starts_with("client."))
                 .collect(),
-            barcode: None,
-            logo: None,
             blank: true,
+            ..Default::default()
         },
         _ => {
             let values: std::collections::BTreeMap<_, _> = samples().collect();
             DocumentData {
                 barcode: values.get("order.barcode").cloned(),
                 values,
-                logo: None,
-                blank: false,
+                ..Default::default()
             }
         }
     }
@@ -225,7 +233,7 @@ fn act(
 }
 
 /// The table of an intake act; a warranty intake also names the warranty.
-fn intake_rows(warranty: bool) -> Vec<FieldRow> {
+pub(crate) fn intake_rows(warranty: bool, fault: Option<FieldRow>) -> Vec<FieldRow> {
     let mut rows = vec![
         row("Клиент", "{клиент.фио}"),
         optional_row("Телефон", "{клиент.телефон}"),
@@ -235,8 +243,8 @@ fn intake_rows(warranty: bool) -> Vec<FieldRow> {
         optional_row("Цвет", "{заказ.цвет}"),
         row("Комплектность", "{заказ.комплектность}"),
         row("Внешний вид", "{заказ.состояние}"),
-        row("Неисправность", "{заказ.неисправность}"),
     ];
+    rows.extend(fault);
     if warranty {
         rows.push(optional_row("Исходный заказ", "{заказ.основание_гарантии}"));
         rows.push(optional_row("Гарантия", "{заказ.гарантия}"));
@@ -248,23 +256,30 @@ fn intake_rows(warranty: bool) -> Vec<FieldRow> {
     rows
 }
 
-fn issue_rows() -> Vec<FieldRow> {
-    vec![
-        row("Акт приёма", "№ {заказ.номер} от {заказ.дата_приёма}"),
+pub(crate) fn issue_rows(fault: Option<FieldRow>) -> Vec<FieldRow> {
+    let mut rows = vec![
         row("Клиент", "{клиент.фио}"),
         optional_row("Телефон", "{клиент.телефон}"),
         row("Устройство", "{заказ.устройство}"),
         row("Серийный номер", "{заказ.серийный_номер}"),
-        row("Неисправность", "{заказ.неисправность}"),
+    ];
+    rows.extend(fault);
+    rows.extend([
         optional_row("Исходный заказ", "{заказ.основание_гарантии}"),
         optional_row("Решение по гарантии", "{заказ.решение_по_гарантии}"),
         row("Выполненные работы", "{заказ.работы}"),
         optional_row("Мастер", "{заказ.мастер}"),
         row("Гарантия", "{заказ.гарантия}"),
+    ]);
+    rows
+}
+
+pub(crate) fn payment_rows(waiver_label: &str) -> [FieldRow; 6] {
+    [
         row("Стоимость", "{заказ.стоимость}"),
         optional_row("За срочность", "{заказ.срочность}"),
         optional_row("Скидка", "{заказ.скидка}"),
-        optional_row("Уступка", "{заказ.уступка}"),
+        optional_row(waiver_label, "{заказ.уступка}"),
         optional_row("Предоплата", "{заказ.предоплата}"),
         FieldRow {
             bold: true,

@@ -1401,3 +1401,158 @@ fn intake_client_copy_keeps_barcode_fill() {
 
 mod act_band;
 mod editor_regions;
+
+/// На стыке страниц важна видимая часть буквы, включая нижние выносные элементы.
+fn assert_act_text_within_page(doc: &Rendered) {
+    fn check(frame: &Frame, origin: Point) {
+        for (pt, item) in frame.items() {
+            let at = origin + *pt;
+            match item {
+                FrameItem::Group(group) => {
+                    assert!(group.transform.is_identity());
+                    check(&group.frame, at);
+                }
+                FrameItem::Text(t) if !t.text.trim().is_empty() => {
+                    let bbox = t.bbox();
+                    let top = (at + bbox.min.min(bbox.max)).y.to_mm();
+                    let bottom = (at + bbox.min.max(bbox.max)).y.to_mm();
+                    assert!(top >= 5.99 && bottom <= 210.01, "{} {top}–{bottom}", t.text);
+                }
+                _ => {}
+            }
+        }
+    }
+    for page in doc.document().pages() {
+        check(&page.frame, Point::zero());
+    }
+}
+
+#[test]
+fn act_pair_page_break_keeps_the_ink_inside_the_sheet() {
+    use mw_domain::act_terms::TERMS_V1;
+    let kind = DocumentKind::WarrantyIssueAct;
+    let mut template = crate::landscape_act(kind).expect("акт");
+    let mut data = sample_data(kind);
+    data.issue_terms_formatted = true;
+    data.values
+        .insert("firm.issue_terms".into(), TERMS_V1.into());
+    for (with_header, range) in [(true, 5..=8), (false, 11..=16)] {
+        if !with_header {
+            template.blocks.remove(0);
+        }
+        for lines in range {
+            data.values.insert(
+                "order.malfunction".into(),
+                format!("{}КонецТекста", "осмотр\n".repeat(lines)),
+            );
+            let doc = render(&template, &data, &RenderOptions::default()).expect("печать");
+            assert_act_text_within_page(&doc);
+            assert_eq!(doc.text().matches("Подпись заказчика").count(), 2);
+        }
+    }
+}
+
+#[test]
+fn act_pair_overflow_preserves_each_copy_and_signature_group() {
+    use mw_domain::act_terms::{TERMS_CONSENT, TERMS_V1};
+    let kind = DocumentKind::WarrantyIssueAct;
+    let template = crate::landscape_act(kind).expect("акт");
+    for (field, long) in [
+        ("order.malfunction", "неисправность ".repeat(1000)),
+        ("order.work_done", "калибровка ".repeat(1000)),
+        (
+            "firm.issue_terms",
+            format!("{TERMS_V1} {}", "условие ".repeat(2000)),
+        ),
+        ("order.malfunction", "осмотр\n".repeat(10)),
+    ] {
+        let mut data = sample_data(kind);
+        data.issue_terms_formatted = true;
+        data.values
+            .insert("firm.issue_terms".into(), TERMS_V1.into());
+        data.values
+            .insert(field.into(), format!("{long}КонецТекста"));
+        let doc = render(&template, &data, &RenderOptions::default()).expect("печать");
+        assert_act_text_within_page(&doc);
+        let pages = page_texts(&doc);
+        let boundary = pages
+            .iter()
+            .position(|p| p.contains("Экземпляр клиента"))
+            .expect("лист клиента");
+        assert!(boundary > 0, "{field}");
+        assert!(pages[0].contains("Экземпляр сервиса"));
+        for copy in [&pages[..boundary], &pages[boundary..]] {
+            let text = copy.concat();
+            let word = long.split_whitespace().last().unwrap();
+            assert_eq!(
+                text.matches(word).count(),
+                long.matches(word).count(),
+                "{field}"
+            );
+            assert_eq!(text.matches("КонецТекста").count(), 1);
+            let last = copy.last().unwrap();
+            assert!(last.contains(TERMS_CONSENT), "{field}, {}", last);
+            assert!(last.contains("Подпись заказчика"));
+            assert!(last.contains("Подпись исполнителя"));
+            if field != "firm.issue_terms" {
+                assert!(last.contains("Диагностика бесплатная"), "{field}, {}", last);
+            }
+        }
+    }
+}
+
+#[test]
+fn act_pair_client_keeps_the_right_half_even_when_the_copy_spans_pages() {
+    use mw_domain::act_terms::TERMS_V1;
+    use mw_domain::document_regions::PageRole;
+    let kind = DocumentKind::IntakeAct;
+    let mut template = crate::landscape_act(kind).expect("акт");
+    let mut service = plain_text("Служебное");
+    service.copies = CopyFilter::Service;
+    template.blocks.push(service);
+    let mut data = sample_data(kind);
+    data.values
+        .insert("firm.intake_terms".into(), TERMS_V1.into());
+    data.intake_terms_formatted = true;
+    let opts = RenderOptions {
+        intake_copies: Some(crate::IntakeCopies::Client),
+        ..Default::default()
+    };
+    for words in [1, 1000] {
+        data.values.insert(
+            "order.malfunction".into(),
+            format!("{}Хвост", "осмотр ".repeat(words)),
+        );
+        let (doc, _) = crate::render_marked(&template, &data, None, &opts, crate::fonts::shared())
+            .expect("клиент");
+        assert_eq!(doc.page_count() > 1, words > 1);
+        assert_act_text_within_page(&doc);
+        let text = doc.text();
+        assert!(!text.contains("Служебное") && !text.contains("Экземпляр сервиса"));
+        for phrase in [
+            "Экземпляр клиента",
+            "Хвост",
+            "Подпись заказчика",
+            "Подпись исполнителя",
+        ] {
+            assert_eq!(text.matches(phrase).count(), 1);
+        }
+        assert_eq!(text.matches("осмотр").count(), words);
+        for page in doc.editor_pages().expect("карта") {
+            assert!(!page.regions.is_empty() && page.issues.is_empty());
+            for region in &page.regions {
+                assert_eq!(region.role, PageRole::Client);
+                let r = region.rect_mm;
+                assert!(r.x >= 152.49 && r.x + r.width <= 291.01, "{region:?}");
+            }
+        }
+    }
+
+    // В прежнем TwoAcross без графики один экземпляр по-прежнему на всю ширину.
+    template.blocks = vec![block(BlockBody::Separator {})];
+    let (old, _) = crate::render_marked(&template, &data, None, &opts, crate::fonts::shared())
+        .expect("старый вариант");
+    let line = &old.editor_pages().expect("карта")[0].regions[0];
+    assert_eq!(line.role, PageRole::Client);
+    assert!((line.rect_mm.width - 285.0).abs() < 0.2, "{line:?}");
+}

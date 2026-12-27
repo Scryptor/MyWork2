@@ -36,6 +36,19 @@ impl Page {
             }
         };
         let m = template.page.margins_mm;
+        // На участках с графикой X отсчитывается от края экземпляра.
+        // При одиночной печати оставляем клиенту его половину на всех листах,
+        // иначе текст сможет занять свободное место справа от рисунков.
+        let mut left = f64::from(m.left);
+        if opts.intake_copies == Some(super::IntakeCopies::Client)
+            && template.layout == Layout::TwoAcross
+            && template
+                .blocks
+                .iter()
+                .any(|b| b.print.is_some_and(|p| p.band))
+        {
+            left += (f64::from(width) - left - f64::from(m.right) + CUT_GAP_MM) / 2.0;
+        }
         let (dx, dy) = (f64::from(opts.offset_mm.0), f64::from(opts.offset_mm.1));
         Self {
             width: f64::from(width),
@@ -43,7 +56,7 @@ impl Page {
             top: f64::from(m.top) + dy,
             right: f64::from(m.right) - dx,
             bottom: f64::from(m.bottom) - dy,
-            left: f64::from(m.left) + dx,
+            left: left + dx,
         }
     }
 }

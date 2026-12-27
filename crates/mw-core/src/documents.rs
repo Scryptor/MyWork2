@@ -615,8 +615,7 @@ impl Core {
             DocumentData {
                 values,
                 barcode: Some(code),
-                logo: None,
-                blank: false,
+                ..Default::default()
             }
         };
         let cell_sticker = |shelf: i32, cell: i32| {
@@ -935,9 +934,8 @@ impl Core {
                     .await?;
                 Ok(DocumentData {
                     values: own_values(&settings, point.as_ref(), today),
-                    barcode: None,
-                    logo: None,
                     blank: true,
+                    ..Default::default()
                 })
             }
             DocumentKind::IntakeAct
@@ -1175,6 +1173,10 @@ fn order_data(
             ("order.barcode", order.barcode.clone()),
             ("order.received", date_ru(order.received_at.date())),
             (
+                "order.received_time",
+                order.received_at.format("%H:%M").to_string(),
+            ),
+            (
                 "order.issued",
                 order
                     .issued_at
@@ -1242,8 +1244,7 @@ fn order_data(
     Ok(DocumentData {
         values,
         barcode: Some(order.barcode.clone()).filter(|code| !code.is_empty()),
-        logo: None,
-        blank: false,
+        ..Default::default()
     })
 }
 
@@ -2001,7 +2002,7 @@ mod tests {
     async fn document_fields_exact_full_order() {
         for (label, db) in mw_db::testing::all_backends().await {
             let clock = Arc::new(FixedClock::new(
-                Utc.with_ymd_and_hms(2026, 11, 22, 9, 0, 0).unwrap(),
+                Utc.with_ymd_and_hms(2026, 11, 22, 9, 17, 58).unwrap(),
             ));
             let core = Core::open(db, clock.clone(), "UTC").await.unwrap();
             let point = core
@@ -2114,6 +2115,7 @@ mod tests {
                 ("order.barcode", "200000000011"),
                 ("order.status_url", url.as_str()),
                 ("order.received", "22 ноября 2026"),
+                ("order.received_time", "09:17"),
                 ("order.issued", "23 ноября 2026"),
                 ("order.device", "Планшет Гамма X71"),
                 ("order.device_type", "Планшет"),
@@ -2213,6 +2215,7 @@ mod tests {
                 ("order.barcode", "200000000011"),
                 ("order.status_url", ""),
                 ("order.received", "22 ноября 2026"),
+                ("order.received_time", "09:00"),
                 ("order.issued", ""),
                 ("order.device", "Телефон Тест А7"),
                 ("order.device_type", "Телефон"),

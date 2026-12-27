@@ -1,3 +1,4 @@
+mod acts;
 mod fonts;
 mod merge;
 mod pattern;

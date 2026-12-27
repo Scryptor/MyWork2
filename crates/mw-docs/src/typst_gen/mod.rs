@@ -47,6 +47,11 @@ pub struct DocumentData {
     pub logo: Option<Arc<[u8]>>,
     /// A form to fill in by hand: empty values become lines to write on.
     pub blank: bool,
+    /// Общие условия мастерской. Старые задания выводят их без дополнительной нумерации.
+    #[serde(default)]
+    pub intake_terms_formatted: bool,
+    #[serde(default)]
+    pub issue_terms_formatted: bool,
 }
 
 impl std::fmt::Debug for DocumentData {
@@ -236,6 +241,14 @@ fn data_json(data: &DocumentData, barcode: Option<&str>, logo: bool, qr: &[&str]
         ),
     );
     root.insert("blank".to_owned(), Value::Bool(data.blank));
+    root.insert(
+        "intake_terms_formatted".to_owned(),
+        Value::Bool(data.intake_terms_formatted),
+    );
+    root.insert(
+        "issue_terms_formatted".to_owned(),
+        Value::Bool(data.issue_terms_formatted),
+    );
     Value::Object(root).to_string().into_bytes()
 }
 

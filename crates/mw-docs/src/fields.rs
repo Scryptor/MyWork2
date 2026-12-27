@@ -80,7 +80,7 @@ pub const LINK_SAMPLES: [(&str, &str); 5] = [
     ("google_maps", "https://maps.google.com/?q=example"),
 ];
 
-static FIELDS: [FieldDef; 49] = [
+static FIELDS: [FieldDef; 50] = [
     field("order.number", "заказ.номер", "Номер заказа", "1234", ""),
     field(
         "order.barcode",
@@ -101,6 +101,13 @@ static FIELDS: [FieldDef; 49] = [
         "заказ.дата_приёма",
         "Дата приёма",
         "22 ноября 2026",
+        "",
+    ),
+    field(
+        "order.received_time",
+        "заказ.время_приёма",
+        "Время приёма",
+        "14:35",
         "",
     ),
     field(
@@ -420,7 +427,7 @@ mod tests {
 
     #[test]
     fn link_fields_are_not_static() {
-        assert_eq!(FIELDS.len(), 49);
+        assert_eq!(FIELDS.len(), 50);
         assert_eq!(
             field_by_placeholder("заказ.ссылка_статуса").map(|f| f.key),
             Some("order.status_url")
@@ -543,6 +550,12 @@ mod tests {
             "заказ.дата_приёма",
             "Дата приёма",
             "22 ноября 2026",
+        ),
+        (
+            "order.received_time",
+            "заказ.время_приёма",
+            "Время приёма",
+            "14:35",
         ),
         (
             "order.issued",

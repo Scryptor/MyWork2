@@ -8,6 +8,8 @@
 //! document that turns into PDF or PNG pages. A [`Job`] ([`run_job`]) does all of it for one or many
 //! documents of one template, within limits of pages, pixels and time.
 
+#[cfg(feature = "testing")]
+mod acts;
 mod barcode;
 pub mod checklist;
 pub mod fields;
@@ -27,10 +29,14 @@ mod wire;
 mod worker;
 mod world;
 
+#[cfg(feature = "testing")]
+pub use acts::landscape_act;
 pub use barcode::{Symbology, code128_svg, module_mm, symbology, upc_a_svg};
 pub use fonts::{FontSet, FontSources, configure_fonts, font_covers, warm_fonts};
 pub use job::{Job, JobBytes, JobLimits, JobOutput, JobResult, run_job, run_job_with_fonts};
 pub use pool::{RenderPool, WorkerLimits};
+#[cfg(feature = "testing")]
+pub use presets::portrait_act;
 pub use presets::{Preset, presets};
 pub use render::{DocsError, Rendered, merge};
 pub use standard::{sample_data, standard_template};

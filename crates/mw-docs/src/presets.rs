@@ -22,6 +22,12 @@ pub struct Preset {
     pub template: Template,
 }
 
+/// Прежний стандарт для мастерских, предпочитающих книжный лист.
+#[cfg(feature = "testing")]
+pub fn portrait_act(kind: DocumentKind) -> Option<Template> {
+    (!kind.is_label()).then(|| crate::standard::portrait_or_label(kind))
+}
+
 /// The variants offered for `kind`: only the acts have any.
 pub fn presets(kind: DocumentKind) -> Vec<Preset> {
     match kind {

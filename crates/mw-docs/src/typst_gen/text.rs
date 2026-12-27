@@ -117,19 +117,43 @@ fn pieces_expr(pieces: &[Piece], mode: TextMode) -> String {
     join_parts(parts)
 }
 
+/// Длинные серии без пробелов в новых бланках разрываем между графемами,
+/// только если они шире места для текста. Внутреннюю ширину ячейки и строки
+/// списка Typst знает после вёрстки. Выражение можно перенести и в свой код.
+pub(super) fn wrap_long(body: &str) -> String {
+    format!(
+        r#"layout(size => {{
+  show regex("\\S{{16,}}"): it => context {{
+    if measure(it).width > size.width {{ it.text.clusters().join(sym.zws) }} else {{ it }}
+  }}
+  {body}
+}})"#
+    )
+}
+
 /// A Typst code expression for a list: `text` with its substitutions taken as raw values, every
 /// non-empty line (a typed number «1.», «2)» at its start dropped) is an item of a numbered list.
 /// A number is only dropped when no digit follows it: «10.5 мм», «1.1.» and «01.12.2026» stay whole
 /// (Typst's regex has no lookahead, so the character after the number is captured and put back).
-pub(super) fn numbered_expr(text: &str) -> String {
+pub(super) fn numbered_expr(text: &str, keep_last: bool) -> String {
     let parts = value_parts(text, "raw-value");
     let source = if parts.is_empty() {
         "\"\"".to_owned()
     } else {
         parts.join(" + ")
     };
+    // Последний пункт идёт отдельным блоком с тем же номером. Он остаётся
+    // переносимым, даже если на него одного понадобится несколько листов.
+    let list = if keep_last {
+        let item = wrap_long("line");
+        format!(
+            "items = items.map(line => {item}); if items.len() > 1 {{ enum(..items.slice(0, -1)) }}; block(width: 100%, sticky: true, enum(start: items.len(), items.last()))"
+        )
+    } else {
+        "enum(..items)".into()
+    };
     format!(
-        r#"{{ let items = ({source}).replace("\r\n", "\n").replace("\r", "\n").split("\n").map(l => l.trim().replace(regex("^\\d{{1,3}}[.)](\\D|$)"), m => m.captures.at(0)).trim()).filter(l => l != ""); if items.len() > 0 {{ enum(..items) }} }}"#
+        r#"{{ let items = ({source}).replace("\r\n", "\n").replace("\r", "\n").split("\n").map(l => l.trim().replace(regex("^\\d{{1,3}}[.)](\\D|$)"), m => m.captures.at(0)).trim()).filter(l => l != ""); if items.len() > 0 {{ {list} }} }}"#
     )
 }
 

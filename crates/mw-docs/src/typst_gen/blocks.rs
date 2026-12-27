@@ -5,7 +5,8 @@ use std::fmt::Write;
 
 use crate::barcode::{Shape, fit_module_mm, stretch_module_mm};
 use crate::model::{
-    Align, Block, BlockBody, BlockPrint, FieldRow, Layout, Template, qr_caption_gap_mm,
+    Align, Block, BlockBody, BlockPrint, FieldRow, Layout, Template, TermsPartKind,
+    qr_caption_gap_mm,
 };
 
 use super::RenderOptions;
@@ -13,7 +14,9 @@ use super::code::CodeBlocks;
 use super::markers::MarkerIndex;
 use super::page::{CopyRole, Page, decimal, mm, number, pt};
 use super::qr::qr_name;
-use super::text::{Piece, TextMode, literal_expr, numbered_expr, pieces, text_expr, typst_str};
+use super::text::{
+    Piece, TextMode, literal_expr, numbered_expr, pieces, text_expr, typst_str, wrap_long,
+};
 
 /// Size of the barcode digits per millimetre of module width (0.33 mm → 7.9 pt), within
 /// [`DIGITS_MIN_PT`] and [`DIGITS_MAX_PT`].
@@ -42,6 +45,9 @@ pub(super) struct Generator {
     pub(super) copy_mm: (f64, f64),
     /// Только верхние блоки могут содержать участок со свободной графикой.
     pub(super) bands: Vec<usize>,
+    /// Компактная вёрстка определяется договором и подписями. Удаление
+    /// шапки или рисунков не должно менять метрики остального текста.
+    compact_act: bool,
     /// The barcode printed: its width in modules and guard bars.
     shape: Shape,
     /// Высоту листа заполняет только одиночная печать из одиночного шаблона.
@@ -72,6 +78,11 @@ impl Generator {
             page,
             area_mm,
             copy_mm,
+            compact_act: template.blocks.iter().any(|b| {
+                b.print.is_some_and(|p| {
+                    p.terms.is_some() || matches!(b.body, BlockBody::Signatures { .. })
+                })
+            }),
             bands: template
                 .blocks
                 .iter()
@@ -233,6 +244,12 @@ impl Generator {
                 numbered,
             } => {
                 let mut style = String::new();
+                // На стыке страниц измеряем свободные строки с выносными
+                // элементами букв. У шапки и рамки есть свои отступы.
+                let compact = self.compact_act && block.print.is_some() && !one_line;
+                if compact && !frame && path.len() == 1 {
+                    style.push_str(r#"top-edge: "bounds", bottom-edge: "bounds", "#);
+                }
                 if let Some(size) = size_pt {
                     let _ = write!(style, "size: {}, ", pt(f64::from(*size)));
                 }
@@ -240,6 +257,15 @@ impl Generator {
                     style.push_str("weight: \"bold\", ");
                 }
                 let mut body = String::new();
+                let terms = print.terms.filter(|t| t.part == TermsPartKind::Body);
+                if let Some(t) = print.terms {
+                    let group = t.group.as_str();
+                    let _ = write!(out, "if filled(\"firm.{group}_terms\")");
+                    if terms.is_none() {
+                        let _ = write!(out, " and data.{group}_terms_formatted");
+                    }
+                    out.push_str(" { ");
+                }
                 if *one_line {
                     // The text style is set around the block, so that the em of its spacing and of the
                     // clip outset is this text's. One-line blocks stack like the lines of a paragraph.
@@ -250,12 +276,27 @@ impl Generator {
                         text_expr(text, TextMode::OneLine)
                     );
                 } else if *numbered {
-                    // The list is always left-aligned.
-                    let _ = write!(
-                        body,
-                        "block(width: 100%, align(left, text({style}{})))",
-                        numbered_expr(text)
-                    );
+                    let keep_last = terms.is_some() && print.keep_next;
+                    let list = numbered_expr(text, keep_last);
+                    if keep_last {
+                        // Между последним пунктом и следующим блоком не должно
+                        // быть обёртки, создающей отдельный поток.
+                        let _ = write!(body, "text({style}{list})");
+                    } else {
+                        let _ =
+                            write!(body, "block(width: 100%, align(left, text({style}{list})))");
+                    }
+                    if let Some(t) = terms {
+                        let group = t.group.as_str();
+                        let value = wrap_long(&text_expr(text, TextMode::Wrap));
+                        let plain = format!(
+                            "block(width: 100%, align({}, text({style}{value})))",
+                            align_name(*align)
+                        );
+                        body = format!(
+                            "if data.{group}_terms_formatted {{ {body} }} else {{ {plain} }}"
+                        );
+                    }
                 } else {
                     // A line to write on runs to the end of left-aligned text; elsewhere it would push
                     // the text to the edges.
@@ -274,6 +315,8 @@ impl Generator {
                 if !one_line && matches!(path, [i, 0, _] if self.bands.contains(i)) {
                     // После отступов и рамки известна ширина самой строки.
                     body = format!("layout(size => mw-wrap(size.width, {body}))");
+                } else if compact && !numbered {
+                    body = wrap_long(&body);
                 }
                 if *frame {
                     let _ = write!(
@@ -283,11 +326,14 @@ impl Generator {
                 } else {
                     out.push_str(&body);
                 }
+                if print.terms.is_some() {
+                    out.push_str(" }");
+                }
             }
             BlockBody::Fields { rows, grid } => {
                 out.push_str("{\nlet cells = ()\n");
                 for (index, row) in rows.iter().enumerate() {
-                    field_row(out, row, *grid, |cells| {
+                    field_row(out, row, *grid, print.cell_y_mm.is_some(), |cells| {
                         self.cells(path, copy, Some(index), cells)
                     });
                 }
@@ -454,10 +500,13 @@ impl Generator {
             }
             BlockBody::Signatures { left, right } => {
                 let cells = [left, right].map(|text| {
-                    format!(
-                        "({}, \" \", fill-line).join()",
-                        text_expr(text, TextMode::Wrap)
-                    )
+                    let label = text_expr(text, TextMode::Wrap);
+                    let cell = format!("({label}, \" \", fill-line).join()");
+                    if block.print.is_some() {
+                        format!(r#"text(bottom-edge: "bounds", {cell})"#)
+                    } else {
+                        cell
+                    }
                 });
                 let [left, right] = self.cells(path, copy, None, cells);
                 let _ = write!(
@@ -657,7 +706,8 @@ pub(super) fn wrappers(print: BlockPrint, marker: Option<&str>) -> (String, Stri
     if let Some(em) = print.leading_em {
         let _ = write!(style, "set par(leading: {}em); ", number(em.into()));
     }
-    if !pad && marker.is_none() && style.is_empty() {
+    let sticky = print.keep_next && print.terms.is_none_or(|t| t.part != TermsPartKind::Body);
+    if !pad && !sticky && marker.is_none() && style.is_empty() {
         return (style, String::new());
     }
     // У штатного context нет label или metadata, видимых в запросах своего кода.
@@ -665,9 +715,9 @@ pub(super) fn wrappers(print: BlockPrint, marker: Option<&str>) -> (String, Stri
         || "item".to_owned(),
         |id| format!("context {{/*{id}*/ item}}"),
     );
-    if pad {
+    if pad || sticky {
         item = format!(
-            "block(width: 100%, inset: (left: {}, right: {}, top: {}), {item})",
+            "block(width: 100%, sticky: {sticky}, inset: (left: {}, right: {}, top: {}), {item})",
             mm(left.into()),
             mm(right.into()),
             mm(before.into())
@@ -687,6 +737,7 @@ fn field_row(
     out: &mut String,
     row: &FieldRow,
     grid: bool,
+    wrap: bool,
     mark: impl FnOnce([String; 2]) -> [String; 2],
 ) {
     let value = pieces(&row.value, true);
@@ -698,6 +749,9 @@ fn field_row(
     let mut cells = [literal_expr(&row.label), text_expr(&row.value, mode)];
     if row.bold {
         cells = cells.map(|body| format!("text(weight: \"bold\", {body})"));
+    }
+    if wrap {
+        cells[1] = wrap_long(&cells[1]);
     }
     let [label, value_expr] = mark(cells);
     let cells = format!("cells += ({label}, {value_expr})");

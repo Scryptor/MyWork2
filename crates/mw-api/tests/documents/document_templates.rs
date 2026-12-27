@@ -357,9 +357,10 @@ async fn fields_listed() {
         let r = t.get("/api/v1/document-fields", Some(&token)).await;
         assert_eq!(r.status, 200, "{}: {}", t.label, r.body);
         let fields = r.body.as_array().unwrap();
-        assert_eq!(fields.len(), 49, "{}", t.label);
+        assert_eq!(fields.len(), 50, "{}", t.label);
         for (key, placeholder) in [
             ("order.status_url", "заказ.ссылка_статуса"),
+            ("order.received_time", "заказ.время_приёма"),
             ("order.waiver", "заказ.уступка"),
             ("order.warranty_source", "заказ.основание_гарантии"),
             ("order.warranty_decision", "заказ.решение_по_гарантии"),

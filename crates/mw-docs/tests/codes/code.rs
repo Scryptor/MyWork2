@@ -72,9 +72,7 @@ fn data(values: &[(&str, &str)]) -> DocumentData {
             .iter()
             .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
             .collect::<BTreeMap<_, _>>(),
-        barcode: None,
-        logo: None,
-        blank: false,
+        ..Default::default()
     }
 }
 

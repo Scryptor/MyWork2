@@ -224,8 +224,8 @@ impl Rendered {
     }
 
     /// The laid-out document, for tests that look at the positions of what is printed.
-    #[cfg(test)]
-    pub(crate) fn document(&self) -> &PagedDocument {
+    #[cfg(any(test, feature = "testing"))]
+    pub fn document(&self) -> &PagedDocument {
         &self.doc
     }
 
