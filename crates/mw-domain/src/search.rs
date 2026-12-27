@@ -299,20 +299,21 @@ mod tests {
 
     #[test]
     fn every_query_token_is_found_in_index_of_same_text() {
-        for q in [
-            "1234-5678",
-            "1234 5678",
-            "12.34.56",
-            "8 921 765-43-21",
-            "12-34",
-            "+7 (921) 123-45-67",
-            "Samsung A52",
-            "Пётр 8-921-123-45-67",
+        for (q, expected) in [
+            ("1234-5678", &["12345678"][..]),
+            ("1234 5678", &["12345678"]),
+            ("12.34.56", &["123456"]),
+            ("8 921 765-43-21", &["9217654321"]),
+            ("12-34", &["1234"]),
+            ("+7 (921) 123-45-67", &["9211234567"]),
+            ("Samsung A52", &["samsung", "a52"]),
+            ("Пётр 8-921-123-45-67", &["петр", "9211234567"]),
         ] {
+            assert_eq!(search_tokens(q), expected, "{q:?}");
             for field in [q.to_owned(), format!("SN {q} конец")] {
                 let idx = index_text(&[&field]);
-                for t in search_tokens(q) {
-                    assert!(idx.contains(&t), "{q:?}: нет {t:?} в {idx:?}");
+                for &t in expected {
+                    assert!(idx.contains(t), "{q:?}: нет {t:?} в {idx:?}");
                 }
             }
         }

@@ -563,9 +563,17 @@ mod tests {
     #[test]
     fn foreign_and_traversing_targets_are_rejected() {
         let temp = tempfile::tempdir().unwrap();
-        for bad in ["../other", "", "/tmp", "a\\b"] {
-            fs::write(temp.path().join(LOCAL), serde_json::to_vec(bad).unwrap()).unwrap();
-            assert!(resolve(temp.path()).is_err());
+        let data = temp.path();
+        // Отсутствие папки с допустимым именем отличается от отказа из-за имени.
+        assert_eq!(copy_folder(data, &"b".repeat(32)), Ok(None));
+        let foreign = "g".repeat(32);
+        let folder = data.join(format!("vps-return-{foreign}"));
+        fs::create_dir(&folder).unwrap();
+        fs::write(folder.join("mywork.db"), b"foreign").unwrap();
+        for bad in ["../other", "", "/tmp", "a\\b", &foreign] {
+            fs::write(data.join(LOCAL), serde_json::to_vec(bad).unwrap()).unwrap();
+            assert!(resolve(data).is_err(), "{bad:?}");
+            assert!(copy_folder(data, bad).is_err(), "{bad:?}");
         }
     }
 
