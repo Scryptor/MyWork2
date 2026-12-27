@@ -1,5 +1,8 @@
+// @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
 import type { Template } from '$api/Template';
+import type { TemplateFile } from '$api/TemplateFile';
+import { newBlock } from './defaults.js';
 import { ApiError } from '#lib/api/client.js';
 import { readTemplateFile } from './file.js';
 
@@ -26,6 +29,43 @@ describe('readTemplateFile', () => {
 		expect(send).toHaveBeenCalledWith('warranty_intake_act', { format: 'mwtemplate' });
 	});
 
+	it('keeps v7 print options and blocks without print when importing into another act', async () => {
+		const file = {
+			format: 'mwtemplate',
+			format_version: 7,
+			template: {
+				kind: 'intake_act',
+				layout: 'two_across',
+				page: { size: 'a4', landscape: true, margins_mm: { top: 6, right: 6, bottom: 0, left: 6 } },
+				font_size_pt: 8,
+				blocks: [
+					{
+						...newBlock('text'),
+						print: {
+							band: false,
+							keep_next: true,
+							before_mm: 0.5,
+							terms: { group: 'intake', part: 'heading' }
+						}
+					},
+					newBlock('fields')
+				]
+			}
+		} satisfies TemplateFile;
+		const result = await readTemplateFile(
+			'warranty_intake_act',
+			JSON.stringify(file),
+			async (kind, parsed) => ({
+				...(parsed as TemplateFile).template,
+				kind
+			})
+		);
+		expect(result).toEqual({
+			ok: true,
+			template: { ...file.template, kind: 'warranty_intake_act' }
+		});
+	});
+
 	it('text that is not JSON is not a template file, and nothing is sent', async () => {
 		const send = vi.fn(async () => template);
 		expect(await readTemplateFile('warranty_intake_act', 'not json', send)).toEqual({
@@ -43,7 +83,7 @@ describe('readTemplateFile', () => {
 	});
 
 	it('the field `format_version` is a newer program', async () => {
-		const r = await readTemplateFile('warranty_intake_act', '{}', async () => {
+		const r = await readTemplateFile('warranty_intake_act', '{"format_version":8}', async () => {
 			throw invalid(['format_version', 'x']);
 		});
 		expect(r).toEqual({ ok: false, problem: 'newer' });

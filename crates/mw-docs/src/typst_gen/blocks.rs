@@ -4,7 +4,9 @@ use std::cell::RefCell;
 use std::fmt::Write;
 
 use crate::barcode::{Shape, fit_module_mm, stretch_module_mm};
-use crate::model::{Align, Block, BlockBody, CopyFilter, FieldRow, Layout, Template};
+use crate::model::{
+    Align, Block, BlockBody, CopyFilter, FieldRow, Layout, Template, qr_caption_gap_mm,
+};
 
 use super::RenderOptions;
 use super::code::CodeBlocks;
@@ -25,10 +27,7 @@ fn digits_pt(module_mm: f64) -> f64 {
     (module_mm * DIGITS_PT_PER_MODULE_MM).clamp(DIGITS_MIN_PT, DIGITS_MAX_PT)
 }
 /// Space between the bars and the digits under them.
-const DIGITS_GAP_MM: f64 = 0.5;
-/// Space between a QR code and its caption, as a share of the side, and its least.
-const QR_CAPTION_GAP: f64 = 0.1;
-const QR_CAPTION_GAP_MIN_MM: f64 = 1.0;
+const DIGITS_GAP_MM: f64 = crate::model::BARCODE_DIGITS_GAP_MM as f64;
 const SERVICE_COPY: &str = "Экземпляр сервиса";
 const CLIENT_COPY: &str = "Экземпляр клиента";
 
@@ -372,7 +371,7 @@ impl Generator {
                         "layout(size => {{ let caption = text(size: 0.85em, {caption}); \
                          block(width: calc.min(size.width, calc.max({side}, measure(caption).width)), \
                          stack(spacing: {gap}, align(center, {image}), align(center, caption))) }})",
-                        gap = mm((side_mm * QR_CAPTION_GAP).max(QR_CAPTION_GAP_MIN_MM)),
+                        gap = mm(qr_caption_gap_mm(side_mm)),
                         caption = text_expr(caption, TextMode::ShortLine),
                     )
                 };

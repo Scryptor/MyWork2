@@ -466,6 +466,7 @@ async fn standard_acts_do_not_print_password_or_pattern() -> Result<(), CoreErro
 
         let mut own = mw_docs::standard_template(DocumentKind::IntakeAct);
         own.blocks.push(Block {
+            print: None,
             copies: CopyFilter::Both,
             body: BlockBody::Text {
                 text: "Пароль: {заказ.пароль}. Ключ: {заказ.графический_ключ}.".into(),
@@ -1190,6 +1191,7 @@ fn three_page_sticker() -> mw_domain::document_template::Template {
     use mw_domain::document_template::{Align, Block, BlockBody, CopyFilter};
     let mut template = mw_docs::standard_template(DocumentKind::Sticker);
     template.blocks = vec![Block {
+        print: None,
         copies: CopyFilter::Both,
         body: BlockBody::Text {
             text: vec!["слово"; WORDS_FOR_THREE_PAGES].join(" "),
@@ -1246,6 +1248,7 @@ async fn batch_total_page_cap() -> Result<(), CoreError> {
 fn code_block(code: &str) -> mw_domain::document_template::Block {
     use mw_domain::document_template::{Block, BlockBody, CopyFilter};
     Block {
+        print: None,
         copies: CopyFilter::Both,
         body: BlockBody::TypstCode { code: code.into() },
     }
@@ -1525,6 +1528,7 @@ async fn firm_links_print_as_text() -> Result<(), CoreError> {
             .await?;
         let mut template = mw_docs::standard_template(DocumentKind::IntakeAct);
         template.blocks = vec![Block {
+            print: None,
             copies: CopyFilter::Both,
             body: BlockBody::Text {
                 text: "TG={фирма.телеграм}; YA={ФИРМА.ЯНДЕКС_КАРТЫ}.".into(),
@@ -1555,6 +1559,7 @@ async fn firm_links_print_as_text() -> Result<(), CoreError> {
 fn link_text(text: &str) -> mw_domain::document_template::Block {
     use mw_domain::document_template::{Align, Block, BlockBody, CopyFilter};
     Block {
+        print: None,
         copies: CopyFilter::Both,
         body: BlockBody::Text {
             text: text.into(),
@@ -1571,6 +1576,7 @@ fn link_text(text: &str) -> mw_domain::document_template::Block {
 fn link_qr(link: &str) -> mw_domain::document_template::Block {
     use mw_domain::document_template::{Align, Block, BlockBody, CopyFilter};
     Block {
+        print: None,
         copies: CopyFilter::Both,
         body: BlockBody::Qr {
             link: link.into(),
@@ -2142,6 +2148,7 @@ async fn saved_issue_act_shows_verified_history_after_payment() -> Result<(), Co
         let kind = DocumentKind::IssueAct;
         let mut template = mw_docs::standard_template(kind);
         template.blocks.push(Block {
+            print: None,
             copies: CopyFilter::Both,
             body: BlockBody::Text {
                 text: "Остаток {заказ.остаток}, оплачено {заказ.оплачено}".into(),

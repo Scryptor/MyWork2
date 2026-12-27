@@ -1,8 +1,12 @@
 //! Модель шаблона документа — она же формат файла `.mwtemplate`: настройка страницы и вертикальный
 //! поток блоков. Поток, а не холст: длинный текст сдвигает следующие блоки вниз, а не налезает на них.
 
+mod print;
+
+pub use crate::act_terms::{TermsGroup, TermsPart, TermsPartKind, TermsValue};
 use crate::documents::DocumentKind;
 use crate::validation::FieldError;
+use print::PrintArea;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use utoipa::ToSchema;
@@ -82,6 +86,50 @@ pub struct Block {
     /// The copies the block is printed in.
     pub copies: CopyFilter,
     pub body: BlockBody,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub print: Option<BlockPrint>,
+}
+
+/// Параметры размещения одного блока в потоке бланка.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize, TS, ToSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct BlockPrint {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub before_mm: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub left_mm: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub right_mm: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub cell_y_mm: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub gap_mm: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub leading_em: Option<f32>,
+    pub band: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub picture: Option<PicturePosition>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub terms: Option<TermsPart>,
+    pub keep_next: bool,
+}
+
+/// X от начала экземпляра, Y от верха участка, ширина места для рисунка.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PicturePosition {
+    pub x_mm: f32,
+    pub y_mm: f32,
+    pub width_mm: f32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS, ToSchema)]
@@ -234,7 +282,7 @@ pub struct FieldRow {
 }
 
 pub const TEMPLATE_FILE_FORMAT: &str = "mwtemplate";
-pub const TEMPLATE_FILE_VERSION: u32 = 6;
+pub const TEMPLATE_FILE_VERSION: u32 = 7;
 pub const TEMPLATE_FILE_MAX_BYTES: usize = 1_048_576;
 
 const MAX_BLOCKS: usize = 200;
@@ -317,6 +365,16 @@ fn has_code_block(blocks: &[Block]) -> bool {
     })
 }
 
+/// Зазор между экземплярами. Посередине проходит линия разреза.
+pub const CUT_GAP_MM: f32 = 8.0;
+/// Отступ цифр от штрихкода.
+pub const BARCODE_DIGITS_GAP_MM: f32 = 0.5;
+
+/// Отступ подписи QR-кода. На небольшой стороне оставляем не менее 1 мм.
+pub fn qr_caption_gap_mm(side_mm: f64) -> f64 {
+    (side_mm * 0.1).max(1.0)
+}
+
 impl Template {
     /// Есть ли в шаблоне свой Typst-код (и в колонках): такой шаблон строится в процессе-рендерере.
     pub fn has_code(&self) -> bool {
@@ -368,7 +426,12 @@ impl Template {
         if code_chars(&self.blocks) > MAX_TEMPLATE_CODE_CHARS {
             errors.push(FieldError::new("blocks", "code_budget"));
         }
-        self.validate_blocks(&self.blocks, "blocks", false, &mut errors);
+        self.validate_blocks(
+            &self.blocks,
+            "blocks",
+            PrintArea::for_copy(self),
+            &mut errors,
+        );
         if errors.is_empty() {
             Ok(())
         } else {
@@ -418,11 +481,13 @@ impl Template {
         &self,
         blocks: &[Block],
         path: &str,
-        in_column: bool,
+        area: PrintArea,
         errors: &mut Vec<FieldError>,
     ) {
         for (i, block) in blocks.iter().enumerate() {
             let at = format!("{path}.{i}");
+            let in_column = area.in_column();
+            let inner = area.for_block(self, block, &at, errors);
             match &block.body {
                 BlockBody::Text { text, size_pt, .. } => {
                     check_len(errors, format!("{at}.text"), text, MAX_TEXT_CHARS);
@@ -494,10 +559,11 @@ impl Template {
                         }
                         check_range(errors, format!("{at}.gap_mm"), *gap_mm, 0.0, 30.0);
                         for (c, column) in columns.iter().enumerate() {
+                            let column_area = inner.for_column(block, c, &at, errors);
                             self.validate_blocks(
                                 column,
                                 &format!("{at}.columns.{c}"),
-                                true,
+                                column_area,
                                 errors,
                             );
                         }
@@ -582,6 +648,8 @@ impl TemplateFile {
 mod tests {
     use super::*;
 
+    mod print;
+
     fn m(v: f32) -> Margins {
         Margins {
             top: v,
@@ -607,6 +675,7 @@ mod tests {
 
     fn spacer() -> Block {
         Block {
+            print: None,
             copies: CopyFilter::Both,
             body: BlockBody::Spacer { mm: 1.0 },
         }
@@ -614,6 +683,7 @@ mod tests {
 
     fn text(s: String, size: Option<f32>) -> Block {
         Block {
+            print: None,
             copies: CopyFilter::Both,
             body: BlockBody::Text {
                 text: s,
@@ -629,6 +699,7 @@ mod tests {
 
     fn columns(cols: Vec<Vec<Block>>) -> Block {
         Block {
+            print: None,
             copies: CopyFilter::Both,
             body: BlockBody::Columns {
                 columns: cols,
@@ -639,6 +710,7 @@ mod tests {
 
     fn barcode(fill: bool) -> Block {
         Block {
+            print: None,
             copies: CopyFilter::Both,
             body: BlockBody::Barcode {
                 height_mm: 10.0,
@@ -711,6 +783,7 @@ mod tests {
     fn calibration_marks_only_in_calibration() {
         let mut t = base(DocumentKind::IntakeAct);
         t.blocks = vec![Block {
+            print: None,
             copies: CopyFilter::Both,
             body: BlockBody::CalibrationMarks {},
         }];
@@ -797,7 +870,7 @@ mod tests {
             pair("format_version", "unsupported")
         );
         assert_eq!(
-            code(&file("mwtemplate", 7, &t)),
+            code(&file("mwtemplate", 8, &t)),
             pair("format_version", "unsupported")
         );
         assert_eq!(code("{"), pair("file", "invalid"));
@@ -904,6 +977,7 @@ mod tests {
         t.blocks = vec![
             text("ж".repeat(10_000), None),
             Block {
+                print: None,
                 copies: CopyFilter::Both,
                 body: BlockBody::Fields {
                     rows: vec![
@@ -919,6 +993,7 @@ mod tests {
                 },
             },
             Block {
+                print: None,
                 copies: CopyFilter::Both,
                 body: BlockBody::Signatures {
                     left: "а".repeat(200),
@@ -965,12 +1040,13 @@ mod tests {
         v["format_version"] = "1".into();
         assert_eq!(code(v), pair("format", "invalid"));
         let mut v = ok;
-        v["format_version"] = 7.into();
+        v["format_version"] = 8.into();
         assert_eq!(code(v), pair("format_version", "unsupported"));
     }
 
     fn logo(width_mm: f32, height_mm: f32) -> Block {
         Block {
+            print: None,
             copies: CopyFilter::Both,
             body: BlockBody::Logo {
                 width_mm,
@@ -1001,6 +1077,7 @@ mod tests {
 
     fn code_block(n: usize) -> Block {
         Block {
+            print: None,
             copies: CopyFilter::Both,
             body: BlockBody::TypstCode {
                 code: "ж".repeat(n),
@@ -1059,27 +1136,6 @@ mod tests {
     }
 
     #[test]
-    fn file_versions_1_to_6_read() {
-        let mut t = base(DocumentKind::IntakeAct);
-        t.blocks = vec![
-            code_block(5),
-            qr(20.0, "{фирма.телеграм}".into(), String::new()),
-        ];
-        for v in [1, 2, 3, 4, 5, 6] {
-            assert!(
-                TemplateFile::parse(&file("mwtemplate", v, &t), DocumentKind::IntakeAct).is_ok()
-            );
-        }
-        let e =
-            TemplateFile::parse(&file("mwtemplate", 7, &t), DocumentKind::IntakeAct).unwrap_err();
-        assert_eq!(
-            (e[0].field.as_str(), e[0].code.as_str()),
-            ("format_version", "unsupported")
-        );
-        assert_eq!(TemplateFile::new(t).format_version, 6);
-    }
-
-    #[test]
     fn version_3_file_without_qr_still_reads() {
         let mut t = base(DocumentKind::IntakeAct);
         t.blocks = vec![text("a".into(), None), barcode(false), code_block(5)];
@@ -1099,9 +1155,9 @@ mod tests {
 
     #[test]
     fn pattern_round_trips_in_version_6_and_checks_size() {
-        assert_eq!(TEMPLATE_FILE_VERSION, 6);
         let mut t = base(DocumentKind::IntakeAct);
         let pattern = |size_mm| Block {
+            print: None,
             copies: CopyFilter::Service,
             body: BlockBody::Pattern {
                 size_mm,
@@ -1182,6 +1238,7 @@ mod tests {
 
     fn qr(size_mm: f32, link: String, caption: String) -> Block {
         Block {
+            print: None,
             copies: CopyFilter::Both,
             body: BlockBody::Qr {
                 link,

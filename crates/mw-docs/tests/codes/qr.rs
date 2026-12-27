@@ -14,6 +14,7 @@ const YANDEX: &str = "https://yandex.ru/maps/?text=example";
 
 fn qr(link: &str, size_mm: f32, caption: &str) -> Block {
     Block {
+        print: None,
         copies: CopyFilter::Both,
         body: BlockBody::Qr {
             link: link.to_owned(),
@@ -135,6 +136,7 @@ fn caption_stays_in_its_column() {
         let mut t = small_page(
             DocumentKind::Sticker,
             vec![Block {
+                print: None,
                 copies: CopyFilter::Both,
                 body: BlockBody::Columns {
                     columns: vec![vec![block], vec![]],
@@ -236,6 +238,7 @@ fn own_link_in_a_column_prints_its_link() {
         vec![
             qr("{фирма.телеграм}", 20.0, ""),
             Block {
+                print: None,
                 copies: CopyFilter::Both,
                 body: BlockBody::Columns {
                     columns: vec![
@@ -299,6 +302,7 @@ fn narrow_column_shrinks_the_code() {
     let mut t = small_page(
         DocumentKind::Sticker,
         vec![Block {
+            print: None,
             copies: CopyFilter::Both,
             body: BlockBody::Columns {
                 columns: vec![
@@ -422,6 +426,7 @@ fn legacy_qr_block_uses_the_link_svg() {
 #[test]
 fn code_qr_image_accepts_old_and_new_names() {
     let code = Block {
+        print: None,
         copies: CopyFilter::Both,
         body: BlockBody::TypstCode {
             code: "#qr-image(\"firm.telegram\", 20mm)#qr-image(\"link.2gis\", 20mm)".to_owned(),
@@ -452,6 +457,7 @@ fn disabled_or_missing_link_prints_nothing() {
     );
     // The text keeps «Мы: », not the placeholder.
     let text = Block {
+        print: None,
         copies: CopyFilter::Both,
         body: BlockBody::Text {
             text: "Мы: {ссылка.link_gone}".to_owned(),
@@ -473,6 +479,7 @@ fn disabled_or_missing_link_prints_nothing() {
 #[test]
 fn old_code_asking_data_qr_for_a_legacy_name_still_prints() {
     let code = Block {
+        print: None,
         copies: CopyFilter::Both,
         body: BlockBody::TypstCode {
             code: "#{ if \"firm.telegram\" in data.qr { image(\"qr-firm.telegram.svg\", width: 20mm) } }"

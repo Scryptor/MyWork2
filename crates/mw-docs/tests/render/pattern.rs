@@ -9,6 +9,7 @@ use mw_domain::documents::DocumentKind;
 fn unlock_pattern_code_made_in_one_copy_layout_stays_off_the_client_copy() {
     let kind = DocumentKind::IntakeAct;
     let both = |body| Block {
+        print: None,
         copies: CopyFilter::Both,
         body,
     };
@@ -71,6 +72,7 @@ fn pattern_is_numbered_only_in_the_selected_copy_and_only_when_valid() {
     assert!(!to_typst(&template, &opts).contains("unlock-pattern(25.000mm"));
     template.layout = Layout::SheetPerCopy;
     template.blocks = vec![Block {
+        print: None,
         copies: CopyFilter::Service,
         body: BlockBody::Pattern {
             size_mm: 25.0,

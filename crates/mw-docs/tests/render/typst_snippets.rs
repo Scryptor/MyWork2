@@ -29,6 +29,7 @@ fn template(code: &str) -> Template {
         layout: Layout::TwoPerA4,
         font_size_pt: 9.0,
         blocks: vec![Block {
+            print: None,
             copies: CopyFilter::Both,
             body: BlockBody::TypstCode {
                 code: code.to_owned(),

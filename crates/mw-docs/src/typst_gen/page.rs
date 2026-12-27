@@ -9,7 +9,7 @@ use super::blocks::Generator;
 use super::code::CodeBlocks;
 
 /// Space between the two copies of [`Layout::TwoPerA4`]; the cut line runs in its middle.
-const CUT_GAP_MM: f64 = 8.0;
+const CUT_GAP_MM: f64 = crate::model::CUT_GAP_MM as f64;
 
 /// Page size and margins in mm, the content offset already applied to the margins.
 #[derive(Clone, Copy)]

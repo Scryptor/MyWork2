@@ -228,6 +228,7 @@ fn every_standard_barcode_crop_is_covered_and_the_image_is_never_taller_than_the
 
 fn block(body: BlockBody) -> Block {
     Block {
+        print: None,
         copies: CopyFilter::Both,
         body,
     }

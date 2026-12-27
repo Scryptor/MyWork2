@@ -439,6 +439,58 @@ async fn unreadable_stored_model_prints_standard() -> Result<(), CoreError> {
 }
 
 #[tokio::test]
+async fn act_format_v7_survives_save_reopen_and_reimport() -> Result<(), CoreError> {
+    use serde_json::json;
+
+    for t in cores().await {
+        let kind = DocumentKind::IntakeAct;
+        let mut file = json!({
+            "format": "mwtemplate", "format_version": 6,
+            "template": {
+                "kind": "issue_act", "font_size_pt": 8, "layout": "two_across",
+                "page": {"size":"a4", "landscape":true, "margins_mm":{"top":6,"bottom":0,"left":6,"right":6}},
+                "blocks": [{"copies":"both","body":{"type":"fields","rows":[],"grid":true}}]
+            }
+        });
+        let old = t
+            .core
+            .import_document_template(&admin(), kind, file.clone())
+            .await?;
+        assert_eq!(old.kind, kind);
+        assert!(json!(old.blocks[0]).get("print").is_none());
+
+        file["format_version"] = 7.into();
+        file["template"]["blocks"][0]["print"] = json!({"cell_y_mm": 0.5, "before_mm": 1.5});
+        let imported = t
+            .core
+            .import_document_template(&admin(), kind, file.clone())
+            .await?;
+        assert_eq!(json!(imported.blocks[0])["print"]["cell_y_mm"], 0.5);
+        let saved = t
+            .core
+            .save_document_template(&admin(), kind, save(imported.clone(), 0))
+            .await?;
+        let reopened = t.core.get_document_template(&admin(), kind).await?;
+        assert_eq!(reopened.template, imported, "{}", t.label);
+        let exported = json!(TemplateFile::new(reopened.template));
+        assert_eq!(exported["format_version"], 7);
+        let restored = t
+            .core
+            .import_document_template(&admin(), kind, exported)
+            .await?;
+        assert_eq!(restored, imported);
+        file["format_version"] = 8.into();
+        assert_validation(
+            t.core.import_document_template(&admin(), kind, file).await,
+            &[("format_version", "unsupported")],
+        );
+        assert_eq!(t.core.get_document_template(&admin(), kind).await?, saved);
+        assert_eq!(count_audit(&t.core, "document_template.updated").await, 1);
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn import_replaces_kind() -> Result<(), CoreError> {
     for t in cores().await {
         let file = TemplateFile::new(with_text(DocumentKind::IntakeAct, "Из файла"));
@@ -761,6 +813,7 @@ async fn successful_custom_print_recovers_from_a_missing_renderer() -> Result<()
         let kind = DocumentKind::IntakeAct;
         let mut template = standard_template(kind);
         template.blocks.push(Block {
+            print: None,
             copies: CopyFilter::Both,
             body: BlockBody::TypstCode {
                 code: "#text[Пример]".into(),

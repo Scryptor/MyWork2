@@ -135,6 +135,7 @@ mod tests {
 
     fn qr(link: &str) -> Block {
         Block {
+            print: None,
             copies: CopyFilter::Both,
             body: BlockBody::Qr {
                 link: link.to_owned(),
@@ -193,6 +194,7 @@ mod tests {
             qr("https://example.com/{заказ.номер}"),
             qr("{фирма.яндекс_карты}"),
             Block {
+                print: None,
                 copies: CopyFilter::Both,
                 body: BlockBody::Columns {
                     columns: vec![vec![qr(" {фирма.телеграм} ")], vec![qr("свой")]],

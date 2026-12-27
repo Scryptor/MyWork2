@@ -197,6 +197,7 @@ fn budget_stops_between_documents() {
 fn job_logo_reaches_every_document() {
     let mut template = sticker();
     template.blocks = vec![Block {
+        print: None,
         copies: CopyFilter::Both,
         body: BlockBody::Logo {
             width_mm: 30.0,
@@ -241,6 +242,7 @@ fn qr_advice_uses_the_printed_column_and_only_selected_labels() {
     };
     // У блока 20 мм, но в колонке остаётся 10 мм.
     let code = Block {
+        print: None,
         copies: CopyFilter::Both,
         body: BlockBody::Qr {
             link: "{фирма.телеграм}".into(),
@@ -250,6 +252,7 @@ fn qr_advice_uses_the_printed_column_and_only_selected_labels() {
         },
     };
     job.template.blocks = vec![Block {
+        print: None,
         copies: CopyFilter::Both,
         body: BlockBody::Columns {
             columns: vec![vec![code], vec![]],
@@ -284,6 +287,7 @@ fn qr_advice_clears_at_exactly_three_dots_per_module() {
     job.options.dpi = Some(127);
     for (size_mm, expected) in [(14.99, Some(15)), (15.0, None)] {
         job.template.blocks = vec![Block {
+            print: None,
             copies: CopyFilter::Both,
             body: BlockBody::Qr {
                 link: "https://example.org/".into(),
@@ -300,6 +304,7 @@ fn qr_advice_clears_at_exactly_three_dots_per_module() {
 fn qr_advice_requires_a_label_and_a_known_printer() {
     let mut job = job(sticker(), 1, JobOutput::Png { dpi: 72 });
     job.template.blocks = vec![Block {
+        print: None,
         copies: CopyFilter::Both,
         body: BlockBody::Qr {
             link: "x".repeat(60),

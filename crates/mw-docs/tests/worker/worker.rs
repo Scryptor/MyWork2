@@ -176,6 +176,7 @@ fn worker_reports_small_qr_after_typst_scaling() {
     let mut job = sticker_job(1, JobOutput::Png { dpi: 110 });
     job.options.dpi = Some(203);
     job.template.blocks = vec![Block {
+        print: None,
         copies: CopyFilter::Both,
         body: BlockBody::TypstCode {
             code: r#"#scale(50%, qr-image("link.telegram", 20mm))"#.to_owned(),
@@ -194,6 +195,7 @@ fn worker_reports_small_qr_after_typst_scaling() {
 fn code_errors_cross_the_pipe() {
     let mut job = sticker_job(1, JobOutput::Pdf);
     job.template.blocks = vec![Block {
+        print: None,
         copies: CopyFilter::Both,
         body: BlockBody::TypstCode {
             code: "#nope".to_owned(),
@@ -297,6 +299,7 @@ fn chosen_pages_cross_the_pipe() {
 fn logo_goes_once() {
     let mut job = sticker_job(2, JobOutput::Png { dpi: 72 });
     job.template.blocks = vec![Block {
+        print: None,
         copies: CopyFilter::Both,
         body: BlockBody::Logo {
             width_mm: 30.0,

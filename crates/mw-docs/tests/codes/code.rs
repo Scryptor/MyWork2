@@ -16,6 +16,7 @@ use mw_domain::documents::DocumentKind;
 
 fn block(body: BlockBody) -> Block {
     Block {
+        print: None,
         copies: CopyFilter::Both,
         body,
     }

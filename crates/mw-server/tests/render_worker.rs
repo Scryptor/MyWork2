@@ -42,6 +42,7 @@ fn code_job(code: &str, budget: Duration) -> Job {
     let kind = DocumentKind::Sticker;
     let mut template = standard_template(kind);
     template.blocks = vec![Block {
+        print: None,
         copies: CopyFilter::Both,
         body: BlockBody::TypstCode {
             code: code.to_owned(),

@@ -14595,6 +14595,16 @@
           "copies": {
             "$ref": "#/components/schemas/CopyFilter",
             "description": "The copies the block is printed in."
+          },
+          "print": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BlockPrint"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false
@@ -14971,6 +14981,91 @@
           "template": {
             "$ref": "#/components/schemas/Template",
             "description": "Шаблон, в котором лежит блок; не сохраняется."
+          }
+        },
+        "additionalProperties": false
+      },
+      "BlockPrint": {
+        "type": "object",
+        "description": "Параметры размещения одного блока в потоке бланка.",
+        "properties": {
+          "band": {
+            "type": "boolean",
+            "default": false
+          },
+          "before_mm": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "float",
+            "default": null
+          },
+          "cell_y_mm": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "float",
+            "default": null
+          },
+          "gap_mm": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "float",
+            "default": null
+          },
+          "keep_next": {
+            "type": "boolean",
+            "default": false
+          },
+          "leading_em": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "float",
+            "default": null
+          },
+          "left_mm": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "float",
+            "default": null
+          },
+          "picture": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PicturePosition"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "right_mm": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "float",
+            "default": null
+          },
+          "terms": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TermsPart"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           }
         },
         "additionalProperties": false
@@ -22840,6 +22935,30 @@
         "description": "Упорядоченное (по порядку объявления) множество прав.",
         "uniqueItems": true
       },
+      "PicturePosition": {
+        "type": "object",
+        "description": "X от начала экземпляра, Y от верха участка, ширина места для рисунка.",
+        "required": [
+          "x_mm",
+          "y_mm",
+          "width_mm"
+        ],
+        "properties": {
+          "width_mm": {
+            "type": "number",
+            "format": "float"
+          },
+          "x_mm": {
+            "type": "number",
+            "format": "float"
+          },
+          "y_mm": {
+            "type": "number",
+            "format": "float"
+          }
+        },
+        "additionalProperties": false
+      },
       "PriceAdjustment": {
         "oneOf": [
           {
@@ -26947,6 +27066,37 @@
           }
         },
         "additionalProperties": false
+      },
+      "TermsGroup": {
+        "type": "string",
+        "enum": [
+          "intake",
+          "issue"
+        ]
+      },
+      "TermsPart": {
+        "type": "object",
+        "required": [
+          "group",
+          "part"
+        ],
+        "properties": {
+          "group": {
+            "$ref": "#/components/schemas/TermsGroup"
+          },
+          "part": {
+            "$ref": "#/components/schemas/TermsPartKind"
+          }
+        },
+        "additionalProperties": false
+      },
+      "TermsPartKind": {
+        "type": "string",
+        "enum": [
+          "heading",
+          "body",
+          "consent"
+        ]
       },
       "User": {
         "type": "object",

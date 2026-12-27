@@ -50,6 +50,7 @@ macro_rules! code_enum {
     };
 }
 
+pub mod act_terms;
 pub mod barcode;
 pub mod cash;
 pub mod contacts;

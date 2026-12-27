@@ -1,0 +1,375 @@
+use super::*;
+
+#[test]
+fn act_format_v7_round_trip() {
+    assert_eq!(TEMPLATE_FILE_VERSION, 7);
+    let mut t = base(DocumentKind::IntakeAct);
+    t.blocks = vec![
+        code_block(5),
+        qr(20.0, "{фирма.телеграм}".into(), String::new()),
+    ];
+    for version in 1..=6 {
+        let encoded = file("mwtemplate", version, &t);
+        assert!(!encoded.contains("\"print\""));
+        let old = TemplateFile::parse(&encoded, t.kind).unwrap();
+        assert_eq!(old.blocks[0].print, None);
+        assert_eq!(old, t);
+    }
+    let mut template = act_band(vec![positioned(logo(18.0, 12.0), 120.5, 2.5, 18.0)]);
+    let mut body = text("{фирма.договор_приёма}".into(), Some(7.0));
+    body.print = Some(BlockPrint {
+        before_mm: Some(0.5),
+        left_mm: Some(2.0),
+        right_mm: Some(1.0),
+        gap_mm: Some(0.3),
+        leading_em: Some(0.15),
+        terms: Some(TermsPart {
+            group: TermsGroup::Intake,
+            part: TermsPartKind::Body,
+        }),
+        keep_next: true,
+        ..Default::default()
+    });
+    template.blocks.push(body);
+    let value = serde_json::to_value(TemplateFile::new(template.clone())).unwrap();
+    assert_eq!(value["format_version"], 7);
+    let print = &value["template"]["blocks"][1]["print"];
+    assert_eq!(
+        print["terms"],
+        serde_json::json!({"group":"intake", "part":"body"})
+    );
+    assert!(print.get("picture").is_none());
+    let restored = TemplateFile::parse(&value.to_string(), template.kind).unwrap();
+    assert_eq!(restored, template);
+    let mut future = value.clone();
+    future["format_version"] = 8.into();
+    let err = TemplateFile::from_value(future, template.kind).unwrap_err();
+    assert_eq!(err, [FieldError::new("format_version", "unsupported")]);
+    for node in [
+        "/template/blocks/1",
+        "/template/blocks/1/print",
+        "/template/blocks/1/print/terms",
+        "/template/blocks/0/body/columns/1/0/print/picture",
+    ] {
+        let mut invalid = value.clone();
+        invalid.pointer_mut(node).unwrap()["unknown"] = true.into();
+        let err = TemplateFile::from_value(invalid, template.kind).unwrap_err();
+        assert_eq!(err, [FieldError::new("file", "invalid")], "{node}");
+    }
+}
+
+fn act_band(pictures: Vec<Block>) -> Template {
+    let mut t = base(DocumentKind::IntakeAct);
+    t.page.landscape = true;
+    t.page.margins_mm = Margins {
+        bottom: 0.0,
+        ..m(6.0)
+    };
+    t.layout = Layout::TwoAcross;
+    let mut band = columns(vec![vec![], pictures]);
+    band.print = Some(BlockPrint {
+        band: true,
+        ..Default::default()
+    });
+    t.blocks.push(band);
+    t
+}
+
+fn positioned(mut block: Block, x_mm: f32, y_mm: f32, width_mm: f32) -> Block {
+    block.print = Some(BlockPrint {
+        picture: Some(PicturePosition {
+            x_mm,
+            y_mm,
+            width_mm,
+        }),
+        ..Default::default()
+    });
+    block
+}
+
+#[test]
+fn act_print_leaves_room_inside_copy_and_ordinary_columns() {
+    let mut t = act_band(vec![]);
+    let mut item = text("Строка".into(), None);
+    let mut print = BlockPrint {
+        left_mm: Some(100.0),
+        right_mm: Some(28.5),
+        ..Default::default()
+    };
+    item.print = Some(print);
+    t.blocks = vec![item.clone()];
+    assert_eq!(t.validate(), Ok(()));
+    print.right_mm = Some(28.6);
+    t.blocks[0].print = Some(print);
+    assert!(t.validate().is_err());
+    // 138,5 мм, зазор 2 мм, каждая колонка по 68,25 мм.
+    print.left_mm = Some(58.25);
+    print.right_mm = None;
+    item.print = Some(print);
+    t.blocks = vec![columns(vec![vec![item.clone()], vec![spacer()]])];
+    assert_eq!(t.validate(), Ok(()));
+    print.left_mm = Some(58.35);
+    item.print = Some(print);
+    t.blocks = vec![columns(vec![vec![item], vec![spacer()]])];
+    assert!(t.validate().is_err());
+}
+
+#[test]
+fn act_print_rejects_invalid_lengths_and_wrong_blocks() {
+    let mut t = act_band(vec![]);
+    for v in [-0.1, f32::NAN, f32::INFINITY, 1000.0] {
+        for print in [
+            BlockPrint {
+                before_mm: Some(v),
+                ..Default::default()
+            },
+            BlockPrint {
+                left_mm: Some(v),
+                ..Default::default()
+            },
+            BlockPrint {
+                right_mm: Some(v),
+                ..Default::default()
+            },
+            BlockPrint {
+                gap_mm: Some(v),
+                ..Default::default()
+            },
+            BlockPrint {
+                leading_em: Some(v),
+                ..Default::default()
+            },
+            BlockPrint {
+                cell_y_mm: Some(v),
+                ..Default::default()
+            },
+        ] {
+            let mut block = text("Строка".into(), None);
+            if print.cell_y_mm.is_some() {
+                block.body = BlockBody::Fields {
+                    rows: vec![],
+                    grid: true,
+                };
+            }
+            block.print = Some(print);
+            t.blocks = vec![block];
+            assert!(t.validate().is_err(), "{print:?}");
+        }
+    }
+    t.blocks = vec![spacer()];
+    t.blocks[0].print = Some(BlockPrint {
+        terms: Some(TermsPart {
+            group: TermsGroup::Issue,
+            part: TermsPartKind::Heading,
+        }),
+        ..Default::default()
+    });
+    assert!(t.validate().is_err());
+    t.blocks[0].print = Some(BlockPrint {
+        band: true,
+        ..Default::default()
+    });
+    assert!(t.validate().is_err());
+}
+
+#[test]
+fn act_band_requires_two_top_level_columns_with_positioned_graphics() {
+    let image = positioned(logo(20.0, 10.0), 1.0, 1.0, 20.0);
+    let mut t = act_band(vec![image.clone()]);
+    assert_eq!(t.validate(), Ok(()));
+    t.layout = Layout::OnePerPage;
+    t.kind = DocumentKind::Sticker;
+    assert!(t.validate().is_err());
+    t.kind = DocumentKind::IntakeAct;
+    t.blocks[0].body = columns(vec![vec![], vec![], vec![]]).body;
+    assert!(t.validate().is_err());
+    t.blocks = vec![image.clone()];
+    assert!(t.validate().is_err());
+    t.blocks = vec![columns(vec![vec![image], vec![]])];
+    assert!(t.validate().is_err());
+    for block in [logo(20.0, 10.0), positioned(spacer(), 1.0, 1.0, 20.0)] {
+        assert!(act_band(vec![block]).validate().is_err());
+    }
+}
+
+#[test]
+fn act_picture_fits_the_copy_including_its_full_height() {
+    let picture = |x, y, w| act_band(vec![positioned(logo(20.0, 10.0), x, y, w)]);
+    assert_eq!(picture(118.5, 194.0, 20.0).validate(), Ok(()));
+    for (x, y, w) in [
+        (118.6, 0.0, 20.0),
+        (0.0, 194.1, 20.0),
+        (-0.1, 0.0, 20.0),
+        (0.0, -0.1, 20.0),
+        (0.0, 0.0, 0.0),
+        (0.0, 0.0, 19.9),
+        (f32::NAN, 1.0, 20.0),
+        (1.0, f32::INFINITY, 20.0),
+        (0.0, 0.0, f32::NAN),
+    ] {
+        assert!(picture(x, y, w).validate().is_err(), "{x}, {y}, {w}");
+    }
+    assert!(
+        act_band(vec![positioned(barcode(false), 0.0, 0.0, 20.0)])
+            .validate()
+            .is_err()
+    );
+    let code = qr(20.0, "https://example.org".into(), String::new());
+    assert!(
+        act_band(vec![positioned(code.clone(), 0.0, 0.0, 9.0)])
+            .validate()
+            .is_err()
+    );
+    assert!(
+        act_band(vec![positioned(code, 0.0, 184.1, 20.0)])
+            .validate()
+            .is_err()
+    );
+}
+
+#[test]
+fn act_band_accepts_free_positions_when_text_can_flow_underneath() {
+    let image = positioned(logo(138.5, 15.0), 0.0, 0.0, 138.5);
+    let mut t = act_band(vec![image.clone()]);
+    t.blocks[0].body = columns(vec![vec![text("Адрес".into(), None)], vec![image]]).body;
+    assert_eq!(t.validate(), Ok(()));
+    // Тот же рисунок в первой колонке не может задавать координаты поверх потока.
+    let mut first = positioned(logo(10.0, 10.0), 1.0, 1.0, 10.0);
+    t.blocks[0].body = columns(vec![vec![first.clone()], vec![]]).body;
+    assert!(t.validate().is_err());
+    first.print = None;
+    t.blocks[0].body = columns(vec![vec![], vec![first]]).body;
+    assert!(t.validate().is_err());
+}
+
+#[test]
+fn act_print_respects_parent_offsets_and_preserves_old_narrow_columns() {
+    let mut t = act_band(vec![positioned(logo(10.0, 10.0), 0.0, 194.0, 10.0)]);
+    t.blocks[0].print.as_mut().unwrap().before_mm = Some(0.5);
+    assert!(t.validate().is_err());
+    t.blocks = vec![columns(vec![vec![], vec![]])];
+    t.blocks[0].print = Some(BlockPrint {
+        left_mm: Some(117.0),
+        ..Default::default()
+    });
+    assert!(t.validate().is_err());
+    t.blocks[0].print = None;
+    t.layout = Layout::OnePerPage;
+    t.page.landscape = false;
+    t.page.size = PageSize::Custom {
+        width_mm: 25.0,
+        height_mm: 50.0,
+    };
+    assert_eq!(t.validate(), Ok(()));
+}
+
+#[test]
+fn act_picture_edges_at_tenths_of_a_millimetre_may_touch() {
+    let images = vec![
+        positioned(logo(8.1, 10.0), 0.1, 0.0, 8.1),
+        positioned(logo(10.0, 10.0), 8.2, 0.0, 10.0),
+        positioned(logo(74.8, 10.0), 63.7, 0.0, 74.8),
+    ];
+    assert_eq!(act_band(images).validate(), Ok(()));
+}
+
+#[test]
+fn act_picture_reserves_fixed_spacing_before_digits_or_caption() {
+    let code = positioned(barcode(false), 0.0, 194.0, 40.0);
+    assert!(act_band(vec![code]).validate().is_err());
+    let qr = qr(20.0, "https://example.org".into(), "Сайт".into());
+    let code = positioned(qr, 0.0, 0.0, 20.0);
+    let image = positioned(logo(20.0, 10.0), 0.0, 21.0, 20.0);
+    assert!(act_band(vec![image, code]).validate().is_err());
+}
+
+#[test]
+fn act_band_margins_bound_absolute_x_in_the_copy() {
+    let with_margins = |x| {
+        let mut t = act_band(vec![positioned(logo(20.0, 10.0), x, 0.0, 20.0)]);
+        let print = t.blocks[0].print.as_mut().unwrap();
+        print.left_mm = Some(6.0);
+        print.right_mm = Some(3.0);
+        t
+    };
+    assert_eq!(with_margins(115.5).validate(), Ok(()));
+    assert_eq!(with_margins(6.0).validate(), Ok(()));
+    assert!(with_margins(115.6).validate().is_err());
+    assert!(with_margins(5.9).validate().is_err());
+}
+
+#[test]
+fn act_picture_position_is_not_combined_with_flow_offsets() {
+    let mut logo = positioned(logo(20.0, 10.0), 118.5, 194.0, 20.0);
+    let print = logo.print.unwrap();
+    for shifted in [
+        BlockPrint {
+            before_mm: Some(0.1),
+            ..print
+        },
+        BlockPrint {
+            left_mm: Some(0.1),
+            ..print
+        },
+        BlockPrint {
+            right_mm: Some(0.1),
+            ..print
+        },
+    ] {
+        logo.print = Some(shifted);
+        assert!(act_band(vec![logo.clone()]).validate().is_err());
+    }
+}
+
+#[test]
+fn act_print_vertical_space_is_shared_by_the_offsets_and_line_spacing() {
+    let mut t = act_band(vec![]);
+    let mut block = text("Две\nстроки".into(), None);
+    block.print = Some(BlockPrint {
+        before_mm: Some(198.0),
+        leading_em: Some(2.0),
+        ..Default::default()
+    });
+    t.blocks = vec![block.clone()];
+    assert!(t.validate().is_err());
+    block.body = BlockBody::Fields {
+        rows: vec![],
+        grid: true,
+    };
+    block.print = Some(BlockPrint {
+        before_mm: Some(198.0),
+        cell_y_mm: Some(4.0),
+        ..Default::default()
+    });
+    t.blocks = vec![block];
+    assert!(t.validate().is_err());
+}
+
+#[test]
+fn act_picture_overlaps_only_in_shared_copies() {
+    let image = |x, y, copies| {
+        let mut b = positioned(logo(20.0, 10.0), x, y, 20.0);
+        b.copies = copies;
+        b
+    };
+    use CopyFilter::{Both, Client, Service};
+    let pair = |a, b| act_band(vec![image(0.0, 0.0, a), image(19.9, 9.9, b)]);
+    for (a, b) in [
+        (Both, Both),
+        (Service, Both),
+        (Both, Client),
+        (Client, Client),
+    ] {
+        assert!(pair(a, b).validate().is_err());
+    }
+    assert_eq!(pair(Service, Client).validate(), Ok(()));
+    let mut filtered = pair(Both, Client);
+    filtered.blocks[0].copies = Service;
+    assert_eq!(filtered.validate(), Ok(()));
+    let touching = act_band(vec![
+        image(0.0, 0.0, Both),
+        image(20.0, 0.0, Both),
+        image(0.0, 10.0, Both),
+    ]);
+    assert_eq!(touching.validate(), Ok(()));
+}

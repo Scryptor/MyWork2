@@ -130,6 +130,7 @@ pub fn sample_data(kind: DocumentKind) -> DocumentData {
 
 pub(crate) fn both(body: BlockBody) -> Block {
     Block {
+        print: None,
         copies: CopyFilter::Both,
         body,
     }

@@ -197,7 +197,7 @@ async fn file_export_and_import() {
         );
         let file: Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(file["format"], "mwtemplate");
-        assert_eq!(file["format_version"], 6);
+        assert_eq!(file["format_version"], 7);
 
         let r = t
             .send(
@@ -220,6 +220,50 @@ async fn file_export_and_import() {
             .await;
         assert_eq!(r.status, 422, "{}: {}", t.label, r.body);
         assert_eq!(r.body["fields"][0]["field"], "format", "{}", t.label);
+    }
+}
+
+#[tokio::test]
+async fn act_format_v7_rejects_overlapping_pictures_before_save_and_import() {
+    for t in apis(Listen::Network).await {
+        let token = t.admin_token().await;
+        let url = format!("{BASE}/intake_act");
+        let mut template = t.get(&url, Some(&token)).await.body["template"].clone();
+        let logo = json!({
+            "copies": "both",
+            "body": {"type": "logo", "width_mm": 20, "height_mm": 10, "align": "left"},
+            "print": {"picture": {"x_mm": 15, "y_mm": 2, "width_mm": 20}}
+        });
+        template["blocks"] = json!([{
+            "copies": "both",
+            "body": {"type": "columns", "gap_mm": 2, "columns": [[], [logo, logo]]},
+            "print": {"band": true}
+        }]);
+        for (method, target, request) in [
+            (
+                Method::PUT,
+                url.clone(),
+                json!({"template": template, "version": 0}),
+            ),
+            (
+                Method::POST,
+                format!("{url}/file"),
+                json!({
+                    "format": "mwtemplate", "format_version": 7, "template": template
+                }),
+            ),
+        ] {
+            let r = t.send(method, &target, Some(&token), Some(request)).await;
+            assert_eq!(r.status, 422, "{}: {}", t.label, r.body);
+            assert_eq!(
+                r.body["fields"][0]["field"],
+                "blocks.0.columns.1.1.print.picture"
+            );
+            assert_eq!(r.body["fields"][0]["code"], "overlap");
+        }
+        let current = t.get(&url, Some(&token)).await;
+        assert_eq!(current.body["version"], 0);
+        assert_eq!(current.body["custom"], false);
     }
 }
 

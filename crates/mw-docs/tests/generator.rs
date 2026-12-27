@@ -23,7 +23,11 @@ const SPECIAL: [&str; 12] = [
 ];
 
 fn block(copies: CopyFilter, body: BlockBody) -> Block {
-    Block { copies, body }
+    Block {
+        copies,
+        body,
+        print: None,
+    }
 }
 
 fn text(text: &str) -> Block {
