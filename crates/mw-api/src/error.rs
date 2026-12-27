@@ -305,6 +305,9 @@ impl From<CoreError> for ApiError {
                 e.body.current_version = Some(current_version);
                 e
             }
+            CoreError::TermsConflict => {
+                Self::new(StatusCode::CONFLICT, ErrorCode::Conflict, err.to_string())
+            }
             CoreError::Validation(fields) => Self::validation("Проверьте введённые данные", fields),
             CoreError::TemplateCode(diagnostics) => {
                 let mut e =

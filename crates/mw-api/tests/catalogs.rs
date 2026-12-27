@@ -87,6 +87,108 @@ async fn settings_endpoints() {
 }
 
 #[tokio::test]
+async fn act_terms_old_client_cannot_replace_the_contract() {
+    for t in apis(Listen::Network).await {
+        let admin = t.admin_token().await;
+        let path = "/api/v1/settings";
+        let initial = t.get(path, Some(&admin)).await.body;
+        let patch = |body| t.send(Method::PATCH, path, Some(&admin), Some(body));
+
+        let unchanged = patch(json!({"intake_terms": initial["intake_terms"]})).await;
+        assert_eq!(unchanged.status, 200);
+        let unguarded = patch(json!({
+            "intake_terms": "", "issue_terms": "Прежний текст", "firm_phone": "01"
+        }))
+        .await;
+        assert_eq!(unguarded.status, 422, "{}", t.label);
+        let errors = unguarded.body["fields"].as_array().unwrap();
+        for field in ["intake_terms", "issue_terms"] {
+            assert!(errors.iter().any(
+                |e| e["field"] == field && e["message"].as_str().unwrap().contains("Обновите")
+            ));
+        }
+        assert_eq!(t.get(path, Some(&admin)).await.body, initial);
+        assert_eq!(
+            patch(json!({"firm_phone": "01"})).await.body["firm_phone"],
+            "01"
+        );
+    }
+}
+
+#[tokio::test]
+async fn act_terms_conflict() {
+    for t in apis(Listen::Network).await {
+        let admin = t.admin_token().await;
+        let other = t.token_with("terms", &[Permission::SettingsManage]).await;
+        let clerk = t.token_with("clerk", &[Permission::OrdersCreate]).await;
+        let path = "/api/v1/settings";
+        let first = t.get(path, Some(&admin)).await.body;
+        let second = t.get(path, Some(&other)).await.body;
+        let patch = |body| t.send(Method::PATCH, path, Some(&other), Some(body));
+        let guard = |s: &serde_json::Value, field: &str| {
+            json!({
+                "expected": {"text": s[field], "formatted": s[format!("{field}_formatted")]},
+                "formatted": false
+            })
+        };
+        let saved = t
+            .send(
+                Method::PATCH,
+                path,
+                Some(&admin),
+                Some(json!({
+                    "intake_terms": "Своя редакция",
+                    "intake_terms_guard": guard(&first, "intake_terms")
+                })),
+            )
+            .await;
+        assert_eq!(saved.status, 200, "{}", t.label);
+        assert_eq!(saved.body["intake_terms_formatted"], false);
+        let current = patch(json!({
+            "issue_terms": "Другой договор",
+            "issue_terms_guard": guard(&second, "issue_terms")
+        }))
+        .await;
+        assert_eq!(current.status, 200);
+        assert_eq!(current.body["intake_terms"], "Своя редакция");
+        assert_eq!(current.body["issue_terms_formatted"], false);
+
+        let request = json!({
+            "intake_terms": "Из старого окна",
+            "intake_terms_guard": guard(&second, "intake_terms"),
+            "issue_terms": "Новая выдача",
+            "issue_terms_guard": guard(&current.body, "issue_terms"),
+            "firm_phone": "02"
+        });
+        let stale = patch(request.clone()).await;
+        assert_eq!(stale.status, 409);
+        assert_eq!(stale.body["code"], "conflict");
+        assert!(stale.body["current_version"].is_null());
+        let denied = t
+            .send(Method::PATCH, path, Some(&clerk), Some(request))
+            .await;
+        assert_eq!(denied.status, 403);
+        assert_eq!(denied.body["permission"], "settings_manage");
+        let unchanged = patch(json!({
+            "intake_terms": "Своя редакция",
+            "intake_terms_guard": guard(&second, "intake_terms")
+        }))
+        .await;
+        assert_eq!(unchanged.status, 200);
+        assert_eq!(unchanged.body, current.body);
+
+        let orphan = patch(
+            json!({"issue_terms_guard": guard(&current.body, "issue_terms"), "firm_phone":"03"}),
+        )
+        .await;
+        assert_eq!(orphan.status, 422);
+        assert_eq!(orphan.body["fields"][0]["field"], "issue_terms");
+        assert_eq!(patch(json!({"issue_terms_guard": null})).await.status, 400);
+        assert_eq!(t.get(path, Some(&admin)).await.body, current.body);
+    }
+}
+
+#[tokio::test]
 async fn status_endpoints() {
     for t in apis(Listen::Network).await {
         let admin = t.admin_token().await;

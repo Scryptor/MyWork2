@@ -1532,6 +1532,13 @@ async fn act_terms_import() -> Result<(), CoreError> {
             let mut bundle = sample_bundle();
             bundle.settings.values.intake_terms = intake.map(String::from);
             bundle.settings.values.issue_terms = issue.map(String::from);
+            // Импорт применяет правила инициализации независимо от служебных полей PATCH.
+            let guard = mw_core::TermsGuard {
+                expected: mw_domain::act_terms::initial_terms(Some("Другое рабочее место")),
+                formatted: true,
+            };
+            bundle.settings.values.intake_terms_guard = Some(guard.clone());
+            bundle.settings.values.issue_terms_guard = Some(guard);
             t.core
                 .import_bundle(&admin(), bundle, ImportMode::IntoEmpty)
                 .await?;

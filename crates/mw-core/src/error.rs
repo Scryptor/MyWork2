@@ -16,6 +16,8 @@ pub enum CoreError {
         id: i64,
         current_version: i64,
     },
+    #[error("Условия обслуживания изменены на другом рабочем месте. Сравните обе версии")]
+    TermsConflict,
     #[error("некорректные данные: {}", .0.iter().map(|e| format!("{}: {}", e.field, e.code)).collect::<Vec<_>>().join(", "))]
     Validation(Vec<FieldError>),
     /// Свой Typst-код шаблона не компилируется: ошибки с местом в коде, не больше 20.

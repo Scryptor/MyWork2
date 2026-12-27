@@ -1,3 +1,4 @@
+import userEvent from '@testing-library/user-event';
 import { fireEvent, render, screen } from '@testing-library/svelte';
 import { afterEach, expect, it, vi } from 'vitest';
 import { tick } from 'svelte';
@@ -89,4 +90,28 @@ it('shows and follows the current shortcut only for a field in the active layer'
 	}
 	await fireEvent.keyDown(window, { key: '1', code: 'Digit1', altKey: true });
 	expect(field).toHaveFocus();
+});
+
+it('в режиме чтения доступно выделение с клавиатуры без изменения договора', async () => {
+	const user = userEvent.setup();
+	const text = '  Договор\nВторая строка  ';
+	render(Textarea, { value: text, label: 'Договор', readonly: true });
+	const field = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Договор' });
+	await user.tab();
+	expect(field).toHaveFocus();
+	await user.keyboard('{Control>}a{/Control}');
+	expect(field.value.slice(field.selectionStart, field.selectionEnd)).toBe(text);
+	await user.keyboard('{Backspace}x');
+	expect(field).toHaveValue(text);
+});
+
+it('Backspace в поле для чтения не уводит назад, в обычном поле стирает текст', async () => {
+	const user = userEvent.setup();
+	const { rerender } = render(Textarea, { value: 'Слово', readonly: true });
+	const field = screen.getByRole('textbox');
+	expect(await fireEvent.keyDown(field, { key: 'Backspace' })).toBe(false);
+	await rerender({ readonly: false });
+	await user.click(field);
+	await user.keyboard('{End}{Backspace}');
+	expect(field).toHaveValue('Слов');
 });

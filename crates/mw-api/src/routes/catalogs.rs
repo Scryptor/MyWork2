@@ -35,13 +35,19 @@ pub(super) async fn get_settings(
 }
 
 /// Изменение настроек (право `settings_manage`).
+/// Для правки договора нужны текст и проверка его исходного текста и оформления.
+/// Ответ с ошибкой отклоняет весь запрос. Повтор уже сохранённого значения допустим.
 #[utoipa::path(
     patch,
     path = "/api/v1/settings",
     tag = "Настройки и справочники",
     security(("bearer" = [])),
     request_body = SettingsPatch,
-    responses((status = 200, description = "Настройки после изменения", body = AppSettings))
+    responses(
+        (status = 200, description = "Настройки после изменения", body = AppSettings),
+        (status = 409, description = "Договор изменён на другом рабочем месте", body = crate::ErrorBody),
+        (status = 422, description = "Ошибка поля или нет исходного договора", body = crate::ErrorBody)
+    )
 )]
 pub(super) async fn update_settings(
     State(state): State<AppState>,

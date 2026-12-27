@@ -123,6 +123,11 @@ test('without «settings_manage» every section opens read-only, without failure
 	]) {
 		await expect(page.getByRole('textbox', { name, exact: true })).toBeDisabled();
 	}
+	for (const name of ['Условия приёма', 'Условия выдачи']) {
+		await expect(
+			page.getByRole('switch', { name: name + ' с нумерацией и припиской' })
+		).toBeDisabled();
+	}
 	await quiet();
 
 	// «Печать» is this computer's, not the server's: no right is needed to set it up.

@@ -10199,7 +10199,7 @@
         "tags": [
           "Настройки и справочники"
         ],
-        "summary": "Изменение настроек (право `settings_manage`).",
+        "summary": "Изменение настроек (право `settings_manage`).\nДля правки договора нужны текст и проверка его исходного текста и оформления.\nОтвет с ошибкой отклоняет весь запрос. Повтор уже сохранённого значения допустим.",
         "operationId": "update_settings",
         "requestBody": {
           "content": {
@@ -10218,6 +10218,26 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AppSettings"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Договор изменён на другом рабочем месте",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Ошибка поля или нет исходного договора",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             }
@@ -23714,7 +23734,7 @@
       },
       "SettingsPatch": {
         "type": "object",
-        "description": "Частичное изменение настроек; не переданное поле не меняется. Точка по умолчанию: `null` — сбросить.",
+        "description": "Частичное изменение настроек. Непереданное поле не меняется. Для сброса точки по умолчанию передайте `null`.\nДля изменения `intake_terms` передайте `intake_terms_guard`, для `issue_terms` — `issue_terms_guard`.",
         "properties": {
           "client_part_warranty": {
             "type": "string",
@@ -23781,6 +23801,9 @@
             "type": "string",
             "description": "Условия приёма (текст акта приёма)."
           },
+          "intake_terms_guard": {
+            "$ref": "#/components/schemas/TermsGuard"
+          },
           "issue_required": {
             "type": "array",
             "items": {
@@ -23791,6 +23814,9 @@
           "issue_terms": {
             "type": "string",
             "description": "Условия выдачи (текст акта выдачи)."
+          },
+          "issue_terms_guard": {
+            "$ref": "#/components/schemas/TermsGuard"
           },
           "master_percent": {
             "type": "integer",
@@ -27084,6 +27110,23 @@
           "issue"
         ]
       },
+      "TermsGuard": {
+        "type": "object",
+        "description": "Исходный договор и новое оформление. Вместе с проверкой всегда передают текст\nдоговора, даже если изменилось только оформление.",
+        "required": [
+          "expected",
+          "formatted"
+        ],
+        "properties": {
+          "expected": {
+            "$ref": "#/components/schemas/TermsValue"
+          },
+          "formatted": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
       "TermsPart": {
         "type": "object",
         "required": [
@@ -27107,6 +27150,22 @@
           "body",
           "consent"
         ]
+      },
+      "TermsValue": {
+        "type": "object",
+        "required": [
+          "text",
+          "formatted"
+        ],
+        "properties": {
+          "formatted": {
+            "type": "boolean"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
       },
       "User": {
         "type": "object",

@@ -1,12 +1,14 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use crate::common::*;
+use mw_core::TermsGuard;
 use mw_core::documents::{
     DocumentBatchRequest, DocumentBytes, DocumentOutput, DocumentRequest, plain_text,
 };
 use mw_core::{ClientRef, CoreError, NewClient, NewOrder, OrderPatch, SettingsPatch};
 use mw_db::entity::order;
 use mw_docs::{RenderOptions, font_covers};
+use mw_domain::act_terms::initial_terms;
 use mw_domain::documents::DocumentKind;
 use mw_domain::money::{DOC_CURRENCY_REPLACEMENTS, Money, format_money_doc};
 use mw_domain::pages::PageSelection;
@@ -346,6 +348,10 @@ async fn html_in_the_settings_prints_as_lines_and_stays_saved() -> Result<(), Co
                 SettingsPatch {
                     firm_legal_details: Some(legal.into()),
                     intake_terms: Some("<p>Устройство принято.</p>\r\n<p>Срок — 3 дня.</p>".into()),
+                    intake_terms_guard: Some(TermsGuard {
+                        expected: initial_terms(None),
+                        formatted: true,
+                    }),
                     ..Default::default()
                 },
             )
@@ -657,6 +663,10 @@ async fn currency_signs_in_free_text_print_as_words() -> Result<(), CoreError> {
                 &admin(),
                 SettingsPatch {
                     issue_terms: Some("Диагностика — 500 ₽, для Казахстана 2000 ₸.".into()),
+                    issue_terms_guard: Some(TermsGuard {
+                        expected: initial_terms(None),
+                        formatted: true,
+                    }),
                     firm_details: Some("Оплата в ₴ не принимается".into()),
                     ..Default::default()
                 },
@@ -2311,7 +2321,15 @@ async fn act_terms_in_samples_orders_and_blank_survive_manual_clear() -> Result<
                 &admin(),
                 SettingsPatch {
                     intake_terms: Some(String::new()),
+                    intake_terms_guard: Some(TermsGuard {
+                        expected: initial_terms(None),
+                        formatted: true,
+                    }),
                     issue_terms: Some(String::new()),
+                    issue_terms_guard: Some(TermsGuard {
+                        expected: initial_terms(None),
+                        formatted: true,
+                    }),
                     ..Default::default()
                 },
             )
@@ -2387,8 +2405,15 @@ async fn act_terms_without_format_flag_keep_plain_html_on_reopen() -> Result<(),
                 &out,
                 &["Своё условие".into(), "Вторая строка".into()],
             );
-            for absent in [TERMS_HEADING, "ознакомлен(а)", "1. Своё условие", "<br>"]
-            {
+            for absent in [
+                TERMS_HEADING,
+                "ознакомлен(а)",
+                "1. Своё условие",
+                "2. Вторая строка",
+                "1.Своё условие",
+                "2.Вторая строка",
+                "<br>",
+            ] {
                 assert!(!out.contains(absent), "{}: {kind:?}: {absent}", t.label);
             }
         }

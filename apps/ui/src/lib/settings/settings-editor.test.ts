@@ -5,10 +5,19 @@ import type { FirmLink } from '$api/FirmLink';
 import type { SettingsPatch } from '$api/SettingsPatch';
 import { ApiError } from '#lib/api/client.js';
 import { discardQueues, hasUnsaved, settleQueues } from '#lib/app/session-reset.js';
+import { saveWithoutRejected } from './partial-save.js';
+import { termsFields } from './terms-patch.js';
 import { createSettingsEditor, type SettingsEditor } from './settings-editor.svelte.js';
+
+const getSettings = vi.hoisted(() => vi.fn<() => Promise<AppSettings>>());
+vi.mock('#lib/api/catalogs.js', () => ({ getSettings }));
 
 const SERVER = {
 	firm_name: 'Сервис',
+	intake_terms: '  <p>Приём</p>\r\nТекст  ',
+	intake_terms_formatted: false,
+	issue_terms: 'Выдача',
+	issue_terms_formatted: true,
 	currency_symbol: '₽',
 	master_percent: 40,
 	diagnostics_overdue_days: 3,
@@ -30,12 +39,21 @@ let save: ReturnType<typeof vi.fn<(patch: SettingsPatch) => Promise<AppSettings>
 let refresh: ReturnType<typeof vi.fn<() => Promise<void>>>;
 let editor: SettingsEditor;
 
+let server: AppSettings;
 function make(can = true) {
-	editor = createSettingsEditor({ can: () => can, save, refresh, delayMs: 600 });
+	editor = createSettingsEditor({
+		can: () => can,
+		settings: () => server,
+		save,
+		refresh,
+		delayMs: 600
+	});
 }
 
 beforeEach(() => {
 	vi.useFakeTimers();
+	server = { ...SERVER };
+	getSettings.mockReset().mockImplementation(async () => server);
 	save = vi.fn(async (p: SettingsPatch) => ({ ...SERVER, ...p }) as AppSettings);
 	refresh = vi.fn(async () => {});
 });
@@ -79,6 +97,7 @@ describe('createSettingsEditor', () => {
 
 	it('sends nothing without the right to manage settings', async () => {
 		make(false);
+		editor.edit('intake_terms', 'Новое');
 		editor.edit('firm_name', 'Новое');
 		editor.commit('intake_required_fields', true);
 		editor.editNumber('master_percent', '50');
@@ -270,4 +289,191 @@ describe('signing out', () => {
 		expect(hasUnsaved()).toBe(false);
 		make();
 	});
+});
+
+describe('Договоры мастерской', () => {
+	it('передаёт исходные HTML, пробелы, CRLF и оформление с начала ввода даже после фонового обновления', async () => {
+		make();
+		editor.edit('intake_terms', 'Первая редакция');
+		server = { ...server, intake_terms: 'Из другого окна', intake_terms_formatted: true };
+		editor.edit('intake_terms', '  Новая редакция  ');
+		await vi.advanceTimersByTimeAsync(600);
+		expect(save).toHaveBeenCalledWith({
+			intake_terms: '  Новая редакция  ',
+			intake_terms_guard: {
+				expected: { text: SERVER.intake_terms, formatted: false },
+				formatted: false
+			}
+		});
+	});
+
+	it('следующая правка до ответа опирается на подтверждённый текст, а не на фоновое чтение', async () => {
+		make();
+		const first = Promise.withResolvers<AppSettings>();
+		save.mockReturnValueOnce(first.promise);
+		editor.edit('issue_terms', 'Первая ');
+		await vi.advanceTimersByTimeAsync(600);
+		server = { ...server, issue_terms: 'Чужой текст' };
+		editor.edit('issue_terms', 'Первая и вторая');
+		first.resolve({ ...SERVER, issue_terms: 'Первая ' });
+		expect(await editor.flush()).toBe(true);
+		expect(save).toHaveBeenNthCalledWith(2, {
+			issue_terms: 'Первая и вторая',
+			issue_terms_guard: { expected: { text: 'Первая ', formatted: true }, formatted: true }
+		});
+	});
+
+	it('при изменении одного оформления отправляет исходную строку даже после ввода с переносами textarea', async () => {
+		make();
+		editor.edit('intake_terms', SERVER.intake_terms.replace('\r\n', '\n'));
+		editor.terms.intake.setFormatted(true);
+		expect(await editor.flush()).toBe(true);
+		expect(save).toHaveBeenCalledExactlyOnceWith({
+			intake_terms: SERVER.intake_terms,
+			intake_terms_guard: {
+				expected: { text: SERVER.intake_terms, formatted: false },
+				formatted: true
+			}
+		});
+	});
+
+	it('при конфликте читает договор напрямую, даже если справочники ещё не обновились', async () => {
+		make();
+		const reading = Promise.withResolvers<AppSettings>();
+		save.mockRejectedValueOnce(new ApiError(409, 'conflict', 'Условия изменены', null));
+		getSettings.mockReturnValueOnce(reading.promise);
+		editor.edit('intake_terms', 'Набрано');
+		const done = editor.flush();
+		await vi.advanceTimersByTimeAsync(0);
+		editor.edit('intake_terms', 'Дополнено во время чтения');
+		reading.resolve({ ...SERVER, intake_terms: 'Только что сохранено' });
+		expect(await done).toBe(false);
+		expect(editor.terms.intake.conflict?.text).toBe('Только что сохранено');
+		expect(editor.terms.intake.text).toBe('Дополнено во время чтения');
+		await vi.advanceTimersByTimeAsync(600);
+		expect(save).toHaveBeenCalledOnce();
+	});
+
+	it('после выхода без сохранения запоздалое чтение не возвращает конфликт', async () => {
+		make();
+		const reading = Promise.withResolvers<AppSettings>();
+		save.mockRejectedValueOnce(new ApiError(409, 'conflict', 'Условия изменены', null));
+		getSettings.mockReturnValueOnce(reading.promise);
+		editor.edit('intake_terms', 'Не сохранять');
+		const done = editor.flush();
+		await vi.advanceTimersByTimeAsync(0);
+		discardQueues();
+		reading.resolve({ ...SERVER, intake_terms: 'Новый текст' });
+		await done;
+		expect(hasUnsaved()).toBe(false);
+		expect(editor.terms.intake.conflict).toBeNull();
+	});
+
+	it('после ошибки сети не принимает фоновый ответ как основание для повтора', async () => {
+		make();
+		const error = new ApiError(0, 'network', 'Нет связи', null);
+		save.mockRejectedValueOnce(error);
+		editor.edit('intake_terms', 'Не потерять');
+		expect(await editor.flush()).toBe(false);
+		expect(editor.error).toBe(error);
+		server = { ...server, intake_terms: 'Из другого окна' };
+		editor.retry();
+		expect(await editor.flush()).toBe(true);
+		expect(save).toHaveBeenLastCalledWith({
+			intake_terms: 'Не потерять',
+			intake_terms_guard: {
+				expected: { text: SERVER.intake_terms, formatted: false },
+				formatted: false
+			}
+		});
+		expect(editor.terms.intake.text).toBe('Не потерять');
+	});
+
+	it.each(['mine', 'server'])(
+		'оставляет конфликт только в своём договоре и разрешает его явно — %s',
+		async (choice) => {
+			make();
+			const conflict = new ApiError(409, 'conflict', 'Условия изменены', null);
+			save.mockImplementation(async (patch) => {
+				if (patch.issue_terms && patch.issue_terms_guard?.expected.text !== 'Уже сохранено')
+					throw conflict;
+				return { ...server, ...patch };
+			});
+			getSettings.mockResolvedValueOnce({
+				...server,
+				issue_terms: 'Уже сохранено',
+				issue_terms_formatted: false
+			});
+			editor.edit('issue_terms', 'Моя правка');
+			editor.edit('firm_phone', '123');
+			editor.edit('intake_terms', 'Другой договор');
+			expect(await editor.flush()).toBe(false);
+			expect(save).toHaveBeenCalledWith({ firm_phone: '123' });
+			expect(save).toHaveBeenCalledWith({
+				intake_terms: 'Другой договор',
+				intake_terms_guard: {
+					expected: { text: SERVER.intake_terms, formatted: false },
+					formatted: false
+				}
+			});
+			expect(editor.pendingFields()).toEqual(['issue_terms']);
+			expect(editor.lastError).toBe(conflict);
+			expect(editor.value('issue_terms', server.issue_terms)).toBe('Моя правка');
+			const issue = editor.terms.issue;
+			expect(issue.conflict).toEqual({ text: 'Уже сохранено', formatted: false });
+			server = { ...server, issue_terms: 'Ещё одна правка' };
+			editor.edit('issue_terms', 'Моя правка с дополнением');
+			editor.retry();
+			await vi.advanceTimersByTimeAsync(1200);
+			expect(await editor.flush()).toBe(false);
+			expect(save).toHaveBeenCalledTimes(3);
+			if (choice === 'mine') {
+				issue.saveMine();
+				expect(await editor.flush()).toBe(true);
+				expect(save).toHaveBeenLastCalledWith({
+					issue_terms: 'Моя правка с дополнением',
+					issue_terms_guard: {
+						expected: { text: 'Уже сохранено', formatted: false },
+						formatted: true
+					}
+				});
+			} else {
+				issue.acceptServer();
+				expect(await editor.flush()).toBe(true);
+				expect(save).toHaveBeenCalledTimes(3);
+				expect(editor.value('issue_terms', server.issue_terms)).toBe('Уже сохранено');
+				expect(issue.formatted).toBe(false);
+			}
+			expect(issue.conflict).toBeNull();
+			expect(hasUnsaved()).toBe(false);
+			expect(editor.lastError).toBeNull();
+		}
+	);
+
+	it.each([false, true])(
+		'после 422 повторяет телефон отдельно от договора, с проверкой исходного текста — %s',
+		async (guarded) => {
+			make();
+			const guard = { expected: { text: 'Старый', formatted: true }, formatted: false };
+			const patch = {
+				firm_phone: '123',
+				intake_terms: 'Новый',
+				...(guarded ? { intake_terms_guard: guard } : {})
+			};
+			const error = validation('intake_terms', 'update_required');
+			const send = vi.fn().mockRejectedValueOnce(error).mockResolvedValueOnce(undefined);
+			const queue = { pending: patch, discard: vi.fn() };
+			await expect(
+				saveWithoutRejected<SettingsPatch>(patch, {
+					queue,
+					send,
+					dropRejected: false,
+					rejected: () => ['intake_terms'],
+					together: termsFields
+				})
+			).rejects.toBe(error);
+			expect(send).toHaveBeenNthCalledWith(2, { firm_phone: '123' });
+			expect(queue.discard).toHaveBeenCalledExactlyOnceWith('firm_phone');
+		}
+	);
 });

@@ -2,6 +2,7 @@ use std::collections::HashSet;
 
 use chrono_tz::Tz;
 use mw_db::entity::{service_point, setting};
+use mw_domain::act_terms::TermsValue;
 use mw_domain::dictionary::DictionaryKind;
 use mw_domain::issue::IssueRequirement;
 use mw_domain::links::{FirmLink, default_links, normalize_links};
@@ -114,7 +115,17 @@ impl Default for AppSettings {
     }
 }
 
-/// Частичное изменение настроек; не переданное поле не меняется. Точка по умолчанию: `null` — сбросить.
+/// Исходный договор и новое оформление. Вместе с проверкой всегда передают текст
+/// договора, даже если изменилось только оформление.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, ts_rs::TS, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TermsGuard {
+    pub expected: TermsValue,
+    pub formatted: bool,
+}
+
+/// Частичное изменение настроек. Непереданное поле не меняется. Для сброса точки по умолчанию передайте `null`.
+/// Для изменения `intake_terms` передайте `intake_terms_guard`, для `issue_terms` — `issue_terms_guard`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, ts_rs::TS, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 #[ts(optional_fields)]
@@ -201,6 +212,12 @@ pub struct SettingsPatch {
     #[serde(default, deserialize_with = "crate::patch::present")]
     #[schema(nullable = false)]
     pub issue_required: Option<Vec<IssueRequirement>>,
+    #[serde(default, deserialize_with = "crate::patch::present")]
+    #[schema(nullable = false)]
+    pub intake_terms_guard: Option<TermsGuard>,
+    #[serde(default, deserialize_with = "crate::patch::present")]
+    #[schema(nullable = false)]
+    pub issue_terms_guard: Option<TermsGuard>,
 }
 
 /// Оставляет в правке только поля, значение которых отличается от текущего.
@@ -228,12 +245,61 @@ fn keep_differences(p: &mut SettingsPatch, c: &AppSettings) {
     keep(&mut p.firm_legal_details, &c.firm_legal_details);
     keep(&mut p.firm_links, &c.firm_links);
     keep(&mut p.status_url, &c.status_url);
-    keep(&mut p.intake_terms, &c.intake_terms);
-    keep(&mut p.issue_terms, &c.issue_terms);
     keep(&mut p.client_part_warranty, &c.client_part_warranty);
     keep(&mut p.timezone, &c.timezone);
     keep(&mut p.phone_country, &c.phone_country);
     keep(&mut p.issue_required, &c.issue_required);
+}
+
+/// Договор сравниваем целиком, не преобразуя переносы, разметку и пробелы.
+/// Оба отказа возвращаем вместе, чтобы старый клиент мог повторить остальные поля.
+fn check_terms(p: &mut SettingsPatch, current: &AppSettings) -> Result<(), CoreError> {
+    let mut errors = Vec::new();
+    for (field, text, guard, saved, formatted) in [
+        (
+            "intake_terms",
+            &mut p.intake_terms,
+            &mut p.intake_terms_guard,
+            &current.intake_terms,
+            current.intake_terms_formatted,
+        ),
+        (
+            "issue_terms",
+            &mut p.issue_terms,
+            &mut p.issue_terms_guard,
+            &current.issue_terms,
+            current.issue_terms_formatted,
+        ),
+    ] {
+        let Some(next) = text.as_ref() else {
+            if guard.is_some() {
+                errors.push(FieldError::required(field));
+            }
+            continue;
+        };
+        // Повтор сохранённого значения допустим и из старого окна, и без проверки.
+        if next == saved && guard.as_ref().is_none_or(|g| g.formatted == formatted) {
+            *text = None;
+            *guard = None;
+            continue;
+        }
+        let Some(g) = guard else {
+            errors.push(FieldError::with_message(
+                field,
+                "update_required",
+                "Обновите программу на этом рабочем месте, чтобы изменить условия обслуживания",
+            ));
+            continue;
+        };
+        if g.expected.text != *saved || g.expected.formatted != formatted {
+            return Err(CoreError::TermsConflict);
+        }
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(CoreError::Validation(errors))
+    }
 }
 
 /// «Обязательно при выдаче» — набор: в порядке перечисления, так что тот же набор в другом
@@ -544,8 +610,6 @@ impl Core {
             &mut patch.firm_phone,
             &mut patch.firm_details,
             &mut patch.firm_legal_details,
-            &mut patch.intake_terms,
-            &mut patch.issue_terms,
             &mut patch.client_part_warranty,
         ]
         .into_iter()
@@ -574,6 +638,7 @@ impl Core {
         let now = Self::in_timezone(self.now_utc(), timezone);
         let current = cached.at(now);
         // Правило «правка без изменений»: проверяем только то, что действительно отличается.
+        check_terms(&mut patch, &current)?;
         keep_differences(&mut patch, &current);
         let point_exists = match patch.default_service_point_id {
             Some(Some(id)) => service_point::Entity::find_by_id(id)
@@ -732,6 +797,22 @@ impl Core {
                 json!(v),
             );
         }
+        if let Some(g) = &patch.intake_terms_guard {
+            apply(
+                "intake_terms_formatted",
+                "оформление условий приёма",
+                g.formatted != current.intake_terms_formatted,
+                json!(g.formatted),
+            );
+        }
+        if let Some(g) = &patch.issue_terms_guard {
+            apply(
+                "issue_terms_formatted",
+                "оформление условий выдачи",
+                g.formatted != current.issue_terms_formatted,
+                json!(g.formatted),
+            );
+        }
         if let Some(v) = &patch.client_part_warranty {
             apply(
                 "client_part_warranty",
@@ -773,7 +854,10 @@ impl Core {
                 put(&tx, key, value).await?;
             }
         }
-        let new = load(&tx).await?;
+        cached.base = load(&tx).await?;
+        // В журнал попадают названия изменённых договоров, без самого текста.
+        changes.remove("intake_terms");
+        changes.remove("issue_terms");
         let rates_changed = changes.contains_key("master_percent");
         write_audit(
             &tx,
@@ -789,11 +873,13 @@ impl Core {
             },
         )
         .await?;
-        self.commit_with_settings(tx, Some(new)).await?;
+        // Следующая правка в очереди сравнит договор с ответом именно этой записи.
+        let result = cached.at(now);
+        self.commit_with_settings(tx, Some(cached.base)).await?;
         if rates_changed {
             self.order_updates.send_replace(());
         }
-        Ok(self.settings())
+        Ok(result)
     }
 }
 

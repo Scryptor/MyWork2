@@ -23,6 +23,7 @@
 	const t = ru.settings;
 	const editor = createSettingsEditor({
 		can: () => app.can('settings_manage'),
+		settings: () => app.settings,
 		save: updateSettings,
 		refresh: () => app.refreshCatalogs()
 	});

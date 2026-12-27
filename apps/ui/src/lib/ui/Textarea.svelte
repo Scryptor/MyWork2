@@ -17,6 +17,7 @@
 		help,
 		error,
 		required = false,
+		readonly = false,
 		disabled = false,
 		onblur,
 		id
@@ -35,6 +36,7 @@
 		help?: string | readonly string[];
 		error?: string;
 		required?: boolean;
+		readonly?: boolean;
 		disabled?: boolean;
 		onblur?: () => void;
 		id?: string;
@@ -56,6 +58,11 @@
 			when: () => field.isConnected && layers.topKind !== 'popup' && layers.takesInput(field)
 		});
 	});
+
+	// WebKit воспринимает Backspace в поле только для чтения как переход назад.
+	function preventBackNavigation(event: KeyboardEvent) {
+		if (event.key === 'Backspace') event.preventDefault();
+	}
 
 	function resize() {
 		if (!el) return;
@@ -107,6 +114,8 @@
 				rows={minRows}
 				{placeholder}
 				{maxlength}
+				{readonly}
+				onkeydown={readonly ? preventBackNavigation : undefined}
 				{disabled}
 				{...focusShortcut && !disabled ? shortcutHint(focusShortcut) : {}}
 				aria-describedby={f.describedBy}

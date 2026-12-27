@@ -2,7 +2,8 @@ use std::sync::Arc;
 
 use crate::common::*;
 use chrono::{TimeZone, Utc};
-use mw_core::{Core, CoreError, FixedClock, SettingsPatch};
+use mw_core::{Core, CoreError, FixedClock, SettingsPatch, TermsGuard};
+use mw_domain::act_terms::{TermsValue, initial_terms};
 use mw_domain::links::{FirmLink, default_links};
 use mw_domain::permission::Permission;
 use mw_domain::validation::FieldError;
@@ -258,13 +259,17 @@ async fn new_settings_have_defaults_and_validate_service_point() -> Result<(), C
                 SettingsPatch {
                     default_service_point_id: Some(Some(p.id)),
                     intake_terms: Some("Строка 1\nСтрока 2\n".into()),
+                    intake_terms_guard: Some(TermsGuard {
+                        expected: initial_terms(None),
+                        formatted: true,
+                    }),
                     ..Default::default()
                 },
             )
             .await?;
         assert_eq!(
             (s.default_service_point_id, s.intake_terms.as_str()),
-            (Some(p.id), "Строка 1\nСтрока 2"),
+            (Some(p.id), "Строка 1\nСтрока 2\n"),
             "{}",
             t.label
         );
@@ -571,4 +576,102 @@ async fn firm_links_need_settings_manage() {
             t.label
         );
     }
+}
+
+#[tokio::test]
+async fn act_terms_compare_both_values_and_avoid_logging_contents() -> Result<(), CoreError> {
+    let contract = "  <p>Локальные условия</p>\r\nПродолжение  ";
+    for t in cores().await {
+        let patch = |text: &str, expected: TermsValue, formatted| SettingsPatch {
+            intake_terms: Some(text.into()),
+            intake_terms_guard: Some(TermsGuard {
+                expected,
+                formatted,
+            }),
+            ..Default::default()
+        };
+        let raw = TermsValue {
+            text: contract.to_owned(),
+            formatted: false,
+        };
+        let saved = t
+            .core
+            .update_settings(&admin(), patch(contract, initial_terms(None), false))
+            .await?;
+        assert_eq!(saved.intake_terms, contract);
+        assert!(!saved.intake_terms_formatted);
+        let format = patch(contract, raw.clone(), true);
+        let formatted = t.core.update_settings(&admin(), format.clone()).await?;
+        assert_eq!(formatted.intake_terms, contract);
+        assert!(formatted.intake_terms_formatted);
+        let audit_count_before_noop = count_audit(&t.core, "settings.updated").await;
+        assert_eq!(audit_count_before_noop, 2);
+        t.core.update_settings(&admin(), format).await?;
+        t.core
+            .update_settings(
+                &admin(),
+                SettingsPatch {
+                    intake_terms: Some(contract.into()),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        let audit_count_after_noop = count_audit(&t.core, "settings.updated").await;
+        assert_eq!(audit_count_after_noop, audit_count_before_noop);
+        // Старое окно видит тот же текст, но не знает о новом оформлении.
+        assert!(matches!(
+            t.core
+                .update_settings(&admin(), patch("Старое окно", raw, false))
+                .await,
+            Err(CoreError::TermsConflict)
+        ));
+        let stale_text = TermsValue {
+            text: contract.trim().into(),
+            formatted: true,
+        };
+        assert!(matches!(
+            t.core
+                .update_settings(&admin(), patch(contract, stale_text, false))
+                .await,
+            Err(CoreError::TermsConflict)
+        ));
+        let reopened = Core::open(t.core.db().clone(), t.clock.clone(), "UTC").await?;
+        assert_eq!(reopened.settings(), formatted);
+        let audit = audit_json(&reopened, "settings.updated").await;
+        assert!(!audit.contains("Локальные условия"));
+        assert!(!audit.contains("Стоимость услуг"));
+        assert!(audit.contains("условий приёма") || audit.contains("условия приёма"));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn act_terms_concurrent_updates_only_one_can_succeed() -> Result<(), CoreError> {
+    for t in cores().await {
+        let other = Core::open(t.core.db().clone(), t.clock.clone(), "UTC").await?;
+        let patch = |text: &str| SettingsPatch {
+            issue_terms: Some(text.to_owned()),
+            issue_terms_guard: Some(TermsGuard {
+                expected: initial_terms(None),
+                formatted: true,
+            }),
+            firm_phone: Some(text.to_owned()),
+            ..Default::default()
+        };
+        let actor = admin();
+        let (first, second) = tokio::join!(
+            t.core.update_settings(&actor, patch("111")),
+            other.update_settings(&actor, patch("222"))
+        );
+        let winner = match (first, second) {
+            (Ok(saved), Err(CoreError::TermsConflict))
+            | (Err(CoreError::TermsConflict), Ok(saved)) => saved,
+            result => panic!("{}: {result:?}", t.label),
+        };
+        assert_eq!(winner.issue_terms, winner.firm_phone);
+        let reopened = Core::open(t.core.db().clone(), t.clock.clone(), "UTC").await?;
+        assert_eq!(reopened.settings(), winner);
+        assert_eq!(count_audit(&reopened, "settings.updated").await, 1);
+    }
+    Ok(())
 }

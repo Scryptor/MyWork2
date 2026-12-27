@@ -1546,12 +1546,14 @@ mod tests {
     use chrono::{TimeZone, Utc};
     use mw_db::entity::role;
     use mw_docs::fields::fields_for;
+    use mw_domain::act_terms::initial_terms;
     use mw_domain::document_template::{CodeDiagnostic, CodePlace};
     use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 
     use super::*;
     use crate::{
-        ClientPhone, ClientRef, FixedClock, NewClient, NewOrder, NewUser, OrderPatch, SettingsPatch,
+        ClientPhone, ClientRef, FixedClock, NewClient, NewOrder, NewUser, OrderPatch,
+        SettingsPatch, TermsGuard,
     };
 
     #[test]
@@ -2046,7 +2048,15 @@ mod tests {
                 firm_legal_details: Some("ИНН 000000000000".into()),
                 firm_links: Some(links),
                 intake_terms: Some("Принято.<br>Диагностика.".into()),
+                intake_terms_guard: Some(TermsGuard {
+                    expected: initial_terms(None),
+                    formatted: true,
+                }),
                 issue_terms: Some("Претензий нет.".into()),
+                issue_terms_guard: Some(TermsGuard {
+                    expected: initial_terms(None),
+                    formatted: true,
+                }),
                 ..Default::default()
             };
             core.update_settings(&admin(), firm).await.unwrap();
@@ -2418,6 +2428,10 @@ mod tests {
             let settings = SettingsPatch {
                 firm_name: Some("Сервис".into()),
                 intake_terms: Some("Принято.<br>Без вскрытия.".into()),
+                intake_terms_guard: Some(TermsGuard {
+                    expected: initial_terms(None),
+                    formatted: true,
+                }),
                 default_service_point_id: Some(Some(point.id)),
                 ..Default::default()
             };

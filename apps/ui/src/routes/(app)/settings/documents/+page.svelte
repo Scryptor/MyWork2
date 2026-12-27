@@ -11,6 +11,7 @@
 	import { updateSettings } from '#lib/api/catalogs.js';
 	import { app } from '#lib/app/context.svelte.js';
 	import { ru } from '#lib/i18n/ru.js';
+	import { leaveGuard } from '#lib/navigation/leave-guard.svelte.js';
 	import { documentName, openPreview } from '#lib/print/print.svelte.js';
 	import Button from '#lib/ui/Button.svelte';
 	import SaveNote from '#lib/settings/SaveNote.svelte';
@@ -19,10 +20,12 @@
 		createSettingsEditor,
 		type SettingsField
 	} from '#lib/settings/settings-editor.svelte.js';
+	import TermsActions from '#lib/settings/TermsActions.svelte';
 	import FirmLinks from '#lib/settings/FirmLinks.svelte';
 	import FirmLogo from '#lib/settings/FirmLogo.svelte';
 	import Callout from '#lib/ui/Callout.svelte';
 	import Card from '#lib/ui/Card.svelte';
+	import ConfirmDialog from '#lib/ui/ConfirmDialog.svelte';
 	import TextInput from '#lib/ui/TextInput.svelte';
 	import Textarea from '#lib/ui/Textarea.svelte';
 
@@ -30,6 +33,7 @@
 	const help = ru.help.documents;
 	const editor = createSettingsEditor({
 		can: () => app.can('settings_manage'),
+		settings: () => app.settings,
 		save: updateSettings,
 		refresh: () => app.refreshCatalogs()
 	});
@@ -73,7 +77,42 @@
 		openPreview(kind, {});
 	}
 
-	onDestroy(() => closeSettingsEditor(editor));
+	// Нельзя закрыть черновик раньше, чем сервер проверит обе исходные версии.
+	const contracts = Object.values(editor.terms);
+	let resolveDiscard = $state.raw<((ok: boolean) => void) | null>(null);
+	let closed = false;
+
+	function decideDiscard(ok: boolean) {
+		if (!resolveDiscard) return;
+		if (ok) for (const contract of contracts) contract.discard();
+		resolveDiscard(ok);
+		resolveDiscard = null;
+	}
+
+	leaveGuard({
+		editor: () => (closed ? null : editor),
+		unsaved: () => contracts.some((c) => c.pending),
+		saved: async () => {
+			await Promise.allSettled(contracts.map((c) => c.flush()));
+			if (closed) return false;
+			if (contracts.some((c) => c.conflict)) {
+				toast.show({ message: t.chooseTerms });
+				return false;
+			}
+			if (contracts.some((c) => c.pending && c.error)) {
+				return new Promise<boolean>((resolve) => {
+					resolveDiscard = resolve;
+				});
+			}
+			return !contracts.some((c) => c.pending);
+		}
+	});
+
+	onDestroy(() => {
+		closed = true;
+		decideDiscard(false);
+		closeSettingsEditor(editor);
+	});
 </script>
 
 <h1 class="title">{t.documents}</h1>
@@ -104,6 +143,13 @@
 				bind:value={() => editor.value(f.field, s[f.field]) ?? '', (v) => editor.edit(f.field, v)}
 				onblur={() => void editor.flush()}
 			/>
+			{#if f.field === 'intake_terms' || f.field === 'issue_terms'}
+				<TermsActions
+					terms={editor.terms[f.field === 'intake_terms' ? 'intake' : 'issue']}
+					label={f.label}
+					{locked}
+				/>
+			{/if}
 		{/each}
 		<SaveNote {editor} />
 	</div>
@@ -149,6 +195,21 @@
 		</ul>
 	</div>
 </Card>
+
+{#if resolveDiscard}
+	<ConfirmDialog
+		bind:open={
+			() => !!resolveDiscard,
+			(open) => {
+				if (!open) decideDiscard(false);
+			}
+		}
+		title={ru.save.discardTitle}
+		description={t.unsavedTerms}
+		confirmLabel={ru.save.discard}
+		onconfirm={() => decideDiscard(true)}
+	/>
+{/if}
 
 <style>
 	.title {

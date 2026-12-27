@@ -3,10 +3,12 @@
 mod common;
 
 use common::*;
+use mw_core::TermsGuard;
 use mw_core::documents::{DocumentOutput, DocumentRequest};
 use mw_core::{CoreError, TemplateSave};
 use mw_db::entity::document_template;
 use mw_docs::{RenderOptions, standard_template};
+use mw_domain::act_terms::initial_terms;
 use mw_domain::document_template::{
     Align, BlockBody, Layout, Margins, PageSize, Template, TemplateFile,
 };
@@ -798,6 +800,10 @@ async fn template_lists_its_presets() -> Result<(), CoreError> {
                 &admin(),
                 mw_core::SettingsPatch {
                     issue_terms: Some("Условия мастерской".into()),
+                    issue_terms_guard: Some(TermsGuard {
+                        expected: initial_terms(None),
+                        formatted: true,
+                    }),
                     ..Default::default()
                 },
             )

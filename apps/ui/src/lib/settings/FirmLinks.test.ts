@@ -30,7 +30,12 @@ function setup() {
 		if (patch.firm_links) app.settings.firm_links = patch.firm_links;
 		return app.settings as AppSettings;
 	});
-	editor = createSettingsEditor({ can: () => true, save, refresh: async () => {} });
+	editor = createSettingsEditor({
+		can: () => true,
+		settings: () => app.settings as AppSettings,
+		save,
+		refresh: async () => {}
+	});
 	return render(FirmLinks, { editor });
 }
 

@@ -735,6 +735,8 @@ async fn write_settings(
         firm_legal_details,
         intake_terms,
         issue_terms,
+        intake_terms_guard: _,
+        issue_terms_guard: _,
         timezone: _,
         phone_country: _,
         default_service_point_id: _,

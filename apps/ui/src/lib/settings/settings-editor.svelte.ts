@@ -1,8 +1,6 @@
-// Saving the settings of «Общие» and «Заказы» as they are edited (spec 6.8): one queue of changes
-// per screen, one PATCH at a time, an error of the server under its field. The settings have no
-// version, so the plain `createAutosave` is enough.
 import type { AppSettings } from '$api/AppSettings';
 import type { SettingsPatch } from '$api/SettingsPatch';
+import type { TermsGroup } from '$api/TermsGroup';
 import { ApiError, errorReason } from '#lib/api/client.js';
 import { trackQueue } from '#lib/app/session-reset.js';
 import { ru } from '#lib/i18n/ru.js';
@@ -10,10 +8,12 @@ import { createAutosave, trimmedOnly, type SaveState } from '#lib/orders/autosav
 import { toast } from '#lib/ui/toast/toast.svelte.js';
 import { keptLinks } from './firm-links.js';
 import { saveWithoutRejected } from './partial-save.js';
+import { createTermsAutosave, type TermsAutosave } from './terms-autosave.svelte.js';
+import { termsFields } from './terms-patch.js';
 
 const t = ru.settings;
 
-export type SettingsField = keyof SettingsPatch;
+export type SettingsField = keyof SettingsPatch & keyof AppSettings;
 
 /** Fields kept as a whole number: what is typed stays in `drafts` until the field is left. */
 const INTEGER = /^\d+$/;
@@ -52,6 +52,7 @@ function fieldMessage(field: string, code: string, fallback: string): string {
 export interface SettingsEditor {
 	/** Without `settings_manage` the screen only shows the settings. */
 	readonly canEdit: boolean;
+	readonly terms: Record<TermsGroup, TermsAutosave>;
 	readonly state: SaveState;
 	/** The failed save as a whole (no answer, no right), not a field's mistake. */
 	readonly error: ApiError | null;
@@ -97,11 +98,20 @@ export function closeSettingsEditor(editor: SettingsEditor): void {
 
 export function createSettingsEditor(opts: {
 	can: () => boolean;
+	settings: () => AppSettings;
 	save: (patch: SettingsPatch) => Promise<AppSettings>;
 	/** Called after every answer: the catalogs of the program catch up. */
 	refresh: () => Promise<void>;
 	delayMs?: number;
 }): SettingsEditor {
+	const terms = {
+		intake: createTermsAutosave('intake', opts),
+		issue: createTermsAutosave('issue', opts)
+	};
+	const contract = (field: string) => {
+		if (field === 'intake_terms') return terms.intake;
+		if (field === 'issue_terms') return terms.issue;
+	};
 	let errors = $state<Record<string, string>>({});
 	let drafts = $state<Record<string, string>>({});
 	/** Text typed but not yet handed to the queue. */
@@ -142,6 +152,7 @@ export function createSettingsEditor(opts: {
 			try {
 				await saveWithoutRejected<SettingsPatch>(patch, {
 					queue: inner,
+					together: termsFields,
 					send,
 					dropRejected: false,
 					rejected(e) {
@@ -167,23 +178,40 @@ export function createSettingsEditor(opts: {
 		if (Object.keys(rest).length !== Object.keys(errors).length) errors = rest;
 	};
 
+	const queues = [inner, terms.intake, terms.issue];
+
+	function saveField<K extends SettingsField>(
+		field: K,
+		value: SettingsPatch[K],
+		immediate: boolean
+	) {
+		const group = contract(field);
+		if (group) {
+			if (typeof value === 'string') group.edit(value, immediate);
+		} else if (immediate) inner.commit(field, value);
+		else inner.edit(field, value);
+	}
+
 	/** Text typed and not yet left goes into the queue too: signing out sends it. */
 	function commitAllTyped() {
 		const all = Object.entries(typed) as [SettingsField, SettingsPatch[SettingsField]][];
 		if (all.length === 0) return;
 		typed = {};
-		for (const [field, value] of all) inner.commit(field, value as never);
+		for (const [field, value] of all) saveField(field, value, true);
 	}
 
-	const unsaved = () => Object.keys(inner.pending).length > 0 || Object.keys(typed).length > 0;
+	function pendingFields() {
+		const fields = Object.keys(inner.pending);
+		if (terms.intake.pending) fields.push('intake_terms');
+		if (terms.issue.pending) fields.push('issue_terms');
+		return fields;
+	}
+	const unsaved = () => pendingFields().length > 0 || Object.keys(typed).length > 0;
 	async function flush(): Promise<boolean> {
 		commitAllTyped();
-		try {
-			await inner.flush();
-		} catch {
-			return false;
-		}
-		return !unsaved();
+		// При отказе одного договора всё равно дожидаемся остальных записей.
+		const results = await Promise.allSettled(queues.map((q) => q.flush()));
+		return results.every((result) => result.status === 'fulfilled') && !unsaved();
 	}
 
 	const untrack = trackQueue({
@@ -191,28 +219,41 @@ export function createSettingsEditor(opts: {
 		flush,
 		discard: () => {
 			typed = {};
+			terms.intake.discard();
+			terms.issue.discard();
 			inner.discard(...(Object.keys(inner.pending) as SettingsField[]));
 		}
 	});
 
 	return {
+		terms,
 		get canEdit() {
 			return opts.can();
 		},
 		get state() {
-			return inner.state;
+			const states = queues.map((q) => q.state);
+			if (states.includes('error')) return 'error';
+			if (states.includes('saving')) return 'saving';
+			return states.includes('saved') ? 'saved' : 'idle';
 		},
 		get lastError() {
-			return lastError;
+			return lastError ?? terms.intake.error ?? terms.issue.error;
 		},
 		get error() {
-			const e = inner.error;
-			return e && e.code !== 'validation' ? e : null;
+			return (
+				queues
+					.map((q) => q.error)
+					.find((e) => e && e.code !== 'validation' && e.code !== 'conflict') ?? null
+			);
 		},
 		value: (field, server) =>
 			(field in typed
 				? typed[field]
-				: inner.value(field, server as SettingsPatch[typeof field])) as SettingsPatch[typeof field],
+				: (contract(field)?.text ??
+					inner.value(
+						field,
+						server as SettingsPatch[typeof field]
+					))) as SettingsPatch[typeof field],
 		type(field, value) {
 			if (!opts.can()) return;
 			unset(field);
@@ -224,16 +265,18 @@ export function createSettingsEditor(opts: {
 			const next = { ...typed };
 			delete next[field];
 			typed = next;
-			inner.commit(field, value as never);
+			saveField(field, value, true);
 		},
 		get fieldsFailed() {
-			const e = inner.error;
-			return Object.keys(errors).length > 0 && (e === null || e.code === 'validation');
+			return (
+				Object.keys(errors).length > 0 ||
+				queues.some((q) => q.error?.code === 'validation' || q.error?.code === 'conflict')
+			);
 		},
 		edit(field, value) {
 			if (!opts.can()) return;
 			unset(field);
-			inner.edit(field, value);
+			saveField(field, value, false);
 		},
 		commit(field, value) {
 			if (!opts.can()) return;
@@ -243,7 +286,7 @@ export function createSettingsEditor(opts: {
 				delete rest[field];
 				typed = rest;
 			}
-			inner.commit(field, value);
+			saveField(field, value, true);
 		},
 		editNumber(field, raw) {
 			if (!opts.can()) return;
@@ -267,13 +310,16 @@ export function createSettingsEditor(opts: {
 			}
 			clearLocal(field);
 		},
-		fieldError: (field) => errors[field],
-		pendingFields: () => Object.keys(inner.pending),
+		fieldError: (field) =>
+			errors[field] ?? contract(field)?.error?.body?.fields.find((f) => f.field === field)?.message,
+		pendingFields,
 		flush,
-		retry: () => inner.retry(),
+		retry: () => {
+			for (const queue of queues) if (queue.error) queue.retry();
+		},
 		dispose: () => {
 			untrack();
-			inner.dispose();
+			for (const queue of queues) queue.dispose();
 		}
 	};
 }

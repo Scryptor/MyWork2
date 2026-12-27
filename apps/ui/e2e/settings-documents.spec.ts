@@ -1,6 +1,8 @@
 import { expect, test as base, type APIRequestContext, type Page } from '@playwright/test';
 import type { AppSettings } from '$api/AppSettings';
-import { uniq } from './support/api';
+import type { TermsGroup } from '$api/TermsGroup';
+import { uniq, uniqPhone } from './support/api';
+import { mod } from './support/ui';
 
 import { ownOrigin } from './support/fresh';
 
@@ -26,6 +28,27 @@ async function currentSettings(request: APIRequestContext): Promise<AppSettings>
 	const response = await request.get('/api/v1/settings');
 	expect(response.ok()).toBe(true);
 	return (await response.json()) as AppSettings;
+}
+
+function contract(s: AppSettings, group: TermsGroup, text: string, formatted: boolean) {
+	const field = `${group}_terms` as const;
+	return {
+		[field]: text,
+		[`${field}_guard`]: {
+			expected: { text: s[field], formatted: s[`${field}_formatted`] },
+			formatted
+		}
+	};
+}
+
+async function restoreTerms(request: APIRequestContext, before: AppSettings, rest: object = {}) {
+	const current = await currentSettings(request);
+	const data = {
+		...rest,
+		...contract(current, 'intake', before.intake_terms, before.intake_terms_formatted),
+		...contract(current, 'issue', before.issue_terms, before.issue_terms_formatted)
+	};
+	expect((await request.patch('/api/v1/settings', { data })).ok()).toBe(true);
 }
 
 const fieldOf = (page: Page, f: Field) =>
@@ -99,7 +122,204 @@ test('the details and the terms are saved as they are typed and are there after 
 		}
 	} finally {
 		const restore = Object.fromEntries((Object.keys(FIELDS) as Field[]).map((f) => [f, before[f]]));
-		expect((await request.patch('/api/v1/settings', { data: restore })).ok()).toBe(true);
+		await restoreTerms(request, before, restore);
+	}
+});
+
+test('чужая правка договора не теряется, телефон сохраняется независимо', async ({
+	page,
+	request
+}) => {
+	const before = await currentSettings(request);
+	const path = '/api/v1/settings';
+	const local = uniq('Мой договор');
+	const remote =
+		'  <p>' +
+		uniq('Версия на сервере') +
+		'</p>\r\n' +
+		'Условия обслуживания\r\n'.repeat(38) +
+		'Последняя строка  ';
+	const shown = remote.replaceAll('\r\n', '\n');
+	const newer = uniq('Ещё одна правка');
+	const phone = uniqPhone();
+	const field = fieldOf(page, 'intake_terms');
+	const compare = page.getByRole('textbox', { name: 'Условия приёма на сервере' });
+	const patch = async (text: string) => {
+		const data = contract(await currentSettings(request), 'intake', text, false);
+		expect((await request.patch(path, { data })).ok()).toBe(true);
+	};
+	const pending = Promise.withResolvers<void>();
+	const release = Promise.withResolvers<void>();
+	await page.route('**/api/v1/settings', async (route) => {
+		const r = route.request();
+		if (r.method() === 'PATCH' && r.postDataJSON().intake_terms === local) {
+			pending.resolve();
+			await release.promise;
+		}
+		await route.continue();
+	});
+	try {
+		await page.goto('/settings/documents');
+		await field.fill(local);
+		await field.blur();
+		await pending.promise;
+		await patch(remote);
+		release.resolve();
+		await expect(compare).toHaveValue(shown);
+		await page.getByRole('switch', { name: 'Условия приёма с нумерацией и припиской' }).focus();
+		await page.keyboard.press('Tab');
+		await expect(compare).toBeFocused();
+		await expect(compare).not.toBeEditable();
+		await page.keyboard.press('PageDown');
+		await expect.poll(() => compare.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+		await page.keyboard.press((await mod(page)) + '+KeyA');
+		expect(
+			await compare.evaluate((el: HTMLTextAreaElement) =>
+				el.value.slice(el.selectionStart, el.selectionEnd)
+			)
+		).toBe(shown);
+		await page.keyboard.press('Backspace');
+		await page.keyboard.press('KeyX');
+		await expect(compare).toHaveValue(shown);
+		await expect(field).toHaveValue(local);
+		await fieldOf(page, 'firm_phone').fill(phone);
+		await fieldOf(page, 'firm_phone').blur();
+		await expect.poll(async () => (await currentSettings(request)).firm_phone).toBe(phone);
+		await expect(field).toHaveValue(local);
+		expect((await currentSettings(request)).intake_terms).toBe(remote);
+		// Новый конфликт после сравнения не даёт молча заменить ещё более свежий текст.
+		await patch(newer);
+		const overwrite = page.getByRole('button', { name: 'Сохранить мою версию' });
+		const retried = page.waitForRequest((r) => r.url().endsWith(path) && r.method() === 'PATCH');
+		await overwrite.click();
+		expect((await retried).postDataJSON().intake_terms_guard.expected).toEqual({
+			text: remote,
+			formatted: false
+		});
+		await expect(compare).toHaveValue(newer);
+		await expect(field).toHaveValue(local);
+		await overwrite.click();
+		await expect(compare).toHaveCount(0);
+		await expect.poll(async () => (await currentSettings(request)).intake_terms).toBe(local);
+		await expect(page.getByRole('status').filter({ hasText: 'Сохранено' })).toBeVisible();
+
+		await patch(remote);
+		await field.fill(uniq('Локальный черновик'));
+		await field.blur();
+		await expect(compare).toHaveValue(shown);
+		await page.getByRole('button', { name: 'Принять версию сервера' }).click();
+		await expect(field).toHaveValue(shown);
+		await expect(compare).toHaveCount(0);
+		await page.reload();
+		await expect(field).toHaveValue(shown);
+	} finally {
+		release.resolve();
+		await restoreTerms(request, before, { firm_phone: before.firm_phone });
+	}
+});
+
+for (const group of ['intake', 'issue'] as const) {
+	test(
+		'переход в другой раздел сохраняет черновик при конфликте — ' + group,
+		async ({ page, request }) => {
+			const before = await currentSettings(request);
+			const remote = uniq('Другой договор');
+			const local = uniq('Моя редакция');
+			const field = group === 'intake' ? 'intake_terms' : 'issue_terms';
+			const pending = Promise.withResolvers<void>();
+			const release = Promise.withResolvers<void>();
+			const general = page
+				.getByRole('navigation', { name: 'Разделы настроек' })
+				.getByRole('link', { name: 'Общие', exact: true });
+			await page.route('**/api/v1/settings', async (route) => {
+				if (route.request().method() !== 'PATCH') return route.continue();
+				const response = await route.fetch();
+				pending.resolve();
+				await release.promise;
+				await route.fulfill({ response });
+			});
+			try {
+				await page.goto('/settings/documents');
+				await expect(fieldOf(page, field)).toHaveValue(before[field]);
+				const data = contract(before, group, remote, false);
+				expect((await request.patch('/api/v1/settings', { data })).ok()).toBe(true);
+				await fieldOf(page, field).fill(local);
+				await fieldOf(page, field).blur();
+				await pending.promise;
+				if (group === 'intake') {
+					// Уходим во время запроса. Решение сервера ещё не видно.
+					await general.click();
+					release.resolve();
+				} else {
+					release.resolve();
+					await expect(
+						page.getByRole('textbox', { name: FIELDS[field] + ' на сервере' })
+					).toHaveValue(remote);
+					await general.click();
+				}
+				await expect(
+					page.getByText('Сначала выберите, какую версию договора оставить')
+				).toBeVisible();
+				await expect(page).toHaveURL(/\/settings\/documents$/);
+				await expect(fieldOf(page, field)).toHaveValue(local);
+				await page.getByRole('button', { name: 'Принять версию сервера' }).click();
+				await general.click();
+				await expect(page).toHaveURL(/\/settings\/general$/);
+				expect((await currentSettings(request))[field]).toBe(remote);
+			} finally {
+				release.resolve();
+				await restoreTerms(request, before);
+			}
+		}
+	);
+}
+
+test('при недоступности сервера можно остаться с черновиком или выйти без сохранения', async ({
+	page,
+	request
+}) => {
+	const before = await currentSettings(request);
+	const draft = uniq('Черновик без связи');
+	const general = page
+		.getByRole('navigation', { name: 'Разделы настроек' })
+		.getByRole('link', { name: 'Общие', exact: true });
+	await page.route('**/api/v1/settings', (route) =>
+		route.request().method() === 'PATCH' ? route.abort('failed') : route.continue()
+	);
+	await page.goto('/settings/documents');
+	await fieldOf(page, 'issue_terms').fill(draft);
+	await general.click();
+	const dialog = page.getByRole('alertdialog');
+	await expect(dialog).toBeVisible();
+	await dialog.getByRole('button', { name: 'Отмена' }).click();
+	await expect(fieldOf(page, 'issue_terms')).toHaveValue(draft);
+	await general.click();
+	await dialog.getByRole('button', { name: 'Не сохранять' }).click();
+	await expect(page).toHaveURL(/\/settings\/general$/);
+	expect((await currentSettings(request)).issue_terms).toBe(before.issue_terms);
+});
+
+test('смена оформления через переключатель сохраняет старый HTML, пробелы и CRLF', async ({
+	page,
+	request
+}) => {
+	const before = await currentSettings(request);
+	const raw = '  <p>' + uniq('Выдача') + '</p>\r\nПродолжение  ';
+	const data = contract(before, 'issue', raw, false);
+	try {
+		expect((await request.patch('/api/v1/settings', { data })).ok()).toBe(true);
+		await page.goto('/settings/documents');
+		const style = page.getByRole('switch', { name: 'Условия выдачи с нумерацией и припиской' });
+		await expect(fieldOf(page, 'issue_terms')).toHaveValue(raw.replace('\r\n', '\n'));
+		await style.check();
+		await expect(page.getByRole('status').filter({ hasText: 'Сохранено' })).toBeVisible();
+		const now = await currentSettings(request);
+		expect(now.issue_terms).toBe(raw);
+		expect(now.issue_terms_formatted).toBe(true);
+		await page.reload();
+		await expect(style).toBeChecked();
+	} finally {
+		await restoreTerms(request, before);
 	}
 });
 
