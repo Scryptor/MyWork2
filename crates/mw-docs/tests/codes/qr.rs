@@ -98,8 +98,8 @@ fn qr_block_prints_its_link() {
     let doc = render(&t, &data, &RenderOptions::default()).expect("renders");
     let first = &doc.png_pages(300).expect("png")[0];
     let found = decode_all(first);
-    assert!(!found.is_empty());
-    assert!(found.iter().all(|code| code == TELEGRAM), "{found:?}");
+    // В каждой копии собственная ссылка над штатным кодом карты в шапке.
+    assert_eq!(found, [TELEGRAM, TELEGRAM, YANDEX, YANDEX]);
     assert!(doc.text().contains("Мы в Telegram"), "{}", doc.text());
 }
 

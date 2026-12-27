@@ -325,7 +325,12 @@ fn convert_acts(folder: &LegacyFolder, values: &mut SettingsPatch, w: &mut Warni
                 "Файл не в Windows-1251, прочитан как UTF-8.",
             );
         }
-        let text = clean_act_text(&raw);
+        // Договоры мастерской храним как есть. Преобразование HTML и
+        // объединение переводов строк выполняются только для печати.
+        let text = match *setting {
+            "intake_terms" | "issue_terms" => raw,
+            _ => clean_act_text(&raw),
+        };
         if text.is_empty() {
             continue;
         }
@@ -416,7 +421,7 @@ mod tests {
         );
         assert_eq!(
             v.intake_terms.as_deref(),
-            Some("Строка договора 1\nСтрока договора 2")
+            Some("Строка договора 1<br>\r\nСтрока договора 2")
         );
         assert_eq!(
             (v.timezone.clone(), v.default_service_point_id),

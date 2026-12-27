@@ -11,6 +11,7 @@ use mw_db::entity::{
     stock_rack, user,
 };
 use mw_db::ids::{IdTable, set_next_id};
+use mw_domain::act_terms::initial_terms;
 use mw_domain::dictionary::{DEFAULT_DICTIONARY, DictionaryKind};
 use mw_domain::payment::PaymentStage;
 use mw_domain::permission::Permission;
@@ -745,6 +746,8 @@ async fn write_settings(
         client_part_warranty: _,
         issue_required: _,
     } = b.settings.values.clone();
+    let intake_terms = initial_terms(intake_terms.as_deref());
+    let issue_terms = initial_terms(issue_terms.as_deref());
     let defaults = AppSettings::default();
     let s = AppSettings {
         timezone,
@@ -764,8 +767,10 @@ async fn write_settings(
         firm_phone: firm_phone.unwrap_or(defaults.firm_phone),
         firm_details: firm_details.unwrap_or(defaults.firm_details),
         firm_legal_details: firm_legal_details.unwrap_or(defaults.firm_legal_details),
-        intake_terms: intake_terms.unwrap_or(defaults.intake_terms),
-        issue_terms: issue_terms.unwrap_or(defaults.issue_terms),
+        intake_terms: intake_terms.text,
+        intake_terms_formatted: intake_terms.formatted,
+        issue_terms: issue_terms.text,
+        issue_terms_formatted: issue_terms.formatted,
         ..defaults
     };
     let Value::Object(map) =

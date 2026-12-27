@@ -99,7 +99,7 @@ async fn preview_returns_pages() {
             "{}",
             t.label
         );
-        assert!((r.body["width_mm"].as_f64().unwrap() - 210.0).abs() < 0.01);
+        assert!((r.body["width_mm"].as_f64().unwrap() - 297.0).abs() < 0.01);
 
         let plain = t.token_with("plain", &[Permission::OrdersCreate]).await;
         let r = t
@@ -603,6 +603,7 @@ async fn preview_renders_the_draft_not_the_standard() {
         let standard = standard(&t, &admin, "intake_act").await;
         let mut draft = standard.clone();
         draft["page"]["size"] = json!("a5");
+        draft["page"]["landscape"] = json!(false);
         draft["layout"] = json!("one_per_page");
         let preview = |template: Value| {
             let (t, admin) = (&t, admin.clone());
@@ -617,11 +618,17 @@ async fn preview_renders_the_draft_not_the_standard() {
             }
         };
         let base = preview(standard).await;
+        // На книжном A5 стандартной шапке шириной 138,5 мм тесно между полями по 6 мм.
+        let outside = preview(draft.clone()).await;
+        assert_eq!(outside.status, 422, "{}: {}", t.label, outside.body);
+        assert_eq!(outside.body["fields"][0]["code"], "outside");
+        draft["page"]["margins_mm"]["left"] = json!(4);
+        draft["page"]["margins_mm"]["right"] = json!(4);
         let changed = preview(draft).await;
         assert_eq!(base.status, 200, "{}: {}", t.label, base.body);
         assert_eq!(changed.status, 200, "{}: {}", t.label, changed.body);
         let width = |r: &crate::common::TestResponse| r.body["width_mm"].as_f64().unwrap();
-        assert!((width(&base) - 210.0).abs() < 0.01, "{}", t.label);
+        assert!((width(&base) - 297.0).abs() < 0.01, "{}", t.label);
         assert!((width(&changed) - 148.0).abs() < 0.01, "{}", t.label);
     }
 }

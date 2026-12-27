@@ -8,7 +8,6 @@
 //! document that turns into PDF or PNG pages. A [`Job`] ([`run_job`]) does all of it for one or many
 //! documents of one template, within limits of pages, pixels and time.
 
-#[cfg(feature = "testing")]
 mod acts;
 mod barcode;
 pub mod checklist;

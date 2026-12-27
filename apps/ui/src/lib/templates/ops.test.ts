@@ -347,6 +347,37 @@ describe('convertible', () => {
 		expect(convertible(columns([code], [text('y')]))).toBe(true);
 	});
 
+	it('размещение рисунков и частей договора требует исходного блока', () => {
+		const print = { band: false, keep_next: false };
+		const terms: Block = {
+			...text('Условия'),
+			print: { ...print, terms: { group: 'intake', part: 'body' } }
+		};
+		const picture = { x_mm: 5, y_mm: 3, width_mm: 20 };
+		expect(convertible({ ...text('Шапка'), print: { ...print, band: true } })).toBe(false);
+		expect(
+			convertible({
+				copies: 'both',
+				body: { type: 'logo', width_mm: 20, height_mm: 10, align: 'left' },
+				print: { ...print, picture }
+			})
+		).toBe(false);
+		expect(convertible(terms)).toBe(false);
+		expect(convertible(columns([terms], []))).toBe(false);
+		expect(
+			convertible(columns([{ ...text('Заголовок'), print: { ...print, keep_next: true } }], []))
+		).toBe(false);
+	});
+
+	it('суммы преобразуются целыми колонками, в том числе при нулевом смещении строки', () => {
+		const amount: Block = {
+			...text('К оплате'),
+			print: { band: false, keep_next: false, cell_y_mm: 0 }
+		};
+		expect(convertible(amount)).toBe(false);
+		expect(convertible(columns([amount], [text('Итого')]))).toBe(true);
+	});
+
 	it('a QR code of a firm link turns into code, one with a link of its own does not', () => {
 		const qr = (link: string): Block => ({
 			copies: 'both',

@@ -34,6 +34,21 @@ pub struct TermsValue {
     pub formatted: bool,
 }
 
+/// Только для первичного заполнения и импорта из MyWork 2. Существующий
+/// текст, включая разметку и пробелы, принадлежит мастерской.
+pub fn initial_terms(source: Option<&str>) -> TermsValue {
+    match source {
+        Some(text) if !text.trim().is_empty() => TermsValue {
+            text: text.to_owned(),
+            formatted: false,
+        },
+        _ => TermsValue {
+            text: TERMS_V1.to_owned(),
+            formatted: true,
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

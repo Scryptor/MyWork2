@@ -816,6 +816,14 @@ mod tests {
                     _ => !key.starts_with("cell."),
                 };
                 let sample = match key {
+                    "doc.date"
+                        if matches!(
+                            kind,
+                            DocumentKind::IssueAct | DocumentKind::WarrantyIssueAct
+                        ) =>
+                    {
+                        "27 ноября 2026"
+                    }
                     "order.warranty_source"
                         if !matches!(
                             kind,

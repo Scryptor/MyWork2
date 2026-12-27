@@ -13640,7 +13640,9 @@
           "firm_links",
           "status_url",
           "intake_terms",
+          "intake_terms_formatted",
           "issue_terms",
+          "issue_terms_formatted",
           "client_part_warranty",
           "timezone",
           "phone_country",
@@ -13712,6 +13714,10 @@
             "type": "string",
             "description": "Условия приёма (текст акта приёма)."
           },
+          "intake_terms_formatted": {
+            "type": "boolean",
+            "description": "Общая нумерация, заголовок и приписка для условий приёма."
+          },
           "issue_required": {
             "type": "array",
             "items": {
@@ -13722,6 +13728,10 @@
           "issue_terms": {
             "type": "string",
             "description": "Условия выдачи (текст акта выдачи)."
+          },
+          "issue_terms_formatted": {
+            "type": "boolean",
+            "description": "Общая нумерация, заголовок и приписка для условий выдачи."
           },
           "master_percent": {
             "type": "integer",

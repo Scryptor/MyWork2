@@ -202,7 +202,7 @@
 				onselect: () => move(e.path, to)
 			});
 		}
-		if (convertible(e.block)) {
+		if (!template.blocks[e.path[0]!]!.print?.band && convertible(e.block)) {
 			out.push({ label: t.toCode, icon: Code, onselect: () => void toCode(e.path) });
 		}
 		out.push(

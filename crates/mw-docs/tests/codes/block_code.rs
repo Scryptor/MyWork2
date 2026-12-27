@@ -120,8 +120,14 @@ fn has_barcode(body: &BlockBody) -> bool {
 
 #[test]
 fn converted_blocks_print_the_same() {
-    for kind in DocumentKind::ALL.into_iter().filter(|k| k.editable()) {
-        let template = standard_template(kind);
+    for template in DocumentKind::ALL
+        .into_iter()
+        .filter(|k| k.editable())
+        .flat_map(|kind| {
+            std::iter::once(standard_template(kind)).chain(mw_docs::portrait_act(kind))
+        })
+    {
+        let kind = template.kind;
         let data = DocumentData {
             logo: Some(logo()),
             ..sample_data(kind)
@@ -130,10 +136,18 @@ fn converted_blocks_print_the_same() {
         let mut count = 0;
         for path in paths(&template.blocks) {
             let Some(code) = block_code(&template, &path) else {
-                // Only the barcode and the columns that hold it stay blocks.
+                // Шапка и её части, точные размеры ячеек и связанный договор
+                // зависят от типа блока. Редактор при переводе меняет только body.
+                let in_band = template.blocks[path[0]].print.is_some_and(|p| p.band);
                 let mut scratch = template.clone();
-                let body = &block_at(&mut scratch.blocks, &path).body;
-                assert!(has_barcode(body), "{kind:?} {path:?} does not convert");
+                let block = block_at(&mut scratch.blocks, &path);
+                let typed = block.print.is_some_and(|p| {
+                    p.picture.is_some() || p.cell_y_mm.is_some() || p.terms.is_some()
+                });
+                assert!(
+                    in_band || typed || has_barcode(&block.body),
+                    "{kind:?} {path:?} does not convert"
+                );
                 continue;
             };
             let got = pages(&converted(&template, &path, code.clone()), &data);
@@ -234,7 +248,7 @@ fn what_does_not_convert() {
         "the sticker starts with its barcode"
     );
     assert_eq!(block_code(&sticker, &[0]), None, "barcode");
-    let act = standard_template(DocumentKind::IntakeAct);
+    let act = mw_docs::portrait_act(DocumentKind::IntakeAct).expect("книжный бланк");
     assert!(
         matches!(act.blocks[0].body, BlockBody::Columns { .. }),
         "the act starts with columns"

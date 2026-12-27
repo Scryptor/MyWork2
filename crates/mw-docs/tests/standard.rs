@@ -16,7 +16,7 @@ const ACTS: [(DocumentKind, &str); 4] = [
     ),
     (
         DocumentKind::IssueAct,
-        "Акт выдачи № 1234 от 25 ноября 2026",
+        "Акт выдачи № 1234 от 27 ноября 2026",
     ),
     (
         DocumentKind::WarrantyIntakeAct,
@@ -24,7 +24,7 @@ const ACTS: [(DocumentKind, &str); 4] = [
     ),
     (
         DocumentKind::WarrantyIssueAct,
-        "Акт выдачи после гарантийного ремонта № 1234 от 25 ноября 2026",
+        "Акт выдачи после гарантийного ремонта № 1234 от 27 ноября 2026",
     ),
 ];
 
@@ -75,10 +75,10 @@ fn every_kind_has_its_own_template() {
 fn acts_print_both_copies_on_one_a4_sheet() {
     for (kind, title) in ACTS {
         let template = standard_template(kind);
-        assert_eq!(template.layout, Layout::TwoPerA4, "{kind:?}");
-        assert_eq!(template.font_size_pt, 9.0, "{kind:?}");
+        assert_eq!(template.layout, Layout::TwoAcross, "{kind:?}");
+        assert_eq!(template.font_size_pt, 8.0, "{kind:?}");
         let doc = sample(kind);
-        assert_page(&doc, 210.0, 297.0);
+        assert_page(&doc, 297.0, 210.0);
         let out = doc.text();
         assert_printable(kind, &out);
         assert_eq!(out.matches(title).count(), 2, "{kind:?}: {out:?}");
@@ -116,8 +116,8 @@ fn assert_intake_rows(intake: &str) {
         "Предварительная стоимостьот 1 000 до 2 500 руб.",
         "Предоплата500 руб.",
         "Срок диагностики",
-        "Сдал",
-        "Принял",
+        "Подпись заказчика",
+        "Подпись исполнителя",
     ] {
         assert_eq!(intake.matches(row).count(), 2, "{row}: {intake:?}");
     }
@@ -133,12 +133,12 @@ fn assert_issue_rows(issue: &str) {
         "Стоимость2 100 руб.",
         "За срочность100 руб.",
         "Скидка200 руб.",
-        "Уступка100 руб.",
+        "Списано100 руб.",
         "Предоплата500 руб.",
         "К оплате1 400 руб.",
         "претензий к внешнему виду",
-        "Получил",
-        "Выдал",
+        "Подпись заказчика",
+        "Подпись исполнителя",
     ] {
         assert_eq!(issue.matches(row).count(), 2, "{row}: {issue:?}");
     }
@@ -193,7 +193,7 @@ fn empty_fields_print_mywork2_texts_or_hide_the_row() {
         "Мастер",
         "За срочность",
         "Скидка",
-        "Уступка",
+        "Списано",
         "Предоплата",
         "Телефон",
     ] {
@@ -208,7 +208,7 @@ fn blank_intake_act_is_a_form_without_order_number_and_barcode() {
     assert!(data.blank);
     assert_eq!(data.barcode, None);
     let doc = sample(DocumentKind::BlankIntakeAct);
-    assert_page(&doc, 210.0, 297.0);
+    assert_page(&doc, 297.0, 210.0);
     let out = doc.text();
     assert_printable(DocumentKind::BlankIntakeAct, &out);
     assert_eq!(out.matches("Акт приёма №").count(), 2, "{out:?}");
@@ -474,6 +474,7 @@ fn acts_use_point_details_and_identify_the_intake_act() {
         for template in [
             standard_template(kind),
             mw_docs::presets(kind).remove(0).template,
+            mw_docs::portrait_act(kind).unwrap(),
         ] {
             let out = render(&template, &data, &RenderOptions::default())
                 .unwrap_or_else(|e| panic!("{kind:?}: {e}"))
@@ -495,6 +496,24 @@ fn acts_use_point_details_and_identify_the_intake_act() {
                     "{kind:?}: {out:?}"
                 );
             }
+        }
+    }
+}
+
+#[test]
+fn sample_issue_dates_follow_receipt_and_precede_printing() {
+    for kind in [DocumentKind::IssueAct, DocumentKind::WarrantyIssueAct] {
+        let data = sample_data(kind);
+        assert_eq!(data.values["order.received"], "22 ноября 2026");
+        assert_eq!(data.values["order.issued"], "25 ноября 2026");
+        assert_eq!(data.values["doc.date"], "27 ноября 2026");
+        let text = sample(kind).text();
+        for printed in [
+            "от 27 ноября 2026",
+            "Дата выдачи25 ноября 2026",
+            "Акт приёма№ 1234 от 22 ноября 2026",
+        ] {
+            assert_eq!(text.matches(printed).count(), 2, "{kind:?}: {text}");
         }
     }
 }

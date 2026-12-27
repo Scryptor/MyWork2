@@ -1515,3 +1515,40 @@ async fn import_keeps_the_builtin_roles() {
         );
     }
 }
+
+#[tokio::test]
+async fn act_terms_import() -> Result<(), CoreError> {
+    use mw_domain::act_terms::TERMS_V1;
+    let custom = "  Свой <br>договор  ";
+    for (intake, issue) in [
+        (None, Some(custom)),
+        (Some("Мои условия"), None),
+        (Some("  \t\n"), Some("")),
+        (Some(custom), Some("Без нумерации")),
+        // Совпадение текста со стандартом не повод менять оформление.
+        (Some(TERMS_V1), Some(TERMS_V1)),
+    ] {
+        for t in cores().await {
+            let mut bundle = sample_bundle();
+            bundle.settings.values.intake_terms = intake.map(String::from);
+            bundle.settings.values.issue_terms = issue.map(String::from);
+            t.core
+                .import_bundle(&admin(), bundle, ImportMode::IntoEmpty)
+                .await?;
+            let settings = t.core.settings();
+            for (source, text, formatted) in [
+                (
+                    intake,
+                    &settings.intake_terms,
+                    settings.intake_terms_formatted,
+                ),
+                (issue, &settings.issue_terms, settings.issue_terms_formatted),
+            ] {
+                let supplied = source.filter(|s| !s.trim().is_empty());
+                assert_eq!(text, supplied.unwrap_or(TERMS_V1), "{}", t.label);
+                assert_eq!(formatted, supplied.is_none(), "{}", t.label);
+            }
+        }
+    }
+    Ok(())
+}

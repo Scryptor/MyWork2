@@ -31,7 +31,7 @@ const STICKER_NUMBER_PT: f32 = 9.0;
 
 /// The standard template of `kind`.
 pub fn standard_template(kind: DocumentKind) -> Template {
-    portrait_or_label(kind)
+    crate::acts::landscape_act(kind).unwrap_or_else(|| portrait_or_label(kind))
 }
 
 pub(crate) fn portrait_or_label(kind: DocumentKind) -> Template {
@@ -96,6 +96,15 @@ pub fn sample_data(kind: DocumentKind) -> DocumentData {
         fields_for(kind)
             .map(|f| {
                 let value = match f.key {
+                    // В обоих образцах выдачи акт распечатан уже после выдачи 25-го.
+                    "doc.date"
+                        if matches!(
+                            kind,
+                            DocumentKind::IssueAct | DocumentKind::WarrantyIssueAct
+                        ) =>
+                    {
+                        "27 ноября 2026"
+                    }
                     "order.warranty_source"
                         if !matches!(
                             kind,

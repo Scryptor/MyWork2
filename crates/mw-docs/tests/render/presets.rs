@@ -39,7 +39,7 @@ fn terms_starts(kind: DocumentKind) -> &'static [&'static str] {
 
 fn mywork2(kind: DocumentKind) -> mw_docs::Preset {
     let list = presets(kind);
-    assert_eq!(list.len(), 1, "{kind:?}");
+    assert_eq!(list.len(), 2, "{kind:?}");
     let preset = list.into_iter().next().unwrap();
     assert_eq!(preset.id, "mywork2");
     assert_eq!(preset.name, "Как в MyWork 2");
@@ -55,6 +55,7 @@ fn mywork2_presets_validate() {
         assert_eq!(t.layout, Layout::TwoAcross);
         assert_eq!(t.page.size, PageSize::A4);
         assert!(t.page.landscape);
+        assert_eq!(t.page.margins_mm.left, 8.0);
     }
     for kind in [
         DocumentKind::Sticker,
@@ -178,5 +179,44 @@ fn mywork2_preset_has_the_rows_of_the_spec() {
         (DocumentKind::WarrantyIssueAct, issue.to_vec()),
     ] {
         assert_eq!(labels(kind), want, "{kind:?}");
+    }
+}
+
+#[test]
+fn portrait_presets_keep_the_previous_standard() {
+    for kind in ACTS {
+        let old = presets(kind)
+            .into_iter()
+            .find(|p| p.id == "portrait")
+            .unwrap();
+        assert_eq!(old.name, "Прежний книжный бланк");
+        let template = old.template;
+        assert_eq!(template.kind, kind);
+        assert_eq!(template.validate(), Ok(()), "{kind:?}");
+        assert_eq!(template.layout, Layout::TwoPerA4);
+        assert_eq!(template.page.size, PageSize::A4);
+        assert!(!template.page.landscape);
+        assert_eq!(template.page.margins_mm.top, 10.0);
+        assert_eq!(template.font_size_pt, 9.0);
+        let doc = render(&template, &sample_data(kind), &RenderOptions::default()).unwrap();
+        assert_eq!(doc.page_count(), 1, "{kind:?}");
+        let (w, h) = doc.page_size_mm();
+        assert!(
+            (w - 210.).abs() < 0.01 && (h - 297.).abs() < 0.01,
+            "{w}x{h}"
+        );
+        let out = doc.text();
+        let signs = if matches!(
+            kind,
+            DocumentKind::IssueAct | DocumentKind::WarrantyIssueAct
+        ) {
+            assert!(out.contains("Уступка100 руб."), "{kind:?}: {out}");
+            ["Получил", "Выдал"]
+        } else {
+            ["Сдал", "Принял"]
+        };
+        for sign in signs {
+            assert_eq!(out.matches(sign).count(), 2, "{kind:?}: {out}");
+        }
     }
 }

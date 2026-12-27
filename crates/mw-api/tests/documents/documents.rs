@@ -14,8 +14,8 @@ async fn intake_copies_belong_to_one_order_print_only() {
         let base = format!("/api/v1/orders/{}/documents", order["id"]);
         for (suffix, layout) in [
             ("&intake_copies=1", "one_per_page"),
-            ("&intake_copies=2", "two_per_a4"),
-            ("", "two_per_a4"),
+            ("&intake_copies=2", "two_across"),
+            ("", "two_across"),
         ] {
             let r = t
                 .get(
@@ -126,7 +126,7 @@ async fn sticker_png_has_the_label_size_at_the_raster_dpi() {
                 Some(&token),
             )
             .await;
-        assert_eq!(act.body["layout"], "two_per_a4", "{}", t.label);
+        assert_eq!(act.body["layout"], "two_across", "{}", t.label);
     }
 }
 

@@ -299,7 +299,7 @@ test.describe('the editor', () => {
 		await expect(added).toHaveCount(0);
 	});
 
-	test('mywork2 preset replaces the template and can be undone', async ({ page }, info) => {
+	test('готовые варианты заменяют стандартный бланк и отменяются', async ({ page }, info) => {
 		// The title of the variant of this browser's document (`crates/mw-docs/src/presets.rs`); the row of
 		// the list cuts a long text, so it is found by the start.
 		const title = new RegExp(
@@ -311,7 +311,15 @@ test.describe('the editor', () => {
 		await openEditor(page, info);
 		await item(page, 'Страница').click();
 		const layout = props(page).getByRole('combobox', { name: 'Раскладка' });
-		await expect(layout).toContainText('2 на лист A4');
+		await expect(layout).toContainText('Два рядом на альбомном A4');
+		const margins = async (side: string, bottom: string) => {
+			for (const name of ['Сверху', 'Слева', 'Справа'])
+				await expect(props(page).getByRole('textbox', { name, exact: true })).toHaveValue(side);
+			await expect(props(page).getByRole('textbox', { name: 'Снизу', exact: true })).toHaveValue(
+				bottom
+			);
+		};
+		await margins('6', '0');
 		const preview = page.getByRole('region', { name: 'Превью' });
 		await expect(preview.getByRole('img', { name: /^Страница 1 из \d+$/ })).toBeVisible();
 		const firstPreview = await preview
@@ -324,6 +332,7 @@ test.describe('the editor', () => {
 			page.getByText(/Шаблон заменён: «Как в MyWork 2»\. Отменить — (Ctrl\+Z|⌘Z)/)
 		).toBeVisible();
 		await expect(layout).toContainText('Два рядом на альбомном A4');
+		await margins('8', '8');
 		await expect(heading).toBeVisible();
 		await expect(preview.getByRole('img', { name: /^Страница 1 из \d+$/ })).not.toHaveAttribute(
 			'src',
@@ -333,8 +342,18 @@ test.describe('the editor', () => {
 		// Out of the field: the key is the editor's.
 		await page.getByRole('heading', { name: 'Редактор шаблонов' }).click();
 		await page.keyboard.press('ControlOrMeta+z');
-		await expect(layout).toContainText('2 на лист A4');
+		await expect(layout).toContainText('Два рядом на альбомном A4');
 		await expect(heading).toHaveCount(0);
+		await margins('6', '0');
+
+		await page.getByRole('button', { name: 'Готовые шаблоны' }).click();
+		await page.getByRole('menuitem', { name: 'Прежний книжный бланк', exact: true }).click();
+		await expect(layout).toContainText('2 на лист A4');
+		await margins('10', '10');
+		await page.getByRole('heading', { name: 'Редактор шаблонов' }).click();
+		await page.keyboard.press('ControlOrMeta+z');
+		await expect(layout).toContainText('Два рядом на альбомном A4');
+		await margins('6', '0');
 	});
 
 	test('edits_every_block_type', async ({ page, request }, info) => {
@@ -627,9 +646,9 @@ test.describe('own Typst code', () => {
 			page
 		}, info) => {
 			await openEditor(page, info);
-			const menu = blocks(page)
-				.getByRole('button', { name: /^Действия: Текст · / })
-				.first();
+			const menu = blocks(page).getByRole('button', {
+				name: /^Действия: Текст · Акт /
+			});
 			const label = (await menu.getAttribute('aria-label'))!.replace(/^Действия: /, '');
 			if (selected === 'Текст') await item(page, label).click();
 			const previous = item(page, selected === 'Текст' ? label : selected);

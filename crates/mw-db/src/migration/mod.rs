@@ -59,6 +59,7 @@ mod m20261220_001105_audit_log_action_at;
 mod m20261222_000001_client_phone_country;
 mod m20261223_000001_diagnostics;
 mod m20261226_000001_warranty_refund;
+mod m20261227_000001_act_terms;
 
 pub struct Migrator;
 
@@ -121,6 +122,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261222_000001_client_phone_country::Migration),
             Box::new(m20261223_000001_diagnostics::Migration),
             Box::new(m20261226_000001_warranty_refund::Migration),
+            Box::new(m20261227_000001_act_terms::Migration),
         ]
     }
 }

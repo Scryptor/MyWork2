@@ -1049,3 +1049,41 @@ async fn imported_discount_keeps_the_mywork2_revenue() -> Res {
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn act_terms_preserve_decoded_contract_files_in_both_columns() -> Res {
+    use mw_db::entity::setting;
+    use sea_orm::EntityTrait;
+
+    for t in cores().await {
+        let (src, data) = (fixture_dir(V32).await, tempfile::tempdir()?);
+        let custom = "  Свой <br>договор \r\n";
+        std::fs::write(
+            src.path().join("settings/Akts/DogovorTextVidacha.txt"),
+            format!("\u{feff}{custom}"),
+        )?;
+        import_folder(&t.core, &admin(), &options(src.path(), data.path(), false)).await?;
+        for (key, original, printed) in [
+            (
+                "intake_terms",
+                "Строка договора 1<br>\r\nСтрока договора 2",
+                "Строка договора 1\nСтрока договора 2",
+            ),
+            ("issue_terms", custom, "Свой \nдоговор"),
+        ] {
+            let row = setting::Entity::find_by_id(key)
+                .one(t.core.db())
+                .await?
+                .unwrap();
+            let saved = serde_json::from_str::<String>(&row.value)?;
+            assert_eq!(saved, original, "{}: {key}", t.label);
+            assert_eq!(
+                mw_core::documents::plain_text(&saved),
+                printed,
+                "{}: {key}",
+                t.label
+            );
+        }
+    }
+    Ok(())
+}

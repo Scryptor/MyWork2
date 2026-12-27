@@ -162,17 +162,17 @@ const pdfPageCount = (pdf: Buffer) =>
 
 test('a two-page document saves only the checked page', async ({ page, request }) => {
 	const m = uniq('M');
-	// A malfunction too long for half a sheet: the standard intake act puts each copy on a sheet of its
-	// own (`Layout::TwoPerA4`) — two pages without a template of its own, nothing shared with other specs.
+	// Один клиентский экземпляр. У коротких строк фиксированные переносы,
+	// поэтому выход за границу первой страницы не зависит от ширины букв.
 	const o = await createOrder(request, {
 		model: m,
-		malfunction: `${m}. ${'Не включается после падения в воду. '.repeat(60)}`
+		malfunction: Array.from({ length: 32 }, (_, i) => `Проверка ${i + 1}`).join('\n')
 	});
 	const panel = await openPanel(page, m, o.id);
 	await panel.getByRole('button', { name: 'Печать' }).click();
 	await page
-		.getByRole('menu', { name: 'Печать' })
-		.getByRole('menuitem', { name: 'Предпросмотр…' })
+		.getByRole('group', { name: 'Акт приёма', exact: true })
+		.getByRole('menuitem', { name: /1 акт.*Только для клиента/ })
 		.click();
 
 	const preview = previewOf(page, `Акт приёма · № ${o.id}`);
@@ -200,6 +200,32 @@ test('a two-page document saves only the checked page', async ({ page, request }
 	await first.uncheck();
 	await expect(preview.getByRole('button', { name: 'Сохранить PDF' })).toBeDisabled();
 	await expect(preview.getByText('Отметьте страницы, которые нужно напечатать')).toBeVisible();
+});
+
+test('у длинного акта в PDF столько же страниц, сколько в предпросмотре', async ({
+	page,
+	request
+}) => {
+	const m = uniq('M');
+	const o = await createOrder(request, {
+		model: m,
+		malfunction: `${m}. ${'Не включается после падения в воду. '.repeat(60)}`
+	});
+	const panel = await openPanel(page, m, o.id);
+	await panel.getByRole('button', { name: 'Печать' }).click();
+	await page
+		.getByRole('menu', { name: 'Печать' })
+		.getByRole('menuitem', { name: 'Предпросмотр…' })
+		.click();
+	const preview = previewOf(page, `Акт приёма · № ${o.id}`);
+	const pages = preview.getByRole('img', { name: /^Страница \d+ из \d+$/ });
+	await expect.poll(() => pages.count()).toBeGreaterThan(1);
+	const count = await pages.count();
+	await expectPage(preview, `Страница ${count} из ${count}`);
+	const saving = page.waitForEvent('download');
+	await preview.getByRole('button', { name: 'Сохранить PDF' }).click();
+	const pdf = await fs.readFile((await (await saving).path())!);
+	expect(pdfPageCount(pdf)).toBe(count);
 });
 
 test('an issued order has the warranty acts too', async ({ page, request }) => {

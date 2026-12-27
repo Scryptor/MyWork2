@@ -165,6 +165,12 @@ async fn saving_the_standard_resets() -> Result<(), CoreError> {
         assert!(!reset.custom, "{}", t.label);
         assert_eq!(reset.version, 2);
         assert_eq!(reset.template, standard_template(kind));
+        assert_eq!(reset.template.layout, Layout::TwoAcross);
+        let row = document_template::Entity::find_by_id(kind.as_str())
+            .one(t.core.db())
+            .await?
+            .unwrap();
+        assert_eq!(row.model, None);
         let log = audit_json(&t.core, "document_template.updated").await;
         assert!(
             log.contains("Шаблон «Акт приёма» сброшен к стандартному"),
@@ -327,6 +333,11 @@ async fn draft_renders_without_saving() -> Result<(), CoreError> {
 /// Мелкая своя страница и длинный текст: страниц сильно больше предела.
 fn many_pages(kind: DocumentKind) -> Template {
     let mut template = with_text(kind, &"ж ".repeat(5_000));
+    // Проверяем только длину текста. Шапка акта не помещается на странице в 15 мм.
+    template
+        .blocks
+        .retain(|b| matches!(b.body, BlockBody::Text { .. }));
+    template.blocks.truncate(1);
     template.page.size = PageSize::Custom {
         width_mm: 15.0,
         height_mm: 15.0,
@@ -415,11 +426,18 @@ async fn unreadable_stored_model_prints_standard() -> Result<(), CoreError> {
                 .and_hms_opt(9, 0, 0)
                 .unwrap()),
         };
-        broken("{".to_owned()).insert(t.core.db()).await.unwrap();
+        let original = broken("{".to_owned()).insert(t.core.db()).await.unwrap();
         let got = t.core.get_document_template(&admin(), kind).await?;
         assert!(!got.custom, "{}", t.label);
         assert_eq!(got.template, standard_template(kind));
-        t.core.render_document(&admin(), sample(kind, None)).await?;
+        let fallback = t.core.render_document(&admin(), sample(kind, None)).await?;
+        assert!(fallback.text().contains("*Правила"));
+        assert_eq!(
+            document_template::Entity::find_by_id(kind.as_str())
+                .one(t.core.db())
+                .await?,
+            Some(original)
+        );
         // Разбирается, но не проходит проверку — тоже стандартный.
         let mut bad = standard_template(kind);
         bad.page.size = PageSize::A5;
@@ -675,8 +693,12 @@ async fn block_code_of_an_empty_path_is_unavailable() {
 async fn block_code_of_a_text_inside_columns() -> Result<(), CoreError> {
     for t in cores().await {
         let kind = DocumentKind::IntakeAct;
-        // Первый блок акта — колонки; в первой колонке второй блок — текст с полем фирмы.
-        let template = standard_template(kind);
+        // В прежнем бланке обычные колонки допускают перевод вложенного текста в код.
+        let template = mw_docs::presets(kind)
+            .into_iter()
+            .find(|p| p.id == "portrait")
+            .unwrap()
+            .template;
         let code = t
             .core
             .document_block_code(&admin(), kind, template, vec![0, 0, 1])
@@ -758,7 +780,11 @@ async fn template_lists_its_presets() -> Result<(), CoreError> {
             .core
             .get_document_template(&admin(), DocumentKind::IntakeAct)
             .await?;
-        assert_eq!(got.presets.len(), 1, "{}", t.label);
+        assert_eq!(got.presets.len(), 2, "{}", t.label);
+        assert_eq!(got.presets[1].id, "portrait");
+        assert_eq!(got.presets[1].name, "Прежний книжный бланк");
+        assert_eq!(got.presets[1].template.layout, Layout::TwoPerA4);
+        assert_eq!(got.standard.layout, Layout::TwoAcross);
         assert_eq!(got.presets[0].id, "mywork2");
         assert_eq!(got.presets[0].name, "Как в MyWork 2");
         let sticker = t
@@ -766,7 +792,16 @@ async fn template_lists_its_presets() -> Result<(), CoreError> {
             .get_document_template(&admin(), DocumentKind::Sticker)
             .await?;
         assert!(sticker.presets.is_empty());
-        // Вариант сохраняется как обычный шаблон и печатается на одном листе.
+        // С коротким договором прежний вариант помещается на один лист.
+        t.core
+            .update_settings(
+                &admin(),
+                mw_core::SettingsPatch {
+                    issue_terms: Some("Условия мастерской".into()),
+                    ..Default::default()
+                },
+            )
+            .await?;
         let kind = DocumentKind::IssueAct;
         let preset = t
             .core
@@ -856,6 +891,49 @@ async fn successful_custom_print_recovers_from_a_missing_renderer() -> Result<()
             "{}",
             t.label
         );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn act_terms_preserve_old_templates_with_bound_or_literal_contract() -> Result<(), CoreError>
+{
+    for t in cores().await {
+        let kind = DocumentKind::IntakeAct;
+        let mut template = mw_docs::presets(kind)
+            .into_iter()
+            .find(|p| p.id == "portrait")
+            .unwrap()
+            .template;
+        for (version, contract) in [(0, "{фирма.договор_приёма}"), (1, "Мои неизменные условия")]
+        {
+            let block = template
+                .blocks
+                .iter_mut()
+                .find_map(|block| match &mut block.body {
+                    BlockBody::Text { text, .. } if text == "{фирма.договор_приёма}" => {
+                        Some(text)
+                    }
+                    _ => None,
+                })
+                .unwrap();
+            *block = contract.into();
+            t.core
+                .save_document_template(&admin(), kind, save(template.clone(), version))
+                .await?;
+            let got = t.core.get_document_template(&admin(), kind).await?;
+            assert!(got.custom);
+            assert_eq!(got.template, template);
+            let out = t
+                .core
+                .render_document(&admin(), sample(kind, None))
+                .await?
+                .text();
+            assert_eq!(out.contains("*Правила"), version == 0);
+            assert_eq!(out.contains("Мои неизменные условия"), version == 1);
+            assert!(!out.contains("Подпись заказчика"));
+            assert!(out.contains("Сдал"));
+        }
     }
     Ok(())
 }

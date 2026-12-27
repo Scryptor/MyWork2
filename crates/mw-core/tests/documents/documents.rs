@@ -92,7 +92,10 @@ async fn intake_act_and_sticker_print_the_selected_day() -> Result<(), CoreError
         assert_twice(
             t.label,
             &act,
-            &[format!("Акт приёма № {} от 10 ноября 2026", order.id)],
+            &[
+                format!("Акт приёма № {} от 11 ноября 2026", order.id),
+                "Дата и время приёма10 ноября 2026 19:50".into(),
+            ],
         );
         let sticker = text(&t, request(DocumentKind::Sticker, Some(order.id))).await;
         assert!(
@@ -139,7 +142,7 @@ async fn intake_act_prints_the_order_its_client_and_the_firm() -> Result<(), Cor
                 "АдресНе указан".into(),
                 "УстройствоТелефон Samsung A52".into(),
                 "Серийный номерSN-1".into(),
-                "НеисправностьРазбит экран".into(),
+                "Неисправность со слов клиента: Разбит экран".into(),
                 "Предварительная стоимостьНе оговорена".into(),
                 format!("Предоплата{}", sum("1 500_руб.")),
                 "Сервис «Тест»".into(),
@@ -348,7 +351,29 @@ async fn html_in_the_settings_prints_as_lines_and_stays_saved() -> Result<(), Co
             )
             .await?;
         let order = t.core.create_order(&admin(), sample_new_order()).await?;
-        let out = text(&t, request(DocumentKind::IntakeAct, Some(order.id))).await;
+        let mut req = request(DocumentKind::IntakeAct, Some(order.id));
+        let out = text(&t, req.clone()).await;
+        // В новой шапке каждая строка — самостоятельный фрейм.
+        assert_twice(
+            t.label,
+            &out,
+            &[
+                "ИП Примеров П. П.".into(),
+                "ИНН 000000000000".into(),
+                "Р/с\u{a0}0000".into(),
+                "1.Устройство принято.".into(),
+                "2.Срок — 3 дня.".into(),
+            ],
+        );
+        // В прежнем бланке проверяем переносы в одном текстовом блоке.
+        req.draft = Some(
+            mw_docs::presets(req.kind)
+                .into_iter()
+                .find(|p| p.id == "portrait")
+                .unwrap()
+                .template,
+        );
+        let out = text(&t, req).await;
         assert_twice(
             t.label,
             &out,
@@ -380,7 +405,7 @@ async fn issue_act_prints_an_order_not_issued_yet_without_the_issue_date() -> Re
                 },
             )
             .await?;
-        let title = format!("Акт выдачи № {} от", order.id);
+        let title = format!("Акт выдачи № {} от 11 ноября 2026", order.id);
         let out = text(&t, request(DocumentKind::IssueAct, Some(order.id))).await;
         let after_title: Vec<&str> = out
             .match_indices(&title)
@@ -388,7 +413,10 @@ async fn issue_act_prints_an_order_not_issued_yet_without_the_issue_date() -> Re
             .collect();
         assert_eq!(after_title.len(), 2, "{}: {out:?}", t.label);
         for after in after_title {
-            let intake = format!("Акт приёма№ {} от 11 ноября 2026Клиент", order.id);
+            let intake = format!(
+                "Дата выдачиАкт приёма№ {} от 11 ноября 2026 09:00Клиент",
+                order.id
+            );
             assert!(after.starts_with(&intake), "{}: {out:?}", t.label);
         }
 
@@ -415,6 +443,7 @@ async fn issue_act_prints_an_order_not_issued_yet_without_the_issue_date() -> Re
             &out,
             &[
                 format!("Акт выдачи № {} от 11 ноября 2026", order.id),
+                "Дата выдачи11 ноября 2026".into(),
                 "Выполненные работыЗамена экрана".into(),
                 "МастерМастер Иванов".into(),
                 "Гарантия30 дней".into(),
@@ -527,7 +556,10 @@ async fn order_documents_need_an_order_or_the_sample() -> Result<(), CoreError> 
         assert_twice(
             t.label,
             &out,
-            &["Акт выдачи № 1234 от 25 ноября 2026".into()],
+            &[
+                "Акт выдачи № 1234 от 27 ноября 2026".into(),
+                "Дата выдачи25 ноября 2026".into(),
+            ],
         );
 
         // The same rights as viewing the order: no permission is needed.
@@ -665,7 +697,7 @@ async fn currency_signs_in_free_text_print_as_words() -> Result<(), CoreError> {
             &[
                 "Диагностика — 500 руб., для Казахстана 2000 тг.".into(),
                 "Оплата в грн не принимается".into(),
-                "НеисправностьНе включается после ремонта за 3000 руб.".into(),
+                "Неисправность: Не включается после ремонта за 3000 руб.".into(),
                 "Выполненные работыЗамена платы (тг 15 000)".into(),
             ],
         );
@@ -746,7 +778,8 @@ async fn sample_prints_the_firms_own_details_where_they_are_set() -> Result<(), 
             &out,
             &[
                 "Сервис «Тест»".into(),
-                "ИП Тестов Т. Т.\nИНН 111111111111".into(),
+                "ИП Тестов Т. Т.".into(),
+                "ИНН 111111111111".into(),
                 // The order, the client and the firm's details left empty come from the sample.
                 "Акт приёма № 1234 от 22 ноября 2026".into(),
                 "КлиентПетров Пётр Петрович".into(),
@@ -786,7 +819,7 @@ async fn export_document_gives_a_pdf_or_png_pages() -> Result<(), CoreError> {
         assert_eq!(act.page_count, 1, "{}", t.label);
         let (w, h) = act.page_size_mm;
         assert!(
-            (w - 210.0).abs() < 0.01 && (h - 297.0).abs() < 0.01,
+            (w - 297.0).abs() < 0.01 && (h - 210.0).abs() < 0.01,
             "{w}x{h}"
         );
 
@@ -1102,7 +1135,7 @@ async fn batch_pdf_has_a_document_per_order() -> Result<(), CoreError> {
         assert_eq!(acts.page_count, 3, "{}", t.label);
         let (w, h) = acts.page_size_mm;
         assert!(
-            (w - 210.0).abs() < 0.01 && (h - 297.0).abs() < 0.01,
+            (w - 297.0).abs() < 0.01 && (h - 210.0).abs() < 0.01,
             "{w}x{h}"
         );
     }
@@ -2130,7 +2163,7 @@ async fn issue_act_shows_waiver_and_preserves_original_price() -> Result<(), Cor
             &[
                 format!("Стоимость{}", sum("3 600_руб.")),
                 format!("Скидка{}", sum("100_руб.")),
-                format!("Уступка{}", sum("2 000_руб.")),
+                format!("Списано{}", sum("2 000_руб.")),
                 format!("К оплате{}", sum("1 000_руб.")),
             ],
         );
@@ -2242,5 +2275,123 @@ async fn batch_documents_use_bounded_queries() -> Result<(), CoreError> {
         measurements.iter().all(|n| (1..=20).contains(n)),
         "{measurements:?}"
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn act_terms_in_samples_orders_and_blank_survive_manual_clear() -> Result<(), CoreError> {
+    use mw_domain::act_terms::{TERMS_CONSENT, TERMS_HEADING};
+    for t in cores().await {
+        let order = t.core.create_order(&admin(), sample_new_order()).await?;
+        for kind in DocumentKind::ALL
+            .into_iter()
+            .filter(|kind| !kind.is_label())
+        {
+            let req = DocumentRequest {
+                sample: true,
+                ..request(kind, None)
+            };
+            let doc = t.core.render_document(&admin(), req).await?;
+            assert_eq!(doc.page_count(), 1, "{}: {kind:?}", t.label);
+            let out = doc.text().replace('\n', "");
+            assert_twice(
+                t.label,
+                &out,
+                &[
+                    TERMS_HEADING.into(),
+                    "*Правила".into(),
+                    TERMS_CONSENT.into(),
+                    "Подпись заказчика".into(),
+                    "Подпись исполнителя".into(),
+                ],
+            );
+        }
+        t.core
+            .update_settings(
+                &admin(),
+                SettingsPatch {
+                    intake_terms: Some(String::new()),
+                    issue_terms: Some(String::new()),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        mw_db::migrate(t.core.db()).await?;
+        let reopened = mw_core::Core::open(t.core.db().clone(), t.clock.clone(), "UTC").await?;
+        assert_eq!(reopened.settings().intake_terms, "");
+        assert_eq!(reopened.settings().issue_terms, "");
+        for kind in DocumentKind::ALL
+            .into_iter()
+            .filter(|kind| !kind.is_label())
+        {
+            for id in [None, Some(order.id)] {
+                let req = DocumentRequest {
+                    sample: id.is_none(),
+                    ..request(kind, id)
+                };
+                let out = reopened.render_document(&admin(), req).await?.text();
+                for absent in [
+                    TERMS_HEADING,
+                    "ознакомлен(а)",
+                    "*Правила",
+                    "Срок диагностики",
+                    "Устройство получено",
+                ] {
+                    assert!(
+                        !out.contains(absent),
+                        "{}: {kind:?} {id:?}: {absent}",
+                        t.label
+                    );
+                }
+                assert_twice(
+                    t.label,
+                    &out,
+                    &["Подпись заказчика".into(), "Подпись исполнителя".into()],
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn act_terms_without_format_flag_keep_plain_html_on_reopen() -> Result<(), CoreError> {
+    use mw_db::entity::setting;
+    use mw_domain::act_terms::TERMS_HEADING;
+    use sea_orm::EntityTrait;
+
+    for t in cores().await {
+        // Старый договор уже сохранён. У него нет признака оформления.
+        let html = "  Своё условие<br>Вторая строка  ";
+        setting::ActiveModel {
+            key: Set("issue_terms".to_owned()),
+            value: Set(serde_json::to_string(html).unwrap()),
+        }
+        .update(t.core.db())
+        .await?;
+        setting::Entity::delete_by_id("issue_terms_formatted")
+            .exec(t.core.db())
+            .await?;
+        let reopened = mw_core::Core::open(t.core.db().clone(), t.clock.clone(), "UTC").await?;
+        assert_eq!(reopened.settings().issue_terms, html);
+        assert!(!reopened.settings().issue_terms_formatted);
+        assert!(reopened.settings().intake_terms_formatted);
+        for kind in [DocumentKind::IssueAct, DocumentKind::WarrantyIssueAct] {
+            let req = DocumentRequest {
+                sample: true,
+                ..request(kind, None)
+            };
+            let out = reopened.render_document(&admin(), req).await?.text();
+            assert_twice(
+                t.label,
+                &out,
+                &["Своё условие".into(), "Вторая строка".into()],
+            );
+            for absent in [TERMS_HEADING, "ознакомлен(а)", "1. Своё условие", "<br>"]
+            {
+                assert!(!out.contains(absent), "{}: {kind:?}: {absent}", t.label);
+            }
+        }
+    }
     Ok(())
 }

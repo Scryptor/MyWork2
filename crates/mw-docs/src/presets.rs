@@ -23,14 +23,13 @@ pub struct Preset {
 }
 
 /// Прежний стандарт для мастерских, предпочитающих книжный лист.
-#[cfg(feature = "testing")]
 pub fn portrait_act(kind: DocumentKind) -> Option<Template> {
     (!kind.is_label()).then(|| crate::standard::portrait_or_label(kind))
 }
 
 /// The variants offered for `kind`: only the acts have any.
 pub fn presets(kind: DocumentKind) -> Vec<Preset> {
-    match kind {
+    let mut list = match kind {
         DocumentKind::IntakeAct | DocumentKind::BlankIntakeAct => {
             vec![mywork2(kind, "Акт приёма оборудования в ремонт", false)]
         }
@@ -46,7 +45,15 @@ pub fn presets(kind: DocumentKind) -> Vec<Preset> {
             true,
         )],
         DocumentKind::Sticker | DocumentKind::Calibration | DocumentKind::CellSticker => Vec::new(),
+    };
+    if let Some(template) = portrait_act(kind) {
+        list.push(Preset {
+            id: "portrait",
+            name: "Прежний книжный бланк",
+            template,
+        });
     }
+    list
 }
 
 fn mywork2(kind: DocumentKind, title: &str, issue: bool) -> Preset {

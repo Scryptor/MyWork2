@@ -212,6 +212,20 @@ describe('BlockList: «Свой Typst-код»', () => {
 		await userEvent.keyboard('{Enter}');
 	}
 
+	it('не предлагает превратить в Typst-код отдельную строку шапки с рисунками', async () => {
+		const editor = editorOf([
+			{
+				copies: 'both',
+				body: { type: 'columns', columns: [[text('Мастерская')], [barcode]], gap_mm: 6 },
+				print: { band: true, keep_next: false }
+			}
+		]);
+		render(BlockList, { editor });
+		const menu = await openMenu('Текст · Мастерская');
+		expect(itemsOf(menu)).not.toContain('Свой Typst-код');
+		editor.dispose();
+	});
+
 	it('a text block offers it, a barcode does not', async () => {
 		const editor = editorOf([text('Шапка'), barcode]);
 		render(BlockList, { editor });

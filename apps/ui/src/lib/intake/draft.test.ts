@@ -56,7 +56,9 @@ const SETTINGS: AppSettings = {
 	firm_links: [],
 	status_url: '',
 	intake_terms: '',
+	intake_terms_formatted: false,
 	issue_terms: '',
+	issue_terms_formatted: false,
 	client_part_warranty: 'Условия сервиса.',
 	timezone: 'UTC',
 	phone_country: 'RU'

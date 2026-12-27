@@ -59,8 +59,16 @@ pub struct AppSettings {
     pub status_url: String,
     /// Условия приёма (текст акта приёма).
     pub intake_terms: String,
+    /// Общая нумерация, заголовок и приписка для условий приёма.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub intake_terms_formatted: bool,
     /// Условия выдачи (текст акта выдачи).
     pub issue_terms: String,
+    /// Общая нумерация, заголовок и приписка для условий выдачи.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub issue_terms_formatted: bool,
     /// Оговорка в акте выдачи о запчасти, которую предоставил клиент.
     pub client_part_warranty: String,
     /// Часовой пояс предприятия (имя IANA).
@@ -91,7 +99,9 @@ impl Default for AppSettings {
             firm_links: default_links(),
             status_url: String::new(),
             intake_terms: String::new(),
+            intake_terms_formatted: false,
             issue_terms: String::new(),
+            issue_terms_formatted: false,
             client_part_warranty: CLIENT_PART_WARRANTY.into(),
             timezone: "UTC".to_owned(),
             phone_country: "RU".to_owned(),
@@ -292,7 +302,9 @@ pub(crate) async fn load(conn: &impl ConnectionTrait) -> Result<AppSettings, Cor
             .and_then(status_origin)
             .unwrap_or_default(),
         intake_terms: get(&rows, "intake_terms").unwrap_or(d.intake_terms),
+        intake_terms_formatted: get(&rows, "intake_terms_formatted").unwrap_or_default(),
         issue_terms: get(&rows, "issue_terms").unwrap_or(d.issue_terms),
+        issue_terms_formatted: get(&rows, "issue_terms_formatted").unwrap_or_default(),
         client_part_warranty: get(&rows, "client_part_warranty").unwrap_or(d.client_part_warranty),
         timezone: get(&rows, "timezone").unwrap_or(d.timezone),
         phone_country: get(&rows, "phone_country").unwrap_or(d.phone_country),

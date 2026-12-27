@@ -161,6 +161,11 @@ fn sticker_options(label_mm: Option<(f32, f32)>, dpi: Option<u32>) -> RenderOpti
     }
 }
 
+/// Актуальный стандарт и прежний книжный бланк. Для этикеток вариант один.
+fn standards(kind: DocumentKind) -> impl Iterator<Item = Template> {
+    std::iter::once(standard_template(kind)).chain(crate::presets::portrait_act(kind))
+}
+
 #[test]
 fn every_standard_barcode_crop_is_covered_and_the_image_is_never_taller_than_the_page() {
     const DPIS: [Option<u32>; 4] = [None, Some(203), Some(300), Some(600)];
@@ -173,25 +178,19 @@ fn every_standard_barcode_crop_is_covered_and_the_image_is_never_taller_than_the
         Some((200.0, 15.0)),
         Some((15.0, 200.0)),
     ];
-    for kind in DocumentKind::ALL {
-        let template = standard_template(kind);
+    for template in DocumentKind::ALL.into_iter().flat_map(standards) {
+        let kind = template.kind;
         let data = sample_data(kind);
-        let labels: &[Option<(f32, f32)>] = if template.layout == Layout::TwoPerA4 {
-            &[None]
-        } else {
-            &LABELS
-        };
+        let labels: &[Option<(f32, f32)>] = if kind.is_label() { &LABELS } else { &[None] };
         for &label_mm in labels {
             for dpi in DPIS {
                 let opts = sticker_options(label_mm, dpi);
                 let what = format!("{kind:?} {label_mm:?} {dpi:?}");
                 let doc = render(&template, &data, &opts).unwrap_or_else(|e| panic!("{what}: {e}"));
                 let crops = crops(&doc);
-                let area_width =
-                    label_mm.map_or_else(
-                        || f64::from(template.page.size.size_mm().0),
-                        |(w, _)| f64::from(w),
-                    ) - f64::from(template.page.margins_mm.left + template.page.margins_mm.right);
+                let (page_width, page_height) = doc.page_size_mm();
+                let margins = template.page.margins_mm;
+                let area_width = page_width - f64::from(margins.left + margins.right);
                 let code_fits = data.barcode.as_deref().is_some_and(|code| {
                     Shape::of(code).is_some_and(|shape| shape.fits(area_width, dpi))
                 });
@@ -204,11 +203,6 @@ fn every_standard_barcode_crop_is_covered_and_the_image_is_never_taller_than_the
                     (true, Layout::OnePerPage) => 1,
                 };
                 assert_eq!(crops.len(), expected, "{what}: {crops:?}");
-                let page_height = label_mm.map_or_else(
-                    || f64::from(template.page.size.size_mm().1),
-                    |(_, h)| f64::from(h),
-                );
-                let margins = template.page.margins_mm;
                 let area_height = page_height - f64::from(margins.top + margins.bottom);
                 for crop in &crops {
                     let guard = if kind == DocumentKind::CellSticker {
@@ -628,17 +622,26 @@ fn one_line_ends_with_ellipsis() {
 
 #[test]
 fn issue_act_to_pay_is_bold() {
-    for kind in [DocumentKind::IssueAct, DocumentKind::WarrantyIssueAct] {
-        let template = standard_template(kind);
-        let rows: Vec<FieldRow> = template
-            .blocks
-            .iter()
-            .filter_map(|b| match &b.body {
-                BlockBody::Fields { rows, .. } => Some(rows.clone()),
-                _ => None,
-            })
-            .flatten()
-            .collect();
+    for template in [DocumentKind::IssueAct, DocumentKind::WarrantyIssueAct]
+        .into_iter()
+        .flat_map(standards)
+    {
+        let kind = template.kind;
+        // На новом бланке суммы лежат в двух колонках, на прежнем — в основной таблице.
+        let mut rows: Vec<&FieldRow> = Vec::new();
+        for block in &template.blocks {
+            match &block.body {
+                BlockBody::Fields { rows: fields, .. } => rows.extend(fields),
+                BlockBody::Columns { columns, .. } => {
+                    for inner in columns.iter().flatten() {
+                        if let BlockBody::Fields { rows: fields, .. } = &inner.body {
+                            rows.extend(fields);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
         let to_pay: Vec<_> = rows.iter().filter(|r| r.label == "К оплате").collect();
         assert_eq!(to_pay.len(), 1, "{kind:?}");
         assert!(to_pay[0].bold, "{kind:?}");
@@ -855,39 +858,51 @@ fn missing_logo_takes_no_space() {
 fn standard_act_without_logo_is_unchanged() {
     let data = sample_data(DocumentKind::IntakeAct);
     assert!(data.logo.is_none());
-    let full = standard_template(DocumentKind::IntakeAct);
-    let mut bare = full.clone();
-    let BlockBody::Columns { columns, .. } = &mut bare.blocks[0].body else {
-        panic!("header");
-    };
-    assert!(matches!(columns[0].remove(0).body, BlockBody::Logo { .. }));
     let png = |t: &Template| {
         render(t, &data, &RenderOptions::default())
             .expect("renders")
             .png_pages(110)
             .expect("png")
     };
-    assert!(png(&full) == png(&bare), "pages differ");
+    for full in standards(DocumentKind::IntakeAct) {
+        let mut bare = full.clone();
+        let BlockBody::Columns { columns, .. } = &mut bare.blocks[0].body else {
+            panic!("header");
+        };
+        let images = usize::from(full.layout == Layout::TwoAcross);
+        assert!(matches!(
+            columns[images].remove(0).body,
+            BlockBody::Logo { .. }
+        ));
+        assert!(png(&full) == png(&bare), "{:?}", full.layout);
+    }
 }
 
 #[test]
 fn standard_acts_start_with_logo() {
-    for kind in DocumentKind::ALL {
-        let t = standard_template(kind);
-        let first = match &t.blocks[0].body {
-            BlockBody::Columns { columns, .. } => columns[0].first().map(|b| &b.body),
-            _ => None,
-        };
-        let expected = BlockBody::Logo {
-            width_mm: 40.0,
-            height_mm: 15.0,
-            align: Align::Left,
-        };
-        let acts = !kind.is_label();
-        assert_eq!(first == Some(&expected), acts, "{kind:?}");
-        if !acts {
+    for t in DocumentKind::ALL.into_iter().flat_map(standards) {
+        let kind = t.kind;
+        if kind.is_label() {
             assert!(!format!("{:?}", t.blocks).contains("Logo"), "{kind:?}");
+            continue;
         }
+        let BlockBody::Columns { columns, .. } = &t.blocks[0].body else {
+            panic!("Шапка {kind:?}");
+        };
+        let (images, width_mm, height_mm) = match t.layout {
+            Layout::TwoAcross => (1, 17.0, 17.0),
+            Layout::TwoPerA4 => (0, 40.0, 15.0),
+            _ => panic!("Раскладка {kind:?}"),
+        };
+        assert_eq!(
+            columns[images][0].body,
+            BlockBody::Logo {
+                width_mm,
+                height_mm,
+                align: Align::Left,
+            },
+            "{kind:?}"
+        );
     }
 }
 
@@ -1195,10 +1210,11 @@ fn service_terms_start_at_the_same_indent_in_both_copies() {
             key.to_owned(),
             "1. Первая\n  2. Вторая\n\u{a0}3. Третья".into(),
         );
-        for template in [
-            standard_template(kind),
-            crate::presets(kind).remove(0).template,
-        ] {
+        data.intake_terms_formatted = true;
+        data.issue_terms_formatted = true;
+        for template in std::iter::once(standard_template(kind))
+            .chain(crate::presets(kind).into_iter().map(|p| p.template))
+        {
             let doc = render(&template, &data, &RenderOptions::default()).expect("акт");
             let first = text_x(&doc, "Первая");
             assert_eq!(first.len(), 2, "{kind:?}");

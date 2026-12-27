@@ -935,7 +935,7 @@ impl Core {
                 Ok(DocumentData {
                     values: own_values(&settings, point.as_ref(), today),
                     blank: true,
-                    ..Default::default()
+                    ..with_terms_format(DocumentData::default(), &settings)
                 })
             }
             DocumentKind::IntakeAct
@@ -983,12 +983,17 @@ impl Core {
             data.values.insert("point.address".into(), String::new());
             data.values.insert("point.hours".into(), String::new());
         }
+        // Пустой договор — явный выбор мастерской. Образец не должен
+        // подставлять в него даже демонстрационные условия.
         let own = link_values(settings, true)
             .into_iter()
             .chain(firm_values(settings, point.as_ref()))
-            .filter(|(_, value)| !value.trim().is_empty());
+            .filter(|(key, value)| {
+                matches!(key.as_str(), "firm.intake_terms" | "firm.issue_terms")
+                    || !value.trim().is_empty()
+            });
         data.values.extend(own);
-        Ok(data)
+        Ok(with_terms_format(data, settings))
     }
 
     /// В старом заказе точка может уже быть в архиве.
@@ -1027,6 +1032,15 @@ fn link_values(settings: &AppSettings, examples: bool) -> BTreeMap<String, Strin
         values.insert(legacy.key.to_owned(), url);
     }
     values
+}
+
+/// Оформление относится к договору, а не к списку текстовых подстановок.
+fn with_terms_format(data: DocumentData, settings: &AppSettings) -> DocumentData {
+    DocumentData {
+        intake_terms_formatted: settings.intake_terms_formatted,
+        issue_terms_formatted: settings.issue_terms_formatted,
+        ..data
+    }
 }
 
 /// Поля фирмы и точки: реквизиты и договоры — простым текстом ([`plain_text`]); сохранённые
@@ -1244,7 +1258,7 @@ fn order_data(
     Ok(DocumentData {
         values,
         barcode: Some(order.barcode.clone()).filter(|code| !code.is_empty()),
-        ..Default::default()
+        ..with_terms_format(DocumentData::default(), settings)
     })
 }
 
@@ -1973,14 +1987,14 @@ mod tests {
     }
 
     /// Пропущенный ключ отличается от пустой строки. Состав задан независимо от реестра.
-    fn empty_own_fields() -> BTreeMap<&'static str, &'static str> {
+    fn initial_own_fields() -> BTreeMap<&'static str, &'static str> {
         BTreeMap::from([
             ("firm.name", ""),
             ("firm.phone", ""),
             ("firm.details", ""),
             ("firm.legal", ""),
-            ("firm.intake_terms", ""),
-            ("firm.issue_terms", ""),
+            ("firm.intake_terms", mw_domain::act_terms::TERMS_V1),
+            ("firm.issue_terms", mw_domain::act_terms::TERMS_V1),
             ("point.name", ""),
             ("point.address", ""),
             ("point.hours", ""),
@@ -2207,7 +2221,7 @@ mod tests {
                 )
                 .await
                 .unwrap();
-            let mut expected = empty_own_fields();
+            let mut expected = initial_own_fields();
             expected.extend([
                 ("order.number", "1"),
                 ("order.warranty_source", ""),
@@ -2295,7 +2309,7 @@ mod tests {
             ];
             assert_eq!(docs.len(), cases.len(), "{label}");
             for (data, (code, shelf, number)) in docs.iter().zip(cases) {
-                let mut expected = empty_own_fields();
+                let mut expected = initial_own_fields();
                 expected.extend([
                     ("cell.rack", "Шлейфы"),
                     ("cell.code", code),
@@ -2376,7 +2390,7 @@ mod tests {
                 .document_data(&admin(), &request(DocumentKind::BlankIntakeAct, None))
                 .await
                 .unwrap();
-            let mut expected = empty_own_fields();
+            let mut expected = initial_own_fields();
             expected.extend([("firm.name", "Сервис"), ("point.name", "Центральная")]);
             check_document_fields(label, &data, &expected);
             assert!(data.blank && data.barcode.is_none(), "{label}");
@@ -2425,12 +2439,13 @@ mod tests {
                 let wanted = match key.as_str() {
                     "firm.name" => "Сервис",
                     "firm.intake_terms" => "Принято.\nБез вскрытия.",
+                    "firm.issue_terms" => mw_domain::act_terms::TERMS_V1,
                     "point.name" => "Северная",
                     _ => expected.values[key].as_str(),
                 };
                 assert_eq!(value, wanted, "{label}: {key}");
             }
-            assert_eq!(data.values["doc.date"], "22 ноября 2026", "{label}");
+            assert_eq!(data.values["doc.date"], "27 ноября 2026", "{label}");
             assert_eq!(data.barcode, expected.barcode, "{label}");
             assert!(!data.blank, "{label}");
         }

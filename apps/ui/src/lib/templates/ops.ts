@@ -74,6 +74,13 @@ export function canMove(t: Template, from: BlockPath, to: BlockPath): boolean {
  * block in a column is written in place; one the server cannot write so it refuses (a 422).
  */
 export function convertible(block: Block): boolean {
+	// Генератору нужен исходный блок для его размещения и оформления договора.
+	const print = block.print;
+	if (print?.band || print?.picture || print?.cell_y_mm != null || print?.terms) return false;
+	return convertibleBody(block);
+}
+
+function convertibleBody(block: Block): boolean {
 	const b = block.body;
 	switch (b.type) {
 		case 'barcode':
@@ -85,7 +92,13 @@ export function convertible(block: Block): boolean {
 			return qrLinkId(b.link) !== null;
 		case 'columns':
 			return b.columns.every((column) =>
-				column.every((inner) => inner.body.type === 'typst_code' || convertible(inner))
+				// Высота строк сохраняется при преобразовании колонок целиком.
+				column.every(
+					(inner) =>
+						!inner.print?.terms &&
+						!inner.print?.keep_next &&
+						(inner.body.type === 'typst_code' || convertibleBody(inner))
+				)
 			);
 		default:
 			return true;
