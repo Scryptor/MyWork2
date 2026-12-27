@@ -1049,6 +1049,10 @@ fn two_across_overflow_puts_each_copy_on_its_sheet() {
     };
     assert_eq!(words(&pages[..first_client]), 1000, "{pages:?}");
     assert_eq!(words(&pages[first_client..]), 1000, "{pages:?}");
+    // У прежних моделей без print обе роли при переносе начинались слева.
+    let xs = text_x(&doc, "слово");
+    assert!(xs.iter().any(|&(i, _)| i >= first_client));
+    assert!(xs.iter().all(|&(_, x)| x < 148.5));
 }
 
 fn count_shapes(doc: &Rendered) -> usize {
@@ -1403,27 +1407,39 @@ mod act_band;
 mod editor_regions;
 
 /// На стыке страниц важна видимая часть буквы, включая нижние выносные элементы.
-fn assert_act_text_within_page(doc: &Rendered) {
-    fn check(frame: &Frame, origin: Point) {
+fn assert_act_text_within_page(doc: &Rendered, first_client: Option<usize>) {
+    fn check(frame: &Frame, origin: Point, left: Option<f64>) {
         for (pt, item) in frame.items() {
             let at = origin + *pt;
             match item {
                 FrameItem::Group(group) => {
                     assert!(group.transform.is_identity());
-                    check(&group.frame, at);
+                    check(&group.frame, at, left);
                 }
                 FrameItem::Text(t) if !t.text.trim().is_empty() => {
                     let bbox = t.bbox();
-                    let top = (at + bbox.min.min(bbox.max)).y.to_mm();
-                    let bottom = (at + bbox.min.max(bbox.max)).y.to_mm();
+                    let start = at + bbox.min.min(bbox.max);
+                    let end = at + bbox.min.max(bbox.max);
+                    if let Some(left) = left {
+                        assert!(
+                            start.x.to_mm() >= left - 0.01 && end.x.to_mm() <= left + 138.51,
+                            "{} X {}–{}, начало половины {left}",
+                            t.text,
+                            start.x.to_mm(),
+                            end.x.to_mm()
+                        );
+                    }
+                    let top = start.y.to_mm();
+                    let bottom = end.y.to_mm();
                     assert!(top >= 5.99 && bottom <= 210.01, "{} {top}–{bottom}", t.text);
                 }
                 _ => {}
             }
         }
     }
-    for page in doc.document().pages() {
-        check(&page.frame, Point::zero());
+    for (index, page) in doc.document().pages().iter().enumerate() {
+        let left = first_client.map(|i| if index < i { 6.0 } else { 152.5 });
+        check(&page.frame, Point::zero(), left);
     }
 }
 
@@ -1446,7 +1462,7 @@ fn act_pair_page_break_keeps_the_ink_inside_the_sheet() {
                 format!("{}КонецТекста", "осмотр\n".repeat(lines)),
             );
             let doc = render(&template, &data, &RenderOptions::default()).expect("печать");
-            assert_act_text_within_page(&doc);
+            assert_act_text_within_page(&doc, None);
             assert_eq!(doc.text().matches("Подпись заказчика").count(), 2);
         }
     }
@@ -1473,13 +1489,13 @@ fn act_pair_overflow_preserves_each_copy_and_signature_group() {
         data.values
             .insert(field.into(), format!("{long}КонецТекста"));
         let doc = render(&template, &data, &RenderOptions::default()).expect("печать");
-        assert_act_text_within_page(&doc);
         let pages = page_texts(&doc);
         let boundary = pages
             .iter()
             .position(|p| p.contains("Экземпляр клиента"))
             .expect("лист клиента");
         assert!(boundary > 0, "{field}");
+        assert_act_text_within_page(&doc, Some(boundary));
         assert!(pages[0].contains("Экземпляр сервиса"));
         for copy in [&pages[..boundary], &pages[boundary..]] {
             let text = copy.concat();
@@ -1502,6 +1518,62 @@ fn act_pair_overflow_preserves_each_copy_and_signature_group() {
 }
 
 #[test]
+fn act_pair_overflow_keeps_the_editor_and_print_on_the_same_side() {
+    use mw_domain::act_terms::TERMS_V1;
+    use mw_domain::document_regions::{PageRole, RegionPart};
+    let kind = DocumentKind::IntakeAct;
+    let mut template = crate::landscape_act(kind).expect("акт");
+    let mut data = sample_data(kind);
+    data.values
+        .insert("firm.intake_terms".into(), TERMS_V1.into());
+    data.intake_terms_formatted = true;
+    data.values
+        .insert("order.malfunction".into(), "осмотр ".repeat(1000));
+    for with_header in [true, false] {
+        if !with_header {
+            template.blocks.remove(0);
+        }
+        let (doc, _) = act_band::marked(&template, &data, &RenderOptions::default());
+        let pages = doc.editor_pages().expect("карта");
+        // С одинаковым составом обеих копий их число страниц совпадает.
+        let boundary = pages.len() / 2;
+        assert!(boundary >= 2 && pages.len() == 2 * boundary);
+        for (i, page) in pages.iter().enumerate() {
+            let (role, left) = if i < boundary {
+                (PageRole::Service, 6.0)
+            } else {
+                (PageRole::Client, 152.5)
+            };
+            assert!(!page.regions.is_empty() && page.issues.is_empty());
+            for region in &page.regions {
+                let r = region.rect_mm;
+                assert_eq!(region.role, role);
+                assert!(
+                    r.x >= left - 0.01 && r.x + r.width <= left + 138.51,
+                    "лист {i} {region:?}"
+                );
+            }
+            for part in [RegionPart::SignatureLeft, RegionPart::SignatureRight] {
+                assert_eq!(
+                    page.regions.iter().any(|r| r.part == part),
+                    (i + 1) % boundary == 0
+                );
+            }
+        }
+        let opts = RenderOptions {
+            intake_copies: Some(crate::IntakeCopies::Client),
+            ..Default::default()
+        };
+        let single = render(&template, &data, &opts).expect("клиент");
+        assert_act_text_within_page(&single, Some(0));
+        assert!(
+            single.png_pages(72).expect("отдельная печать")
+                == doc.png_pages(72).expect("пара")[boundary..]
+        );
+    }
+}
+
+#[test]
 fn act_pair_client_keeps_the_right_half_even_when_the_copy_spans_pages() {
     use mw_domain::act_terms::TERMS_V1;
     use mw_domain::document_regions::PageRole;
@@ -1518,7 +1590,10 @@ fn act_pair_client_keeps_the_right_half_even_when_the_copy_spans_pages() {
         intake_copies: Some(crate::IntakeCopies::Client),
         ..Default::default()
     };
-    for words in [1, 1000] {
+    for (with_header, words) in [(true, 1), (true, 1000), (false, 1)] {
+        if !with_header {
+            template.blocks.remove(0);
+        }
         data.values.insert(
             "order.malfunction".into(),
             format!("{}Хвост", "осмотр ".repeat(words)),
@@ -1526,15 +1601,15 @@ fn act_pair_client_keeps_the_right_half_even_when_the_copy_spans_pages() {
         let (doc, _) = crate::render_marked(&template, &data, None, &opts, crate::fonts::shared())
             .expect("клиент");
         assert_eq!(doc.page_count() > 1, words > 1);
-        assert_act_text_within_page(&doc);
+        assert_act_text_within_page(&doc, Some(0));
         let text = doc.text();
         assert!(!text.contains("Служебное") && !text.contains("Экземпляр сервиса"));
-        for phrase in [
-            "Экземпляр клиента",
-            "Хвост",
-            "Подпись заказчика",
-            "Подпись исполнителя",
-        ] {
+        assert_eq!(
+            text.matches("Экземпляр клиента").count(),
+            usize::from(with_header)
+        );
+        for phrase in ["Хвост", "Подпись заказчика", "Подпись исполнителя"]
+        {
             assert_eq!(text.matches(phrase).count(), 1);
         }
         assert_eq!(text.matches("осмотр").count(), words);

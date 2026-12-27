@@ -2,7 +2,7 @@
 
 use std::fmt::Write;
 
-use crate::model::{CopyFilter, Layout, Template};
+use crate::model::{Block, BlockBody, CopyFilter, Layout, Template};
 
 use super::RenderOptions;
 use super::blocks::Generator;
@@ -10,6 +10,20 @@ use super::code::CodeBlocks;
 
 /// Space between the two copies of [`Layout::TwoPerA4`]; the cut line runs in its middle.
 const CUT_GAP_MM: f64 = crate::model::CUT_GAP_MM as f64;
+
+/// В модели нет номера формата файла. Параметры печати отличают новые
+/// бланки от старых и после того, как пользователь убрал всю шапку.
+fn has_print_settings(blocks: &[Block]) -> bool {
+    blocks.iter().any(|block| {
+        block.print.is_some()
+            || match &block.body {
+                BlockBody::Columns { columns, .. } => {
+                    columns.iter().any(|column| has_print_settings(column))
+                }
+                _ => false,
+            }
+    })
+}
 
 /// Page size and margins in mm, the content offset already applied to the margins.
 #[derive(Clone, Copy)]
@@ -36,16 +50,12 @@ impl Page {
             }
         };
         let m = template.page.margins_mm;
-        // На участках с графикой X отсчитывается от края экземпляра.
-        // При одиночной печати оставляем клиенту его половину на всех листах,
-        // иначе текст сможет занять свободное место справа от рисунков.
+        // Клиентская копия остаётся в своей половине на всех листах,
+        // в том числе когда задание содержит только эту копию.
         let mut left = f64::from(m.left);
         if opts.intake_copies == Some(super::IntakeCopies::Client)
             && template.layout == Layout::TwoAcross
-            && template
-                .blocks
-                .iter()
-                .any(|b| b.print.is_some_and(|p| p.band))
+            && has_print_settings(&template.blocks)
         {
             left += (f64::from(width) - left - f64::from(m.right) + CUT_GAP_MM) / 2.0;
         }
@@ -132,6 +142,14 @@ pub(super) fn body(
         Layout::TwoAcross => {
             let half = generator.copy_mm.0;
             copies(generator, template, out, code, half, true);
+            let client = mm(half + CUT_GAP_MM);
+            // Отступ переносимого блока повторяется на каждой странице,
+            // сохраняя выравнивание внутри экземпляра.
+            let overflow_client = if has_print_settings(&template.blocks) {
+                format!("block(width: 100%, inset: (left: {client}), copy-client)")
+            } else {
+                "copy-client".to_owned()
+            };
             let _ = writeln!(
                 out,
                 "#context {{
@@ -143,14 +161,13 @@ pub(super) fn body(
   }} else {{
     copy-service
     pagebreak()
-    copy-client
+    {overflow_client}
   }}
 }}",
                 height = mm(generator.area_mm.1),
                 cut = mm(half + CUT_GAP_MM / 2.0),
                 top = mm(-page.top),
                 page_height = mm(page.height),
-                client = mm(half + CUT_GAP_MM),
             );
         }
         Layout::TwoPerA4 => {

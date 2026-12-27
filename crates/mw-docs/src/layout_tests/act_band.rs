@@ -67,7 +67,7 @@ fn act(text: Vec<Block>, pictures: Vec<Block>) -> Template {
     )
 }
 
-fn marked(t: &Template, data: &DocumentData, opts: &RenderOptions) -> (Rendered, bool) {
+pub(super) fn marked(t: &Template, data: &DocumentData, opts: &RenderOptions) -> (Rendered, bool) {
     t.validate().expect("модель");
     let plain = render(t, data, opts).expect("обычная печать");
     let (editor, warning) =
@@ -305,7 +305,7 @@ fn large_text_continues_after_pictures_and_on_following_pages() {
     let (doc, _) = marked(&t, &data, &RenderOptions::default());
     let pages = doc.editor_pages().expect("карта");
     assert!(pages.len() >= 4);
-    for role in [PageRole::Service, PageRole::Client] {
+    for (role, left) in [(PageRole::Service, 6.0), (PageRole::Client, 152.5)] {
         let own: Vec<_> = pages
             .iter()
             .filter(|p| p.regions.iter().any(|r| r.role == role))
@@ -314,11 +314,11 @@ fn large_text_continues_after_pictures_and_on_following_pages() {
         let first = rect(own[0], role, &[0, 0, 0]);
         let logo = rect(own[0], role, &[0, 1, 0]);
         assert!(
-            close(logo.x, 6.0) && first.y >= logo.y + logo.height - 0.1,
+            close(logo.x, left) && first.y >= logo.y + logo.height - 0.1,
             "{first:?} {logo:?}"
         );
         let last = rect(own[own.len() - 1], role, &[0, 0, 0]);
-        assert!((last.x - 6.0).abs() < 0.2, "{last:?}");
+        assert!((last.x - left).abs() < 0.2, "{last:?}");
         assert_eq!(
             own.iter()
                 .flat_map(|p| p.regions.iter())
@@ -430,7 +430,7 @@ fn oversized_caption_flows_onto_more_sheets_in_the_correct_copy() {
     assert!(fragments.len() >= 2, "{fragments:?}");
     assert!(
         fragments.iter().all(|r| r.role == PageRole::Client
-            && (r.rect_mm.x + r.rect_mm.width / 2.0 - 116.0).abs() < 0.1),
+            && (r.rect_mm.x + r.rect_mm.width / 2.0 - 262.5).abs() < 0.1),
         "{fragments:?}"
     );
     for p in pages
