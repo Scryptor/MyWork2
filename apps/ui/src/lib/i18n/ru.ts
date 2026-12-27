@@ -7,6 +7,7 @@ import type { Permission } from '$api/Permission';
 import type { WarningCode } from '$api/WarningCode';
 import { countLabel } from '#lib/format/plural.js';
 
+const SPLIT_ACT = 'Два экземпляра не поместились на одном листе.';
 const NOTHING_TO_DO = 'Делать ничего не нужно.';
 const diagnosticsLimit = (days: number | null) =>
 	days === null ? 'Долгая диагн.' : `Диагн. > ${days} дн.`;
@@ -3484,6 +3485,9 @@ export const ru = {
 			'Штрихкод не помещается. Вместо полос напечатается текст. Выберите более широкую наклейку или уменьшите поля шаблона.',
 		qrTooSmall: (mm: number) =>
 			`QR-код может не считываться. Увеличьте код и место для него хотя бы до ${mm} мм или сократите ссылку.`,
+		splitAct: SPLIT_ACT,
+		splitPreview: (sheets: number) => `${SPLIT_ACT} Листов ${sheets}`,
+		splitBatch: (count: number) => `${SPLIT_ACT} Актов с переносом — ${count}.`,
 		standardFallback: 'Использован стандартный шаблон. Сохранённый шаблон не удалось построить.',
 		browserTitle: 'Печать из браузера — через PDF',
 		browserText:

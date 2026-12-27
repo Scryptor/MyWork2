@@ -38,7 +38,7 @@ pub(super) const DEFAULT_PNG_DPI: u32 = 110;
         (status = 200, description = "PDF или, для `format=png`, страницы PNG", content(
             (Vec<u8> = "application/pdf"),
             (DocumentPages = "application/json")
-        ))
+        ), headers(("X-MW-Split-Acts" = u32, description = "В PDF — число актов с переносом экземпляров до выбора страниц")))
     )
 )]
 pub(super) async fn order_document(
@@ -65,7 +65,7 @@ pub(super) async fn order_document(
         (status = 200, description = "PDF или, для `format=png`, страницы PNG", content(
             (Vec<u8> = "application/pdf"),
             (DocumentPages = "application/json")
-        ))
+        ), headers(("X-MW-Split-Acts" = u32, description = "В PDF — число актов с переносом экземпляров до выбора страниц")))
     )
 )]
 pub(super) async fn sample_document(
@@ -86,7 +86,8 @@ pub(super) async fn sample_document(
     security(("bearer" = [])),
     params(("kind" = DocumentKind, Path, description = "Вид документа")),
     request_body = DocumentBatch,
-    responses((status = 200, description = "PDF", content((Vec<u8> = "application/pdf"))))
+    responses((status = 200, description = "PDF", content((Vec<u8> = "application/pdf")),
+        headers(("X-MW-Split-Acts" = u32, description = "Число актов с переносом экземпляров в пачке"))))
 )]
 pub(super) async fn batch_document(
     State(state): State<AppState>,
@@ -124,9 +125,10 @@ pub(super) async fn batch_document(
     let DocumentBytes::Pdf(pdf) = file.bytes else {
         return Err(CoreError::Internal("пачка документов вернула не PDF".into()).into());
     };
-    Ok(no_store(pdf_response(
+    Ok(no_store(document_pdf(
         pdf,
         &format!("{}-{count}.pdf", file_base(kind)),
+        file.split_acts,
     )))
 }
 
@@ -157,7 +159,7 @@ async fn respond(
     let response = match file.bytes {
         DocumentBytes::Pdf(pdf) => {
             let name = file_name(kind, order_id.filter(|_| kind.for_order()));
-            pdf_response(pdf, &name)
+            document_pdf(pdf, &name, file.split_acts)
         }
         DocumentBytes::Png(_) => png_response(file, raster_dpi)?,
     };
@@ -221,6 +223,14 @@ pub(super) fn parse_query(
     })
 }
 
+fn document_pdf(pdf: Vec<u8>, name: &str, split_acts: u32) -> Response {
+    let mut response = pdf_response(pdf, name);
+    response
+        .headers_mut()
+        .insert("x-mw-split-acts", split_acts.into());
+    response
+}
+
 /// PDF с именем файла для показа в окне.
 pub(super) fn pdf_response(pdf: Vec<u8>, name: &str) -> Response {
     with_disposition(
@@ -272,6 +282,7 @@ fn png_response_with_version(
     let engine = base64::engine::general_purpose::STANDARD;
     Ok(Json(DocumentPages {
         checklist_version,
+        split_acts: file.split_acts,
         layout: file.layout,
         editor_pages: file.editor_pages,
         barcode_text_only: file.barcode_text_only,

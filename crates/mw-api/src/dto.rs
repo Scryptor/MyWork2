@@ -1351,7 +1351,8 @@ pub struct TemplatePreview {
 }
 
 /// Документ как страницы PNG. Только по запросу редактора добавляются
-/// области `editor_pages` в порядке изображений.
+/// области `editor_pages` в порядке изображений. Поле `split_acts` показывает,
+/// сколько актов с двумя экземплярами рядом заняло больше листа до выбора страниц.
 #[derive(Debug, Clone, PartialEq, Serialize, TS, ToSchema)]
 pub struct DocumentPages {
     /// Версия заказа, по которой построен чек-лист. Для других документов — null.
@@ -1375,6 +1376,7 @@ pub struct DocumentPages {
     pub height_mm: f32,
     /// Страницы: PNG в base64.
     pub pages: Vec<String>,
+    pub split_acts: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     #[ts(optional)]

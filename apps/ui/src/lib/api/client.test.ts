@@ -432,6 +432,26 @@ describe('the name of a file the server sends', () => {
 		expect(fileNameOf("attachment; filename*=UTF-8''a%2F%2E%2E")).toBeNull();
 	});
 
+	it.each([
+		['0', 0],
+		['2', 2],
+		['4294967295', 4294967295],
+		[null, undefined],
+		['', undefined],
+		['-1', undefined],
+		['+1', undefined],
+		['1.5', undefined],
+		['1, 1', undefined],
+		['4294967296', undefined]
+	])('читает один целочисленный X-MW-Split-Acts из PDF (%s)', async (value, expected) => {
+		const headers = new Headers({ 'Content-Type': 'application/pdf' });
+		if (value !== null) headers.set('X-MW-Split-Acts', value);
+		vi.stubGlobal('fetch', async () => new Response('%PDF', { headers }));
+		const file = await requestFile('/documents/intake_act');
+		expect(file.splitActs).toBe(expected);
+		expect(await file.blob.text()).toBe('%PDF');
+	});
+
 	it('comes with the file: the body as a blob and the name of its header', async () => {
 		vi.stubGlobal(
 			'fetch',

@@ -44,6 +44,7 @@ const live = () => made.filter((u) => !revoked.includes(u));
 const pages = (n: number, width_mm = 210, height_mm = 297): DocumentPages => ({
 	checklist_version: null,
 	barcode_text_only: false,
+	split_acts: 0,
 	qr_min_size_mm: null,
 	standard_fallback: false,
 	dpi: 110,
@@ -237,6 +238,41 @@ describe('the preview', () => {
 		expect(onclose).toHaveBeenCalled();
 		// Without a printer the preview is not opened again: printing says so instead.
 		expect(print).toHaveBeenCalledWith('intake_act', { orderId: 42 }, { noPreview: true });
+	});
+
+	it('предупреждает о переносе исходной пары и сохраняет выбор страниц', async () => {
+		const warning = /Два экземпляра не поместились на одном листе/;
+		const save = vi.fn();
+		const view = render(DocumentPreview, {
+			request: request({ copies: 2 }),
+			load: async () => ({
+				...pages(4, 297, 210),
+				layout: 'two_across',
+				split_acts: 1,
+				standard_fallback: true
+			}),
+			print: vi.fn(),
+			save,
+			onclose: vi.fn()
+		});
+		expect(await screen.findByText('Листов 8 · экземпляров 4')).toBeVisible();
+		expect(screen.getByText(warning)).toBeVisible();
+		expect(screen.getByText(/Использован стандартный шаблон/)).toBeVisible();
+		for (const i of [2, 3, 4])
+			await userEvent.click(screen.getByRole('checkbox', { name: 'Страница ' + i }));
+		expect(screen.getByText('Листов 2 · выбраны отдельные страницы')).toBeVisible();
+		expect(screen.getByText(warning)).toBeVisible();
+		await userEvent.click(screen.getByRole('button', { name: 'Сохранить PDF' }));
+		expect(save).toHaveBeenCalledExactlyOnceWith('intake_act', { orderId: 42 }, '1');
+
+		const previous = { ...pages(3), layout: 'two_across' as const };
+		Reflect.deleteProperty(previous, 'split_acts');
+		await view.rerender({
+			request: request({ target: { orderId: 43 } }),
+			load: async () => previous
+		});
+		await screen.findByRole('img', { name: 'Страница 1 из 3' });
+		expect(screen.queryByText(warning)).toBeNull();
 	});
 
 	it('считает листы и экземпляры по фактической раскладке и передаёт разовый выбор', async () => {

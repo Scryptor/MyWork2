@@ -465,7 +465,7 @@ export function fileNameOf(header: string | null): string | null {
 export async function requestFile(
 	path: string,
 	opts: { query?: Query; signal?: AbortSignal; body?: unknown } = {}
-): Promise<{ blob: Blob; filename: string | null }> {
+): Promise<{ blob: Blob; filename: string | null; splitActs?: number }> {
 	// With a body the file is asked by POST, as JSON (a batch of documents).
 	const method: Method = opts.body === undefined ? 'GET' : 'POST';
 	const headers = authHeaders();
@@ -476,9 +476,14 @@ export async function requestFile(
 		signal: opts.signal
 	});
 	if (!response.ok) return fail(response, method, path, headers);
+	// Старый сервер и обычные файлы не присылают счётчик. Повторные
+	// заголовки fetch объединяет через запятую, их тоже пропускаем.
+	const value = response.headers.get('X-MW-Split-Acts');
+	const splitActs = value !== null && /^\d+$/.test(value) ? Number(value) : undefined;
 	return {
 		blob: await readFile(response, () => response.blob()),
-		filename: fileNameOf(response.headers.get('Content-Disposition'))
+		filename: fileNameOf(response.headers.get('Content-Disposition')),
+		...(splitActs !== undefined && splitActs <= 0xffffffff ? { splitActs } : {})
 	};
 }
 

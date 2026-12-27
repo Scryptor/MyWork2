@@ -71,6 +71,9 @@ pub(crate) enum Reply {
     /// Задание построено; за сообщением — `frames` двоичных кадров.
     Done {
         page_count: usize,
+        /// До отбора страниц. Прежний процесс не присылает счётчик.
+        #[serde(default)]
+        split_acts: u32,
         /// Размер первой страницы, мм (ширина, высота).
         page_size_mm: (f64, f64),
         #[serde(default)]

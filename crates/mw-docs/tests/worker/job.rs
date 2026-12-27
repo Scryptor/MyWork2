@@ -122,6 +122,7 @@ fn act_signatures_at_the_zero_margin_keep_their_last_pixel() {
         task.template.validate().unwrap();
         let preview = run(&task).unwrap();
         assert_eq!(preview.page_count, expected_pages);
+        assert_eq!(preview.split_acts, u32::from(expected_pages > 1));
         if expected_pages == 1 {
             let bottom = signature_bottom(&preview);
             assert!((bottom - signature_bottom(&original) - steps / 10.0).abs() < 0.001);
@@ -133,7 +134,46 @@ fn act_signatures_at_the_zero_margin_keep_their_last_pixel() {
         })
         .unwrap();
         assert_eq!(printed.page_count, expected_pages);
+        assert_eq!(printed.split_acts, preview.split_acts);
     }
+}
+
+#[test]
+fn split_acts_count_original_documents() {
+    let kind = DocumentKind::IntakeAct;
+    let short = sample_data(kind);
+    let mut long = short.clone();
+    long.values
+        .insert("order.malfunction".into(), "осмотр ".repeat(1000));
+    let mut task = job(standard_template(kind), 2, JobOutput::Pdf);
+    task.docs = vec![short, long.clone()];
+    let mut compiled = Vec::new();
+    let batch = run_job(&task, &mut |i| compiled.push(i)).unwrap();
+    assert_eq!(compiled, [0, 1]);
+    assert!(batch.page_count > 3);
+    assert_eq!(batch.split_acts, 1);
+
+    task.docs = vec![long];
+    task.pages = Some(PageSelection::parse("1").unwrap());
+    let first_page = run(&task).unwrap();
+    assert_eq!(first_page.page_count, 1);
+    assert_eq!(first_page.split_acts, 1);
+    task.output = JobOutput::Png { dpi: 72 };
+    let png = run(&task).unwrap();
+    assert_eq!(pages(&png).len(), 1);
+    assert_eq!(png.split_acts, 1);
+
+    task.pages = None;
+    task.output = JobOutput::Pdf;
+    task.options.intake_copies = Some(mw_docs::IntakeCopies::Client);
+    let one_client = run(&task).unwrap();
+    assert!(one_client.page_count > 1);
+    assert_eq!(one_client.split_acts, 0);
+    task.options.intake_copies = None;
+    task.template.layout = Layout::SheetPerCopy;
+    let sheet_per_copy = run(&task).unwrap();
+    assert!(sheet_per_copy.page_count > 1);
+    assert_eq!(sheet_per_copy.split_acts, 0);
 }
 
 #[test]

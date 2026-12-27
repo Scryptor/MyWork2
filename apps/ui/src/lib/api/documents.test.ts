@@ -104,6 +104,22 @@ describe('documentPdf', () => {
 		});
 	});
 
+	it('передаёт переносы из ответа для выбранной страницы и единого PDF пачки', async () => {
+		const pdf = (count: number) =>
+			new Response('%PDF', {
+				headers: { 'Content-Type': 'application/pdf', 'X-MW-Split-Acts': String(count) }
+			});
+		const single = stubFetch(() => pdf(1));
+		const file = await documentPdf('intake_act', { orderId: 7 }, { pages: '1' });
+		expect(file.splitActs).toBe(1);
+		expect(sent(single).params.pages).toBe('1');
+		const batch = stubFetch(() => pdf(2));
+		expect((await documentBatchPdf('intake_act', [7, 8, 9])).splitActs).toBe(2);
+		expect(batch).toHaveBeenCalledOnce();
+		stubFetch(() => new Response('%PDF'));
+		expect((await documentPdf('intake_act', { orderId: 7 })).splitActs).toBeUndefined();
+	});
+
 	it('is named as the server names it: «Сохранить PDF» keeps that name', async () => {
 		stubFetch(
 			() =>

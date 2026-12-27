@@ -4,7 +4,8 @@ import type { Layout } from "./Layout";
 
 /**
  * Документ как страницы PNG. Только по запросу редактора добавляются
- * области `editor_pages` в порядке изображений.
+ * области `editor_pages` в порядке изображений. Поле `split_acts` показывает,
+ * сколько актов с двумя экземплярами рядом заняло больше листа до выбора страниц.
  */
 export type DocumentPages = { 
 /**
@@ -43,4 +44,4 @@ height_mm: number,
 /**
  * Страницы: PNG в base64.
  */
-pages: Array<string>, editor_pages?: Array<EditorPage>, };
+pages: Array<string>, split_acts: number, editor_pages?: Array<EditorPage>, };

@@ -4192,6 +4192,16 @@
         "responses": {
           "200": {
             "description": "PDF или, для `format=png`, страницы PNG",
+            "headers": {
+              "X-MW-Split-Acts": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "В PDF — число актов с переносом экземпляров до выбора страниц"
+              }
+            },
             "content": {
               "application/pdf": {
                 "schema": {
@@ -4255,6 +4265,16 @@
         "responses": {
           "200": {
             "description": "PDF",
+            "headers": {
+              "X-MW-Split-Acts": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Число актов с переносом экземпляров в пачке"
+              }
+            },
             "content": {
               "application/pdf": {
                 "schema": {
@@ -7495,6 +7515,16 @@
         "responses": {
           "200": {
             "description": "PDF или, для `format=png`, страницы PNG",
+            "headers": {
+              "X-MW-Split-Acts": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "В PDF — число актов с переносом экземпляров до выбора страниц"
+              }
+            },
             "content": {
               "application/pdf": {
                 "schema": {
@@ -18544,7 +18574,7 @@
       },
       "DocumentPages": {
         "type": "object",
-        "description": "Документ как страницы PNG. Только по запросу редактора добавляются\nобласти `editor_pages` в порядке изображений.",
+        "description": "Документ как страницы PNG. Только по запросу редактора добавляются\nобласти `editor_pages` в порядке изображений. Поле `split_acts` показывает,\nсколько актов с двумя экземплярами рядом заняло больше листа до выбора страниц.",
         "required": [
           "checklist_version",
           "barcode_text_only",
@@ -18554,7 +18584,8 @@
           "dpi",
           "width_mm",
           "height_mm",
-          "pages"
+          "pages",
+          "split_acts"
         ],
         "properties": {
           "barcode_text_only": {
@@ -18604,6 +18635,11 @@
             ],
             "format": "int32",
             "description": "Рекомендуемая сторона QR-кода в мм, если на наклейке меньше трёх точек принтера на модуль.\nПри неизвестном разрешении принтера или отсутствии предупреждения — null.",
+            "minimum": 0
+          },
+          "split_acts": {
+            "type": "integer",
+            "format": "int32",
             "minimum": 0
           },
           "standard_fallback": {

@@ -244,18 +244,24 @@ export async function savePdf(
 	target: DocumentTarget,
 	pages?: string
 ): Promise<void> {
-	const { blob, filename } = await documentPdf(
-		kind,
-		target,
-		withPages(documentOptions(kind), pages)
-	);
+	const {
+		blob,
+		filename,
+		splitActs = 0
+	} = await documentPdf(kind, target, withPages(documentOptions(kind), pages));
 	downloadBlob(filename, blob);
+	if (splitActs > 0) toast.show({ message: ru.print.splitAct });
 }
 
 /** «Сохранить PDF» of several orders: one file, a document of each; a failure (no such order) throws. */
 export async function savePdfBatch(kind: DocumentKind, orderIds: number[]): Promise<void> {
-	const { blob, filename } = await documentBatchPdf(kind, orderIds, documentOptions(kind));
+	const {
+		blob,
+		filename,
+		splitActs = 0
+	} = await documentBatchPdf(kind, orderIds, documentOptions(kind));
 	downloadBlob(filename, blob);
+	if (splitActs > 0) toast.show({ message: ru.print.splitBatch(splitActs) });
 }
 
 /** Bytes in base64, a piece at a time: `String.fromCharCode` takes only so many arguments. */
@@ -299,7 +305,7 @@ async function send(
 	target: DocumentTarget,
 	printer: string,
 	settings: PrintOptions & { expired?: () => boolean } = {}
-): Promise<void> {
+): Promise<number> {
 	let copies = settings.copies ?? printTarget(kind).copies;
 	const { expired } = settings;
 	// Экземпляры уже сформированы сервером, даже когда они занимают несколько листов.
@@ -307,11 +313,11 @@ async function send(
 	const { mediaMm } = printTarget(kind);
 	const opts = withPages(documentOptions(kind), settings.pages);
 	const format = await printFormat();
-	if (expired?.()) return;
+	if (expired?.()) return 0;
 	if (format === 'png') {
 		const label = isLabel(kind);
 		const dpi = label ? printerDpi(kind) : await deviceDpi(printer).catch(() => ACT_DPI);
-		if (expired?.()) return;
+		if (expired?.()) return 0;
 		const render = (resolution: number) =>
 			documentPages(kind, target, { ...opts, dpi: resolution, printerDpi: resolution });
 		// Большой акт (например, A3 при 600 dpi) может превысить предел растра.
@@ -328,7 +334,7 @@ async function send(
 				return render(ACT_DPI);
 			throw error;
 		});
-		if (expired?.()) return;
+		if (expired?.()) return 0;
 		await printPages({
 			printer,
 			pagesBase64: pages.pages,
@@ -338,12 +344,14 @@ async function send(
 			label,
 			copies
 		});
-		return;
+		return pages.split_acts ?? 0;
 	}
-	const { blob } = await documentPdf(kind, target, opts);
-	if (expired?.()) return;
+	const { blob, splitActs = 0 } = await documentPdf(kind, target, opts);
+	if (expired?.()) return 0;
 	const pdfBase64 = await base64Of(blob);
-	if (!expired?.()) await printPdf({ printer, pdfBase64, copies, mediaMm });
+	if (expired?.()) return 0;
+	await printPdf({ printer, pdfBase64, copies, mediaMm });
+	return splitActs;
 }
 
 /** Why there is no printer: none in the system, or none chosen and no default one. */
@@ -418,8 +426,12 @@ async function printOne(
 	sending.add(job);
 	try {
 		const printer = await printerName(printTarget(kind).printer);
-		await send(kind, target, printer, opts);
-		toast.show({ message: ru.print.sent(printer), tone: 'success' });
+		const splitActs = await send(kind, target, printer, opts);
+		const sent = ru.print.sent(printer);
+		toast.show({
+			message: splitActs > 0 ? `${sent}. ${ru.print.splitAct}` : sent,
+			tone: 'success'
+		});
 	} catch (e) {
 		if (e instanceof NoPrinter) {
 			if (opts.noPreview) return noPrinterText(e);
@@ -484,6 +496,7 @@ const FAILED_SHOWN = 5;
  */
 export interface BatchPrintResult {
 	sent: number;
+	splitActs: number;
 	failed: { number: string; text: string }[];
 	stopped: boolean;
 	printer: string | null;
@@ -518,12 +531,24 @@ export async function printBatch(
 	orders: { id: number; number: string }[],
 	opts: { onprogress?: (done: number, total: number) => void; signal?: AbortSignal } = {}
 ): Promise<BatchPrintResult> {
-	const result: BatchPrintResult = { sent: 0, failed: [], stopped: false, printer: null };
+	const result: BatchPrintResult = {
+		sent: 0,
+		splitActs: 0,
+		failed: [],
+		stopped: false,
+		printer: null
+	};
 	if (batchRunning) return result;
 	const epoch = sessionEpoch();
 	const expired = (e?: unknown) =>
 		epoch !== sessionEpoch() || (e instanceof ApiError && e.code === 'unauthenticated');
-	const ended: BatchPrintResult = { sent: 0, failed: [], stopped: true, printer: null };
+	const ended: BatchPrintResult = {
+		sent: 0,
+		splitActs: 0,
+		failed: [],
+		stopped: true,
+		printer: null
+	};
 	batchRunning = true;
 	const stopper = new AbortController();
 	const stopped = () => stopper.signal.aborted || opts.signal?.aborted === true;
@@ -543,9 +568,10 @@ export async function printBatch(
 		result.printer = printer;
 		for (const [i, order] of orders.entries()) {
 			try {
-				await send(kind, { orderId: order.id }, printer, { expired });
+				const splitActs = await send(kind, { orderId: order.id }, printer, { expired });
 				if (expired()) return ended;
 				result.sent++;
+				result.splitActs += splitActs;
 			} catch (e) {
 				if (expired(e)) return ended;
 				result.failed.push({ number: order.number, text: failureReason(e) });
@@ -575,8 +601,13 @@ export async function printBatch(
  * user knows what is in the printer's tray), and the numbers of those that did not print.
  */
 export function showBatchResult(r: BatchPrintResult): void {
-	if (r.printer !== null && r.sent > 0)
-		toast.show({ message: ru.print.batchSent(r.printer, r.sent), tone: 'success' });
+	if (r.printer !== null && r.sent > 0) {
+		const sent = ru.print.batchSent(r.printer, r.sent);
+		toast.show({
+			message: r.splitActs > 0 ? `${sent}. ${ru.print.splitBatch(r.splitActs)}` : sent,
+			tone: 'success'
+		});
+	}
 	if (r.failed.length > 0) {
 		const shown = r.failed.slice(0, FAILED_SHOWN).map((f) => f.number);
 		const first = r.failed[0]!;

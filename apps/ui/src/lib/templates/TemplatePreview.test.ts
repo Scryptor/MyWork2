@@ -39,6 +39,7 @@ const code = (s: string): Block => ({ copies: 'both', body: { type: 'typst_code'
 const PAGES: DocumentPages = {
 	layout: 'one_per_page',
 	barcode_text_only: false,
+	split_acts: 0,
 	checklist_version: null,
 	qr_min_size_mm: null,
 	standard_fallback: false,
@@ -298,6 +299,24 @@ const interactive = () => ({
 	revision: 1,
 	onvalidate: vi.fn(),
 	onselect: vi.fn()
+});
+
+it('показывает перенос и число листов в актуальном образце без запрета правок', async () => {
+	const { finish } = pngs();
+	const props = interactive();
+	previewTemplate
+		.mockResolvedValueOnce({ ...response(page, page), layout: 'two_across', split_acts: 1 })
+		.mockResolvedValueOnce(response(page));
+	const { rerender } = render(TemplatePreview, props, { wrapper: Tooltip.Provider });
+	await vi.advanceTimersByTimeAsync(400);
+	await finish(0);
+	await finish(1);
+	expect(screen.getByText(/Два экземпляра не поместились на одном листе.*Листов 2/)).toBeVisible();
+	expect(props.onvalidate).toHaveBeenLastCalledWith(1, true);
+	await rerender({ revision: 2 });
+	await vi.advanceTimersByTimeAsync(400);
+	await finish(2);
+	expect(screen.queryByText(/Два экземпляра не поместились/)).toBeNull();
 });
 
 it('late_preview_cannot_replace_current', async () => {

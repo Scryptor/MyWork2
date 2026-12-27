@@ -207,6 +207,38 @@ describe('the printer of a document', () => {
 		expect(preview.current).toBeNull();
 	});
 
+	it('direct_print_warns_once', async () => {
+		documents.documentPdf.mockResolvedValueOnce({
+			blob: new Blob(['%PDF']),
+			filename: 'akt-priema-42.pdf',
+			splitActs: 1
+		});
+		await printDocument('intake_act', { orderId: 42 }, { pages: '1', copies: 3 });
+		expect(documents.documentPdf).toHaveBeenCalledOnce();
+		expect(platform.printPdf).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({ copies: 3 })
+		);
+		expect(toast.items).toHaveLength(1);
+		expect(toast.items[0]?.message).toMatch(
+			/Отправлено на Акты HP.*Два экземпляра не поместились на одном листе/
+		);
+	});
+
+	it('для Windows использует только результат успешного построения перед отправкой', async () => {
+		platform.printFormat.mockResolvedValue('png');
+		platform.printerDpi.mockResolvedValue(600);
+		documents.documentPages
+			.mockRejectedValueOnce(rasterError())
+			.mockResolvedValueOnce({ ...PAGES, split_acts: 1 });
+		await printDocument('intake_act', { orderId: 42, intakeCopies: 2 }, { pages: '1' });
+		expect(documents.documentPages).toHaveBeenCalledTimes(2);
+		expect(platform.printPages).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({ dpi: 300, copies: 1 })
+		);
+		expect(toast.items).toHaveLength(1);
+		expect(toast.items[0]?.message).toMatch(/Два экземпляра не поместились на одном листе/);
+	});
+
 	it('a PDF larger than one piece of the base64 encoder goes whole', async () => {
 		// 0x8000 bytes a piece: three pieces and a bit, every byte value.
 		const bytes = Uint8Array.from({ length: 3 * 0x8000 + 17 }, (_, i) => (i * 7 + 3) % 256);
@@ -581,6 +613,26 @@ describe('«Сохранить PDF»', () => {
 		click.mockRestore();
 	});
 
+	it('один раз скачивает выбранную страницу и сообщает о переносе исходной пары', async () => {
+		documents.documentPdf.mockResolvedValueOnce({
+			blob: new Blob(['%PDF']),
+			filename: 'akt-priema-42.pdf',
+			splitActs: 1
+		});
+		URL.createObjectURL = () => 'blob:pdf';
+		URL.revokeObjectURL = () => {};
+		const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+		try {
+			await savePdf('intake_act', { orderId: 42 }, '1');
+			expect(documents.documentPdf).toHaveBeenCalledOnce();
+			expect(click).toHaveBeenCalledOnce();
+			expect(toast.items).toHaveLength(1);
+			expect(toast.items[0]?.message).toMatch(/Два экземпляра не поместились на одном листе/);
+		} finally {
+			click.mockRestore();
+		}
+	});
+
 	it('of the pages chosen in the preview', async () => {
 		const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
 		URL.createObjectURL = () => 'blob:pdf';
@@ -721,7 +773,7 @@ describe('printing a batch of orders', () => {
 	const sentIds = () => documents.documentPdf.mock.calls.map((c) => c[1].orderId);
 
 	function silentStop(result: Awaited<ReturnType<typeof printBatch>>) {
-		expect(result).toEqual({ sent: 0, failed: [], stopped: true, printer: null });
+		expect(result).toEqual({ sent: 0, splitActs: 0, failed: [], stopped: true, printer: null });
 		showBatchResult(result);
 		expect(toasts()).toEqual([]);
 	}
@@ -774,7 +826,7 @@ describe('printing a batch of orders', () => {
 		const r = await printBatch('sticker', ORDERS, { onprogress: (d, t) => progress.push([d, t]) });
 		expect(sentIds()).toEqual([11, 12, 13]);
 		expect(platform.printPdf).toHaveBeenCalledTimes(3);
-		expect(r).toEqual({ sent: 3, failed: [], stopped: false, printer: 'Акты HP' });
+		expect(r).toEqual({ sent: 3, splitActs: 0, failed: [], stopped: false, printer: 'Акты HP' });
 		expect(progress).toEqual([
 			[1, 3],
 			[2, 3],
@@ -800,7 +852,7 @@ describe('printing a batch of orders', () => {
 			signal: stop.signal,
 			onprogress: () => stop.abort()
 		});
-		expect(r).toEqual({ sent: 1, failed: [], stopped: true, printer: 'Акты HP' });
+		expect(r).toEqual({ sent: 1, splitActs: 0, failed: [], stopped: true, printer: 'Акты HP' });
 		expect(sentIds()).toEqual([11]);
 	});
 
@@ -809,14 +861,14 @@ describe('printing a batch of orders', () => {
 		const r = await printBatch('intake_act', ORDERS, {});
 		expect(documents.documentPdf).not.toHaveBeenCalled();
 		expect(platform.printPdf).not.toHaveBeenCalled();
-		expect(r).toEqual({ sent: 0, failed: [], stopped: false, printer: null });
+		expect(r).toEqual({ sent: 0, splitActs: 0, failed: [], stopped: false, printer: null });
 		expect(toasts()).toEqual([['Принтеры не найдены', 'danger', 'Настройки печати']]);
 	});
 
 	it('a second printBatch while one runs is dropped', async () => {
 		const first = printBatch('intake_act', ORDERS, {});
 		const second = await printBatch('intake_act', ORDERS, {});
-		expect(second).toEqual({ sent: 0, failed: [], stopped: false, printer: null });
+		expect(second).toEqual({ sent: 0, splitActs: 0, failed: [], stopped: false, printer: null });
 		expect((await first).sent).toBe(3);
 		expect(sentIds()).toEqual([11, 12, 13]);
 		// Once it is over the next one runs.
@@ -849,19 +901,25 @@ describe('printing a batch of orders', () => {
 			return toasts();
 		};
 		const failed = Array.from({ length: 7 }, (_, i) => ({ number: `№ ${i + 1}`, text: '' }));
-		expect(shown({ sent: 12, failed: [], stopped: false, printer: 'Акты HP' })).toEqual([
-			['Отправлено на «Акты HP»: 12', 'success', undefined]
-		]);
 		expect(
-			shown({ sent: 3, failed: failed.slice(0, 2), stopped: false, printer: 'Акты HP' })
+			shown({ sent: 12, splitActs: 0, failed: [], stopped: false, printer: 'Акты HP' })
+		).toEqual([['Отправлено на «Акты HP»: 12', 'success', undefined]]);
+		expect(
+			shown({
+				sent: 3,
+				splitActs: 0,
+				failed: failed.slice(0, 2),
+				stopped: false,
+				printer: 'Акты HP'
+			})
 		).toEqual([
 			['Отправлено на «Акты HP»: 3', 'success', undefined],
 			['Не напечатаны: № 1, № 2', 'danger', undefined]
 		]);
-		expect(shown({ sent: 0, failed, stopped: false, printer: 'Акты HP' })).toEqual([
+		expect(shown({ sent: 0, splitActs: 0, failed, stopped: false, printer: 'Акты HP' })).toEqual([
 			['Не напечатаны: № 1, № 2, № 3, № 4, № 5 и ещё 2', 'danger', undefined]
 		]);
-		expect(shown({ sent: 0, failed: [], stopped: false, printer: null })).toEqual([]);
+		expect(shown({ sent: 0, splitActs: 0, failed: [], stopped: false, printer: null })).toEqual([]);
 	});
 
 	it.each([
@@ -872,6 +930,7 @@ describe('printing a batch of orders', () => {
 		(second, message) => {
 			showBatchResult({
 				sent: 0,
+				splitActs: 0,
 				printer: 'Акты HP',
 				stopped: false,
 				failed: [
@@ -901,6 +960,44 @@ describe('printing a batch of orders', () => {
 			['Отправлено на «Акты HP»: 2', 'success', undefined],
 			['Не напечатаны: № 12. Бумага закончилась', 'danger', undefined]
 		]);
+	});
+
+	it('учитывает только отправленные акты и добавляет переносы в один итог пачки', async () => {
+		documents.documentPdf.mockResolvedValue({ blob: new Blob(['%PDF']), splitActs: 1 });
+		platform.printPdf
+			.mockResolvedValueOnce(undefined)
+			.mockRejectedValueOnce(new Error('Нет бумаги'));
+		const result = await printBatch('issue_act', ORDERS);
+		expect(platform.printPdf).toHaveBeenCalledTimes(3);
+		expect(sentIds()).toEqual([11, 12, 13]);
+		expect(toast.items).toHaveLength(0);
+		showBatchResult(result);
+		expect(toast.items).toHaveLength(2);
+		expect(toast.items[0]?.message).toMatch(/Отправлено.*2.*Актов с переносом.*2/);
+		expect(toast.items[1]?.message).toBe('Не напечатаны: № 12. Нет бумаги');
+		expect(result.splitActs).toBe(2);
+	});
+
+	it('предупреждает о переносах один раз при загрузке единого PDF пачки', async () => {
+		const file = { blob: new Blob(['%PDF']), filename: 'akt-priema-3.pdf' };
+		documents.documentBatchPdf.mockResolvedValueOnce({ ...file, splitActs: 2 });
+		URL.createObjectURL = () => 'blob:pdf';
+		URL.revokeObjectURL = () => {};
+		const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+		try {
+			await savePdfBatch('intake_act', [11, 12, 13]);
+			expect(documents.documentBatchPdf).toHaveBeenCalledOnce();
+			expect(click).toHaveBeenCalledOnce();
+			expect(toast.items).toHaveLength(1);
+			expect(toast.items[0]?.message).toMatch(/Актов с переносом.*2/);
+			toast.clear();
+			documents.documentBatchPdf.mockResolvedValueOnce({ ...file, splitActs: 0 });
+			await savePdfBatch('intake_act', [21, 22, 23]);
+			expect(click).toHaveBeenCalledTimes(2);
+			expect(toast.items).toHaveLength(0);
+		} finally {
+			click.mockRestore();
+		}
 	});
 
 	it('«Сохранить PDF» of a batch downloads the file under the name the server gave it', async () => {

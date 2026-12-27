@@ -84,6 +84,8 @@ export function documentQuery(
 export interface DocumentPdf {
 	blob: Blob;
 	filename: string;
+	/** Сколько пар заняло больше листа до выбора страниц. */
+	splitActs?: number;
 }
 
 /** The name of a PDF that came without one: plain, not made up from the order. */
@@ -102,7 +104,7 @@ export async function documentPdf(
 			target.checklist ? target.checklistVersion : undefined
 		)
 	});
-	return { blob: file.blob, filename: file.filename ?? UNNAMED_PDF };
+	return { ...file, filename: file.filename ?? UNNAMED_PDF };
 }
 
 /**
@@ -149,5 +151,5 @@ export async function documentBatchPdf(
 	const file = await requestFile(`/documents/${kind}/batch`, {
 		body: documentBatchBody(orderIds, opts)
 	});
-	return { blob: file.blob, filename: file.filename ?? UNNAMED_PDF };
+	return { ...file, filename: file.filename ?? UNNAMED_PDF };
 }

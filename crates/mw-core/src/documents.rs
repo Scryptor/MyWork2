@@ -419,6 +419,8 @@ pub struct DocumentFile {
     /// Размер первой страницы, мм (ширина, высота).
     pub page_size_mm: (f64, f64),
     pub page_count: usize,
+    /// Акты с двумя экземплярами рядом, занявшие больше листа до отбора страниц.
+    pub split_acts: u32,
     pub bytes: DocumentBytes,
     /// Области в порядке изображений PNG, только по запросу редактора.
     pub editor_pages: Option<Vec<EditorPage>>,
@@ -436,6 +438,7 @@ impl DocumentFile {
             layout,
             page_size_mm: result.page_size_mm,
             page_count: result.page_count,
+            split_acts: result.split_acts,
             editor_pages: result.editor_pages,
             barcode_text_only: result.barcode_text_only,
             qr_min_size_mm: result.qr_min_size_mm,

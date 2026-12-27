@@ -190,6 +190,7 @@
 		const pages = input.body.include_regions ? checkedPages(doc, images) : undefined;
 		const issues = new Set(pages?.flatMap((page) => page.issues.map((i) => i.code)));
 		const warnings: string[] = [];
+		if (doc.split_acts > 0) warnings.push(ru.print.splitPreview(urls.length));
 		if (doc.barcode_text_only) warnings.push(ru.print.barcodeTextOnly);
 		if (doc.qr_min_size_mm != null) warnings.push(ru.print.qrTooSmall(doc.qr_min_size_mm));
 		if (issues.has('region_limit')) warnings.push(t.sheetRegionLimit);

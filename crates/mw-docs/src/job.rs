@@ -105,6 +105,8 @@ pub struct JobLimits {
 pub struct JobResult {
     /// Страниц в файле: при выборе страниц — выбранных.
     pub page_count: usize,
+    /// Сколько исходных актов с двумя экземплярами рядом не уместилось на один лист.
+    pub split_acts: u32,
     /// Размер первой страницы файла, мм (ширина, высота).
     pub page_size_mm: (f64, f64),
     /// Среди выбранных документов есть штрихкод, который не поместился и напечатан текстом.
@@ -173,6 +175,8 @@ pub fn run_job_with_fonts(
     };
     let mut docs = Vec::with_capacity(job.docs.len());
     let mut total = 0;
+    let two_across = job.options.layout(&job.template) == Layout::TwoAcross;
+    let mut split_acts = 0;
     let mut barcode_text_only = false;
     for (i, data) in job.docs.iter().enumerate() {
         check_time()?;
@@ -184,6 +188,10 @@ pub fn run_job_with_fonts(
             fonts,
         )?;
         let pages = doc.page_count();
+        // Считаем один раз на акт до склейки и отбора страниц.
+        if two_across && pages > 1 {
+            split_acts += 1;
+        }
         if text_only
             && job.pages.as_ref().is_none_or(|selection| {
                 selection
@@ -214,7 +222,7 @@ pub fn run_job_with_fonts(
         .options
         .dpi
         .filter(|&dpi| dpi > 0 && job.template.kind.is_label());
-    export_rendered(
+    let mut result = export_rendered(
         doc,
         pages,
         job.output,
@@ -222,7 +230,9 @@ pub fn run_job_with_fonts(
         check_time,
         barcode_text_only,
         label_dpi,
-    )
+    )?;
+    result.split_acts = split_acts;
+    Ok(result)
 }
 
 /// Для шаблонов и фиксированных форм действуют одни пределы и правила выбора страниц.
@@ -253,6 +263,7 @@ pub(crate) fn export_rendered(
     check_time()?;
     Ok(JobResult {
         page_count: pages.map_or(doc.page_count(), |p| p.as_slice().len()),
+        split_acts: 0,
         page_size_mm,
         barcode_text_only,
         qr_min_size_mm,

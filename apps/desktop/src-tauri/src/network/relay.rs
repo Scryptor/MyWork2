@@ -128,6 +128,17 @@ pub(super) fn response_headers(headers: &HeaderMap, ws: bool) -> HeaderMap {
     if let Ok(value) = HeaderValue::from_str(mime) {
         safe.insert(header::CONTENT_TYPE, value);
     }
+    // Счётчик переносов относится к PDF. Повторные и составные значения отбрасываем.
+    const SPLIT_ACTS: &str = "x-mw-split-acts";
+    if mime == "application/pdf"
+        && headers.get_all(header::CONTENT_TYPE).iter().count() == 1
+        && headers.get_all(SPLIT_ACTS).iter().count() == 1
+        && let Some(value) = headers.get(SPLIT_ACTS).and_then(|v| v.to_str().ok())
+        && value.bytes().all(|b| b.is_ascii_digit())
+        && let Ok(count) = value.parse::<u32>()
+    {
+        safe.insert(SPLIT_ACTS, count.into());
+    }
     if headers.get_all(header::CONTENT_ENCODING).iter().count() == 1
         && headers
             .get(header::CONTENT_ENCODING)
@@ -801,6 +812,39 @@ mod tests {
             HeaderValue::from_static("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"),
         );
         assert_ne!(peer.support_profile(&headers).unwrap(), first);
+    }
+
+    #[test]
+    fn split_acts_pdf_response_header() {
+        let mut headers = HeaderMap::new();
+        const COUNT: &str = "x-mw-split-acts";
+        headers.insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/pdf"),
+        );
+        headers.insert(COUNT, HeaderValue::from_static("1"));
+        let filtered = response_headers(&headers, false);
+        assert_eq!(filtered["x-mw-split-acts"], "1");
+        assert!(!response_headers(&headers, true).contains_key(COUNT));
+
+        headers.append(COUNT, HeaderValue::from_static("1"));
+        assert!(!response_headers(&headers, false).contains_key(COUNT));
+        for value in ["", "+1", "-1", "1.5", "1, 2", "4294967296"] {
+            headers.insert(COUNT, HeaderValue::from_static(value));
+            assert!(!response_headers(&headers, false).contains_key(COUNT));
+        }
+        headers.insert(COUNT, HeaderValue::from_static("0"));
+        assert_eq!(response_headers(&headers, false)[COUNT], "0");
+        headers.append(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/json"),
+        );
+        assert!(!response_headers(&headers, false).contains_key(COUNT));
+        headers.insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/json"),
+        );
+        assert!(!response_headers(&headers, false).contains_key(COUNT));
     }
 
     #[test]

@@ -45,6 +45,82 @@ async fn intake_copies_belong_to_one_order_print_only() {
     }
 }
 
+#[tokio::test]
+async fn split_acts_use_the_printed_layout_before_page_selection() {
+    use axum::http::Method;
+    use serde_json::json;
+
+    for t in apis(Listen::Network).await {
+        let token = t.admin_token().await;
+        let mut ids = Vec::new();
+        for words in [1000, 1, 1000] {
+            let mut input = new_order("Тест", "", "А", "Б");
+            input["malfunction"] = json!("осмотр ".repeat(words));
+            let order = create_order(&t, &token, input).await;
+            ids.push(order["id"].as_i64().unwrap());
+        }
+        let base = format!("/api/v1/orders/{}/documents/intake_act", ids[0]);
+        let template_path = "/api/v1/document-templates/intake_act";
+        let mut template = t.get(template_path, Some(&token)).await.body["template"].clone();
+        for (version, expected, layout, fallback) in [
+            (0, 1, "two_across", false),
+            (1, 0, "sheet_per_copy", false),
+            (2, 1, "two_across", true),
+        ] {
+            if version > 0 {
+                template["layout"] = json!("sheet_per_copy");
+                if fallback {
+                    template["blocks"]
+                        .as_array_mut()
+                        .unwrap()
+                        .push(json!({"copies":"both","body":{"type":"typst_code","code":"#nope"}}));
+                }
+                let saved = t
+                    .send(
+                        Method::PUT,
+                        template_path,
+                        Some(&token),
+                        Some(json!({"template":template, "version":version-1})),
+                    )
+                    .await;
+                assert_eq!(saved.status, 200, "{}: {}", t.label, saved.body);
+            }
+
+            let png = t
+                .get(&format!("{base}?format=png&dpi=72&pages=1"), Some(&token))
+                .await;
+            assert_eq!(png.status, 200, "{}", t.label);
+            assert_eq!(png.body["layout"], layout);
+            assert_eq!(png.body["standard_fallback"], fallback);
+            assert_eq!(png.body["pages"].as_array().unwrap().len(), 1);
+            assert_eq!(png.body["split_acts"], expected, "{}", t.label);
+            for (query, count) in [("pages=1", expected), ("intake_copies=1", 0)] {
+                let (status, headers, pdf) = t.get_raw(&format!("{base}?{query}"), &token).await;
+                assert_eq!(status, 200, "{}", t.label);
+                assert!(pdf.starts_with(b"%PDF-"));
+                assert_eq!(headers["x-mw-split-acts"], count.to_string());
+            }
+            let (status, headers, pdf) = t
+                .post_raw(
+                    "/api/v1/documents/intake_act/batch",
+                    &token,
+                    json!({"order_ids":[ids[0], ids[1], ids[2], ids[2], ids[0]]}),
+                )
+                .await;
+            assert_eq!(status, 200, "{}", t.label);
+            assert_eq!(
+                headers["content-disposition"],
+                "inline; filename=\"akt-priema-3.pdf\""
+            );
+            assert!(pdf.starts_with(b"%PDF-"));
+            assert_eq!(headers["x-mw-split-acts"], (expected * 2).to_string());
+        }
+        let stored = t.get(template_path, Some(&token)).await.body;
+        assert_eq!(stored["version"], 2);
+        assert_eq!(stored["template"], template);
+    }
+}
+
 fn png_size(png: &[u8]) -> (u32, u32) {
     let be = |at: usize| u32::from_be_bytes(png[at..at + 4].try_into().unwrap());
     (be(16), be(20))

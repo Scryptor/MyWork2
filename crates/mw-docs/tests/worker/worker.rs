@@ -173,6 +173,23 @@ fn png_job_sends_a_frame_per_page() {
 }
 
 #[test]
+fn split_acts_travel_with_the_worker_result() {
+    let kind = DocumentKind::IssueAct;
+    let mut job = sticker_job(1, JobOutput::Pdf);
+    job.template = standard_template(kind);
+    job.docs[0] = sample_data(kind);
+    job.docs[0]
+        .values
+        .insert("order.work_done".into(), "ремонт ".repeat(1000));
+    job.pages = Some(PageSelection::parse("1").unwrap());
+    let replies = serve_all(&[hello(), run(&job)].concat());
+    let done = replies.last().unwrap();
+    assert_eq!(done.frames.len(), 1);
+    assert_eq!(done.message["Done"]["page_count"], 1);
+    assert_eq!(done.message["Done"]["split_acts"], 1);
+}
+
+#[test]
 fn worker_reports_small_qr_after_typst_scaling() {
     let mut job = sticker_job(1, JobOutput::Png { dpi: 110 });
     job.options.dpi = Some(203);

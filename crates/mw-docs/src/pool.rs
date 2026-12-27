@@ -500,6 +500,7 @@ fn next_event(input: &mut impl Read) -> io::Result<Option<Event>> {
         Reply::Failed { error } => Event::Failed(error.into()),
         Reply::Done {
             page_count,
+            split_acts,
             page_size_mm,
             barcode_text_only,
             qr_min_size_mm,
@@ -533,6 +534,7 @@ fn next_event(input: &mut impl Read) -> io::Result<Option<Event>> {
             };
             Event::Done(JobResult {
                 page_count,
+                split_acts,
                 page_size_mm,
                 barcode_text_only,
                 qr_min_size_mm,
@@ -599,6 +601,7 @@ mod tests {
     fn done(format: Format, page_count: usize, frames: usize) -> Reply {
         Reply::Done {
             page_count,
+            split_acts: 0,
             page_size_mm: (58.0, 40.0),
             barcode_text_only: false,
             qr_min_size_mm: Some(13),
@@ -618,6 +621,25 @@ mod tests {
         assert!(
             matches!(png, Ok(Some(Event::Done(JobResult { bytes: JobBytes::Png(ref p), qr_min_size_mm: Some(13), .. }))) if p == &[b"a".to_vec(), b"b".to_vec()])
         );
+    }
+
+    #[test]
+    fn split_acts_supports_old_and_new_workers() -> io::Result<()> {
+        for (split, expected) in [(None, 0), (Some(2), 2)] {
+            let mut value = serde_json::json!({"Done":{
+                "format":"Pdf", "frames":1, "page_count":10, "page_size_mm":[297,210]
+            }});
+            if let Some(count) = split {
+                value["Done"]["split_acts"] = count.into();
+            }
+            let mut pipe = Vec::new();
+            wire::send(&mut pipe, &value, &[b"%PDF"])?;
+            let Some(Event::Done(result)) = next_event(&mut pipe.as_slice())? else {
+                panic!("нет результата");
+            };
+            assert_eq!(result.split_acts, expected);
+        }
+        Ok(())
     }
 
     #[test]

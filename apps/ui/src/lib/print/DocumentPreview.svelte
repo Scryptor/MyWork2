@@ -93,6 +93,7 @@
 		barcodeTextOnly: boolean;
 		qrMinSizeMm: DocumentPages['qr_min_size_mm'];
 		standardFallback: boolean;
+		splitActs: number;
 	}
 	let shown = $state.raw<Shown | null>(null);
 	/** The check boxes of the pages shown, a page each; every page is checked when it comes. */
@@ -135,7 +136,8 @@
 					layout: doc.layout,
 					barcodeTextOnly: doc.barcode_text_only,
 					qrMinSizeMm: doc.qr_min_size_mm ?? null,
-					standardFallback: doc.standard_fallback
+					standardFallback: doc.standard_fallback,
+					splitActs: doc.split_acts ?? 0
 				};
 			},
 			(e: unknown) => {
@@ -257,6 +259,7 @@
 		{#if act}
 			{@const count = print ? copies : 1}
 			{@const sheets = checked.filter(Boolean).length * count}
+			{#if shown.splitActs > 0}<Callout tone="warning">{t.splitAct}</Callout>{/if}
 			<div class="copies">
 				{#if print && !exactIntake}
 					<QuantityInput
