@@ -76,6 +76,10 @@ const textsOf = (t: Template): string[] =>
 		return [];
 	});
 
+// До появления первого листа браузер загружает редактор, ждёт рендер и декодирует PNG.
+// После правки в очереди может ещё строиться предыдущая версия.
+const previewTimeout = 15_000;
+
 const props = (page: Page) => page.getByRole('region', { name: 'Свойства' });
 /** The blocks of the template of a kind, flattened, in reading order. */
 const allBlocks = (t: Template): Block[] =>
@@ -337,7 +341,9 @@ test.describe('the editor', () => {
 			await addBlock(page, 'QR-код');
 			await expect(item(page, 'QR-код · Telegram')).toBeVisible();
 			const preview = page.getByRole('region', { name: 'Превью' });
-			await expect(preview.getByRole('img', { name: /^Страница 1 из \d+$/ })).toBeVisible();
+			await expect(preview.getByRole('img', { name: /^Страница 1 из \d+$/ })).toBeVisible({
+				timeout: previewTimeout
+			});
 			await expect(page.getByText('Шаблон не построен')).toHaveCount(0);
 
 			await props(page).getByRole('combobox', { name: 'Откуда ссылка' }).click();
@@ -522,7 +528,8 @@ test.describe('the editor', () => {
 		await save.click();
 		await page.getByRole('button', { name: 'Сравнить версии' }).click();
 		const dialog = page.getByRole('dialog', { name: 'Сравнить версии' });
-		await expect(dialog.getByRole('img', { name: /^Страница 1 из/ })).toHaveCount(2);
+		const previews = dialog.getByRole('img', { name: /^Страница 1 из/ });
+		await expect(previews).toHaveCount(2, { timeout: previewTimeout });
 		const heading = await dialog.getByRole('heading', { name: 'Сравнить версии' }).boundingBox();
 		const current = await dialog
 			.getByRole('heading', { name: /^Сохранено в мастерской/ })
@@ -540,7 +547,10 @@ test.describe('the editor', () => {
 		await expect(dialog).toBeHidden();
 		await expect(left).toHaveValue(mark);
 		await page.getByRole('button', { name: 'Сравнить версии' }).click();
+		// После загрузки обеих страниц меняются высота диалога и положение его кнопок.
+		await expect(previews).toHaveCount(2, { timeout: previewTimeout });
 		await dialog.getByRole('button', { name: 'Оставить моё' }).click();
+		await expect(dialog).toBeHidden();
 		await expect(left).toHaveValue(mark);
 		await expect(save).toBeEnabled();
 		expect((await fetchTemplate(request, kind)).template).toEqual(other);
@@ -892,7 +902,11 @@ test.describe('the editor', () => {
 		).toBeVisible();
 		await expect(second.getByRole('switch', { name: 'Жирная' })).toBeVisible();
 		await addBlock(page, 'Штрихкод');
-		await number('Высота, мм').fill('20');
+		// WebKit видит поле ещё во время закрытия меню. Клик дождётся доступности поля.
+		const height = number('Высота, мм');
+		await height.click();
+		await height.fill('20');
+		await expect(height).toHaveValue('20');
 		await addBlock(page, 'Подписи');
 		await p.getByRole('textbox', { name: 'Справа', exact: true }).fill(sign);
 		await addBlock(page, 'Отступ');
@@ -1560,7 +1574,7 @@ test.describe('сенсорный экран редактора', () => {
 		const preview = page.getByRole('region', { name: 'Превью' });
 		const zoom = preview.getByRole('combobox', { name: 'Масштаб' });
 		const fit = preview.getByRole('button', { name: 'Вписать' });
-		await expect(preview.getByRole('img').first()).toBeVisible();
+		await expect(preview.getByRole('img').first()).toBeVisible({ timeout: previewTimeout });
 		for (const size of ['125 %', '300 %']) {
 			await zoom.tap();
 			await page.getByRole('option', { name: size, exact: true }).tap();
@@ -1693,7 +1707,7 @@ test.describe('перемещение на листе', () => {
 			}
 		});
 		await page.goto('/templates/' + kind);
-		await expect(barcode(page)).toBeVisible();
+		await expect(barcode(page)).toBeVisible({ timeout: previewTimeout });
 		return writes;
 	}
 	async function position(target: Locator) {
