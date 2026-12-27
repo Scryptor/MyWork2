@@ -70,6 +70,8 @@ export interface TemplateEditor {
 	readonly printWarning: string | null;
 	/** The chosen item; a block that is gone (an undo took it) leaves «Страница». */
 	readonly selected: Selection;
+	/** Для сравнения ввода в обычных свойствах с последней сохранённой версией. */
+	readonly savedBlock: Block | undefined;
 	readonly selectedPart: SheetPart | null;
 	select(s: Selection, part?: SheetPart | null): void;
 	/**
@@ -413,6 +415,10 @@ export function createTemplateEditor(
 		get selected() {
 			const { block } = chosen;
 			return block !== 'page' && blockAt(history.current, block) === undefined ? 'page' : block;
+		},
+		get savedBlock() {
+			const at = this.selected;
+			return current() && at !== 'page' ? blockAt(ed.record.template, at) : undefined;
 		},
 		get selectedPart() {
 			return chosen.part;

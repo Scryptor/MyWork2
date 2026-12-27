@@ -18,7 +18,7 @@ import type { Template } from '$api/Template';
 import type { User } from '$api/User';
 import { ownOrigin } from './support/fresh';
 import { E2E_ADMIN_LOGIN, E2E_ADMIN_PASSWORD, createOrder, uniq } from './support/api';
-import { signIn } from './support/ui';
+import { mod, orderPanel, signIn } from './support/ui';
 
 // The template editor (plan 7.1): opened from «Документы и реквизиты», blocks added and typed into are
 // saved by themselves, Ctrl/⌘Z outside the fields undoes the template's edit, «Сбросить к стандартному»
@@ -2809,5 +2809,261 @@ test.describe('ввод на листе', () => {
 		await field.press('Escape');
 		expect(writes).toEqual(['PUT']);
 		expect(textsOf((await fetchTemplate(request, kind)).template)).toContain(expression);
+	});
+
+	test.describe('сохранность правки', () => {
+		test('Esc закрывает поверх листа карточку заказа и не прерывает ввод IME', async ({
+			page,
+			request
+		}) => {
+			const order = await createOrder(request, { model: uniq('Панель') });
+			const writes = await start(page);
+			await heading(page).press('Enter');
+			const field = input(page);
+			const mine = uniq('Надпись');
+			await field.fill(mine);
+			await expect(save(page)).toBeEnabled();
+			for (const composing of [{ isComposing: true }, { keyCode: 229 }]) {
+				await field.dispatchEvent('keydown', { key: 'Escape', ...composing });
+				await expect(field).toHaveValue(mine);
+			}
+			await page.keyboard.press((await mod(page)) + '+KeyF');
+			const palette = page.getByRole('dialog', { name: 'Найти или выполнить' });
+			await palette.getByRole('combobox').fill(String(order.id));
+			await expect(palette.getByRole('option').first()).toContainText('№ ' + order.id);
+			await page.keyboard.press('Enter');
+			await expect(palette).toBeHidden();
+			const panel = orderPanel(page, order.id);
+			await expect(panel).toBeVisible();
+			await panel.press('Escape');
+			await expect(panel).toBeHidden();
+			await expect(field).toHaveValue(mine);
+			await field.press('Escape');
+			await expect(save(page)).toBeHidden();
+			expect(writes).toEqual([]);
+		});
+
+		for (const inline of [false, true])
+			test(
+				'при наборе ссылки оформление сохраняет три связи ' + (inline ? 'на листе' : 'в свойствах'),
+				async ({ page, request }) => {
+					const writes = await start(page);
+					await contract(page).click();
+					if (inline)
+						await preview(page).getByRole('button', { name: 'Изменить подстановку' }).click();
+					await page.getByRole('button', { name: 'Свойства', exact: true }).click();
+					const field = inline
+						? input(page)
+						: props(page).getByRole('textbox', { name: 'Текст', exact: true });
+					await field.fill('{фирма.');
+					if (inline) await expect(save(page)).toBeEnabled();
+					else await expect.poll(() => writes.length).toBe(1);
+					await props(page).getByRole('switch', { name: 'Жирный', exact: true }).click();
+					if (inline) await expect(save(page)).toBeEnabled();
+					else await expect.poll(() => writes.length).toBe(2);
+					await field.press('End');
+					await field.pressSequentially('договор_выдачи}');
+					if (inline) {
+						await expect(save(page)).toBeEnabled();
+						expect(writes).toEqual([]);
+						await save(page).click();
+						await expect(save(page)).toBeHidden();
+						expect(writes).toEqual(['PUT']);
+					} else await expect.poll(() => writes.length).toBe(3);
+					const { template } = await fetchTemplate(request, kind);
+					expect(
+						template.blocks.filter((b) => b.print?.terms).map((b) => b.print!.terms!.group)
+					).toEqual(['issue', 'issue', 'issue']);
+				}
+			);
+
+		for (const mode of ['исходно без отступов', 'пустые настройки', 'явный ноль'] as const)
+			test(
+				'обратная правка не перемещает клиентскую копию и не делает PUT · ' + mode,
+				async ({ page, request }) => {
+					const current = await fetchTemplate(request, kind);
+					const template = current.presets.find((p) => p.name === 'Как в MyWork 2')!.template;
+					const block = template.blocks.find((b) => b.body.type === 'text' && !b.print)!;
+					if (block.body.type !== 'text') throw new Error('В образце нет заголовка');
+					block.body.text = 'Проба отступов';
+					if (mode !== 'исходно без отступов') block.print = { band: false, keep_next: false };
+					if (mode === 'явный ноль')
+						Object.assign(block.print!, { left_mm: 0, right_mm: 0, before_mm: 0 });
+					expect(
+						(await request.put(endpoint, { data: { template, version: current.version } })).ok()
+					).toBe(true);
+					const before = await fetchTemplate(request, kind);
+					const writes = await start(page);
+					const service = pick(page, /Текст · Проба отступов.*сервиса/);
+					const client = pick(page, /Текст · Проба отступов.*клиента/);
+					const x = () =>
+						client.evaluate(
+							(el) =>
+								el.getBoundingClientRect().left - el.closest('figure')!.getBoundingClientRect().left
+						);
+					const left = await x();
+					if (mode === 'исходно без отступов') {
+						await service.press('Enter');
+						await page.getByRole('button', { name: 'Свойства', exact: true }).click();
+						const field = props(page).getByRole('textbox', { name: 'Отступ перед блоком, мм' });
+						await field.fill('2,5');
+						await expect(save(page)).toBeEnabled();
+						await field.fill('');
+						await field.blur();
+						await expect(save(page)).toBeEnabled();
+						await page.getByRole('button', { name: 'Свойства', exact: true }).click();
+					} else {
+						await service.click();
+						await page.keyboard.press('ArrowDown');
+						await expect(save(page)).toBeEnabled();
+						await page.keyboard.press('ArrowUp');
+						await expect(save(page)).toBeEnabled();
+					}
+					await save(page).click();
+					await expect(save(page)).toBeHidden();
+					await expect.poll(x).toBeCloseTo(left, 1);
+					expect(writes).toEqual([]);
+					expect(await fetchTemplate(request, kind)).toEqual(before);
+				}
+			);
+
+		for (const inline of [true, false])
+			test(
+				'название строки и подпись сохраняют переносы ' + (inline ? 'на листе' : 'в свойствах'),
+				async ({ page, request }) => {
+					const { template, version } = await fetchTemplate(request, kind);
+					const label = 'Название\nстроки';
+					const right = 'Подпись\r\nисполнителя';
+					template.blocks = [
+						{
+							copies: 'both',
+							body: {
+								type: 'fields',
+								grid: true,
+								rows: [{ label, value: 'Описание', hide_if_empty: false, bold: false }]
+							}
+						},
+						{ copies: 'both', body: { type: 'signatures', left: 'Заказчик', right } }
+					];
+					expect((await request.put(endpoint, { data: { template, version } })).ok()).toBe(true);
+					const writes = await start(page);
+					for (const [region, name, source] of [
+						[/Название · Строка 1.*клиента/, 'Название', label],
+						[/Подпись справа.*клиента/, 'Справа', right.replaceAll('\r', '')]
+					] as const) {
+						await pick(page, region).press('Enter');
+						await expect(input(page)).toBeFocused();
+						if (!inline && !(await props(page).isVisible()))
+							await page.getByRole('button', { name: 'Свойства', exact: true }).click();
+						const field = inline
+							? input(page)
+							: props(page).getByRole('textbox', { name, exact: true });
+						await field.focus();
+						expect.soft(await field.inputValue()).toBe(source);
+						await field.press('End');
+						await field.evaluate((el) => {
+							const node = el as HTMLTextAreaElement;
+							node.setSelectionRange(node.value.length, node.value.length);
+						});
+						await page.keyboard.insertText('!');
+						await field.press('Enter');
+						await page.keyboard.insertText('Конец');
+						await expect(save(page)).toBeEnabled();
+						await expect(field).toBeFocused();
+						await save(page).click();
+						await expect(save(page)).toBeHidden();
+					}
+					const blocks = (await fetchTemplate(request, kind)).template.blocks;
+					expect(blocks[0]!.body).toMatchObject({ rows: [{ label: label + '!\nКонец' }] });
+					expect(blocks[1]!.body).toMatchObject({ right: 'Подпись\nисполнителя!\nКонец' });
+					expect(writes).toEqual(['PUT', 'PUT']);
+				}
+			);
+
+		for (const second of ['Новая подпись', ''])
+			test(
+				'403 оставляет доступными обе правки подписи · ' + (second ? 'текст' : 'очистка'),
+				async ({ page }) => {
+					const writes = await start(page);
+					await pick(page, /Подпись слева.*клиента/).press('Enter');
+					const first = uniq('Заказчик') + ' {клиент.фио}';
+					await input(page).fill(first);
+					await page.getByRole('button', { name: 'Свойства', exact: true }).click();
+					await props(page).getByRole('textbox', { name: 'Справа', exact: true }).fill(second);
+					await page.route('**/api/v1/auth/me', (r) => r.abort(), { times: 1 });
+					await page.route(
+						'**' + endpoint,
+						(r) =>
+							r.fulfill({
+								status: 403,
+								json: { code: 'forbidden', message: 'Нет права', fields: [] }
+							}),
+						{ times: 1 }
+					);
+					await save(page).click();
+					const copy = page.getByRole('textbox', { name: 'Ваш ввод для копирования' });
+					await expect(copy).toBeVisible();
+					await expect(copy).not.toBeEditable();
+					await copy.focus();
+					await expect(copy).toBeFocused();
+					expect(await copy.inputValue()).toContain(first);
+					if (second) expect(await copy.inputValue()).toContain(second);
+					await copy.press('Escape');
+					await expect(copy).toBeVisible();
+					await page.getByRole('button', { name: 'Проверить права' }).click();
+					await expect(input(page)).toHaveValue(first);
+					await input(page).press('Escape');
+					expect(writes).toEqual(['PUT']);
+				}
+			);
+
+		test('403 при автосохранении сохраняет для копирования оба поля обычных свойств', async ({
+			page,
+			request
+		}) => {
+			const writes = await start(page);
+			await pick(page, /Подпись слева.*клиента/).click();
+			await page.getByRole('button', { name: 'Свойства', exact: true }).click();
+			const left = props(page).getByRole('textbox', { name: 'Слева', exact: true });
+			const right = props(page).getByRole('textbox', { name: 'Справа', exact: true });
+			await expect(save(page)).toBeHidden();
+			await page.route('**/api/v1/auth/me', (r) => r.abort(), { times: 1 });
+			await page.route(
+				'**' + endpoint,
+				(r) =>
+					r.fulfill({
+						status: 403,
+						json: { code: 'forbidden', message: 'Нет права', fields: [] }
+					}),
+				{ times: 1 }
+			);
+			const first = uniq('Заказчик') + ' {клиент.фио}';
+			const second = uniq('Исполнитель');
+			await left.fill(first);
+			await right.fill(second);
+			const copy = page.getByRole('textbox', { name: 'Ваш ввод для копирования' });
+			await expect(copy).toHaveValue(first + '\n' + second);
+			await expect(copy).not.toBeEditable();
+			await copy.focus();
+			await expect(copy).toBeFocused();
+			await page.getByRole('button', { name: 'Проверить права' }).click();
+			await expect(copy).toBeHidden();
+			await expect(left).toHaveValue(first);
+			await expect(right).toHaveValue(second);
+			expect(writes).toEqual(['PUT']);
+			await page
+				.getByRole('button', { name: 'Повторить', exact: true })
+				.filter({ hasText: 'Повторить' })
+				.click();
+			await expect
+				.poll(
+					async () =>
+						(await fetchTemplate(request, kind)).template.blocks.find(
+							(b) => b.body.type === 'signatures'
+						)?.body
+				)
+				.toMatchObject({ left: first, right: second });
+			expect(writes).toEqual(['PUT', 'PUT']);
+		});
 	});
 });

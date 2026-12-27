@@ -241,13 +241,84 @@ it('для копирования берёт только исходник те�
 		},
 		{ copies: 'both', body: { type: 'typst_code', code: '#text[Код]' } }
 	);
-	expect(recoverText(template, [0], null, '10')).toBe('Акт № {заказ.номер}');
+	expect(recoverText(template, [0], null, '10', template.blocks[0])).toBe('Акт № {заказ.номер}');
 	const right = { part: 'signature_right', row: null } as const;
-	expect(recoverText(template, [1], right, 'Левая')).toBe('Левая');
-	expect(recoverText(template, [1], right, 'Из другого документа')).toBe('Правая');
+	expect(recoverText(template, [1], right, 'Левая', template.blocks[1])).toBe('Левая');
+	expect(recoverText(template, [1], right, 'Из другого документа', template.blocks[1])).toBe(
+		'Правая'
+	);
 	const label = { part: 'label', row: 0 } as const;
-	expect(recoverText(template, [2], label, value.replaceAll('\r', ''))).toBe(value);
-	expect(recoverText(template, [2], label, 'Пример заказа')).toBe('Клиент');
-	expect(recoverText(template, [3], null, '10')).toBe('#text[Код]');
-	expect(recoverText(template, [4], null, 'Левая')).toBeNull();
+	expect(recoverText(template, [2], label, value.replaceAll('\r', ''), template.blocks[2])).toBe(
+		value
+	);
+	expect(recoverText(template, [2], label, 'Пример заказа', template.blocks[2])).toBe('Клиент');
+	expect(recoverText(template, [3], null, '10', template.blocks[3])).toBe('#text[Код]');
+	expect(recoverText(template, [4], null, 'Левая', template.blocks[4])).toBeNull();
+});
+
+it('при смене оформления продолжает тот же набор, при смене структуры прекращает', () => {
+	const initial = model(
+		terms('heading', 'Условия'),
+		terms('body', intake),
+		terms('consent', 'Согласие')
+	);
+	const at = region([1]);
+	const target = resolveText(initial, at, fields)!;
+	const partial = replaceText(initial, target, '{фирма.');
+	const edited = structuredClone(partial);
+	const block = edited.blocks[1]!;
+	if (block.body.type !== 'text') throw new Error('В примере нет текста');
+	block.body.bold = !block.body.bold;
+	block.print!.gap_mm = 0.6;
+	const typing = { model: partial, target };
+	const finish = (template: Template) =>
+		replaceText(template, resolveText(template, at, fields, typing)!, issue);
+	const complete = finish(edited);
+	expect(complete.blocks.map((b) => b.print?.terms?.group)).toEqual(['issue', 'issue', 'issue']);
+	expect(complete.blocks[1]!.body).toMatchObject({ bold: false, text: issue });
+	expect(complete.blocks[1]!.print?.gap_mm).toBe(0.6);
+	const changed = structuredClone(edited);
+	changed.blocks[0] = text('Другой заголовок');
+	expect(finish(changed).blocks.every((b) => !b.print?.terms)).toBe(true);
+	const other = resolveText(edited, region([0]), fields, typing)!;
+	expect(other.linked).toEqual([]);
+});
+
+it('при отказе копируются все изменённые исходники блока, включая текст перед очищенным полем', () => {
+	const make = (left: string, right: string): Block => ({
+		copies: 'both',
+		body: { type: 'signatures', left, right }
+	});
+	const old = make('Заказчик', 'Исполнитель');
+	const first = 'Подпись {клиент.фио}';
+	for (const original of [undefined, text('Прежняя надпись')]) {
+		const next = model(make(first, 'Новая строка'));
+		expect(recoverText(next, [0], null, 'Новая строка', original)).toBe(first + '\nНовая строка');
+	}
+	for (const second of ['Новая строка', '']) {
+		const next = model(make(first, second));
+		const result = recoverText(next, [0], { part: 'signature_left', row: null }, second, old)!;
+		expect(result).toContain(first);
+		if (second) expect(result).toContain(second);
+		expect(result).not.toContain('Исполнитель');
+	}
+	const row = (label: string, value: string) => ({
+		label,
+		value,
+		hide_if_empty: false,
+		bold: true
+	});
+	const table = (one: string, two: string): Block => ({
+		copies: 'both',
+		body: { type: 'fields', grid: true, rows: [row('Клиент', one), row(two, '{заказ.номер}')] }
+	});
+	const next = model(table(first, 'Новое название'));
+	const result = recoverText(
+		next,
+		[0],
+		{ part: 'value', row: 0 },
+		'Новое название',
+		table('Было', 'Название')
+	);
+	expect(result).toBe(first + '\nНовое название');
 });

@@ -200,11 +200,21 @@ function movePicture(
 	return { ok: true, model: moved, path };
 }
 
+/** Даже пустой print отличает новую раскладку от старой. Убираем его
+ * только если он временно появился в этой правке из-за отступов. */
+export function withPrint(block: Block, print: BlockPrint, origin: Block): Block {
+	const next: Block = { ...block, print };
+	if (!origin.print && !print.keep_next && !print.band && Object.keys(print).length === 2)
+		delete next.print;
+	return next;
+}
+
 function moveFlow(
 	model: Template,
 	path: BlockPath,
 	block: Block,
-	at: Extract<SheetDestination, { type: 'flow' }>
+	at: Extract<SheetDestination, { type: 'flow' }>,
+	origin: Block
 ): MoveResult {
 	const { body } = block;
 	const parent = path.length === 3 ? model.blocks[path[0]!] : null;
@@ -256,6 +266,15 @@ function moveFlow(
 				r = sum(r, -shift - shrink);
 			}
 		}
+		// Разность боковых отступов задаёт сдвиг. При возврате в исходную
+		// позицию берём оба исходных значения, включая авторские нули под
+		// рамкой или сеткой и отступы, которые уменьшились в первом шаге.
+		const homeLeft = origin.print?.left_mm ?? 0;
+		const homeRight = origin.print?.right_mm ?? 0;
+		if (sum(l, -r) === sum(homeLeft, -homeRight)) {
+			l = homeLeft;
+			r = homeRight;
+		}
 		if (l < 0 || r < 0) return fail('outside');
 		if (l !== left) print.left_mm = l;
 		if (r !== right) print.right_mm = r;
@@ -271,13 +290,13 @@ function moveFlow(
 		(print.before_mm ?? 0) >= height - (parent?.print?.before_mm ?? 0)
 	)
 		return fail('outside');
-	// Нулевые отступы, появившиеся при обратном движении, эквивалентны
-	// их отсутствию. Для прежнего бланка важно убрать и пустой print.
+	// При обратном движении возвращаем явные нули из начала правки,
+	// даже если между шагами пришла новая карта с ненулевым отступом.
 	for (const side of ['left_mm', 'right_mm', 'before_mm'] as const) {
-		if (print[side] === 0 && block.print?.[side] !== 0) delete print[side];
+		if (print[side] === 0 && origin.print?.[side] !== 0 && block.print?.[side] !== 0)
+			delete print[side];
 	}
-	const changed: Block = { ...block, print };
-	if (!print.keep_next && !print.band && Object.keys(print).length === 2) delete changed.print;
+	const changed = withPrint(block, print, origin);
 	const next = dx || before !== nextBefore ? replaceBlock(model, path, changed) : model;
 	if (!moved) return { ok: true, model: next, path };
 	const to = [...path.slice(0, -1), at.index];
@@ -288,7 +307,8 @@ function moveFlow(
 export function moveOnSheet(
 	model: Template,
 	target: EditorRegion,
-	destination: SheetDestination
+	destination: SheetDestination,
+	origin?: Block
 ): MoveResult {
 	const { path, row } = target;
 	const block = blockAt(model, path);
@@ -313,5 +333,5 @@ export function moveOnSheet(
 	if (row !== null) return fail('unsupported');
 	return destination.type === 'picture'
 		? movePicture(model, target, block, destination)
-		: moveFlow(model, path, block, destination);
+		: moveFlow(model, path, block, destination, origin ?? block);
 }

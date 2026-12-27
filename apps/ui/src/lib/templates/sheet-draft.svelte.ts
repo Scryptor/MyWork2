@@ -1,4 +1,5 @@
 import { SvelteSet } from 'svelte/reactivity';
+import type { Block } from '$api/Block';
 import type { Template } from '$api/Template';
 import type { TermsDraft } from '$api/TermsDraft';
 import type { TermsGroup } from '$api/TermsGroup';
@@ -19,6 +20,7 @@ type Conflict =
 	{ mode: 'template'; version: number; theirs: Template } | { mode: 'terms'; theirs: TermsValue };
 type Operation = {
 	originPath: BlockPath;
+	originBlock: Block;
 	temporaryBand: number | null;
 	path: BlockPath;
 	part: SheetPart | null;
@@ -110,14 +112,16 @@ export function createSheetDraft(editor: TemplateEditor) {
 			// Ожидание относится к этой же отменяемой операции.
 			if (waitForInfo && (!(await waitForInfo()) || !ready() || version !== editor.version))
 				return false;
+			const snapshot = freeze(structuredClone(template));
 			const base = {
 				originPath: Object.freeze(at),
+				originBlock: blockAt(snapshot, at)!,
 				temporaryBand: null,
 				path: Object.freeze(at),
 				part,
 				baseVersion: version,
 				version,
-				template: freeze(structuredClone(template))
+				template: snapshot
 			};
 			if (group) {
 				const initial = termsValue(group, await getSettings());
@@ -317,6 +321,11 @@ export function createSheetDraft(editor: TemplateEditor) {
 		// Временная привязка относится к одному черновику, в шаблон не попадает.
 		get originPath() {
 			return operation?.originPath;
+		},
+		// Восстанавливаем исходные метки печати и все несохранённые строки
+		// даже после перемещения блока или конфликта с другой версией.
+		get originBlock() {
+			return operation?.originBlock;
 		},
 		get temporaryBand() {
 			return operation?.temporaryBand ?? null;

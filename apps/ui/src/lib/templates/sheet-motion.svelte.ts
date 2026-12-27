@@ -136,7 +136,7 @@ export function createSheetMotion(
 			destination.temporaryBand = temporaryBand;
 			destination.origin = draft?.originPath;
 		}
-		const result = moveOnSheet(model, target, destination);
+		const result = moveOnSheet(model, target, destination, draft?.originBlock);
 		return {
 			model,
 			page,

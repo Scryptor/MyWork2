@@ -5,7 +5,6 @@
 	import type { EditorPage } from '$api/EditorPage';
 	import type { EditorRegion } from '$api/EditorRegion';
 	import { ru } from '#lib/i18n/ru.js';
-	import TextInput from '#lib/ui/TextInput.svelte';
 	import Textarea from '#lib/ui/Textarea.svelte';
 	import type { SheetDraft } from './sheet-draft.svelte.js';
 	import { SHEET_TEXT, type SheetText, type TextTarget } from './sheet-text.js';
@@ -43,9 +42,8 @@
 							: t.sheetPart.signature_right
 	);
 	const value = $derived(terms?.value.text ?? target.source);
-	const multiline = $derived(!!terms || target.part === 'value' || target.part === 'text');
+	const minRows = $derived(terms ? 5 : target.part === 'value' || target.part === 'text' ? 2 : 1);
 	let panel = $state<HTMLDivElement>();
-	let input = $state<HTMLInputElement | null>(null);
 	let textarea = $state<HTMLTextAreaElement | null>(null);
 	function change(text: string) {
 		if (terms) draft.stageTerms({ group: terms.group, value: { ...terms.value, text } });
@@ -64,7 +62,7 @@
 			// Если фокус ушёл в свойства, не перехватываем прокрутку у пользователя.
 			cancelAnimationFrame(frame);
 			frame = requestAnimationFrame(() => {
-				const field = textarea ?? input;
+				const field = textarea;
 				if (field && document.activeElement === field)
 					field.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 			});
@@ -105,7 +103,7 @@
 	});
 	onMount(() => {
 		void tick().then(() => {
-			const field = textarea ?? input;
+			const field = textarea;
 			if (!field?.isConnected || draft.asking) return;
 			field.focus({ preventScroll: true });
 			field.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -114,24 +112,14 @@
 </script>
 
 <div class="inline" class:terms={!!terms} bind:this={panel}>
-	{#if multiline}
-		<Textarea
-			{label}
-			bind:ref={textarea}
-			minRows={terms ? 5 : 2}
-			maxRows={terms ? 10 : 5}
-			disabled={draft.saving}
-			bind:value={() => value, change}
-		/>
-	{:else}
-		<TextInput
-			{label}
-			bind:ref={input}
-			autocomplete="off"
-			disabled={draft.saving}
-			bind:value={() => value, change}
-		/>
-	{/if}
+	<Textarea
+		{label}
+		bind:ref={textarea}
+		{minRows}
+		maxRows={terms ? 10 : 5}
+		disabled={draft.saving}
+		bind:value={() => value, change}
+	/>
 	{#if !terms && target.hasFields && src && anchor}
 		{@const r = anchor.region.rect_mm}
 		<span>{t.sheetResult}</span>

@@ -109,6 +109,20 @@ beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
 
 describe('createTemplateEditor', () => {
+	it('в свойствах сравнивает несохранённый ввод только с подтверждённым блоком того же редактора', async () => {
+		const server = fakeServer();
+		const ed = createTemplateEditor(server.current, { api: server.api });
+		expect(ed.savedBlock).toBeUndefined();
+		ed.select([0]);
+		ed.edit(replaceBlock(ed.template, [0], text('Надпись')), 'text');
+		expect(ed.savedBlock).toEqual(STANDARD.blocks[0]);
+		await ed.flush();
+		expect(ed.savedBlock).toEqual(text('Надпись'));
+		ed.select([1]);
+		expect(ed.savedBlock).toEqual(STANDARD.blocks[1]);
+		ed.dispose();
+		expect(ed.savedBlock).toBeUndefined();
+	});
 	it('отмена и повтор возвращают выбранный блок шага', async () => {
 		const server = fakeServer({ ...STANDARD, blocks: [text('А'), text('Б'), text('В')] });
 		const ed = createTemplateEditor(server.current, { api: server.api });

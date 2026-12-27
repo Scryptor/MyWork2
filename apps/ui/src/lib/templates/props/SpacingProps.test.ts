@@ -20,3 +20,27 @@ it('показывает межстрочный интервал в пункта
 	expect(editor.template.blocks[0]!.print).toEqual({ band: false, keep_next: true, left_mm: 0.11 });
 	editor.dispose();
 });
+
+it('очистка добавленного интервала возвращает ровно исходный признак вёрстки', async () => {
+	for (const print of [
+		undefined,
+		{ band: false, keep_next: false },
+		{ band: false, keep_next: false, left_mm: 0 }
+	]) {
+		const block = newBlock('text');
+		if (print) block.print = print;
+		const template = templateOf('intake_act', [block]);
+		const editor = editorOf(template);
+		const view = render(SpacingProps, { editor, path: [0] });
+		const before = screen.getByRole('textbox', { name: 'Отступ перед блоком, мм' });
+		const gap = screen.getByRole('textbox', { name: 'Интервал между абзацами, мм' });
+		await fireEvent.input(before, { target: { value: '2,5' } });
+		await fireEvent.input(gap, { target: { value: '0,5' } });
+		await fireEvent.input(before, { target: { value: '' } });
+		expect(editor.template.blocks[0]!.print?.gap_mm).toBe(0.5);
+		await fireEvent.input(gap, { target: { value: '' } });
+		expect.soft(editor.template).toStrictEqual(template);
+		view.unmount();
+		editor.dispose();
+	}
+});

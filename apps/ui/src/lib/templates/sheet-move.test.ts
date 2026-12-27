@@ -472,3 +472,49 @@ it('возврат первого из двух рисунков восстан�
 	expect(back.path).toEqual(path);
 	expect(back.model).toEqual(original);
 });
+
+it('обратный шаг восстанавливает отсутствие, пустой print и явные нули после смены карты', () => {
+	for (const print of [undefined, plain, { ...plain, before_mm: 0, left_mm: 0, right_mm: 0 }]) {
+		const block = newBlock('text');
+		if (print) block.print = print;
+		const template = { ...original, blocks: [block] };
+		const target = { ...heading, path: [0] };
+		for (const [dx, dy] of [
+			[0, 0.5],
+			[0.5, 0],
+			[-0.5, 0]
+		] as const) {
+			const step = success(
+				moveOnSheet(template, target, { type: 'flow', index: 0, dx, dy }, block)
+			);
+			const back = success(
+				moveOnSheet(step.model, target, { type: 'flow', index: 0, dx: -dx, dy: -dy }, block)
+			);
+			expect.soft(back.model).toStrictEqual(template);
+		}
+	}
+});
+
+it('обратная стрелка восстанавливает пользовательские отступы рамки и сетки с обеих сторон', () => {
+	for (const source of [title, fields]) {
+		for (const [left_mm, right_mm] of [
+			[0, 0],
+			[1.25, 0],
+			[1.25, 1.25],
+			[0.23, 1.12]
+		] as const) {
+			const block = { ...source, print: { ...plain, left_mm, right_mm } };
+			const template = { ...original, blocks: [block] };
+			const target = { ...heading, path: [0] };
+			for (const dx of [0.5, -0.5]) {
+				const step = success(
+					moveOnSheet(template, target, { type: 'flow', index: 0, dx, dy: 0 }, block)
+				);
+				const back = success(
+					moveOnSheet(step.model, target, { type: 'flow', index: 0, dx: -dx, dy: 0 }, block)
+				);
+				expect.soft(back.model).toStrictEqual(template);
+			}
+		}
+	}
+});

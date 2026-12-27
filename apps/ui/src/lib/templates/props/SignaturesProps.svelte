@@ -1,6 +1,6 @@
 <!-- The properties of the signatures: the text under the left and under the right line. -->
 <script lang="ts">
-	import TextInput from '#lib/ui/TextInput.svelte';
+	import Textarea from '#lib/ui/Textarea.svelte';
 	import TermsButtons from '../TermsButtons.svelte';
 	import InsertField from '../InsertField.svelte';
 	import { ru } from '#lib/i18n/ru.js';
@@ -19,14 +19,15 @@
 	const body = $derived(p.body);
 	const { set } = p;
 
-	let leftField = $state<HTMLInputElement | null>(null);
-	let rightField = $state<HTMLInputElement | null>(null);
+	let leftField = $state<HTMLTextAreaElement | null>(null);
+	let rightField = $state<HTMLTextAreaElement | null>(null);
 </script>
 
 {#if body}
 	<div class="props">
 		<div class="one">
-			<TextInput
+			<Textarea
+				minRows={1}
 				label={t.signatureLeft}
 				maxlength={200}
 				bind:ref={leftField}
@@ -42,7 +43,8 @@
 			<TermsButtons template={editor.template} part="signature_left" />
 		</div>
 		<div class="one">
-			<TextInput
+			<Textarea
+				minRows={1}
 				label={t.signatureRight}
 				maxlength={200}
 				bind:ref={rightField}

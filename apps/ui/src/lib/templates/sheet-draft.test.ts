@@ -751,3 +751,15 @@ it('отмена или отказ при обновлении списка бл
 	expect(await draft.begin([0], 'issue', async () => true)).toBe(true);
 	expect(draft.terms?.value.text).toBe('Сохранено');
 });
+
+it('исходный блок принадлежит одной правке и сохраняется при изменении пути и оформления', async () => {
+	const { draft } = open();
+	await draft.begin([0]);
+	expect(draft.originBlock).toEqual(original.blocks[0]);
+	const next = moved(3);
+	next.blocks.unshift(structuredClone(next.blocks[0]!));
+	draft.stage(next, [1]);
+	expect(draft.originBlock).toEqual(original.blocks[0]);
+	draft.cancel();
+	expect(draft.originBlock).toBeUndefined();
+});

@@ -8,7 +8,6 @@
 	import IconButton from '#lib/ui/IconButton.svelte';
 	import Switch from '#lib/ui/Switch.svelte';
 	import Textarea from '#lib/ui/Textarea.svelte';
-	import TextInput from '#lib/ui/TextInput.svelte';
 	import TermsButtons from '../TermsButtons.svelte';
 	import InsertField from '../InsertField.svelte';
 
@@ -33,7 +32,8 @@
 </script>
 
 <div class="row" role="group" aria-label={t.fieldRow(number)}>
-	<TextInput
+	<Textarea
+		minRows={1}
 		label={t.rowLabel}
 		maxlength={200}
 		bind:value={() => row.label, (v) => onchange({ label: v }, 'label')}

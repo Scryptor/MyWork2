@@ -4,9 +4,10 @@ import type { EditorRegion } from '$api/EditorRegion';
 import type { Template } from '$api/Template';
 import type { TermsGroup } from '$api/TermsGroup';
 import type { TermsPartKind } from '$api/TermsPartKind';
+import { sameValue } from '#lib/orders/merge.js';
 import { normalizeSearch } from '#lib/format/search.js';
 import { blockAt, replaceBlock, type BlockPath } from './ops.js';
-import type { SheetPart, SheetTarget } from './sheet-geometry.js';
+import { sameTarget, type SheetPart, type SheetTarget } from './sheet-geometry.js';
 
 type LinkedPart = { path: BlockPath; part: TermsPartKind };
 
@@ -61,11 +62,34 @@ function related(model: Template, path: BlockPath, group: TermsGroup): LinkedPar
 	return all.filter((p) => all.filter((other) => other.part === p.part).length === 1);
 }
 
+export type TextInputState = { model: Template; target: TextTarget };
+
+/** Смена начертания или интервалов не завершает набор выражения. Если при
+ * этом изменился текст, структура или другая часть модели, пути устарели. */
+function continuesInput(
+	model: Template,
+	target: SheetTarget,
+	block: Block,
+	typing: TextInputState
+) {
+	if (!typing.target.linked.length || !sameTarget(typing.target, target)) return false;
+	if (typing.model === model) return true;
+	const old = blockAt(typing.model, target.path);
+	return (
+		old?.body.type === 'text' &&
+		block.body.type === 'text' &&
+		old.body.text === block.body.text &&
+		sameValue(old.print?.terms, block.print?.terms) &&
+		sameValue(replaceBlock(typing.model, target.path, block), model)
+	);
+}
+
 /** Читаем исходное поле, а не содержимое заказа, для обеих копий по одному адресу. */
 export function resolveText(
 	model: Template,
 	target: SheetTarget,
-	fields: readonly DocumentField[]
+	fields: readonly DocumentField[],
+	typing?: TextInputState | null
 ): TextTarget | null {
 	const { path, part, row } = target;
 	const block = blockAt(model, path);
@@ -80,7 +104,8 @@ export function resolveText(
 	} else if (part === 'text' && body.type === 'text') {
 		source = body.text;
 		const terms = block.print?.terms;
-		if (terms?.part === 'body') linked = related(model, path, terms.group);
+		if (typing && continuesInput(model, target, block, typing)) linked = typing.target.linked;
+		else if (terms?.part === 'body') linked = related(model, path, terms.group);
 	} else if (
 		body.type === 'signatures' &&
 		(part === 'signature_left' || part === 'signature_right')
@@ -127,26 +152,36 @@ export function replaceText(model: Template, target: TextTarget, value: string):
 	return next;
 }
 
-/** В свойствах таблицы и подписей можно править несколько полей.
- * Последний ввод помогает выбрать одно из них, но источник для копирования
- * всегда принадлежит текущему блоку шаблона. */
+function textValues(body: Block['body'] | undefined): string[] {
+	switch (body?.type) {
+		case 'signatures':
+			return [body.left, body.right];
+		case 'fields':
+			return body.rows.flatMap((r) => [r.label, r.value]);
+		case 'qr':
+			return [body.caption, body.link];
+		default:
+			return [];
+	}
+}
+
+/** При потере доступа оставляем весь ввод текущего блока. Выбор последнего
+ * поля помогает только при отсутствии изменений относительно начала правки. */
 export function recoverText(
 	model: Template,
 	path: BlockPath,
 	part: SheetPart | null,
-	last: string | null
+	last: string | null,
+	original: Block | undefined
 ): string | null {
 	const body = blockAt(model, path)?.body;
 	if (body?.type === 'typst_code') return body.code;
 	if (body?.type === 'text') return body.text;
-	const values =
-		body?.type === 'signatures'
-			? [body.left, body.right]
-			: body?.type === 'fields'
-				? body.rows.flatMap((r) => [r.label, r.value])
-				: body?.type === 'qr'
-					? [body.caption, body.link]
-					: [];
+	const values = textValues(body);
+	// У нового или заменённого блока все поля введены заново.
+	const previous = original && body?.type === original.body.type ? textValues(original.body) : [];
+	const changed = values.filter((value, i) => value !== previous[i]);
+	if (changed.length) return changed.filter((value) => value !== '').join('\n');
 	const matching = values.find((v) => v.replace(/\r\n?/g, '\n') === last);
 	if (matching !== undefined) return matching;
 	if (body?.type === 'qr' || !values.length) return null;

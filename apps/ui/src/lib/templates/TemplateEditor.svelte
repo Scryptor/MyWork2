@@ -44,7 +44,6 @@
 	import { createOrderSearch } from './order-search.svelte.js';
 	import { blockAt, type BlockPath } from './ops.js';
 	import type { DocumentField } from '$api/DocumentField';
-	import type { Template } from '$api/Template';
 	import type { TermsGroup } from '$api/TermsGroup';
 	import {
 		recoverText,
@@ -52,7 +51,7 @@
 		resolveText,
 		SHEET_TEXT,
 		type SheetText,
-		type TextTarget
+		type TextInputState
 	} from './sheet-text.js';
 	import Textarea from '#lib/ui/Textarea.svelte';
 	import Switch from '#lib/ui/Switch.svelte';
@@ -235,7 +234,7 @@
 	$effect(() => {
 		const owned = new WeakSet<KeyboardEvent>();
 		function capture(e: KeyboardEvent) {
-			if (e.key === 'Escape' && (layers.blocking || sheet?.asking)) owned.add(e);
+			if (e.key === 'Escape' && (layers.topKind || sheet?.asking)) owned.add(e);
 		}
 		function escape(e: KeyboardEvent) {
 			if (
@@ -245,7 +244,7 @@
 				e.repeat ||
 				e.defaultPrevented ||
 				owned.has(e) ||
-				layers.blocking ||
+				layers.topKind ||
 				!matchShortcut(e, 'Escape')
 			)
 				return;
@@ -333,7 +332,10 @@
 	const termsLabel = $derived(
 		terms?.group === 'issue' ? ru.settings.issueTerms : ru.settings.intakeTerms
 	);
-	const origin = $derived(sheet?.originPath ?? editor.selected);
+	// stage меняет объект операции при каждом вводе. Путь начала остаётся
+	// тем же до её завершения, в том числе при смене оформления.
+	const draftOrigin = $derived(sheet?.originPath);
+	const origin = $derived(draftOrigin ?? editor.selected);
 	let spot = $state.raw<{ origin: BlockPath; role: EditorRegion['role']; page: number } | null>(
 		null
 	);
@@ -344,18 +346,16 @@
 	// Одна непрерывная правка исходного выражения, в том числе при паузе
 	// автосохранения. Не переносим адреса после смены поля или состава модели.
 	let recent: HTMLInputElement | HTMLTextAreaElement | undefined;
-	let typing: { model: Template; target: TextTarget } | null = null;
+	let typing: TextInputState | null = null;
 	$effect.pre(() => {
 		void origin;
+		if (!draftOrigin) spot = null;
 		typing = null;
 		recent = undefined;
 	});
 	function changeText(at: SheetTarget, value: string) {
 		if (!sheet || !fields || locked || busy || sheet.mode === 'terms') return;
-		const target =
-			typing?.model === shown && sameTarget(typing.target, at)
-				? typing.target
-				: resolveText(shown, at, fields);
+		const target = resolveText(shown, at, fields, typing);
 		if (!target) return;
 		const next = replaceText(shown, target, value);
 		if (sheet.active) sheet.stage(next);
@@ -464,7 +464,13 @@
 		if (terms) return terms.value.text;
 		const at = sheet?.path ?? editor.selected;
 		if (at === 'page') return null;
-		return recoverText(shown, at, selected, recent?.isConnected ? recent.value : null);
+		return recoverText(
+			shown,
+			at,
+			selected,
+			recent?.isConnected ? recent.value : null,
+			sheet?.originBlock ?? editor.savedBlock
+		);
 	});
 
 	const errorBlock = $derived.by(() => {
