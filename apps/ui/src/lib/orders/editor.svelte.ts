@@ -4,6 +4,7 @@
 import type { Order } from '$api/Order';
 import type { OrderPatch } from '$api/OrderPatch';
 import type { StatusChange } from '$api/StatusChange';
+import type { StatusVisibilityPatch } from '$api/StatusVisibilityPatch';
 import { watchListChanges } from '#lib/api/order-events.js';
 import { ApiError } from '#lib/api/client.js';
 import { getSettings } from '#lib/api/catalogs.js';
@@ -128,6 +129,22 @@ export function createOrderEditor(initial: Order, opts: EditorOptions = {}): Ord
 		order: { get: () => ed.record, enumerable: true },
 		partWarranty: { value: new PartWarranty() }
 	}) as OrderEditor;
+}
+
+/** Собственное автосохранение проходит первым. После чужой правки решение нужно принять заново. */
+export async function saveStatusVisibility(
+	editor: OrderEditor,
+	foreignRevision: number,
+	change: StatusVisibilityPatch
+): Promise<boolean> {
+	if (!(await editor.flush())) return false;
+	if (foreignRevision !== editor.foreignRevision)
+		throw new ApiError(409, 'conflict', ru.card.visibilityStale, null);
+	const { id, version } = editor.order;
+	await editor.run((v) => updateOrder(id, v, { status_visibility: change }), {
+		expectedVersion: version
+	});
+	return true;
 }
 
 /**

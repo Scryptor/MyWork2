@@ -46,6 +46,7 @@
 		type Tab
 	} from '#lib/cash/view.js';
 	import Overview from '#lib/cash/Overview.svelte';
+	import OpeningBreakdown from '#lib/cash/OpeningBreakdown.svelte';
 	import Journal from '#lib/cash/Journal.svelte';
 	import Filters from '#lib/cash/Filters.svelte';
 	import Breakdown from '#lib/cash/Breakdown.svelte';
@@ -118,27 +119,55 @@
 		});
 	}
 
-	let loaded = $state.raw<CashBook | null>(null);
-	let loadedKey = $state('');
+	const scopeOf = (q: CashFilter) => JSON.stringify([q.from, q.to, q.point_id]);
+	const scope = $derived(scopeOf(query));
+	let loaded = $state.raw<{ result: CashBook; filters: CashFilter } | null>(null);
 	const list = createPagedList<CashLine, CashFilter>(async (q, signal) => {
 		const { offset, limit, ...filters } = q;
 		const result = await cashBook({ ...filters, limit, offset }, signal);
-		if (!signal?.aborted && !offset) {
-			loaded = result;
-			loadedKey = JSON.stringify(filters);
-		}
+		if (!signal?.aborted && !offset) loaded = { result, filters };
 		return result;
 	});
 	const denied = $derived(list.error?.status === 401 || list.error?.status === 403);
 	const failed = $derived(!!list.error && (denied || list.rows.length === 0));
-	const book = $derived(access.view && !reversed && loadedKey === key && !failed ? loaded : null);
+	// При смене фильтров строки журнала нужно дождаться заново. Сводка и её
+	// расшифровка остаются актуальны для той же точки и периода.
+	const summary = $derived(
+		access.view && !reversed && !failed && loaded && scopeOf(loaded.filters) === scope
+			? loaded.result
+			: null
+	);
+	const book = $derived(JSON.stringify(loaded?.filters) === key ? summary : null);
+	const filtered = $derived(
+		query.search !== undefined ||
+			query.method !== undefined ||
+			query.kind !== undefined ||
+			query.category !== undefined ||
+			query.employee !== undefined
+	);
+	const openingQuery = $derived.by(() => {
+		if (!summary || !app.cashOpeningSupported || !loaded?.filters.from) return null;
+		const { from, point_id } = loaded.filters;
+		return { day: from, ...(point_id !== undefined && { point_id }) };
+	});
+	let expanded = $state(false);
+	let openingButton = $state<HTMLButtonElement>();
+	$effect(() => {
+		void scope;
+		expanded = false;
+		loaded = null;
+	});
+	$effect(() => {
+		if (failed) loaded = null;
+	});
 	$effect(() => {
 		void key;
-		if (!access.view || reversed) return;
-		untrack(() => {
+		if (!access.view || reversed) {
 			loaded = null;
-			list.load(query);
-		});
+			list.dispose();
+			return;
+		}
+		untrack(() => list.load(query));
 	});
 	$effect(() => () => list.dispose());
 	$effect(() => {
@@ -174,10 +203,10 @@
 		list.refresh();
 		toast.show({ tone: 'success', message: 'Операция записана' });
 	}
-	function openOrder(id: number) {
+	function openOrder(id: number, rows = () => list.rows) {
 		void orderPanel.open(id, {
 			neighbors: () => [
-				...new Set(list.rows.flatMap((row) => (row.order_id === null ? [] : [row.order_id])))
+				...new Set(rows().flatMap((row) => (row.order_id === null ? [] : [row.order_id])))
 			],
 			back: { label: 'В кассу', href: resolve(`cash?${viewToSearch(view)}`) }
 		});
@@ -288,14 +317,32 @@
 		{#if reversed}
 			<Callout tone="warning">{ru.period.reversed}</Callout>
 		{:else}
-			{#if book}
+			{#if summary}
 				<Overview
-					{book}
+					book={summary}
+					{expanded}
+					bind:openingButton
+					ontoggle={openingQuery ? () => (expanded = !expanded) : undefined}
 					onmethod={(v) => drill('by_method', v)}
 					onopening={access.manage
 						? () => (action = { kind: 'opening', point: defaultPoint })
 						: undefined}
 				/>
+				{#if expanded && openingQuery}
+					{#key summary.totals.opening}
+						<OpeningBreakdown
+							query={openingQuery}
+							book={summary}
+							filtered={!book || filtered}
+							onorder={openOrder}
+							onrefresh={() => list.load(query)}
+							onclose={() => {
+								expanded = false;
+								openingButton?.focus();
+							}}
+						/>
+					{/key}
+				{/if}
 			{:else if !failed}
 				<Skeleton height="7rem" radius="md" />
 			{/if}
@@ -315,6 +362,7 @@
 				{#if view.tab === 'journal'}
 					<Journal
 						rows={list.rows}
+						{filtered}
 						total={list.total}
 						{access}
 						scope={view.point}

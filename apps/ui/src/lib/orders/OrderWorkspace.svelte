@@ -94,7 +94,7 @@
 	function retryTimeline() {
 		if (order) void journal.refresh(order.id);
 	}
-	const timeline = $derived(order ? statusTimeline(journal.timeline, order) : []);
+	const timeline = $derived(order ? statusTimeline(journal.timeline, order, app.statuses) : []);
 	const padding = $derived(embedded || display.phone ? 'sm' : 'md');
 	const warrantyCases = createWarrantyCases(() => (order?.id === id ? order : null));
 
@@ -224,6 +224,7 @@
 									<OrderStatusTimeline
 										editor={ed}
 										editable={canEditDates}
+										visibilitySupported={app.statusVisibilitySupported}
 										items={timeline}
 										preview={3}
 									/>

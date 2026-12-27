@@ -91,6 +91,92 @@ test('в карточке меняются приём и одно событие
 	expect(refreshed.items.slice(2)).toEqual(initial.items);
 });
 
+test('скрытая смена сохраняется после повторного открытия, дату и полный журнал можно сверить', async ({
+	page,
+	request
+}) => {
+	const o = await createOrder(request, {
+		model: uniq('Видимость'),
+		status_id: await statusId(request, 'Принят в работу'),
+		received_at: '2024-01-03T10:24:36'
+	});
+	await setStatus(request, o.id, await statusId(request, 'Диагностика'));
+	await setStatus(request, o.id, await statusId(request, 'Готов'));
+	const url = `/api/v1/orders/${o.id}/history`;
+	const original: AuditPage = await (await request.get(url)).json();
+	const changes = original.items.filter((item) => item.action === 'order.status_changed');
+	const wrong = changes[1]!;
+	const fixed = await patchOrder(request, o.id, {
+		status_date: { audit_id: wrong.id, at: '2024-01-03T12:15:00' }
+	});
+	await page.goto(`/orders/${o.id}`);
+	const timeline = statuses(page);
+	const history = page.getByRole('region', { name: 'История изменений' });
+	const hide = timeline.getByRole('button', { name: /^Скрыть смену статуса/ });
+	await expect(hide).toHaveCount(1);
+	await expect(hide).toHaveAccessibleName(/Диагностика/);
+	await hide.click();
+	const dialog = page.getByRole('alertdialog');
+	await expect(dialog).toContainText('Диагностика');
+	await dialog.getByRole('button', { name: 'Скрыть из истории' }).click();
+	await expect(dialog).toBeHidden();
+	await expect(timeline).not.toContainText('Диагностика');
+	await expect(timeline).toContainText('Готов');
+	await expect(history).toContainText(wrong.summary);
+	await expect(history).toContainText('Скрыта смена статуса');
+	expect(await fetchOrder(request, o.id)).toMatchObject({
+		status_id: fixed.status_id,
+		status_dates: fixed.status_dates,
+		hidden_status_ids: [wrong.id],
+		version: fixed.version + 1
+	});
+	await page.setViewportSize({ width: 360, height: 740 });
+	await page.reload();
+	await page.getByRole('tab', { name: 'История' }).click();
+	const reveal = timeline.getByRole('button', { name: 'Показать скрытые (1)' });
+	await expect(reveal).toBeVisible();
+	await expect(timeline).not.toContainText('Диагностика');
+	await reveal.click();
+	await expect(timeline).toContainText(wrong.summary);
+	await expect(timeline).toContainText('12:15');
+	expect(await timeline.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+	await timeline.getByRole('button', { name: /^Восстановить смену статуса/ }).click();
+	await expect(hide).toBeVisible();
+	await expect(history).toContainText('Восстановлена смена статуса');
+	expect(await fetchOrder(request, o.id)).toMatchObject({
+		status_id: fixed.status_id,
+		status_dates: fixed.status_dates,
+		hidden_status_ids: [],
+		version: fixed.version + 2
+	});
+	const result: AuditPage = await (await request.get(url)).json();
+	expect(result.items.filter((e) => e.action === 'order.status_changed')).toEqual(changes);
+});
+
+test('старый сервер оставляет редактирование дат без команд видимости', async ({
+	page,
+	request
+}) => {
+	const o = await createOrder(request, {
+		model: uniq('Старая история'),
+		status_id: await statusId(request, 'Принят в работу')
+	});
+	await setStatus(request, o.id, await statusId(request, 'Диагностика'));
+	await setStatus(request, o.id, await statusId(request, 'Готов'));
+	await page.route('**/api/v1/server-info', async (route) => {
+		const response = await route.fetch();
+		const body = await response.json();
+		delete body.status_visibility;
+		await route.fulfill({ response, json: body });
+	});
+	await page.goto(`/orders/${o.id}`);
+	await expect(statuses(page)).toContainText('Диагностика');
+	await expect(
+		statuses(page).getByRole('button', { name: /Изменить дату и время.*→ «Диагностика»$/ })
+	).toBeVisible();
+	await expect(statuses(page).getByRole('button', { name: /^Скрыть смену/ })).toHaveCount(0);
+});
+
 test('правка на другой кассе требует нового выбора и не перезаписывается', async ({
 	page,
 	request
@@ -141,7 +227,11 @@ test('после очистки даты можно поставить врем�
 
 for (const missing of ['orders_edit', 'order_dates_edit']) {
 	test(`без права ${missing} нет правки в карточке`, async ({ page, request }) => {
-		const o = await createOrder(request, { model: uniq('Права на даты') });
+		const o = await createOrder(request, {
+			model: uniq('Права на даты'),
+			status_id: await statusId(request, 'Принят в работу')
+		});
+		await setStatus(request, o.id, await statusId(request, 'Диагностика'));
 		await setStatus(request, o.id, await statusId(request, 'Готов'));
 		await page.route('**/api/v1/auth/me', async (route) => {
 			const response = await route.fetch();
@@ -153,6 +243,7 @@ for (const missing of ['orders_edit', 'order_dates_edit']) {
 		});
 		await page.goto(`/orders/${o.id}`);
 		await expect(statuses(page)).toContainText('Готов');
+		await expect(statuses(page).getByRole('button', { name: /^Скрыть смену/ })).toHaveCount(0);
 		await expect(statuses(page).getByRole('button', { name: /Изменить дату и время/ })).toHaveCount(
 			0
 		);

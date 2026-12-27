@@ -4,7 +4,7 @@ import type { AuditEntry } from '$api/AuditEntry';
 import MapPin from '@lucide/svelte/icons/map-pin';
 import Warehouse from '@lucide/svelte/icons/warehouse';
 import { describe, expect, it } from 'vitest';
-import { order } from '#lib/app/fixtures.test-helper.js';
+import { order, STATUSES } from '#lib/app/fixtures.test-helper.js';
 import {
 	historyCursor,
 	historyItems,
@@ -126,6 +126,94 @@ describe('moves between points', () => {
 });
 
 describe('statusTimeline', () => {
+	const edit = {
+		from: 1,
+		to: 2,
+		from_kind: 'open',
+		to_kind: 'diagnostics',
+		from_issued: false,
+		to_issued: false,
+		intent: 'edit'
+	};
+	const previous = {
+		...entry(2, 'order.status_changed', edit),
+		summary: 'Статус: «Принят» → «Диагностика»'
+	};
+	const current = {
+		...entry(7, 'order.status_changed', {
+			...edit,
+			from: 2,
+			to: 3,
+			from_kind: 'diagnostics',
+			to_kind: 'ready'
+		}),
+		summary: 'Статус: «Диагностика» → «Готов»'
+	};
+
+	it('не раскрывает скрытый статус в следующей подписи, сохраняет исправление и исходный журнал', () => {
+		const changed = entry(9, 'order.status_visibility', {
+			audit_id: 2,
+			hidden: true,
+			from: 1,
+			to: 2
+		});
+		const entries = [changed, current, entry(6, 'order.warranty_case'), previous];
+		const before = historyItems(entries);
+		expect(before[0]?.text).toContain(previous.summary);
+		const o = order(7, {
+			hidden_status_ids: [2],
+			status_dates: [{ audit_id: 2, at: '2026-11-12T08:30:00' }]
+		});
+		const items = statusTimeline(entries, o, STATUSES);
+		expect(items[0]?.text).toContain('Готов');
+		expect(items[0]?.text).not.toContain('Диагностика');
+		expect(items[0]?.fullText).toBe(current.summary);
+		expect(items[2]).toMatchObject({ hidden: true, canToggle: true, at: '2026-11-12T08:30:00' });
+		expect(historyItems(entries)).toEqual(before);
+		expect(historyItems(entries)[1]?.text).toBe(current.summary);
+		expect(statusTimeline([current], o, STATUSES)[0]?.text).not.toContain('Диагностика');
+	});
+
+	it('последнюю смену определяет по номеру, игнорируя прочие события и время', () => {
+		const entries = [entry(9, 'legacy.status'), { ...current, at: previous.at }, previous];
+		const o = order(7);
+		const toggles = () => statusTimeline(entries, o, STATUSES).filter((row) => row.canToggle);
+		expect(toggles().map((row) => row.id)).toEqual([2]);
+		Reflect.deleteProperty(o, 'hidden_status_ids');
+		expect(toggles()).toHaveLength(0);
+	});
+
+	it.each([
+		{ from: 1, to: 2 },
+		{ ...edit, intent: 'issue' },
+		{ ...edit, intent: 'undo_issue' },
+		{ ...edit, from_issued: true },
+		{ ...edit, to_issued: true },
+		{ ...edit, from_kind: 'issued' },
+		{ ...edit, to_kind: 'issued' },
+		{ ...edit, from_kind: null },
+		{ ...edit, to_kind: 'other' },
+		{ ...edit, from: 2 },
+		{ ...edit, to: 0 },
+		{ ...edit, from: 1.5 },
+		{ ...edit, amount: 123 },
+		{ ...edit, settlement: null }
+	])('не предлагает скрывать неоднозначный переход %j', (details) => {
+		const items = statusTimeline([current, { ...previous, details }], order(7), STATUSES);
+		expect(items.filter((row) => row.canToggle)).toHaveLength(0);
+	});
+
+	it.each([1, 2])(
+		'гарантийное назначение статуса %i запрещает скрытие, но не восстановление',
+		(id) => {
+			const statuses = STATUSES.map((s) => ({ ...s, warranty_intake: s.id === id }));
+			const entries = [current, previous];
+			expect(statusTimeline(entries, order(7), statuses)[1]?.canToggle).toBeFalsy();
+			const o = order(7, { hidden_status_ids: [2] });
+			expect(statusTimeline(entries, o, statuses)[1]?.canToggle).toBe(true);
+		}
+	);
+
 	it('показывает фактический приём и выбранный из одинаковых переходов без правки журнала', () => {
 		const entries = [
 			entry(6, 'order.warranty_case'),
