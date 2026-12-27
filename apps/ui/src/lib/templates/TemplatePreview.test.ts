@@ -795,3 +795,22 @@ it.each(['без вмешательства', 'выход за край', 'Ос�
 		editor.dispose();
 	}
 );
+
+it('двойной щелчок и Enter передают только действующую область и её страницу для ввода', async () => {
+	const { finish } = pngs();
+	const props = interactive();
+	const onedit = vi.fn();
+	previewTemplate.mockResolvedValueOnce(response(page, page));
+	const { rerender } = render(TemplatePreview, { ...props, onedit }, { wrapper: Tooltip.Provider });
+	await vi.advanceTimersByTimeAsync(400);
+	await finish(0);
+	await finish(1);
+	const button = screen.getAllByRole('button', { name: /Подпись слева/ })[1]!;
+	await fireEvent.dblClick(button);
+	expect(onedit).toHaveBeenCalledWith(page.regions[0], 1, 1);
+	await fireEvent.keyDown(button, { key: 'Enter' });
+	expect(onedit).toHaveBeenCalledTimes(2);
+	await rerender({ revision: 2 });
+	await fireEvent.dblClick(button);
+	expect(onedit).toHaveBeenCalledTimes(2);
+});

@@ -39,21 +39,27 @@
 		closed = true;
 	});
 
-	async function save() {
+	async function save(ed = editor) {
+		const current = () => !closed && editor === ed && ed.current && ed.canEdit;
+		if (!current()) return;
 		try {
 			// The file is what the server has: the edits still waiting are sent first.
-			if (!(await editor.flush())) {
+			const saved = await ed.flush();
+			if (!current()) return;
+			if (!saved) {
 				toast.show({
 					message: ru.save.failed,
 					tone: 'danger',
-					action: { label: ru.common.retry, run: save }
+					action: { label: ru.common.retry, run: () => save(ed) }
 				});
 				return;
 			}
-			const { blob, filename } = await exportTemplateFile(editor.kind);
+			const { blob, filename } = await exportTemplateFile(ed.kind);
+			if (!current()) return;
 			downloadBlob(filename, blob);
 			toast.show({ message: t.fileSaved(filename), tone: 'success' });
 		} catch (e) {
+			if (!current()) return;
 			toast.show({ message: errorMessage(e), tone: 'danger' });
 		}
 	}

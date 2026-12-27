@@ -7,6 +7,8 @@ import { toast } from '#lib/ui/toast/toast.svelte.js';
 import TemplateFileMenu from './TemplateFileMenu.svelte';
 import type { TemplateEditor } from './editor.svelte.js';
 
+const download = vi.hoisted(() => vi.fn());
+vi.mock('#lib/platform/download.js', () => ({ downloadBlob: download }));
 const exportFile = vi.hoisted(() => vi.fn());
 const importFile = vi.hoisted(() => vi.fn());
 vi.mock('#lib/api/document-templates.js', async (original) => ({
@@ -18,6 +20,7 @@ vi.mock('#lib/api/document-templates.js', async (original) => ({
 
 afterEach(() => {
 	toast.clear();
+	download.mockReset();
 	exportFile.mockReset();
 	importFile.mockReset();
 });
@@ -52,7 +55,12 @@ it.each([
 describe('TemplateFileMenu: «Сохранить в файл»', () => {
 	it('when the edits cannot be saved first it says «Не сохранено» and offers to try again', async () => {
 		const flush = vi.fn<() => Promise<boolean>>().mockResolvedValue(false);
-		const editor = { kind: 'intake_act', flush } as unknown as TemplateEditor;
+		const editor = {
+			kind: 'intake_act',
+			current: true,
+			canEdit: true,
+			flush
+		} as unknown as TemplateEditor;
 		render(TemplateFileMenu, { editor, onmisfit: () => {} });
 		await userEvent.click(screen.getByRole('button', { name: 'Файл' }));
 		await userEvent.click(await screen.findByText('Сохранить в файл…'));
@@ -62,9 +70,39 @@ describe('TemplateFileMenu: «Сохранить в файл»', () => {
 		expect(exportFile).not.toHaveBeenCalled();
 		// «Повторить» saves the edits again and goes on with the file.
 		flush.mockResolvedValue(true);
-		exportFile.mockResolvedValue({ blob: new Blob(['{}']), filename: 'x.json' });
+		const blob = new Blob(['{}']);
+		exportFile.mockResolvedValue({ blob, filename: 'x.json' });
 		await notice!.action!.run();
 		expect(flush).toHaveBeenCalledTimes(2);
 		expect(exportFile).toHaveBeenCalled();
+		expect(download).toHaveBeenCalledWith('x.json', blob);
 	});
+});
+
+it('при смене сеанса до окончания сохранения не начинает экспорт из другой базы', async () => {
+	const waiting = Promise.withResolvers<boolean>();
+	const editor = editorOf(templateOf('intake_act', []));
+	editor.flush = () => waiting.promise;
+	render(TemplateFileMenu, { editor, onmisfit: () => {} });
+	await userEvent.click(screen.getByRole('button', { name: 'Файл' }));
+	await userEvent.click(await screen.findByText('Сохранить в файл…'));
+	editor.dispose();
+	waiting.resolve(true);
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	expect(exportFile).not.toHaveBeenCalled();
+});
+
+it('при смене сеанса во время экспорта не предлагает файл из другой базы', async () => {
+	const waiting = Promise.withResolvers<{ blob: Blob; filename: string }>();
+	const editor = editorOf(templateOf('intake_act', []));
+	exportFile.mockReturnValue(waiting.promise);
+	render(TemplateFileMenu, { editor, onmisfit: () => {} });
+	await userEvent.click(screen.getByRole('button', { name: 'Файл' }));
+	await userEvent.click(await screen.findByText('Сохранить в файл…'));
+	await waitFor(() => expect(exportFile).toHaveBeenCalledOnce());
+	editor.dispose();
+	waiting.resolve({ blob: new Blob(['{}']), filename: 'old.json' });
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	expect(download).not.toHaveBeenCalled();
+	expect(toast.items).toHaveLength(0);
 });

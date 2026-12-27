@@ -27,7 +27,12 @@ type Operation = {
 	template: Template;
 } & (
 	| { mode: 'template' }
-	| { mode: 'terms'; group: TermsGroup; contract: ReturnType<typeof createDocumentTerms> }
+	| {
+			mode: 'terms';
+			group: TermsGroup;
+			initial: TermsValue;
+			contract: ReturnType<typeof createDocumentTerms>;
+	  }
 );
 
 export type SheetDraft = ReturnType<typeof createSheetDraft>;
@@ -78,13 +83,17 @@ export function createSheetDraft(editor: TemplateEditor) {
 		invalidate();
 	}
 
-	async function begin(path: BlockPath, group?: TermsGroup): Promise<boolean> {
+	async function begin(
+		path: BlockPath,
+		group?: TermsGroup,
+		waitForInfo?: () => Promise<boolean>
+	): Promise<boolean> {
 		if (!current() || !editor.canEdit || starting || saving || operation) return false;
 		const template = editor.template;
 		const at = [...path];
 		const part = sameValue(editor.selected, path) ? editor.selectedPart : null;
 		const target = blockAt(template, at);
-		if (!target || target.body.type === 'typst_code') return false;
+		if (!target || (group && target.body.type === 'typst_code')) return false;
 		starting = true;
 		invalidate();
 		const mine = revision;
@@ -97,6 +106,10 @@ export function createSheetDraft(editor: TemplateEditor) {
 		try {
 			if (!(await editor.flush()) || !ready()) return false;
 			const version = editor.version;
+			// После сохранения выражения обновляется список связанных бланков.
+			// Ожидание относится к этой же отменяемой операции.
+			if (waitForInfo && (!(await waitForInfo()) || !ready() || version !== editor.version))
+				return false;
 			const base = {
 				originPath: Object.freeze(at),
 				temporaryBand: null,
@@ -113,6 +126,7 @@ export function createSheetDraft(editor: TemplateEditor) {
 					...base,
 					mode: 'terms',
 					group,
+					initial,
 					contract: createDocumentTerms(group, initial)
 				};
 			} else {
@@ -152,7 +166,12 @@ export function createSheetDraft(editor: TemplateEditor) {
 
 	function stageTerms(next: TermsDraft) {
 		if (operation?.mode !== 'terms' || !editable() || next.group !== operation.group) return;
-		operation.contract.preview(next.value);
+		// Браузер представляет CRLF и CR в textarea как LF. При возврате
+		// к исходному тексту нужны его точные байты, включая пробелы и HTML.
+		const text = operation.initial.text;
+		operation.contract.preview(
+			next.value.text === text.replace(/\r\n?/g, '\n') ? { ...next.value, text } : next.value
+		);
 		invalidate();
 	}
 
@@ -227,7 +246,7 @@ export function createSheetDraft(editor: TemplateEditor) {
 			const next = createDocumentTerms(operation.group, conflict.theirs);
 			next.preview(operation.contract.value);
 			operation.contract.dispose();
-			operation = { ...operation, contract: next };
+			operation = { ...operation, initial: conflict.theirs, contract: next };
 		} else return;
 		conflict = null;
 		invalidate();

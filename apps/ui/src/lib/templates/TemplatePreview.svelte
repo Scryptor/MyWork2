@@ -25,7 +25,7 @@
 	import { onDestroy, untrack, type Snippet } from 'svelte';
 	import { templateErrors } from './editor.svelte.js';
 	import { createPreviewQueue } from './preview-queue.js';
-	import { matchesImage, type SheetTarget } from './sheet-geometry.js';
+	import { matchesImage, sameTarget, sheetRegions, type SheetTarget } from './sheet-geometry.js';
 	import { isEditableTarget } from '#lib/design/editable.js';
 	import { layers } from '#lib/design/layers.svelte.js';
 	import { formatMm } from '#lib/print/settings.svelte.js';
@@ -35,6 +35,8 @@
 	import { createSheetMotion, type OnSheetMove } from './sheet-motion.svelte.js';
 	import SheetActions from './SheetActions.svelte';
 	import SheetPage from './SheetPage.svelte';
+	import InlineField from './InlineField.svelte';
+	import type { InlineEdit } from './sheet-text.js';
 
 	let {
 		kind,
@@ -45,6 +47,8 @@
 		onvalidate,
 		ondiagnostics,
 		onselect,
+		onedit,
+		inline,
 		draft,
 		onmoved,
 		selected,
@@ -61,13 +65,15 @@
 		ondiagnostics?: (diagnostics: readonly CodeDiagnostic[]) => void;
 		/** Только у актов на сервере с поддержкой редактора листа. */
 		onselect?: (region: EditorRegion, revision: number) => void;
+		onedit?: (region: EditorRegion, revision: number, page: number) => void;
+		inline?: InlineEdit | null;
 		selected?: SheetTarget | null;
 		draft?: SheetDraft | null;
 		onmoved?: OnSheetMove;
 		enabled?: boolean;
 		/** В сравнении версий доступен масштаб без кнопок поверх образцов. */
 		zoomable?: boolean;
-		actions?: Snippet;
+		actions?: Snippet<[EditorRegion, number]>;
 	} = $props();
 
 	const t = ru.templates;
@@ -104,6 +110,23 @@
 	});
 	const fresh = $derived(view?.request === request && !failure);
 	let viewport = $state<HTMLDivElement>();
+	let papers = $state<HTMLDivElement[]>([]);
+	const anchor = $derived.by(() => {
+		if (!view?.pages || !inline || view.request.body.order_id !== (orderId ?? undefined)) return;
+		const { target, role, page: index } = inline;
+		let first;
+		for (const [i, page] of view.pages.entries()) {
+			const region = sheetRegions(page, view.request.body.template).find(
+				(r) => r.role === role && sameTarget(r, target)
+			);
+			const paper = papers[i];
+			if (!region || !paper) continue;
+			const spot = { page, region, paper, src: view.urls[i] };
+			if (index === i) return spot;
+			first ??= spot;
+		}
+		return first;
+	});
 	let wasLeft = $state(false);
 	const clientPosition = $derived(
 		view?.pages?.flatMap((page) => page.regions).find((r) => r.role === 'client')?.rect_mm.x
@@ -351,7 +374,10 @@
 			{#if view && view.request !== request}
 				<span class="previous" role="status">{t.sheetPrevious}</span>
 			{:else if fresh && enabled && motion.target}
-				{@render actions?.()}
+				{@render actions?.(
+					motion.target,
+					view?.pages?.findIndex((page) => page.regions.includes(motion.target!)) ?? 0
+				)}
 				{#if draft && draft.mode !== 'terms' && blockAt(template, motion.target.path)?.body.type !== 'typst_code'}
 					<SheetActions target={motion.target} onstep={motion.step} ontable={motion.selectTable} />
 				{/if}
@@ -361,10 +387,19 @@
 	{#if failure}
 		<!-- Ошибки прокручиваются отдельно от последнего успешно построенного листа. -->
 		<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-		<div class="diagnostics" role="region" aria-label={t.previewFailed} tabindex="0">
+		<div
+			class="diagnostics"
+			class:retry={failure.retry}
+			role="region"
+			aria-label={t.previewFailed}
+			tabindex="0"
+		>
 			<Callout tone="danger" title={failure.title}>
 				{#snippet actions()}
-					{#if failure?.retry}<Button size="sm" onclick={() => attempt++}>{ru.common.retry}</Button
+					{#if failure?.retry}<Button
+							size="sm"
+							disabled={interactive && !enabled}
+							onclick={() => attempt++}>{ru.common.retry}</Button
 						>{/if}
 				{/snippet}
 				{#if failure.lines.length === 1}
@@ -399,7 +434,7 @@
 							? ((page?.width_mm ?? frame.width) * zoom) / 100 + 'mm'
 							: '100%'}
 					>
-						<div class="paper">
+						<div class="paper" bind:this={papers[i]}>
 							{#if page}
 								<SheetPage
 									src={url}
@@ -412,6 +447,12 @@
 									onselect={(region) => {
 										if (enabled && fresh && frame === view) motion.select(page, region);
 									}}
+									onedit={onedit
+										? (region) => {
+												if (enabled && fresh && frame === view)
+													onedit?.(region, frame.request.revision, i);
+											}
+										: undefined}
 									guide={motion.guide}
 									ondrag={draft && draft.mode !== 'terms'
 										? (region, delta, drop) => motion.pointer(page, region, delta, drop)
@@ -427,6 +468,15 @@
 					</figure>
 				{/each}
 			</div>
+			{#if inline && draft?.active && viewport}
+				<InlineField
+					{draft}
+					{viewport}
+					target={inline.target}
+					{anchor}
+					src={fresh ? anchor?.src : undefined}
+				/>
+			{/if}
 		</div>
 	{:else if !failure}
 		<div aria-label={t.previewLoading}>
@@ -486,11 +536,16 @@
 		overflow: auto;
 		overflow-wrap: anywhere;
 	}
+	/* Высокий лист сжимал строку с кнопкой повтора до половины высоты. */
+	.diagnostics.retry {
+		flex-shrink: 0;
+	}
 	.errors {
 		margin: 0;
 		padding-inline-start: var(--space-4);
 	}
 	.zoomable .viewport {
+		position: relative;
 		min-height: 0;
 		max-height: 60vh;
 		overflow: auto;

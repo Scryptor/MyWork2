@@ -79,12 +79,23 @@ export function insertIntoField(
 	onchange: (value: string) => void,
 	caretBack = 0
 ): void {
+	// В DOM CRLF занимает одну позицию. В выражении сохраняем исходные переводы.
+	function offset(position: number | null) {
+		if (position === null) return value.length;
+		let index = 0;
+		while (index < value.length && position-- > 0) {
+			if (value[index] === '\r' && value[index + 1] === '\n') index++;
+			index++;
+		}
+		return index;
+	}
 	const at = target
-		? { start: target.selectionStart ?? value.length, end: target.selectionEnd ?? value.length }
+		? { start: offset(target.selectionStart), end: offset(target.selectionEnd) }
 		: { start: value.length, end: value.length };
 	const insert = text(value.slice(0, Math.min(at.start, value.length)));
 	const next = insertAtCaret(value, at, insert);
-	const caret = next.caret - Math.min(Math.max(0, caretBack), insert.length);
+	const end = next.caret - Math.min(Math.max(0, caretBack), insert.length);
+	const caret = next.value.slice(0, end).replace(/\r\n/g, '\n').length;
 	onchange(next.value);
 	void tick().then(() => {
 		target?.focus();

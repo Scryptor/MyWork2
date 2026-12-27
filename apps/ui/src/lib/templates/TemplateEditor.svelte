@@ -18,9 +18,14 @@
 	import type { DocumentKind } from '$api/DocumentKind';
 	import type { DocumentTermsInfo } from '$api/DocumentTermsInfo';
 	import { errorReason } from '#lib/api/client.js';
-	import { getDocumentTermsOrNull, listTemplates } from '#lib/api/document-templates.js';
+	import {
+		documentFields,
+		getDocumentTermsOrNull,
+		listTemplates
+	} from '#lib/api/document-templates.js';
 	import { listOrders } from '#lib/api/orders.js';
-	import { registerHotkey } from '#lib/design/hotkeys.svelte.js';
+	import { layers } from '#lib/design/layers.svelte.js';
+	import { isEditableTarget, matchShortcut, registerHotkey } from '#lib/design/hotkeys.svelte.js';
 	import { display } from '#lib/design/prefs.svelte.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import SaveIndicator from '#lib/orders/SaveIndicator.svelte';
@@ -37,7 +42,21 @@
 	import SheetConfirmation from './SheetConfirmation.svelte';
 	import type { TemplateEditor } from './editor.svelte.js';
 	import { createOrderSearch } from './order-search.svelte.js';
-	import { blockAt } from './ops.js';
+	import { blockAt, type BlockPath } from './ops.js';
+	import type { DocumentField } from '$api/DocumentField';
+	import type { Template } from '$api/Template';
+	import type { TermsGroup } from '$api/TermsGroup';
+	import {
+		recoverText,
+		replaceText,
+		resolveText,
+		SHEET_TEXT,
+		type SheetText,
+		type TextTarget
+	} from './sheet-text.js';
+	import Textarea from '#lib/ui/Textarea.svelte';
+	import Switch from '#lib/ui/Switch.svelte';
+	import TermsButtons from './TermsButtons.svelte';
 	import Properties from './Properties.svelte';
 	import TemplateFileMenu from './TemplateFileMenu.svelte';
 	import TemplatePreview from './TemplatePreview.svelte';
@@ -56,6 +75,29 @@
 	let reload = $state(0);
 	let info = $state.raw<DocumentTermsInfo | null>(null);
 	let infoError = $state<string | null>(null);
+	let infoRequest: Promise<void> | undefined;
+
+	let fields = $state.raw<DocumentField[] | null>(null);
+	let fieldError = $state<string | null>(null);
+	$effect(() => {
+		if (!sheet) return;
+		void reload;
+		let current = true;
+		fieldError = null;
+		void documentFields(kind).then(
+			(list) => {
+				if (current && editor.current) fields = list;
+			},
+			(error) => {
+				if (!current || !editor.current) return;
+				fieldError = errorReason(error);
+				editor.refuse(error);
+			}
+		);
+		return () => {
+			current = false;
+		};
+	});
 
 	// Список бланков с подстановкой договора меняется и после импорта, отмены и замены блока кодом.
 	$effect(() => {
@@ -70,7 +112,7 @@
 		let current = true;
 		info = null;
 		infoError = null;
-		void getDocumentTermsOrNull().then(
+		infoRequest = getDocumentTermsOrNull().then(
 			(result) => {
 				if (!current || !editor.current) return;
 				info = result;
@@ -102,7 +144,7 @@
 	});
 
 	function begin() {
-		if (editor.selected !== 'page' && sheet && info) {
+		if (editor.selected !== 'page' && sheet && info && fields) {
 			showProperties();
 			void sheet.begin(editor.selected);
 		}
@@ -182,17 +224,46 @@
 		const offs = [
 			registerHotkey(workspaceKeys.value.undo, undo),
 			registerHotkey('Mod+Shift+Z', redo),
-			registerHotkey('Mod+Y', redo),
-			registerHotkey('Escape', () => sheet?.cancel(), {
-				allowInFields: true,
-				when: () =>
-					!!(sheet?.active || sheet?.starting) &&
-					!sheet?.saving &&
-					(propertyPane?.contains(document.activeElement) ||
-						!document.activeElement?.matches('input,textarea,select,[contenteditable]'))
-			})
+			registerHotkey('Mod+Y', redo)
 		];
 		return () => offs.forEach((off) => off());
+	});
+
+	// Диалог, меню или список могут исчезнуть раньше всплытия их же Esc.
+	// Запоминаем владельца при захвате, не меняя горячие клавиши других экранов.
+	let previewPane: HTMLElement;
+	$effect(() => {
+		const owned = new WeakSet<KeyboardEvent>();
+		function capture(e: KeyboardEvent) {
+			if (e.key === 'Escape' && (layers.blocking || sheet?.asking)) owned.add(e);
+		}
+		function escape(e: KeyboardEvent) {
+			if (
+				!sheet ||
+				(!sheet.active && !sheet.starting) ||
+				sheet.saving ||
+				e.repeat ||
+				e.defaultPrevented ||
+				owned.has(e) ||
+				layers.blocking ||
+				!matchShortcut(e, 'Escape')
+			)
+				return;
+			if (
+				isEditableTarget(e.target) &&
+				(!(e.target instanceof Element) ||
+					(!propertyPane.contains(e.target) && !previewPane.contains(e.target)))
+			)
+				return;
+			e.preventDefault();
+			sheet.cancel();
+		}
+		window.addEventListener('keydown', capture, true);
+		window.addEventListener('keydown', escape);
+		return () => {
+			window.removeEventListener('keydown', capture, true);
+			window.removeEventListener('keydown', escape);
+		};
 	});
 
 	/** The texts of a file the document does not take; null: nothing to show. */
@@ -252,11 +323,149 @@
 				if (ed !== editor || !ed.current || orderId !== source || draft.revision !== expected)
 					return;
 				ed.select(path, { row, part });
-				if (blockAt(ed.template, path)?.body.type === 'typst_code') showProperties();
 			},
 			{ template: shown, path }
 		);
 	}
+
+	const source = $derived(selected && fields ? resolveText(shown, selected, fields) : null);
+	const terms = $derived(sheet?.terms);
+	const termsLabel = $derived(
+		terms?.group === 'issue' ? ru.settings.issueTerms : ru.settings.intakeTerms
+	);
+	const origin = $derived(sheet?.originPath ?? editor.selected);
+	let spot = $state.raw<{ origin: BlockPath; role: EditorRegion['role']; page: number } | null>(
+		null
+	);
+	const inline = $derived(
+		!locked && source && spot?.origin === origin && spot ? { ...spot, target: source } : null
+	);
+
+	// Одна непрерывная правка исходного выражения, в том числе при паузе
+	// автосохранения. Не переносим адреса после смены поля или состава модели.
+	let recent: HTMLInputElement | HTMLTextAreaElement | undefined;
+	let typing: { model: Template; target: TextTarget } | null = null;
+	$effect.pre(() => {
+		void origin;
+		typing = null;
+		recent = undefined;
+	});
+	function changeText(at: SheetTarget, value: string) {
+		if (!sheet || !fields || locked || busy || sheet.mode === 'terms') return;
+		const target =
+			typing?.model === shown && sameTarget(typing.target, at)
+				? typing.target
+				: resolveText(shown, at, fields);
+		if (!target) return;
+		const next = replaceText(shown, target, value);
+		if (sheet.active) sheet.stage(next);
+		else editor.edit(next, at.path.join('.') + '.text');
+		typing = { target, model: sheet.template };
+	}
+
+	// Сохранение выражения меняет версию шаблона и перечень бланков.
+	// Ждём обновления после flush, даже когда перед ним справка уже была.
+	async function waitForInfo() {
+		await tick();
+		if (!info) await infoRequest;
+		return !!info;
+	}
+
+	async function openField(
+		at: SheetTarget,
+		group?: TermsGroup,
+		place?: { role: EditorRegion['role']; page: number }
+	) {
+		const draft = sheet;
+		const ed = editor;
+		if (!draft || !fields || !ed.current || !ed.canEdit || busy) return;
+		const code = blockAt(shown, at.path)?.body.type === 'typst_code';
+		const resume =
+			draft.active && selected && sameTarget(selected, at) && draft.terms?.group === group;
+		if (!resume) {
+			const version = draft.revision + (draft.active ? 1 : 0);
+			const order = orderId;
+			const model = shown;
+			if (draft.active) {
+				ed.transition(
+					() => {
+						if (ed === editor && orderId === order && draft.revision === version)
+							void openField(at, group, place);
+					},
+					{ template: model, path: at.path }
+				);
+				return;
+			}
+			ed.select(at.path, { part: at.part, row: at.row });
+			if (
+				!(await draft.begin(at.path, group, waitForInfo)) ||
+				editor !== ed ||
+				!ed.current ||
+				orderId !== order
+			)
+				return;
+		}
+		if (!draft.originPath) return;
+		if (code || !place) {
+			showProperties();
+			await tick();
+			if (editor === ed && draft.active && !draft.asking)
+				propertyPane.querySelector('textarea')?.focus();
+		} else {
+			spot = { ...place, origin: draft.originPath };
+			pane = 'preview';
+			if (resume) {
+				await tick();
+				previewPane.querySelector<HTMLElement>('textarea,input')?.focus();
+			}
+		}
+	}
+
+	function editRegion(region: EditorRegion, revision: number, page: number, expression = false) {
+		if (!sheet || !fields || revision !== sheet.revision) return;
+		const target = resolveText(shown, region, fields);
+		if (!target && blockAt(shown, region.path)?.body.type !== 'typst_code') {
+			selectRegion(region, revision);
+			return;
+		}
+		void openField(region, expression ? undefined : target?.group, { role: region.role, page });
+	}
+
+	setContext<SheetText>(SHEET_TEXT, {
+		get fields() {
+			return fields;
+		},
+		get enabled() {
+			return !!info && !locked && !busy;
+		},
+		get path() {
+			const path = sheet?.path ?? editor.selected;
+			return path === 'page' ? null : path;
+		},
+		change: changeText,
+		open: (at, group) => void openField(at, group)
+	});
+
+	// При отзыве права остальной редактор недоступен. Поле вне inert
+	// оставляет возможность забрать свой ввод до явной отмены.
+	function rememberField(event: Event) {
+		const el = event.target;
+		if (
+			el instanceof HTMLTextAreaElement ||
+			(el instanceof HTMLInputElement &&
+				el.type === 'text' &&
+				!el.inputMode &&
+				!el.matches('[role=combobox]'))
+		)
+			recent = el;
+	}
+	const recovery = $derived.by(() => {
+		if (!locked || !editor.current || (!sheet?.active && !editor.unsaved)) return null;
+		if (terms) return terms.value.text;
+		const at = sheet?.path ?? editor.selected;
+		if (at === 'page') return null;
+		return recoverText(shown, at, selected, recent?.isConnected ? recent.value : null);
+	});
 
 	const errorBlock = $derived.by(() => {
 		for (const { place } of editor.diagnostics) {
@@ -401,16 +610,23 @@
 					>
 				{/snippet}
 			</Callout>
-		{:else if infoError}
+			{#if recovery !== null}<Textarea
+					label={t.sheetCopy}
+					readonly
+					value={recovery}
+					minRows={2}
+					maxRows={5}
+				/>{/if}
+		{:else if infoError || fieldError}
 			<Callout tone="danger"
-				>{infoError}
+				>{infoError ?? fieldError}
 				{#snippet actions()}
 					<Button size="sm" onclick={() => reload++}>{ru.common.retry}</Button>
 				{/snippet}
 			</Callout>
 		{/if}
 		{#if sheet}
-			<SheetConfirmation draft={sheet} {orderId} canEdit={editor.canEdit} />
+			<SheetConfirmation draft={sheet} {orderId} {info} canEdit={editor.canEdit} />
 		{/if}
 		{#if editor.printWarning}
 			<Callout tone="warning" title={t.printWarning}>
@@ -456,14 +672,22 @@
 		>
 			<BlockList bind:this={blockList} {editor} />
 		</section>
-		<section class="pane preview" class:shown={pane === 'preview'} aria-label={t.preview}>
+		<section
+			class="pane preview"
+			bind:this={previewPane}
+			oninputcapture={rememberField}
+			class:shown={pane === 'preview'}
+			aria-label={t.preview}
+		>
 			<TemplatePreview
 				{kind}
 				template={shown}
 				draft={sheet}
 				onmoved={(...args) => blockList.movedOnSheet(...args)}
 				onselect={sheet ? selectRegion : undefined}
-				enabled={!locked && !busy && !!info}
+				enabled={!locked && !busy && !!info && !!fields}
+				onedit={sheet ? editRegion : undefined}
+				{inline}
 				{selected}
 				revision={sheet?.revision}
 				termsDraft={sheet?.terms}
@@ -474,11 +698,23 @@
 				}}
 				ondiagnostics={(d) => (editor.diagnostics = d)}
 			>
-				{#snippet actions()}
+				{#snippet actions(region: EditorRegion, page: number)}
 					{#if selectedName}
 						<span class="selection" role="status">{selectedName}</span>
-						{#if sheet && !sheet.active && !coding && (!desktop || !propertiesOpen)}
-							<Button size="sm" onclick={begin}>{t.editSheet}</Button>
+						{#if sheet && !sheet.active && (!desktop || !propertiesOpen)}
+							<Button
+								size="sm"
+								onclick={() => (coding ? editRegion(region, sheet!.revision, page) : begin())}
+								>{t.editSheet}</Button
+							>
+							{#if source?.mode === 'terms'}
+								<Button size="sm" onclick={() => editRegion(region, sheet!.revision, page, true)}
+									>{t.editSource}</Button
+								>
+							{/if}
+							{#if source}
+								<TermsButtons template={shown} part={source.part} row={source.row} />
+							{/if}
 						{/if}
 					{/if}
 				{/snippet}
@@ -490,22 +726,52 @@
 			class:shown={desktop ? propertiesOpen : pane === 'properties'}
 			aria-label={t.properties}
 			bind:this={propertyPane}
-			inert={locked || busy || sheet?.mode === 'terms'}
+			oninputcapture={rememberField}
+			inert={locked || busy || (!!sheet && !fields)}
 		>
-			{#if sheet && !sheet.active && info && !coding && editor.selected !== 'page'}
+			{#if sheet && !sheet.active && info && editor.selected !== 'page'}
 				<div class="begin">
 					<Button size="sm" onclick={begin}>{t.editSheet}</Button>
 					<span>{t.sheetHelp}</span>
 				</div>
 			{/if}
-			{#key sheet?.active}
-				<Properties editor={properties} />
-			{/key}
+			{#if terms && sheet}
+				{@const draft = sheet}
+				{@const current = terms}
+				<div class="contract">
+					<Textarea
+						label={termsLabel}
+						minRows={5}
+						maxRows={14}
+						bind:value={
+							() => current.value.text,
+							(text) => draft.stageTerms({ ...current, value: { ...current.value, text } })
+						}
+					/>
+					<Switch
+						label={ru.settings.termsFormatted(termsLabel)}
+						bind:checked={
+							() => current.value.formatted,
+							(formatted) =>
+								draft.stageTerms({ ...current, value: { ...current.value, formatted } })
+						}
+					/>
+				</div>
+			{:else}
+				{#key sheet?.active}
+					<Properties editor={properties} />
+				{/key}
+			{/if}
 		</section>
 	</div>
 </div>
 
 <style>
+	.contract {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-3);
+	}
 	.editor {
 		display: flex;
 		flex-direction: column;

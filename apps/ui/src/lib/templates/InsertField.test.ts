@@ -29,3 +29,20 @@ describe('InsertField', () => {
 		expect(await screen.findByText('Код ячейки')).toBeTruthy();
 	});
 });
+
+it('вставляет подстановку после CRLF по положению каретки видимого текста', async () => {
+	const field = document.createElement('textarea');
+	field.value = 'а\r\nбв';
+	field.setSelectionRange(2, 3);
+	const onchange = vi.fn((v: string) => {
+		field.value = v;
+	});
+	render(InsertField, {
+		props: { kind: 'cell_sticker', target: field, value: 'а\r\nбв', onchange }
+	});
+	await userEvent.click(screen.getByRole('button', { name: 'Вставить поле' }));
+	await userEvent.type(screen.getByRole('combobox', { name: 'Поле' }), 'код');
+	await userEvent.click(await screen.findByText('Код ячейки'));
+	expect(onchange).toHaveBeenCalledWith('а\r\n{ячейка.код}в');
+	expect(field.selectionStart).toBe('а\n{ячейка.код}'.length);
+});

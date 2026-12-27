@@ -15,6 +15,7 @@
 	import PatternProps from './props/PatternProps.svelte';
 	import QrProps from './props/QrProps.svelte';
 	import SignaturesProps from './props/SignaturesProps.svelte';
+	import SpacingProps from './props/SpacingProps.svelte';
 	import SpacerProps from './props/SpacerProps.svelte';
 	import TextProps from './props/TextProps.svelte';
 	import TypstCodeProps from './props/TypstCodeProps.svelte';
@@ -60,6 +61,9 @@
 				<CopyLabelProps {editor} path={selected} />
 			{:else if block.body.type === 'typst_code'}
 				<TypstCodeProps {editor} path={selected} />
+			{/if}
+			{#if editor.sheet && ['text', 'fields', 'signatures'].includes(block.body.type)}
+				<SpacingProps {editor} path={selected} />
 			{/if}
 			{#if block.body.type !== 'typst_code'}
 				<CopiesField {editor} path={selected} />

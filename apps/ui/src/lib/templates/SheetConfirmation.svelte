@@ -6,18 +6,36 @@
 	import Dialog from '#lib/ui/Dialog.svelte';
 	import Textarea from '#lib/ui/Textarea.svelte';
 	import type { SheetDraft } from './sheet-draft.svelte.js';
+	import type { DocumentTermsInfo } from '$api/DocumentTermsInfo';
+	import { documentName } from '#lib/print/print.svelte.js';
 	import TemplatePreview from './TemplatePreview.svelte';
 
-	let { draft, orderId, canEdit }: { draft: SheetDraft; orderId: number | null; canEdit: boolean } =
-		$props();
+	let {
+		draft,
+		orderId,
+		canEdit,
+		info
+	}: {
+		info: DocumentTermsInfo | null;
+		draft: SheetDraft;
+		orderId: number | null;
+		canEdit: boolean;
+	} = $props();
 	const t = ru.templates;
 	let comparing = $state(false);
 	const conflict = $derived(draft.conflict);
+	const group = $derived(draft.terms?.group);
+	const kinds = $derived(
+		group && info?.[`${group}_kinds`].map((kind) => `«${documentName(kind)}»`).join(', ')
+	);
 </script>
 
 {#if draft.active || draft.starting}
 	<div class="confirmation">
 		<strong>{t.sheetDraft}</strong>
+		{#if group}
+			<strong>{group === 'intake' ? ru.settings.intakeTerms : ru.settings.issueTerms}</strong>
+		{/if}
 		<Button
 			size="sm"
 			icon={Check}
@@ -33,6 +51,10 @@
 			disabled={draft.saving}
 			onclick={draft.cancel}>{t.sheetCancel}</Button
 		>
+		{#if group && info}
+			<span>{kinds ? ru.settings.termsUsage(kinds) : ru.settings.noTermsUsage}</span>
+			{#if info.has_custom_code}<span>{ru.settings.termsCustomCode}</span>{/if}
+		{/if}
 		{#if conflict}
 			<span role="alert"
 				>{conflict.mode === 'template' ? t.conflictTitle : ru.settings.termsChanged}</span

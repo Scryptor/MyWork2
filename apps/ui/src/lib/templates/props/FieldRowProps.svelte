@@ -2,24 +2,25 @@
      and «Удалить строку». Typed text makes one step to undo per pause. -->
 <script lang="ts">
 	import Trash2 from '@lucide/svelte/icons/trash-2';
-	import type { DocumentKind } from '$api/DocumentKind';
+	import type { Template } from '$api/Template';
 	import type { FieldRow } from '$api/FieldRow';
 	import { ru } from '#lib/i18n/ru.js';
 	import IconButton from '#lib/ui/IconButton.svelte';
 	import Switch from '#lib/ui/Switch.svelte';
 	import Textarea from '#lib/ui/Textarea.svelte';
 	import TextInput from '#lib/ui/TextInput.svelte';
+	import TermsButtons from '../TermsButtons.svelte';
 	import InsertField from '../InsertField.svelte';
 
 	let {
-		kind,
+		template,
 		row,
 		number,
 		onchange,
 		onremove
 	}: {
 		/** The document the template is of. */
-		kind: DocumentKind;
+		template: Template;
 		row: FieldRow;
 		/** The place of the row in the list, from 1. */
 		number: number;
@@ -45,12 +46,13 @@
 		bind:value={() => row.value, (v) => onchange({ value: v }, 'value')}
 	/>
 	<InsertField
-		{kind}
+		kind={template.kind}
 		name={row.label || t.fieldRow(number)}
 		target={valueField}
 		value={row.value}
 		onchange={(v) => onchange({ value: v }, 'value')}
 	/>
+	<TermsButtons {template} part="value" row={number - 1} />
 	<Switch
 		label={t.hideIfEmpty}
 		bind:checked={() => row.hide_if_empty, (v) => onchange({ hide_if_empty: v })}

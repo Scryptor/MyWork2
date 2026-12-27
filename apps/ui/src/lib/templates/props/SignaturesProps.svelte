@@ -1,6 +1,7 @@
 <!-- The properties of the signatures: the text under the left and under the right line. -->
 <script lang="ts">
 	import TextInput from '#lib/ui/TextInput.svelte';
+	import TermsButtons from '../TermsButtons.svelte';
 	import InsertField from '../InsertField.svelte';
 	import { ru } from '#lib/i18n/ru.js';
 	import type { TemplateEditor } from '../editor.svelte.js';
@@ -38,6 +39,7 @@
 				value={body.left}
 				onchange={(v) => set({ left: v }, 'left')}
 			/>
+			<TermsButtons template={editor.template} part="signature_left" />
 		</div>
 		<div class="one">
 			<TextInput
@@ -53,6 +55,7 @@
 				value={body.right}
 				onchange={(v) => set({ right: v }, 'right')}
 			/>
+			<TermsButtons template={editor.template} part="signature_right" />
 		</div>
 	</div>
 {/if}

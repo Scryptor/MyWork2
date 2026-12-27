@@ -9,6 +9,7 @@
 	import Switch from '#lib/ui/Switch.svelte';
 	import Textarea from '#lib/ui/Textarea.svelte';
 	import type { TemplateEditor } from '../editor.svelte.js';
+	import TermsButtons from '../TermsButtons.svelte';
 	import InsertField from '../InsertField.svelte';
 	import type { BlockPath } from '../ops.js';
 	import { blockProps } from './block-props.svelte.js';
@@ -48,6 +49,7 @@
 			value={body.text}
 			onchange={(v) => set({ text: v }, 'text')}
 		/>
+		<TermsButtons template={editor.template} part="text" />
 		<NumberField
 			label={t.textSize}
 			hint={t.textSizeHint(formatMm(editor.template.font_size_pt))}

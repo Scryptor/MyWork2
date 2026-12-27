@@ -16,6 +16,7 @@
 		revision,
 		enabled,
 		onselect,
+		onedit,
 		ondrag,
 		onhold,
 		oncancel,
@@ -29,6 +30,7 @@
 		revision: number;
 		enabled: boolean;
 		onselect: (region: EditorRegion) => void;
+		onedit?: (region: EditorRegion) => void;
 		ondrag?: (region: EditorRegion, delta: Delta, drop: boolean) => void;
 		onhold?: (active: boolean) => void;
 		oncancel?: () => void;
@@ -86,6 +88,24 @@
 	}
 
 	let skipClick = false;
+	function edit(event: KeyboardEvent | MouseEvent, region: EditorRegion) {
+		if (!onedit || !enabled || !regions.includes(region) || event.defaultPrevented) return;
+		if (event instanceof KeyboardEvent) {
+			if (
+				event.key !== 'Enter' ||
+				event.repeat ||
+				event.isComposing ||
+				event.altKey ||
+				event.ctrlKey ||
+				event.metaKey ||
+				event.shiftKey
+			)
+				return;
+			event.preventDefault();
+			onedit(region);
+		} else if (!skipClick) onedit(hit(event, region));
+	}
+
 	function select(event: MouseEvent, region: EditorRegion) {
 		if (!enabled || !regions.includes(region) || (event.detail && skipClick)) return;
 		// В WebKit щелчок мышью не всегда передаёт фокус кнопке.
@@ -181,6 +201,8 @@
 				onpointercancel={cancel}
 				onlostpointercapture={cancel}
 				onclick={(event) => select(event, region)}
+				ondblclick={(event) => edit(event, region)}
+				onkeydown={(event) => edit(event, region)}
 			></button>
 		{/each}
 		{#if outlines.length}

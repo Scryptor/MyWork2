@@ -393,7 +393,7 @@ it('после 403 проверяет право, удерживает отка�
 	expect(api.saveTemplate).toHaveBeenCalledTimes(2);
 });
 
-it('отключает режим листа для старого сервера, наклеек и блока Typst', async () => {
+it('отключает лист у старого сервера и наклеек, для Typst разрешает только правку шаблона', async () => {
 	const standalone = createTemplateEditor(initial, { termsInfo: null });
 	expect(standalone.sheet).toBeNull();
 	standalone.dispose();
@@ -409,7 +409,8 @@ it('отключает режим листа для старого сервер�
 		blocks: [{ copies: 'both', body: { type: 'typst_code', code: '#code' } }]
 	};
 	ed = createTemplateEditor({ ...initial, template: code }, { termsInfo: info });
-	expect(await ed.sheet!.begin([0])).toBe(false);
+	expect(await ed.sheet!.begin([0], 'issue')).toBe(false);
+	expect(await ed.sheet!.begin([0])).toBe(true);
 });
 
 it('после 403 в старом режиме не отправляет ту же правку при уходе и завершении очередей', async () => {
@@ -717,3 +718,36 @@ it.each(['stay', 'discard', 'cancel', 'session'] as const)(
 		else expect(draft.active).toBe(false);
 	}
 );
+
+it('возврат в поле к исходному договору HTML с CRLF не создаёт запись', async () => {
+	const { draft } = open();
+	const original = '  <p>Первые</p>\r\nВторые\r\n';
+	getSettings.mockResolvedValueOnce({ issue_terms: original, issue_terms_formatted: false });
+	await draft.begin([0], 'issue');
+	draft.stageTerms({ group: 'issue', value: { text: 'Другой', formatted: false } });
+	draft.stageTerms({
+		group: 'issue',
+		value: { text: '  <p>Первые</p>\nВторые\n', formatted: false }
+	});
+	expect(draft.terms?.value.text).toBe(original);
+	draft.validate(draft.revision, true);
+	expect(await draft.confirm()).toBe(true);
+	expect(updateSettings).not.toHaveBeenCalled();
+});
+
+it('отмена или отказ при обновлении списка бланков не открывает договор поздним ответом', async () => {
+	const { draft } = open();
+	const gate = Promise.withResolvers<boolean>();
+	getSettings.mockResolvedValue({ issue_terms: 'Сохранено', issue_terms_formatted: false });
+	const pending = draft.begin([0], 'issue', () => gate.promise);
+	await vi.runAllTimersAsync();
+	expect(draft.starting).toBe(true);
+	draft.cancel();
+	gate.resolve(true);
+	expect(await pending).toBe(false);
+	expect(await draft.begin([0], 'issue', async () => false)).toBe(false);
+	expect(getSettings).not.toHaveBeenCalled();
+	expect(draft.active).toBe(false);
+	expect(await draft.begin([0], 'issue', async () => true)).toBe(true);
+	expect(draft.terms?.value.text).toBe('Сохранено');
+});
