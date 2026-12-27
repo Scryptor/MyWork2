@@ -2,9 +2,11 @@
 mod common;
 
 use common::{admin, cores, sample_new_order};
+use mw_core::CoreError;
 use mw_core::health::verify;
+use mw_db::entity::cash_entry;
 use mw_domain::money::Money;
-use sea_orm::ConnectionTrait;
+use sea_orm::{ConnectionTrait, EntityTrait};
 
 #[tokio::test]
 async fn inconsistent_cash_payment_is_reported_without_repair() {
@@ -15,18 +17,30 @@ async fn inconsistent_cash_payment_is_reported_without_repair() {
         order.request_key = Some(uuid::Uuid::new_v4().to_string());
         t.core.create_order(&admin(), order).await.unwrap();
         verify(t.core.db(), dir.path()).await.unwrap();
-        t.core
-            .db()
-            .execute_unprepared("UPDATE cash_entries SET amount=1")
-            .await
-            .unwrap();
-        assert!(verify(t.core.db(), dir.path()).await.is_err());
-        t.core
-            .db()
-            .execute_unprepared("DELETE FROM cash_entries")
-            .await
-            .unwrap();
-        assert!(verify(t.core.db(), dir.path()).await.is_err());
+        let db = t.core.db();
+        for sql in [
+            "UPDATE cash_entries SET amount=1",
+            "DELETE FROM cash_entries",
+        ] {
+            assert_eq!(db.execute_unprepared(sql).await.unwrap().rows_affected(), 1);
+            let before = cash_entry::Entity::find().all(db).await.unwrap();
+            assert!(
+                matches!(
+                    verify(db, dir.path()).await,
+                    Err(CoreError::Unavailable(
+                        "Не совпадают операции кассы и платежи заказов"
+                    ))
+                ),
+                "{}: {sql}",
+                t.label
+            );
+            assert_eq!(
+                cash_entry::Entity::find().all(db).await.unwrap(),
+                before,
+                "{}: {sql}",
+                t.label
+            );
+        }
     }
 }
 

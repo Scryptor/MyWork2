@@ -234,6 +234,7 @@ async fn check_restored(env: &Env, files_a: &[String], files_ab: &[String], safe
     close(core, db).await;
 }
 
+// Для PostgreSQL отказ одинаков во всех файловых сценариях. Проверяем его в catalog_survives_restore.
 async fn refusal(env: &Env) {
     let (core, _db) = env.open().await;
     match core.request_restore(&admin(), "x").await.unwrap_err() {
@@ -280,11 +281,7 @@ async fn catalog_survives_restore() -> Result<(), CoreError> {
 async fn handoffs_survive_restore() -> Result<(), CoreError> {
     use mw_db::entity::{audit_log, order_handoff};
 
-    for env in envs().await {
-        if !env.sqlite() {
-            refusal(&env).await;
-            continue;
-        }
+    for env in envs().await.into_iter().filter(Env::sqlite) {
         let p = prepare(&env).await;
         let kept = order_handoff::Entity::find()
             .all(&p.db)
@@ -317,11 +314,7 @@ async fn handoffs_migrate_when_restoring_an_old_backup() -> Result<(), CoreError
     use mw_domain::status::StatusKind;
     use sea_orm::{ActiveModelTrait, Set};
 
-    for env in envs().await {
-        if !env.sqlite() {
-            refusal(&env).await;
-            continue;
-        }
+    for env in envs().await.into_iter().filter(Env::sqlite) {
         // Старая программа сохранила выданный заказ и два события в журнале.
         let db = mw_db::connect(&mw_db::sqlite_url(&env.data.join("mywork.db"))).await?;
         mw_db::migrate_up_to(&db, 34).await?;
@@ -487,11 +480,7 @@ async fn workfiles_survive_interrupted_restore_without_copying_them() {
 
 #[tokio::test]
 async fn a_copy_without_the_missing_count_is_restored() {
-    for env in envs().await {
-        if !env.sqlite() {
-            refusal(&env).await;
-            continue;
-        }
+    for env in envs().await.into_iter().filter(Env::sqlite) {
         let p = prepare(&env).await;
         let path = env.backups().join(&p.name).join("mywork-backup.json");
         let mut manifest: serde_json::Value =
@@ -512,11 +501,7 @@ async fn a_copy_without_the_missing_count_is_restored() {
 
 #[tokio::test]
 async fn restore_brings_back_the_base_and_the_files() {
-    for env in envs().await {
-        if !env.sqlite() {
-            refusal(&env).await;
-            continue;
-        }
+    for env in envs().await.into_iter().filter(Env::sqlite) {
         let p = prepare(&env).await;
         let pending = p.core.request_restore(&admin(), &p.name).await.unwrap();
         assert_eq!(pending.copy.name, p.name);
@@ -550,11 +535,7 @@ async fn restore_brings_back_the_base_and_the_files() {
 #[tokio::test]
 async fn an_interrupted_restore_finishes_on_the_next_start() {
     for stop in [RestoreStop::AfterCopied, RestoreStop::AfterMovedAside] {
-        for env in envs().await {
-            if !env.sqlite() {
-                refusal(&env).await;
-                continue;
-            }
+        for env in envs().await.into_iter().filter(Env::sqlite) {
             let p = prepare(&env).await;
             p.core.request_restore(&admin(), &p.name).await.unwrap();
             let data = env.data.clone();
@@ -573,11 +554,7 @@ async fn an_interrupted_restore_finishes_on_the_next_start() {
 
 #[tokio::test]
 async fn a_damaged_or_newer_copy_is_not_restored() {
-    for env in envs().await {
-        if !env.sqlite() {
-            refusal(&env).await;
-            continue;
-        }
+    for env in envs().await.into_iter().filter(Env::sqlite) {
         let p = prepare(&env).await;
         let who = admin();
         let copy_db = env.backups().join(&p.name).join("mywork.db");
@@ -698,11 +675,7 @@ async fn a_vanished_copy_is_a_failed_restore() {
 
 #[tokio::test]
 async fn cancel_and_delete_with_a_pending_restore() {
-    for env in envs().await {
-        if !env.sqlite() {
-            refusal(&env).await;
-            continue;
-        }
+    for env in envs().await.into_iter().filter(Env::sqlite) {
         let p = prepare(&env).await;
         let who = admin();
         p.core.request_restore(&who, &p.name).await.unwrap();
@@ -934,11 +907,7 @@ async fn make_copy_of_three_from_one(core: &Core) -> String {
 /// появилась новая база: следующий запуск отказывает и страховочную базу не затирает.
 #[tokio::test]
 async fn a_new_base_after_a_broken_step_two_never_replaces_the_safety_copy() {
-    for env in envs().await {
-        if !env.sqlite() {
-            refusal(&env).await;
-            continue;
-        }
+    for env in envs().await.into_iter().filter(Env::sqlite) {
         let p = prepare(&env).await;
         p.core.request_restore(&admin(), &p.name).await.unwrap();
         let data = env.data.clone();
@@ -978,11 +947,7 @@ async fn a_new_base_after_a_broken_step_two_never_replaces_the_safety_copy() {
 
 #[tokio::test]
 async fn a_foreign_database_after_step_two_stays_untouched_until_moved_away() {
-    for env in envs().await {
-        if !env.sqlite() {
-            refusal(&env).await;
-            continue;
-        }
+    for env in envs().await.into_iter().filter(Env::sqlite) {
         let p = prepare(&env).await;
         p.core.request_restore(&admin(), &p.name).await.unwrap();
         close(p.core, p.db).await;
@@ -1020,11 +985,7 @@ async fn a_foreign_database_after_step_two_stays_untouched_until_moved_away() {
 
 #[tokio::test]
 async fn choosing_a_copy_does_not_replace_a_pending_request_or_foreign_staging() {
-    for env in envs().await {
-        if !env.sqlite() {
-            refusal(&env).await;
-            continue;
-        }
+    for env in envs().await.into_iter().filter(Env::sqlite) {
         let p = prepare(&env).await;
         let at = p.core.now();
         let path = env.backups().join(&p.name);
@@ -1057,11 +1018,7 @@ async fn choosing_a_copy_does_not_replace_a_pending_request_or_foreign_staging()
 
 #[tokio::test]
 async fn restore_rejects_an_incomplete_manual_copy_before_replacing_the_database() {
-    for env in envs().await {
-        if !env.sqlite() {
-            refusal(&env).await;
-            continue;
-        }
+    for env in envs().await.into_iter().filter(Env::sqlite) {
         let p = prepare(&env).await;
         let copy = env.backups().join(&p.name);
         std::fs::remove_file(copy.join("attachments").join(&p.files_a[0])).unwrap();
@@ -1077,11 +1034,7 @@ async fn restore_rejects_an_incomplete_manual_copy_before_replacing_the_database
 /// подключение создало бы пустую базу.
 #[tokio::test]
 async fn a_restore_without_the_base_in_place_is_not_a_success() {
-    for env in envs().await {
-        if !env.sqlite() {
-            refusal(&env).await;
-            continue;
-        }
+    for env in envs().await.into_iter().filter(Env::sqlite) {
         let p = prepare(&env).await;
         p.core.request_restore(&admin(), &p.name).await.unwrap();
         let data = env.data.clone();
@@ -1106,11 +1059,7 @@ async fn a_restore_without_the_base_in_place_is_not_a_success() {
 /// одинаковом имени берётся копия выбранной папки.
 #[tokio::test]
 async fn the_safety_copy_is_listed_with_a_folder_of_own() {
-    for env in envs().await {
-        if !env.sqlite() {
-            refusal(&env).await;
-            continue;
-        }
+    for env in envs().await.into_iter().filter(Env::sqlite) {
         let who = admin();
         let (core, db) = env.open().await;
         core.create_order(&who, sample_new_order()).await.unwrap();
@@ -1204,11 +1153,7 @@ async fn the_safety_copy_is_listed_with_a_folder_of_own() {
 /// молча отменило бы новый запрос.
 #[tokio::test]
 async fn a_new_request_clears_the_last_result() {
-    for env in envs().await {
-        if !env.sqlite() {
-            refusal(&env).await;
-            continue;
-        }
+    for env in envs().await.into_iter().filter(Env::sqlite) {
         let p = prepare(&env).await;
         let who = admin();
         p.core.request_restore(&who, &p.name).await.unwrap();
@@ -1328,11 +1273,7 @@ async fn resumed_placement_checks_both_staged_and_already_moved_files() {
 
 #[tokio::test]
 async fn restored_database_does_not_revive_a_revoked_session_even_after_a_restart() {
-    for env in envs().await {
-        if !env.sqlite() {
-            refusal(&env).await;
-            continue;
-        }
+    for env in envs().await.into_iter().filter(Env::sqlite) {
         let (core, db) = env.open().await;
         let role_id = role_id_by_name(&core, "Администратор").await;
         core.create_user(
@@ -1376,11 +1317,7 @@ async fn restored_database_does_not_revive_a_revoked_session_even_after_a_restar
 async fn backup_preserves_verified_balance_and_audit_entry() -> Result<(), CoreError> {
     use mw_db::entity::audit_log;
     use mw_domain::money::Money;
-    for env in envs().await {
-        if !env.sqlite() {
-            refusal(&env).await;
-            continue;
-        }
+    for env in envs().await.into_iter().filter(Env::sqlite) {
         let (core, db) = env.open().await;
         core.import_bundle(&admin(), sample_bundle(), mw_core::ImportMode::IntoEmpty)
             .await?;
@@ -1419,11 +1356,7 @@ async fn restored_cash_keeps_refund_reversal_and_replay_keys() -> Result<(), Cor
     use mw_core::{CashCommand, CashFilter, CashOperation};
     use mw_domain::{money::Money, payment::PaymentMethod};
     let rub = Money::from_rubles;
-    for env in envs().await {
-        if !env.sqlite() {
-            refusal(&env).await;
-            continue;
-        }
+    for env in envs().await.into_iter().filter(Env::sqlite) {
         let (core, db) = env.open().await;
         let actor = admin();
         let mut new = sample_new_order();
@@ -1534,11 +1467,7 @@ async fn regular_copies_keep_accepted_order_files_left_in_drafts() -> Result<(),
 async fn explorer_files_do_not_damage_a_copy() -> Result<(), CoreError> {
     use std::fs;
     for old in [false, true] {
-        for env in envs().await {
-            if !env.sqlite() {
-                refusal(&env).await;
-                continue;
-            }
+        for env in envs().await.into_iter().filter(Env::sqlite) {
             let (core, db) = env.open().await;
             let file = "attachments/orders/1/a.pdf";
             fs::create_dir_all(env.data.join("attachments/orders/1")).unwrap();
@@ -1569,11 +1498,7 @@ async fn explorer_files_do_not_damage_a_copy() -> Result<(), CoreError> {
 async fn accepted_diagnostics_survive_restore_with_original_and_history() -> Result<(), CoreError> {
     use mw_core::{DiagnosticDecision, DiagnosticFilter};
     use mw_db::entity::diagnostic;
-    for env in envs().await {
-        if !env.sqlite() {
-            refusal(&env).await;
-            continue;
-        }
+    for env in envs().await.into_iter().filter(Env::sqlite) {
         let (core, db) = env.open().await;
         let a = admin();
         let order = core.create_order(&a, sample_new_order()).await?;

@@ -7,7 +7,7 @@ use mw_core::{Actor, CoreError, DatabaseKind, NewClient};
 use mw_domain::permission::{Permission, PermissionSet};
 use mw_legacy::fixture::FIXTURE_SMS_TOKEN;
 use mw_legacy::fixture::FixtureVersion::{self, V30, V32};
-use mw_legacy::{LegacyError, Severity, WarningCode, import_folder};
+use mw_legacy::{ImportReport, LegacyError, Severity, WarningCode, import_folder};
 
 type Res = Result<(), Box<dyn std::error::Error>>;
 
@@ -221,7 +221,9 @@ async fn stock_photos_without_an_item_are_kept_and_reported() -> Res {
 async fn v32_files_and_warnings_round_trip() -> Res {
     for t in cores().await {
         let (src, data) = (fixture_dir(V32).await, tempfile::tempdir()?);
+        let before = hash_tree(src.path());
         let r = import_folder(&t.core, &admin(), &options(src.path(), data.path(), false)).await?;
+        assert_eq!(hash_tree(src.path()), before, "{}", t.label);
         let att = data.path().join("attachments");
         assert_eq!(
             std::fs::read(att.join("orders/1/docs/act.pdf"))?,
@@ -272,6 +274,12 @@ async fn v32_files_and_warnings_round_trip() -> Res {
             "{}",
             t.label
         );
+
+        // Эти проверки только читают результат одного и того же переноса.
+        sms_token_is_never_stored_and_summary_has_no_personal_data(&t, &r).await?;
+        builtin_roles_stay_next_to_the_legacy_groups(&t, &r).await?;
+        masters_become_users_and_a_legacy_user_with_the_name_is_marked(&t, &r).await?;
+        dictionaries_are_written_in_the_order_of_use(&t, &r).await?;
     }
     Ok(())
 }
@@ -366,73 +374,51 @@ async fn v32_stock_round_trip() -> Res {
             "{label}"
         );
         assert!(r.summary_text().contains("позиций склада — 4"));
+        imported_client_files_are_listed_as_attachments(&core, label).await?;
     }
     Ok(())
 }
 
-#[tokio::test]
-async fn imported_client_files_are_listed_as_attachments() -> Res {
+async fn imported_client_files_are_listed_as_attachments(core: &mw_core::Core, label: &str) -> Res {
     use mw_core::AttachmentKind::{File, Photo};
-    for t in cores().await {
-        let (src, data) = (fixture_dir(V32).await, tempfile::tempdir()?);
-        let core = t
-            .core
-            .clone()
-            .with_attachments_dir(data.path().to_path_buf());
-        import_folder(&core, &admin(), &options(src.path(), data.path(), false)).await?;
-        let shown = |list: Vec<mw_core::Attachment>| {
-            list.into_iter()
-                .map(|a| (a.kind, a.name, a.legacy, a.missing))
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(
-            shown(core.list_order_attachments(&admin(), 1).await?),
-            vec![
-                (Photo, "photo.jpg".to_owned(), true, false),
-                (File, "act.pdf".to_owned(), true, false)
-            ],
-            "{}",
-            t.label
-        );
-        assert_eq!(
-            shown(core.list_order_attachments(&admin(), 3).await?),
-            vec![(File, "video.mp4".to_owned(), true, false)],
-            "{}",
-            t.label
-        );
-    }
+    let shown = |list: Vec<mw_core::Attachment>| {
+        list.into_iter()
+            .map(|a| (a.kind, a.name, a.legacy, a.missing))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        shown(core.list_order_attachments(&admin(), 1).await?),
+        vec![
+            (Photo, "photo.jpg".to_owned(), true, false),
+            (File, "act.pdf".to_owned(), true, false)
+        ],
+        "{}",
+        label
+    );
+    assert_eq!(
+        shown(core.list_order_attachments(&admin(), 3).await?),
+        vec![(File, "video.mp4".to_owned(), true, false)],
+        "{}",
+        label
+    );
     Ok(())
 }
 
-#[tokio::test]
-async fn source_folder_is_untouched_by_full_import() -> Res {
-    for t in cores().await {
-        let (src, data) = (fixture_dir(V32).await, tempfile::tempdir()?);
-        let before = hash_tree(src.path());
-        import_folder(&t.core, &admin(), &options(src.path(), data.path(), false)).await?;
-        assert_eq!(hash_tree(src.path()), before, "{}", t.label);
+async fn sms_token_is_never_stored_and_summary_has_no_personal_data(
+    t: &TestCore,
+    r: &ImportReport,
+) -> Res {
+    assert!(!dump_all_tables(&t.core).await.contains(FIXTURE_SMS_TOKEN));
+    assert!(!r.full_text().contains(FIXTURE_SMS_TOKEN));
+    assert!(!r.to_json().to_string().contains(FIXTURE_SMS_TOKEN));
+    let s = r.summary_text();
+    for personal in ["ИВАНОВ", "89211234567", "Ленина", "ПЕТРОВ", "Ирина"] {
+        assert!(!s.contains(personal), "{personal}");
     }
-    Ok(())
-}
-
-#[tokio::test]
-async fn sms_token_is_never_stored_and_summary_has_no_personal_data() -> Res {
-    for t in cores().await {
-        let (src, data) = (fixture_dir(V32).await, tempfile::tempdir()?);
-        let r = import_folder(&t.core, &admin(), &options(src.path(), data.path(), false)).await?;
-        assert!(!dump_all_tables(&t.core).await.contains(FIXTURE_SMS_TOKEN));
-        assert!(!r.full_text().contains(FIXTURE_SMS_TOKEN));
-        assert!(!r.to_json().to_string().contains(FIXTURE_SMS_TOKEN));
-        let s = r.summary_text();
-        for personal in ["ИВАНОВ", "89211234567", "Ленина", "ПЕТРОВ", "Ирина"]
-        {
-            assert!(!s.contains(personal), "{personal}");
-        }
-        assert!(
-            s.contains("Перенесено") && s.contains("заказов — 11"),
-            "{s}"
-        );
-    }
+    assert!(
+        s.contains("Перенесено") && s.contains("заказов — 11"),
+        "{s}"
+    );
     Ok(())
 }
 
@@ -564,6 +550,9 @@ async fn large_fixture_imports_on_every_backend() -> Res {
         let (src, data) = (fixture_dir_with(V32, 3000).await, tempfile::tempdir()?);
         let r = import_folder(&t.core, &admin(), &options(src.path(), data.path(), false)).await?;
         assert_eq!(r.summary.orders, 3011, "{}", t.label);
+        let last = t.core.get_order(&admin(), 3099).await?;
+        let client = t.core.get_client(&admin(), last.client_id).await?;
+        assert_eq!(client.full_name, "КЛИЕНТ 2999", "{}", t.label);
     }
     Ok(())
 }
@@ -662,237 +651,225 @@ async fn nothing_is_written_into_the_old_folder() -> Res {
 
 /// Путь автора: свежая папка (миграции добавили «Мастер» и «Приёмщик»), затем перенос — роли
 /// базы стёрты, но готовые роли остаются рядом с группами MyWork 2, с готовыми правами.
-#[tokio::test]
-async fn builtin_roles_stay_next_to_the_legacy_groups() -> Res {
-    for t in cores().await {
-        let (src, data) = (fixture_dir(V32).await, tempfile::tempdir()?);
-        let r = import_folder(&t.core, &admin(), &options(src.path(), data.path(), false)).await?;
-        let roles = t.core.list_roles(&admin()).await?;
-        let names: Vec<&str> = roles.iter().map(|r| r.name.as_str()).collect();
-        assert_eq!(
-            names,
-            [
-                "Администратор",
-                "Админы",
-                "Мастера",
-                "Администратор (MyWork 2)",
-                "Без прав",
-                "Мастер",
-                "Приёмщик"
-            ],
-            "{}",
-            t.label
-        );
-        assert_eq!(
-            roles[6].permissions,
-            PermissionSet::from_codes([
-                "orders_create",
-                "orders_edit",
-                "order_master_assign",
-                "stock_view",
-                "clients_view",
-                "clients_create",
-                "clients_edit",
-                "assignments_use",
-                "cash"
-            ])
-        );
-        assert_eq!(r.summary.roles, 7, "{}", t.label);
-        assert!(r.full_text().contains("  ролей — 7\n"), "{}", t.label);
-    }
+async fn builtin_roles_stay_next_to_the_legacy_groups(t: &TestCore, r: &ImportReport) -> Res {
+    let roles = t.core.list_roles(&admin()).await?;
+    let names: Vec<&str> = roles.iter().map(|r| r.name.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "Администратор",
+            "Админы",
+            "Мастера",
+            "Администратор (MyWork 2)",
+            "Без прав",
+            "Мастер",
+            "Приёмщик"
+        ],
+        "{}",
+        t.label
+    );
+    assert_eq!(
+        roles[6].permissions,
+        PermissionSet::from_codes([
+            "orders_create",
+            "orders_edit",
+            "order_master_assign",
+            "stock_view",
+            "clients_view",
+            "clients_create",
+            "clients_edit",
+            "assignments_use",
+            "cash"
+        ])
+    );
+    assert_eq!(r.summary.roles, 7, "{}", t.label);
+    assert!(r.full_text().contains("  ролей — 7\n"), "{}", t.label);
     Ok(())
 }
 
-#[tokio::test]
-async fn masters_become_users_and_a_legacy_user_with_the_name_is_marked() -> Res {
-    for t in cores().await {
-        let (src, data) = (fixture_dir(V32).await, tempfile::tempdir()?);
-        let r = import_folder(&t.core, &admin(), &options(src.path(), data.path(), false)).await?;
-        let users = t.core.list_users(&admin()).await?;
-        // «олег» в заказе №7 — пользователь MyWork 2 «Олег»: отмечен «Мастер», не задвоен.
-        let olegs: Vec<_> = users
-            .iter()
-            .filter(|u| u.display_name.to_lowercase() == "олег")
-            .collect();
-        assert_eq!(olegs.len(), 1, "{}: {users:?}", t.label);
-        let oleg = olegs[0];
+async fn masters_become_users_and_a_legacy_user_with_the_name_is_marked(
+    t: &TestCore,
+    r: &ImportReport,
+) -> Res {
+    let users = t.core.list_users(&admin()).await?;
+    // «олег» в заказе №7 — пользователь MyWork 2 «Олег»: отмечен «Мастер», не задвоен.
+    let olegs: Vec<_> = users
+        .iter()
+        .filter(|u| u.display_name.to_lowercase() == "олег")
+        .collect();
+    assert_eq!(olegs.len(), 1, "{}: {users:?}", t.label);
+    let oleg = olegs[0];
+    assert_eq!(
+        (oleg.login.as_str(), oleg.is_master, oleg.can_sign_in),
+        ("Олег", true, true),
+        "{}",
+        t.label
+    );
+    // Мастера без пользователя (файл мастеров и заказы) — пользователи без входа. «МАСТЕР 6»
+    // (№5) и «Мастер 6» (№6) — один мастер не заглавными; «Мастер   12» — «Мастер 12»; «-»
+    // (№9, №10) и «--» из файла — не мастера.
+    let masters = t.core.list_masters(&admin()).await?;
+    let mut names: Vec<&str> = masters.iter().map(|m| m.display_name.as_str()).collect();
+    names.sort_unstable();
+    let mut expected = vec!["Олег", "ПЕТРОВ", "СИДОРОВ"];
+    let numbered: Vec<String> = [1, 2, 3, 4, 6, 8, 12]
+        .iter()
+        .map(|id| format!("Мастер {id}"))
+        .collect();
+    expected.extend(numbered.iter().map(String::as_str));
+    expected.sort_unstable();
+    assert_eq!(names, expected, "{}", t.label);
+    for m in masters.iter().filter(|m| m.id != oleg.id) {
+        let u = users.iter().find(|u| u.id == m.id).unwrap();
         assert_eq!(
-            (oleg.login.as_str(), oleg.is_master, oleg.can_sign_in),
-            ("Олег", true, true),
+            (u.can_sign_in, u.login.as_str()),
+            (false, ""),
             "{}",
             t.label
-        );
-        // Мастера без пользователя (файл мастеров и заказы) — пользователи без входа. «МАСТЕР 6»
-        // (№5) и «Мастер 6» (№6) — один мастер не заглавными; «Мастер   12» — «Мастер 12»; «-»
-        // (№9, №10) и «--» из файла — не мастера.
-        let masters = t.core.list_masters(&admin()).await?;
-        let mut names: Vec<&str> = masters.iter().map(|m| m.display_name.as_str()).collect();
-        names.sort_unstable();
-        let mut expected = vec!["Олег", "ПЕТРОВ", "СИДОРОВ"];
-        let numbered: Vec<String> = [1, 2, 3, 4, 6, 8, 12]
-            .iter()
-            .map(|id| format!("Мастер {id}"))
-            .collect();
-        expected.extend(numbered.iter().map(String::as_str));
-        expected.sort_unstable();
-        assert_eq!(names, expected, "{}", t.label);
-        for m in masters.iter().filter(|m| m.id != oleg.id) {
-            let u = users.iter().find(|u| u.id == m.id).unwrap();
-            assert_eq!(
-                (u.can_sign_in, u.login.as_str()),
-                (false, ""),
-                "{}",
-                t.label
-            );
-        }
-        assert_eq!(
-            (
-                r.summary.users,
-                r.summary.masters_created,
-                r.summary.masters_marked
-            ),
-            (4, 9, 1),
-            "{}",
-            t.label
-        );
-        let o7 = t.core.get_order(&admin(), 7).await?;
-        assert_eq!(
-            (o7.master.as_str(), o7.master_user_id),
-            ("олег", Some(oleg.id))
-        );
-        let o1 = t.core.get_order(&admin(), 1).await?;
-        let m1 = masters
-            .iter()
-            .find(|m| m.display_name == "Мастер 1")
-            .unwrap();
-        assert_eq!(o1.master_user_id, Some(m1.id));
-        let m6 = masters
-            .iter()
-            .find(|m| m.display_name == "Мастер 6")
-            .unwrap();
-        for id in [5, 6] {
-            assert_eq!(
-                t.core.get_order(&admin(), id).await?.master_user_id,
-                Some(m6.id)
-            );
-        }
-        for id in [9, 10] {
-            let o = t.core.get_order(&admin(), id).await?;
-            assert_eq!(
-                (o.master.as_str(), o.master_user_id),
-                ("-", None),
-                "{}",
-                t.label
-            );
-        }
-        assert_eq!(r.count(WarningCode::MasterNameJunk), 2, "{}", t.label);
-        // «Мастер по умолчанию» MyWork 2 — тоже мастер-пользователь.
-        let petrov = masters.iter().find(|m| m.display_name == "ПЕТРОВ").unwrap();
-        assert_eq!(t.core.settings().default_master_user_id, Some(petrov.id));
-        let text = r.full_text();
-        assert!(text.contains("  мастеров создано — 9\n"), "{text}");
-        assert!(
-            text.contains("  пользователей отмечено «Мастер» — 1\n"),
-            "{text}"
         );
     }
+    assert_eq!(
+        (
+            r.summary.users,
+            r.summary.masters_created,
+            r.summary.masters_marked
+        ),
+        (4, 9, 1),
+        "{}",
+        t.label
+    );
+    let o7 = t.core.get_order(&admin(), 7).await?;
+    assert_eq!(
+        (o7.master.as_str(), o7.master_user_id),
+        ("олег", Some(oleg.id))
+    );
+    let o1 = t.core.get_order(&admin(), 1).await?;
+    let m1 = masters
+        .iter()
+        .find(|m| m.display_name == "Мастер 1")
+        .unwrap();
+    assert_eq!(o1.master_user_id, Some(m1.id));
+    let m6 = masters
+        .iter()
+        .find(|m| m.display_name == "Мастер 6")
+        .unwrap();
+    for id in [5, 6] {
+        assert_eq!(
+            t.core.get_order(&admin(), id).await?.master_user_id,
+            Some(m6.id)
+        );
+    }
+    for id in [9, 10] {
+        let o = t.core.get_order(&admin(), id).await?;
+        assert_eq!(
+            (o.master.as_str(), o.master_user_id),
+            ("-", None),
+            "{}",
+            t.label
+        );
+    }
+    assert_eq!(r.count(WarningCode::MasterNameJunk), 2, "{}", t.label);
+    // «Мастер по умолчанию» MyWork 2 — тоже мастер-пользователь.
+    let petrov = masters.iter().find(|m| m.display_name == "ПЕТРОВ").unwrap();
+    assert_eq!(t.core.settings().default_master_user_id, Some(petrov.id));
+    let text = r.full_text();
+    assert!(text.contains("  мастеров создано — 9\n"), "{text}");
+    assert!(
+        text.contains("  пользователей отмечено «Мастер» — 1\n"),
+        "{text}"
+    );
     Ok(())
 }
 
-#[tokio::test]
-async fn dictionaries_are_written_in_the_order_of_use() -> Res {
+async fn dictionaries_are_written_in_the_order_of_use(t: &TestCore, r: &ImportReport) -> Res {
     use mw_domain::dictionary::DictionaryKind;
-    for t in cores().await {
-        let (src, data) = (fixture_dir(V32).await, tempfile::tempdir()?);
-        let r = import_folder(&t.core, &admin(), &options(src.path(), data.path(), false)).await?;
-        let values = |kind| {
-            let core = &t.core;
-            async move {
-                core.list_dictionary(kind, false)
-                    .await
-                    .unwrap()
-                    .into_iter()
-                    .map(|i| (i.id, i.value))
-                    .collect::<Vec<_>>()
-            }
-        };
-        let brands = values(DictionaryKind::Brand).await;
-        assert_eq!(
-            brands.iter().map(|(_, v)| v.as_str()).collect::<Vec<_>>(),
-            ["Nokia", "Samsung", "LG", "Apple"],
-            "{}",
-            t.label
-        );
-        // Счёт использования видит значения из заказов: «Nokia» — в трёх заказах; пункт «Нет
-        // изображения» (в MyWork 2 — «Нет изображения/ Шумит/ » и «нет изображения/ ») — в двух.
-        let count = |kind, id| {
-            let core = &t.core;
-            async move {
-                core.dictionary_usage(&admin(), kind)
-                    .await
-                    .unwrap()
-                    .iter()
-                    .find(|u| u.id == id)
-                    .map(|u| u.count)
-            }
-        };
-        assert_eq!(
-            count(DictionaryKind::Brand, brands[0].0).await,
-            Some(3),
-            "{}",
-            t.label
-        );
-        let malfunctions = values(DictionaryKind::Malfunction).await;
-        assert_eq!(
-            malfunctions
+    let values = |kind| {
+        let core = &t.core;
+        async move {
+            core.list_dictionary(kind, false)
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|i| (i.id, i.value))
+                .collect::<Vec<_>>()
+        }
+    };
+    let brands = values(DictionaryKind::Brand).await;
+    assert_eq!(
+        brands.iter().map(|(_, v)| v.as_str()).collect::<Vec<_>>(),
+        ["Nokia", "Samsung", "LG", "Apple"],
+        "{}",
+        t.label
+    );
+    // Счёт использования видит значения из заказов: «Nokia» — в трёх заказах; пункт «Нет
+    // изображения» (в MyWork 2 — «Нет изображения/ Шумит/ » и «нет изображения/ ») — в двух.
+    let count = |kind, id| {
+        let core = &t.core;
+        async move {
+            core.dictionary_usage(&admin(), kind)
+                .await
+                .unwrap()
                 .iter()
-                .map(|(_, v)| v.as_str())
-                .collect::<Vec<_>>(),
-            ["Нет изображения", "Шумит", "Не включается"],
-            "{}",
-            t.label
-        );
-        assert_eq!(
-            count(DictionaryKind::Malfunction, malfunctions[0].0).await,
-            Some(2),
-            "{}",
-            t.label
-        );
-        // В №2 сохранена точка в конце предложения. Без отдельного названия «Шумит.»
-        // оба заказа используют один и тот же пункт «Шумит».
-        assert_eq!(
-            count(DictionaryKind::Malfunction, malfunctions[1].0).await,
-            Some(2),
-            "{}",
-            t.label
-        );
-        assert_eq!(
-            count(DictionaryKind::Malfunction, malfunctions[2].0).await,
-            Some(1),
-            "{}",
-            t.label
-        );
-        let o1 = t.core.get_order(&admin(), 1).await?;
-        assert_eq!(
-            (o1.malfunction.as_str(), o1.work_done.as_str()),
-            ("Нет изображения, Шумит", "Замена дисплея, Чистка"),
-            "{}",
-            t.label
-        );
-        assert_eq!(
-            r.count(WarningCode::DictionaryFromOrders),
-            10,
-            "{}",
-            t.label
-        );
-        let text = r.full_text();
-        assert!(
+                .find(|u| u.id == id)
+                .map(|u| u.count)
+        }
+    };
+    assert_eq!(
+        count(DictionaryKind::Brand, brands[0].0).await,
+        Some(3),
+        "{}",
+        t.label
+    );
+    let malfunctions = values(DictionaryKind::Malfunction).await;
+    assert_eq!(
+        malfunctions
+            .iter()
+            .map(|(_, v)| v.as_str())
+            .collect::<Vec<_>>(),
+        ["Нет изображения", "Шумит", "Не включается"],
+        "{}",
+        t.label
+    );
+    assert_eq!(
+        count(DictionaryKind::Malfunction, malfunctions[0].0).await,
+        Some(2),
+        "{}",
+        t.label
+    );
+    // В №2 сохранена точка в конце предложения. Без отдельного названия «Шумит.»
+    // оба заказа используют один и тот же пункт «Шумит».
+    assert_eq!(
+        count(DictionaryKind::Malfunction, malfunctions[1].0).await,
+        Some(2),
+        "{}",
+        t.label
+    );
+    assert_eq!(
+        count(DictionaryKind::Malfunction, malfunctions[2].0).await,
+        Some(1),
+        "{}",
+        t.label
+    );
+    let o1 = t.core.get_order(&admin(), 1).await?;
+    assert_eq!(
+        (o1.malfunction.as_str(), o1.work_done.as_str()),
+        ("Нет изображения, Шумит", "Замена дисплея, Чистка"),
+        "{}",
+        t.label
+    );
+    assert_eq!(
+        r.count(WarningCode::DictionaryFromOrders),
+        10,
+        "{}",
+        t.label
+    );
+    let text = r.full_text();
+    assert!(
             text.contains(
                 "| dictionary | Бренды |  | из заказов — 3, из файла — 1, значений из одного заказа — 2 |"
             ),
             "{text}"
         );
-    }
     Ok(())
 }
 

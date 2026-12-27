@@ -92,11 +92,7 @@ fn names(dir: &Path) -> Vec<String> {
 
 #[tokio::test]
 async fn a_second_process_cannot_start_or_clean_up_a_running_copy() {
-    for t in cores().await {
-        if !t.sqlite() {
-            check_refusal(&t).await;
-            continue;
-        }
+    for t in cores().await.into_iter().filter(T::sqlite) {
         let other_db = mw_db::connect(&mw_db::sqlite_url(&t._tmp.path().join("live.db")))
             .await
             .unwrap();
@@ -136,11 +132,7 @@ async fn a_second_process_cannot_start_or_clean_up_a_running_copy() {
 
 #[tokio::test]
 async fn backup_lock_errors_are_not_silently_treated_as_another_backup() {
-    for t in cores().await {
-        if !t.sqlite() {
-            check_refusal(&t).await;
-            continue;
-        }
+    for t in cores().await.into_iter().filter(T::sqlite) {
         std::fs::create_dir(t.data.join("backup.lock")).unwrap();
         assert!(matches!(
             t.core.run_auto_backup_if_due().await,
@@ -169,11 +161,7 @@ async fn add_original(t: &T) -> (i64, PathBuf) {
 }
 
 async fn check_loss(initial: usize, total: usize, progressive: bool) {
-    for t in cores().await {
-        if !t.sqlite() {
-            check_refusal(&t).await;
-            continue;
-        }
+    for t in cores().await.into_iter().filter(T::sqlite) {
         t.core
             .update_backup_settings(
                 &admin(),
@@ -242,11 +230,7 @@ async fn progressive_loss_keeps_the_only_complete_copy() {
 
 #[tokio::test]
 async fn missing_originals_are_reported_but_deleted_rows_are_not() {
-    for t in cores().await {
-        if !t.sqlite() {
-            check_refusal(&t).await;
-            continue;
-        }
+    for t in cores().await.into_iter().filter(T::sqlite) {
         let (id, path) = add_original(&t).await;
         std::fs::write(path, b"short").unwrap();
         let copy = t
@@ -459,6 +443,7 @@ fn data_source(t: &T) -> String {
 }
 
 /// Ядро PostgreSQL отказывает в копиях.
+// Для PostgreSQL отказ одинаков во всех файловых сценариях. Проверяем его в a_copy_has_the_base_and_the_files.
 async fn check_refusal(t: &T) {
     let overview = t.core.backup_overview(&admin()).await.unwrap();
     assert!(!overview.supported, "{}", t.label);
@@ -549,11 +534,7 @@ async fn a_copy_has_the_base_and_the_files() {
 
 #[tokio::test]
 async fn names_follow_the_time_and_never_collide() {
-    for t in cores().await {
-        if !t.sqlite() {
-            check_refusal(&t).await;
-            continue;
-        }
+    for t in cores().await.into_iter().filter(T::sqlite) {
         let a = t
             .core
             .create_backup(&admin(), BackupKind::Manual)
@@ -586,11 +567,7 @@ async fn names_follow_the_time_and_never_collide() {
 
 #[tokio::test]
 async fn auto_copy_is_made_once_a_day_and_keeps_the_last_n() {
-    for t in cores().await {
-        if !t.sqlite() {
-            check_refusal(&t).await;
-            continue;
-        }
+    for t in cores().await.into_iter().filter(T::sqlite) {
         let who = admin();
         t.core
             .update_backup_settings(
@@ -663,11 +640,7 @@ async fn auto_copy_is_made_once_a_day_and_keeps_the_last_n() {
 
 #[tokio::test]
 async fn settings_preserve_existing_files_in_both_folders() {
-    for t in cores().await {
-        if !t.sqlite() {
-            check_refusal(&t).await;
-            continue;
-        }
+    for t in cores().await.into_iter().filter(T::sqlite) {
         let folder = t._tmp.path().join("copies");
         put(&folder, ".mywork-write-test", b"existing");
         put(&t.data, "backup-settings.json.tmp", b"untouched");
@@ -700,11 +673,7 @@ async fn settings_preserve_existing_files_in_both_folders() {
 
 #[tokio::test]
 async fn settings_merge_concurrent_patches_and_legacy_choice() {
-    for t in cores().await {
-        if !t.sqlite() {
-            check_refusal(&t).await;
-            continue;
-        }
+    for t in cores().await.into_iter().filter(T::sqlite) {
         let who = admin();
         let other = t.core.clone();
         let (auto, keep, legacy) = tokio::join!(
@@ -737,11 +706,7 @@ async fn settings_merge_concurrent_patches_and_legacy_choice() {
 
 #[tokio::test]
 async fn settings_are_checked_and_kept_in_the_data_folder() {
-    for t in cores().await {
-        if !t.sqlite() {
-            check_refusal(&t).await;
-            continue;
-        }
+    for t in cores().await.into_iter().filter(T::sqlite) {
         let who = admin();
         let overview = t.core.backup_overview(&who).await.unwrap();
         assert!(overview.settings.auto);
@@ -901,11 +866,7 @@ async fn settings_are_checked_and_kept_in_the_data_folder() {
 
 #[tokio::test]
 async fn a_missing_folder_sends_the_auto_copy_to_the_default_one() {
-    for t in cores().await {
-        if !t.sqlite() {
-            check_refusal(&t).await;
-            continue;
-        }
+    for t in cores().await.into_iter().filter(T::sqlite) {
         let who = admin();
         let other = tempfile::tempdir().unwrap();
         let chosen = other.path().join("usb");
@@ -951,11 +912,7 @@ async fn a_missing_folder_sends_the_auto_copy_to_the_default_one() {
 
 #[tokio::test]
 async fn an_interrupted_copy_is_not_listed_and_is_cleaned_up() {
-    for t in cores().await {
-        if !t.sqlite() {
-            check_refusal(&t).await;
-            continue;
-        }
+    for t in cores().await.into_iter().filter(T::sqlite) {
         let dir = t.backups();
         put(
             &dir,
@@ -988,11 +945,7 @@ async fn an_interrupted_copy_is_not_listed_and_is_cleaned_up() {
 
 #[tokio::test]
 async fn deleting_a_copy() {
-    for t in cores().await {
-        if !t.sqlite() {
-            check_refusal(&t).await;
-            continue;
-        }
+    for t in cores().await.into_iter().filter(T::sqlite) {
         let who = admin();
         let copy = t
             .core
@@ -1026,11 +979,7 @@ async fn deleting_a_copy() {
 
 #[tokio::test]
 async fn a_manual_copy_runs_in_the_background() {
-    for t in cores().await {
-        if !t.sqlite() {
-            check_refusal(&t).await;
-            continue;
-        }
+    for t in cores().await.into_iter().filter(T::sqlite) {
         let job = t.core.start_backup(&admin(), false).await.unwrap();
         assert_eq!(job.kind, BackupKind::Manual);
         assert!(job.finished_at.is_none());
@@ -1055,11 +1004,7 @@ async fn a_manual_copy_runs_in_the_background() {
 
 #[tokio::test]
 async fn a_second_copy_while_one_runs_is_refused() {
-    for t in cores().await {
-        if !t.sqlite() {
-            check_refusal(&t).await;
-            continue;
-        }
+    for t in cores().await.into_iter().filter(T::sqlite) {
         let held = t.core.hold_backup_lock_for_tests().unwrap();
         for result in [
             t.core.create_backup(&admin(), BackupKind::Manual).await,
@@ -1118,11 +1063,7 @@ async fn deleting_a_read_only_copy_logs_only_a_successful_removal() {
 /// замком копий.
 #[tokio::test]
 async fn pruning_keeps_the_copy_waiting_for_a_restore() {
-    for t in cores().await {
-        if !t.sqlite() {
-            check_refusal(&t).await;
-            continue;
-        }
+    for t in cores().await.into_iter().filter(T::sqlite) {
         let who = admin();
         t.core
             .update_backup_settings(
@@ -1168,11 +1109,7 @@ async fn pruning_keeps_the_copy_waiting_for_a_restore() {
 
 #[tokio::test]
 async fn auto_status_survives_manual_jobs_and_restart_then_clears_after_success() {
-    for t in cores().await {
-        if !t.sqlite() {
-            check_refusal(&t).await;
-            continue;
-        }
+    for t in cores().await.into_iter().filter(T::sqlite) {
         let who = admin();
         let core = &t.core;
         let old = core.run_auto_backup_if_due().await.unwrap().unwrap();
@@ -1208,11 +1145,7 @@ async fn auto_status_survives_manual_jobs_and_restart_then_clears_after_success(
 
 #[tokio::test]
 async fn last_auto_without_history_is_derived_only_from_own_automatic_copies() {
-    for t in cores().await {
-        if !t.sqlite() {
-            check_refusal(&t).await;
-            continue;
-        }
+    for t in cores().await.into_iter().filter(T::sqlite) {
         let dir = t.backups();
         let source = data_source(&t);
         manifest(&dir, "own", "auto", "2026-03-10T12:00:00", &source);
@@ -1225,11 +1158,7 @@ async fn last_auto_without_history_is_derived_only_from_own_automatic_copies() {
 
 #[tokio::test]
 async fn backup_cleanup_preserves_unrelated_and_other_workshops_folders() -> Result<(), CoreError> {
-    for t in cores().await {
-        if !t.sqlite() {
-            check_refusal(&t).await;
-            continue;
-        }
+    for t in cores().await.into_iter().filter(T::sqlite) {
         let dir = t.backups();
         // Одно имя даже при полном совпадении времени не доказывает принадлежность папки.
         put(&dir, ".partial-20260310-120000/mywork.db", b"unrelated");
@@ -1260,11 +1189,7 @@ async fn backup_cleanup_preserves_unrelated_and_other_workshops_folders() -> Res
 
 #[tokio::test]
 async fn unreadable_settings_do_not_prune_auto_copies() {
-    for t in cores().await {
-        if !t.sqlite() {
-            check_refusal(&t).await;
-            continue;
-        }
+    for t in cores().await.into_iter().filter(T::sqlite) {
         t.core
             .update_backup_settings(
                 &admin(),
@@ -1324,11 +1249,7 @@ async fn unreadable_settings_do_not_prune_auto_copies() {
 
 #[tokio::test]
 async fn damaged_settings_can_be_saved_again() {
-    for t in cores().await {
-        if !t.sqlite() {
-            check_refusal(&t).await;
-            continue;
-        }
+    for t in cores().await.into_iter().filter(T::sqlite) {
         let file = t.data.join("backup-settings.json");
         std::fs::write(&file, b"{").unwrap();
         t.core
@@ -1384,11 +1305,7 @@ async fn damaged_settings_can_be_saved_again() {
 
 #[tokio::test]
 async fn old_default_copies_stay_listed_after_folder_change() {
-    for t in cores().await {
-        if !t.sqlite() {
-            check_refusal(&t).await;
-            continue;
-        }
+    for t in cores().await.into_iter().filter(T::sqlite) {
         let manual = t
             .core
             .create_backup(&admin(), BackupKind::Manual)
@@ -1442,11 +1359,7 @@ async fn old_default_copies_stay_listed_after_folder_change() {
 #[tokio::test]
 async fn a_copy_is_ready_even_if_the_audit_entry_fails() {
     use sea_orm::ConnectionTrait;
-    for t in cores().await {
-        if !t.sqlite() {
-            check_refusal(&t).await;
-            continue;
-        }
+    for t in cores().await.into_iter().filter(T::sqlite) {
         t.core
             .db()
             .execute_unprepared(
@@ -1471,11 +1384,7 @@ async fn a_copy_is_ready_even_if_the_audit_entry_fails() {
 
 #[tokio::test]
 async fn reducing_keep_needs_users_manage() -> Result<(), CoreError> {
-    for t in cores().await {
-        if !t.sqlite() {
-            check_refusal(&t).await;
-            continue;
-        }
+    for t in cores().await.into_iter().filter(T::sqlite) {
         let c = &t.core;
         let operator = actor_with(&[Permission::SettingsManage]);
         let patch = |keep| BackupSettingsPatch {

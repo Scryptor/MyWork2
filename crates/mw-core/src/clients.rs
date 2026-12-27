@@ -1168,7 +1168,7 @@ mod tests {
 
     use super::{HAS_SIMILAR_SQL, load_phones, order_stats, phone_suggestion_ids};
     use chrono::NaiveDate;
-    use mw_db::entity::{client, client_phone};
+    use mw_db::entity::{client, client_phone, order};
     use sea_orm::{ActiveModelTrait, Set};
 
     /// Номера и счёт заказов для десятков тысяч номеров клиентов: SQLite принимает в одном запросе
@@ -1186,7 +1186,8 @@ mod tests {
             .and_then(|d| d.and_hms_opt(10, 0, 0))
             .unwrap();
         let mut real = Vec::new();
-        for name in ["Первый", "Последний"] {
+        let later = at + chrono::Duration::days(1);
+        for (name, received) in [("Первый", at), ("Последний", later)] {
             let c = client::ActiveModel {
                 full_name: Set(name.to_owned()),
                 created_at: Set(at),
@@ -1207,6 +1208,17 @@ mod tests {
             .insert(db)
             .await
             .unwrap();
+            order::ActiveModel {
+                client_id: Set(c.id),
+                status_id: Set(1),
+                received_at: Set(received),
+                created_at: Set(received),
+                updated_at: Set(received),
+                ..Default::default()
+            }
+            .insert(db)
+            .await
+            .unwrap();
             real.push(c.id);
         }
         let mut ids: Vec<i64> = (1_000..41_000).collect();
@@ -1216,7 +1228,10 @@ mod tests {
         let phones = load_phones(db, &ids).await.unwrap();
         assert_eq!(phones.len(), 2, "{label}");
         assert_eq!(phones[&real[1]][0].phone, "79211234567");
-        assert!(order_stats(db, &ids).await.unwrap().is_empty());
+        let stats = order_stats(db, &ids).await.unwrap();
+        assert_eq!(stats.len(), 2, "{label}");
+        assert_eq!(stats[&real[0]], (1, Some(at)), "{label}");
+        assert_eq!(stats[&real[1]], (1, Some(later)), "{label}");
     }
 
     /// План SQLite для фильтра «Похожие»: строки `detail` из `EXPLAIN QUERY PLAN`.

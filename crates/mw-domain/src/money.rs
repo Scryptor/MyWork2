@@ -229,7 +229,7 @@ pub fn group_digits(digits: &str, separator: char) -> String {
 }
 
 /// Знаки валют, которых нет в шрифте документов, и чем они печатаются (тест покрытия шрифта — в
-/// `mw-core`, `tests/documents.rs`).
+/// `mw-core`, `tests/documents/documents.rs`).
 pub const DOC_CURRENCY_REPLACEMENTS: [(&str, &str); 3] = [("₽", "руб."), ("₸", "тг"), ("₴", "грн")];
 
 /// Текст для печатного документа: каждый знак из [`DOC_CURRENCY_REPLACEMENTS`] — словом, остальное

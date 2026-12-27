@@ -1,9 +1,12 @@
 //! Исходный ZIP и квитанция должны переноситься без потери нулей и границ частей.
+mod common;
+use crate::common::assert_constraint;
 use chrono::{Duration, SubsecRound};
 use mw_db::entity::{diagnostic, diagnostic_chunk};
 use mw_db::testing::{all_backends, all_backends_up_to};
 use mw_db::transfer::{check_schema, copy_records};
 use sea_orm::{ActiveModelTrait, DbBackend, DbErr, EntityTrait, QueryOrder, Set, TransactionTrait};
+use sqlx::error::ErrorKind::{CheckViolation, ForeignKeyViolation, UniqueViolation};
 
 fn receipt(ticket: &str, revision: i64) -> diagnostic::ActiveModel {
     let at = chrono::DateTime::UNIX_EPOCH.naive_utc();
@@ -36,24 +39,36 @@ async fn diagnostics_schema() -> Result<(), DbErr> {
     for (backend, db) in all_backends().await {
         let first = receipt("first", 1).insert(&db).await?;
         let duplicate = receipt("second", 1).insert(&db).await;
-        assert!(duplicate.is_err(), "{backend}");
-        assert!(receipt("first", 2).insert(&db).await.is_err(), "{backend}");
+        assert_constraint(backend, UniqueViolation, duplicate);
+        assert_constraint(
+            backend,
+            UniqueViolation,
+            receipt("first", 2).insert(&db).await,
+        );
         let other = receipt("another", 2).insert(&db).await?;
         let orphan = chunk(other.id + 1, 0).insert(&db).await;
-        assert!(orphan.is_err(), "{backend}");
+        assert_constraint(backend, ForeignKeyViolation, orphan);
 
         let mut missing_order = receipt("missing", 3);
         missing_order.order_id = Set(Some(7));
         missing_order.state = Set("accepted".to_owned());
-        assert!(missing_order.insert(&db).await.is_err(), "{backend}");
+        assert_constraint(
+            backend,
+            ForeignKeyViolation,
+            missing_order.insert(&db).await,
+        );
         let mut forgotten_target = receipt("forgotten", 4);
         forgotten_target.state = Set("accepted".to_owned());
-        assert!(forgotten_target.insert(&db).await.is_err(), "{backend}");
+        assert_constraint(backend, CheckViolation, forgotten_target.insert(&db).await);
 
         let bytes = vec![0, 0, 255, 0];
         let restored = chunk(first.id, 0).insert(&db).await?;
         assert_eq!(restored.bytes, bytes);
-        assert!(chunk(first.id, 0).insert(&db).await.is_err());
+        assert_constraint(
+            backend,
+            UniqueViolation,
+            chunk(first.id, 0).insert(&db).await,
+        );
         chunk(other.id, 0).insert(&db).await?;
         diagnostic::Entity::delete_by_id(first.id).exec(&db).await?;
         let kept = diagnostic_chunk::Entity::find().all(&db).await?;

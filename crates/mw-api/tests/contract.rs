@@ -567,8 +567,10 @@ fn files_are_bytes_and_local_dates_have_no_utc_offset() {
 fn stock_load_has_strict_inputs_and_only_binary_read() {
     let doc = serde_json::to_value(mw_api::openapi()).unwrap();
     let read = &doc["paths"]["/api/v1/stock/load/read"]["post"];
+    let content = read["requestBody"]["content"].as_object().unwrap();
+    assert_eq!(content.len(), 1, "{content:?}");
     assert_eq!(
-        read["requestBody"]["content"]["application/octet-stream"]["schema"]["format"],
+        content["application/octet-stream"]["schema"]["format"],
         "binary"
     );
     let names: Vec<_> = read["parameters"]

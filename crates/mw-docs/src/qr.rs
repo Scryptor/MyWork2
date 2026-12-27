@@ -202,6 +202,7 @@ mod tests {
     #[test]
     fn svg_reads_back_as_the_text() {
         for text in [
+            "",
             TELEGRAM,
             "https://t.me/сервис_пример",
             "https://yandex.ru/maps/?text=Энск",
@@ -213,11 +214,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn text_too_long_for_a_symbol_has_none() {
-        assert!(qr_svg(&"a".repeat(3000)).is_none());
-    }
-
     /// [`MAX_BYTES`] is what the largest symbol holds: a byte more fits no version.
     #[test]
     fn largest_symbol_holds_max_bytes() {
@@ -227,13 +223,9 @@ mod tests {
         let (n, _) = modules(&qr_svg(&fits).expect("fits"));
         assert_eq!(n, 177);
         assert!(qr_svg(&format!("{fits}a")).is_none());
+        assert!(qr_svg(&"a".repeat(3000)).is_none());
         // Bytes, not characters: a Cyrillic letter is two.
         assert!(qr_svg(&"я".repeat(MAX_BYTES / 2)).is_some());
         assert!(qr_svg(&"я".repeat(MAX_BYTES / 2 + 1)).is_none());
-    }
-
-    #[test]
-    fn empty_text_does_not_panic() {
-        let _ = qr_svg("");
     }
 }

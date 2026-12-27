@@ -3,7 +3,7 @@
 mod common;
 
 use chrono::Duration;
-use common::{actor_with, admin, cores, count_audit, sample_new_order};
+use common::{actor_with, admin, assert_validation, cores, count_audit, sample_new_order};
 use mw_core::{
     CashCommand, CashFilter, CoreError, IssueRequest, NewOrder, NewOrderPayment, OrderPatch,
 };
@@ -99,8 +99,18 @@ async fn excel_uses_all_selected_rows_and_numeric_amounts() -> Result<(), CoreEr
         assert_eq!(data[(1, col)], Data::Float(8000.0));
         assert_eq!(data[(2, col)], Data::Float(55350.0));
         let totals = book.worksheet_range("Итоги").unwrap();
-        assert!(totals.rows().any(|r| r.contains(&Data::Float(43800.0))));
-        assert!(totals.rows().any(|r| r.contains(&Data::Float(63350.0))));
+        for (label, amount) in [
+            ("Остаток на конец", 43800.0),
+            ("Расход", 19550.0),
+            ("Расход в выборке", 0.0),
+            ("Изменение по выбранным строкам", 63350.0),
+        ] {
+            let row = totals
+                .rows()
+                .find(|r| r[0] == Data::String(label.into()))
+                .unwrap();
+            assert_eq!(row[1], Data::Float(amount), "{}: {label}", t.label);
+        }
         assert!(book.worksheet_range("По способам").is_ok());
     }
     Ok(())
@@ -367,23 +377,33 @@ async fn invalid_commands_leave_no_journal_or_movement() -> Result<(), CoreError
     for t in cores().await {
         let c = &t.core;
         let a = admin();
-        for bad in [
-            movement("zero", 0, 0, false),
-            movement("missing", 888, 200, true),
-            command(
-                "date",
-                json!({"kind":"expense","point_id":0,"day":"2026-11-12","amount":rub(40),"method":"cash","category":"Доставка","contact":"","note":""}),
+        let before = c.list_audit(&a, &Default::default(), 1, 0).await?.total;
+        for (field, bad) in [
+            ("amount", movement("zero", 0, 0, false)),
+            ("point_id", movement("missing", 888, 200, true)),
+            (
+                "day",
+                command(
+                    "date",
+                    json!({"kind":"expense","point_id":0,"day":"2026-11-12","amount":rub(40),"method":"cash","category":"Доставка","contact":"","note":""}),
+                ),
             ),
-            command(
-                "wrong",
-                json!({"kind":"income","point_id":0,"day":"2026-11-11","amount":rub(40),"method":"cash","category":"Доставка","contact":"","note":""}),
+            (
+                "category",
+                command(
+                    "wrong",
+                    json!({"kind":"income","point_id":0,"day":"2026-11-11","amount":rub(40),"method":"cash","category":"Доставка","contact":"","note":""}),
+                ),
             ),
-            command(
-                "same",
-                json!({"kind":"transfer","point_id":0,"target_point_id":0,"day":"2026-11-11","amount":rub(1),"method":"cash","note":""}),
+            (
+                "target_point_id",
+                command(
+                    "same",
+                    json!({"kind":"transfer","point_id":0,"target_point_id":0,"day":"2026-11-11","amount":rub(1),"method":"cash","note":""}),
+                ),
             ),
         ] {
-            assert!(c.post_cash(&a, bad).await.is_err());
+            assert_validation(c.post_cash(&a, bad).await, &[(field, "invalid")]);
         }
         let result = c
             .create_order(
@@ -396,8 +416,12 @@ async fn invalid_commands_leave_no_journal_or_movement() -> Result<(), CoreError
                 },
             )
             .await;
-        assert!(result.is_err());
-        assert_eq!(c.cash_book(&a, &at(0)).await?.total, 0);
+        assert_validation(result, &[("payment_point_id", "invalid")]);
+        assert_eq!(c.cash_book(&a, &CashFilter::default()).await?.total, 0);
+        assert_eq!(
+            c.list_audit(&a, &Default::default(), 1, 0).await?.total,
+            before
+        );
         assert_eq!(c.about_totals(&a).await?, (0, 0));
     }
     Ok(())

@@ -88,12 +88,26 @@ fn acts_print_both_copies_on_one_a4_sheet() {
         assert_eq!(out.matches("Экземпляр сервиса").count(), 1, "{out:?}");
         assert_eq!(out.matches("Экземпляр клиента").count(), 1, "{out:?}");
         assert_eq!(out.matches("ИНН 000000000000").count(), 2, "{out:?}");
+        match kind {
+            DocumentKind::IntakeAct => assert_intake_rows(&out),
+            DocumentKind::IssueAct => assert_issue_rows(&out),
+            DocumentKind::WarrantyIntakeAct | DocumentKind::WarrantyIssueAct => {
+                assert_eq!(out.matches("Исходный заказ№ 1200").count(), 2, "{out:?}");
+                if kind == DocumentKind::WarrantyIssueAct {
+                    assert!(out.contains("Дефект дисплея"));
+                }
+                assert_eq!(
+                    out.matches("Гарантия30 дней").count(),
+                    2,
+                    "{kind:?}: {out:?}"
+                );
+            }
+            _ => panic!("Неизвестный вид акта: {kind:?}"),
+        }
     }
 }
 
-#[test]
-fn acts_have_their_own_rows_terms_and_signatures() {
-    let intake = sample(DocumentKind::IntakeAct).text();
+fn assert_intake_rows(intake: &str) {
     for row in [
         "Адрес",
         "Цвет",
@@ -109,8 +123,9 @@ fn acts_have_their_own_rows_terms_and_signatures() {
     }
     assert!(!intake.contains("Гарантия"), "{intake:?}");
     assert!(!intake.contains("К оплате"), "{intake:?}");
+}
 
-    let issue = sample(DocumentKind::IssueAct).text();
+fn assert_issue_rows(issue: &str) {
     for row in [
         "Выполненные работыЗамена разъёма питания",
         "МастерИванов И. И.",
@@ -128,22 +143,6 @@ fn acts_have_their_own_rows_terms_and_signatures() {
         assert_eq!(issue.matches(row).count(), 2, "{row}: {issue:?}");
     }
     assert!(!issue.contains("Комплектность"), "{issue:?}");
-
-    for kind in [
-        DocumentKind::WarrantyIntakeAct,
-        DocumentKind::WarrantyIssueAct,
-    ] {
-        let out = sample(kind).text();
-        assert_eq!(out.matches("Исходный заказ№ 1200").count(), 2, "{out:?}");
-        if kind == DocumentKind::WarrantyIssueAct {
-            assert!(out.contains("Дефект дисплея"));
-        }
-        assert_eq!(
-            out.matches("Гарантия30 дней").count(),
-            2,
-            "{kind:?}: {out:?}"
-        );
-    }
 }
 
 #[test]

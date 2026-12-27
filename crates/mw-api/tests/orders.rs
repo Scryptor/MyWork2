@@ -951,7 +951,11 @@ async fn devices_are_scoped_and_changes_need_a_version_and_permission() {
         let h = t.get(&format!("{path}?client_id=0"), Some(&reader)).await;
         assert_eq!(h.status, 200);
         assert!(!h.body.to_string().contains("ЧужойПин"));
-        assert!(h.body["visits"][0]["details"].is_null());
+        let visits = h.body["visits"].as_array().unwrap();
+        assert_eq!(visits.len(), 1);
+        assert_eq!(visits[0]["order_id"], o["id"]);
+        assert_eq!(visits[0]["other_client"], true);
+        assert_eq!(visits[0].get("details"), Some(&Value::Null));
         let path = format!("{path}?version={}", o["version"]);
         let mut change = json!({"device_id":o["device"]["device_id"],"device_version":o["device"]["device_version"],
             "action":{"kind":"note","text":"Синяя крышка"}});

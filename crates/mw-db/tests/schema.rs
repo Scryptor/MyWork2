@@ -1,6 +1,8 @@
 // Помощники интеграционных тестов вне `#[test]`-функций: unwrap здесь допустим.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+mod common;
+use crate::common::assert_constraint;
 use chrono::NaiveDate;
 use mw_db::entity::{
     client, client_phone, dictionary_item, legacy_import, legacy_row, order, role, setting, status,
@@ -11,6 +13,7 @@ use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DbErr, EntityTrait,
     PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Set, Statement,
 };
+use sqlx::error::ErrorKind::{ForeignKeyViolation, UniqueViolation};
 
 fn now() -> chrono::NaiveDateTime {
     NaiveDate::from_ymd_opt(2026, 11, 11)
@@ -209,22 +212,20 @@ async fn migration_creates_schema_and_seed_on_every_backend() {
 async fn foreign_keys_are_enforced_on_every_backend() {
     for (label, db) in mw_db::testing::all_backends().await {
         let res = insert_order_row(&db, /*client_id*/ 999).await;
-        assert!(
-            res.is_err(),
-            "{label}: заказ с несуществующим клиентом должен отклоняться"
-        );
+        // заказ с несуществующим клиентом должен отклоняться
+        assert_constraint(label, ForeignKeyViolation, res);
     }
 }
 
 #[tokio::test]
 async fn sqlite_file_database_uses_wal() {
-    let dir = std::env::temp_dir().join(format!("mw-db-test-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let db = mw_db::connect(&mw_db::sqlite_url(&dir.join("t.db")))
+    let dir = tempfile::tempdir().unwrap();
+    let db = mw_db::connect(&mw_db::sqlite_url(&dir.path().join("t.db")))
         .await
         .unwrap();
     assert_eq!(pragma(&db, "journal_mode").await, "wal");
     assert_eq!(pragma(&db, "foreign_keys").await, "1");
+    db.close().await.unwrap();
 }
 
 #[tokio::test]
@@ -461,11 +462,10 @@ async fn legacy_rows_are_unique_per_source_row() {
         insert_legacy_row(&db, import, "Catalog", "12")
             .await
             .unwrap();
-        assert!(
-            insert_legacy_row(&db, import, "Catalog", "12")
-                .await
-                .is_err(),
-            "{label}"
+        assert_constraint(
+            label,
+            UniqueViolation,
+            insert_legacy_row(&db, import, "Catalog", "12").await,
         );
         assert!(
             insert_legacy_row(&db, import, "ClientsMap", "12")
