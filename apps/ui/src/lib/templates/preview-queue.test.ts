@@ -163,3 +163,21 @@ describe('createPreviewQueue', () => {
 		expect(results).toEqual(['r2']);
 	});
 });
+
+it('после пропуска промежуточного заказа задержка отсчитывается от самой последней правки', async () => {
+	const { q, calls, results } = setup();
+	q.request(1);
+	await vi.advanceTimersByTimeAsync(400);
+	q.request(2);
+	await vi.advanceTimersByTimeAsync(400);
+	q.request(3);
+	calls[0]!.done('устарело');
+	await vi.advanceTimersByTimeAsync(399);
+	expect(calls.map((c) => c.input)).toEqual([1]);
+	await vi.advanceTimersByTimeAsync(1);
+	expect(calls.map((c) => c.input)).toEqual([1, 3]);
+	calls[1]!.done('новый лист');
+	await vi.advanceTimersByTimeAsync(400);
+	expect(results).toEqual(['новый лист']);
+	expect(calls).toHaveLength(2);
+});

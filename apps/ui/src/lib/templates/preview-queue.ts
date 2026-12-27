@@ -44,6 +44,9 @@ export function createPreviewQueue<I, O>(
 		request(input) {
 			if (disposed) return;
 			latest = input;
+			// Если предыдущий таймер уже истёк, его разрешение на запуск
+			// не относится к новому вводу. Новый отсчитывает свою паузу.
+			dirty = false;
 			seq += 1;
 			clearTimeout(timer);
 			timer = setTimeout(() => {

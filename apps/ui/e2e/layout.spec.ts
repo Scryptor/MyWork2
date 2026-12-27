@@ -589,10 +589,7 @@ async function serverSettingsScenes(
 	await importScenes(page, c, bars, pending);
 }
 
-/**
- * The template editor (read only: the template is not touched). Wide and medium: the three parts at once.
- * Narrow (the segments «Блоки · Свойства · Превью»): each part in its turn.
- */
+// У актов лист открывается первым. На телефоне панели сменяют лист, на компьютере — стоят рядом.
 async function templateEditorScenes(
 	page: Page,
 	c: ScreenCase,
@@ -600,25 +597,20 @@ async function templateEditorScenes(
 	pending: () => number
 ) {
 	await page.goto('/templates/intake_act');
+	await expect(page.getByRole('region', { name: 'Превью' }).getByRole('img').first()).toBeVisible();
+	await scene(page, c, 'template-editor-preview', bars, pending);
+	const segments = page.getByRole('radiogroup', { name: 'Часть редактора' });
+	const narrow = (await segments.count()) > 0;
+	if (narrow) await segments.getByRole('radio', { name: 'Блоки' }).click({ force: true });
+	else await page.getByRole('button', { name: 'Блоки', exact: true }).click();
 	await expect(
 		page
 			.getByRole('region', { name: 'Блоки' })
 			.getByRole('button', { name: 'Страница', exact: true })
 	).toBeVisible();
-	const segments = page.getByRole('radiogroup', { name: 'Часть редактора' });
-	if ((await segments.count()) === 0) {
-		await expect(
-			page.getByRole('region', { name: 'Превью' }).getByRole('img').first()
-		).toBeVisible();
-		await scene(page, c, 'template-editor', bars, pending);
-		return;
-	}
 	await scene(page, c, 'template-editor-blocks', bars, pending);
-	// The segments' radios sit under their labels, so they are clicked with force.
-	await segments.getByRole('radio', { name: 'Превью' }).click({ force: true });
-	await expect(page.getByRole('region', { name: 'Превью' }).getByRole('img').first()).toBeVisible();
-	await scene(page, c, 'template-editor-preview', bars, pending);
-	await segments.getByRole('radio', { name: 'Свойства' }).click({ force: true });
+	if (narrow) await segments.getByRole('radio', { name: 'Свойства' }).click({ force: true });
+	else await page.getByRole('button', { name: 'Свойства', exact: true }).click();
 	await expect(page.getByRole('region', { name: 'Свойства' })).toBeVisible();
 	await scene(page, c, 'template-editor-properties', bars, pending);
 }

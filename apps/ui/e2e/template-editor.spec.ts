@@ -61,9 +61,15 @@ const blocks = (page: Page) => page.getByRole('region', { name: 'Блоки' });
 const item = (page: Page, label: string) =>
 	blocks(page).getByRole('button', { name: label, exact: true });
 
+async function openPanels(page: Page) {
+	await page.getByRole('button', { name: 'Блоки', exact: true }).click();
+	await page.getByRole('button', { name: 'Свойства', exact: true }).click();
+}
+
 async function openEditor(page: Page, info: TestInfo) {
 	const { kind } = documentOf(info);
 	await page.goto(`/templates/${kind}`);
+	await openPanels(page);
 	await expect(blocks(page).getByRole('button', { name: 'Страница', exact: true })).toBeVisible();
 }
 
@@ -210,6 +216,7 @@ test.describe('the editor', () => {
 				body: { type: 'pattern', align: 'center', size_mm: 26 }
 			});
 		await page.reload();
+		await openPanels(page);
 		await expect(item(page, 'Графический ключ')).toBeVisible();
 		await expect(
 			page.getByRole('region', { name: 'Превью' }).getByRole('img', { name: /^Страница 1 из \d+$/ })
@@ -221,6 +228,8 @@ test.describe('the editor', () => {
 		await page.goto('/settings/documents');
 		await page.getByRole('link', { name: `Изменить шаблон: ${name}`, exact: true }).click();
 		await expect(page).toHaveURL(new RegExp(`/templates/${kind}$`));
+		await expect(blocks(page)).toBeHidden();
+		await openPanels(page);
 		await expect(blocks(page).getByRole('button', { name: 'Страница', exact: true })).toBeVisible();
 		// The standard act starts with its head: several blocks under «Страница», each can be dragged.
 		const handles = blocks(page).getByRole('button', { name: /^Переместить / });
@@ -348,6 +357,19 @@ test.describe('the editor', () => {
 		await page.getByRole('button', { name: 'Сравнить версии' }).click();
 		const dialog = page.getByRole('dialog', { name: 'Сравнить версии' });
 		await expect(dialog.getByRole('img', { name: /^Страница 1 из/ })).toHaveCount(2);
+		const heading = await dialog.getByRole('heading', { name: 'Сравнить версии' }).boundingBox();
+		const current = await dialog
+			.getByRole('heading', { name: /^Сохранено в мастерской/ })
+			.boundingBox();
+		expect(Math.abs(current!.x - heading!.x)).toBeLessThan(2);
+		await expect(dialog.getByRole('button', { name: /Штрихкод|Подпись слева/ })).toHaveCount(0);
+		const scales = dialog.getByRole('combobox', { name: 'Масштаб' });
+		await expect(scales).toHaveCount(2);
+		const theirs = await scales.first().innerText();
+		await scales.last().click();
+		await page.getByRole('option', { name: '150 %', exact: true }).click();
+		await expect(scales.last()).toContainText('150 %');
+		await expect(scales.first()).toHaveText(theirs);
 		await dialog.getByRole('button', { name: 'Оставить моё' }).click();
 		await expect(left).toHaveValue(mark);
 		await expect(save).toBeEnabled();
@@ -518,7 +540,8 @@ test.describe('the editor', () => {
 		const preview = page.waitForRequest(
 			(req) => req.url().endsWith('/preview') && req.method() === 'POST'
 		);
-		await openEditor(page, info);
+		await page.goto(`/templates/${documentOf(info).kind}`);
+		await expect(page.getByRole('button', { name: 'Блоки', exact: true })).toHaveCount(0);
 		await blocks(page)
 			.getByRole('button', { name: /^Подписи ·/ })
 			.first()
@@ -541,6 +564,7 @@ test.describe('the editor', () => {
 		expect((await fetchTemplate(request, kind)).custom).toBe(true);
 
 		await page.reload();
+		await openPanels(page);
 		await expect(item(page, `Текст · ${mark}`)).toBeVisible();
 	});
 
@@ -591,6 +615,7 @@ test.describe('the editor', () => {
 			.not.toContain(mark);
 
 		await page.reload();
+		await openPanels(page);
 		await expect(blocks(page).getByRole('button', { name: 'Страница', exact: true })).toBeVisible();
 		// The block itself stays: only the text typed into it is undone.
 		await expect(item(page, 'Текст · Текст')).toBeVisible();
@@ -711,6 +736,7 @@ test.describe('the editor', () => {
 		}).toPass({ timeout: 5000 });
 
 		await page.reload();
+		await openPanels(page);
 		await item(page, 'Отступ · 8 мм').click();
 		await expect(number('Отступ, мм')).toHaveValue('8');
 		await item(page, 'Колонки · 3').click();
@@ -1033,6 +1059,7 @@ test.describe('own Typst code', () => {
 			.toContainEqual(expect.objectContaining({ body: { type: 'typst_code', code: typed } }));
 
 		await page.reload();
+		await openPanels(page);
 		await item(page, `Typst-код · #text[${mark}]`).click();
 		await expect(code(page)).toHaveValue(typed);
 	});
@@ -1105,5 +1132,189 @@ test.describe('without the right', () => {
 		).toBeVisible();
 		await expect(page.getByRole('region', { name: 'Блоки' })).toHaveCount(0);
 		await expect(page.getByRole('button', { name: 'Сбросить к стандартному' })).toHaveCount(0);
+	});
+});
+
+test('масштаб листа и выбор обеих копий сохраняют привязку к изображению без запроса и записи', async ({
+	page
+}, info) => {
+	const { kind } = documentOf(info);
+	let previews = 0;
+	let writes = 0;
+	page.on('request', (req) => {
+		if (req.url().endsWith('/preview') && req.method() === 'POST') previews++;
+		if (req.method() === 'PUT') writes++;
+	});
+	await page.goto(`/templates/${kind}`);
+	const preview = page.getByRole('region', { name: 'Превью' });
+	const image = preview.getByRole('img', { name: /^Страница 1 из/ });
+	await expect(image).toBeVisible();
+	await expect(blocks(page)).toBeHidden();
+	await expect(props(page)).toBeHidden();
+	const width = (await image.boundingBox())!.width;
+	expect(width).toBeGreaterThan(920);
+	const documentBox = await page.getByRole('combobox', { name: 'Документ' }).boundingBox();
+	const reset = await page.getByRole('button', { name: 'Сбросить к стандартному' }).boundingBox();
+	expect(Math.abs(documentBox!.y - reset!.y)).toBeLessThan(2);
+	const source = await image.getAttribute('src');
+	const service = preview.getByRole('button', { name: /Штрихкод.*сервиса/ });
+	const client = preview.getByRole('button', { name: /Штрихкод.*клиента/ });
+	const zoom = preview.getByRole('combobox', { name: 'Масштаб' });
+	const part = async (target: Locator) => {
+		const png = (await image.boundingBox())!;
+		const r = (await target.boundingBox())!;
+		return [
+			(r.x - png.x) / png.width,
+			(r.y - png.y) / png.height,
+			r.width / png.width,
+			r.height / png.height
+		];
+	};
+	await client.click();
+	await expect(service).toHaveAttribute('aria-pressed', 'true');
+	await expect(client).toHaveAttribute('aria-pressed', 'true');
+	await expect(preview.getByRole('figure').getByRole('button', { pressed: true })).toHaveCount(2);
+	const initial = await part(client);
+	for (const factor of [75, 100, 150]) {
+		await zoom.click();
+		await page.getByRole('option', { name: factor + ' %', exact: true }).click();
+		await expect(zoom).toContainText(factor + ' %');
+		expect(
+			Math.abs((await image.boundingBox())!.width - (((297 * 96) / 25.4) * factor) / 100)
+		).toBeLessThan(1);
+		await client.scrollIntoViewIfNeeded();
+		const actual = await part(client);
+		for (const [i, fraction] of initial.entries()) expect(actual[i]).toBeCloseTo(fraction, 3);
+		await expect(client).toHaveAttribute('aria-pressed', 'true');
+	}
+	const bottom = preview.getByRole('button', { name: /Подпись справа.*клиента/ }).last();
+	await bottom.focus();
+	await bottom.press('Space');
+	await expect(bottom).toBeFocused();
+	await expect(bottom).toHaveAttribute('aria-pressed', 'true');
+	await expect(bottom).toBeInViewport();
+	await service.click();
+	await expect(service).toBeInViewport();
+	await expect(bottom).toHaveAttribute('aria-pressed', 'false');
+	await preview.getByRole('button', { name: 'Вписать' }).click();
+	expect(Math.abs((await image.boundingBox())!.width - width)).toBeLessThan(1);
+	await page.getByRole('button', { name: 'Свойства', exact: true }).click();
+	await expect(props(page).getByRole('heading', { name: 'Штрихкод' })).toBeVisible();
+	await page.getByRole('button', { name: 'Блоки', exact: true }).click();
+	await expect(item(page, 'Штрихкод')).toBeVisible();
+	await expect(service).toHaveAttribute('aria-pressed', 'true');
+	await page.getByRole('button', { name: 'Свойства', exact: true }).click();
+	await page.getByRole('button', { name: 'Блоки', exact: true }).click();
+	await expect(props(page)).toBeHidden();
+	await expect(blocks(page)).toBeHidden();
+	await expect(image).toHaveAttribute('src', source!);
+	await page.waitForTimeout(500);
+	expect(previews).toBe(1);
+	expect(writes).toBe(0);
+});
+
+test('узкий экран показывает лист первым, панели и мелкие подписи доступны при увеличении', async ({
+	page
+}, info) => {
+	await page.setViewportSize({ width: 320, height: 585 });
+	await page.goto(`/templates/${documentOf(info).kind}`);
+	const preview = page.getByRole('region', { name: 'Превью' });
+	const segments = page.getByRole('radiogroup', { name: 'Часть редактора' });
+	await expect(segments.getByRole('radio', { name: 'Превью' })).toBeChecked();
+	const image = preview.getByRole('img').first();
+	await expect(image).toBeVisible();
+	expect((await image.boundingBox())!.y).toBeLessThan(368);
+	await preview.getByRole('combobox', { name: 'Масштаб' }).click();
+	await page.getByRole('option', { name: '150 %', exact: true }).click();
+	const right = preview.getByRole('button', { name: /Подпись справа.*клиента/ }).last();
+	await right.click();
+	await expect(right).toHaveAttribute('aria-pressed', 'true');
+	await expect(right).toBeInViewport();
+	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+	await segments.getByRole('radio', { name: 'Свойства' }).check({ force: true });
+	await expect(props(page).getByRole('textbox', { name: 'Справа', exact: true })).toBeVisible();
+	await segments.getByRole('radio', { name: 'Блоки' }).check({ force: true });
+	await expect(item(page, 'Страница')).toBeVisible();
+	await segments.getByRole('radio', { name: 'Превью' }).check({ force: true });
+	await expect(right).toHaveAttribute('aria-pressed', 'true');
+	await preview.getByRole('button', { name: /Штрихкод.*сервиса/ }).click();
+	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+});
+
+test.describe('сенсорный экран редактора', () => {
+	test.use({ hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
+
+	test('команды помещаются в строку на планшете и телефоне', async ({ page }) => {
+		await page.goto('/templates/warranty_issue_act');
+		const image = page.getByRole('region', { name: 'Превью' }).getByRole('img').first();
+		await expect(image).toBeVisible();
+		const field = page.getByRole('combobox', { name: 'Документ' });
+		const title = field.getByText('Акт выдачи после гарантии', { exact: true });
+		const reset = page.getByRole('button', { name: 'Сбросить к стандартному' });
+		const file = page.getByRole('button', { name: 'Файл', exact: true });
+		const overflow = () => title.evaluate((el) => el.scrollWidth - el.clientWidth);
+		const rowOffset = async (control: Locator) =>
+			Math.abs((await control.boundingBox())!.y - (await reset.boundingBox())!.y);
+		expect(await rowOffset(field)).toBeLessThan(2);
+		expect(await overflow()).toBeLessThanOrEqual(1);
+		await page.setViewportSize({ width: 768, height: 820 });
+		await expect(page.getByRole('radiogroup', { name: 'Часть редактора' })).toBeVisible();
+		expect(await rowOffset(file)).toBeLessThan(2);
+		expect(await overflow()).toBeLessThanOrEqual(1);
+		await page.setViewportSize({ width: 320, height: 585 });
+		await expect.poll(async () => (await image.boundingBox())!.width).toBeLessThan(320);
+		expect(await rowOffset(file)).toBeLessThan(2);
+		expect(await overflow()).toBeLessThanOrEqual(1);
+		expect((await image.boundingBox())!.y).toBeLessThan(450);
+		await file.tap();
+		await expect(page.getByRole('menuitem', { name: 'Загрузить из файла…' })).toBeVisible();
+		await page.keyboard.press('Escape');
+		await page.getByRole('button', { name: 'Готовые шаблоны' }).tap();
+		await expect(page.getByRole('menuitem', { name: 'Как в MyWork 2' })).toBeVisible();
+	});
+	test('на телефоне при ошибке остаётся черновик, а выбор другой части требует решения', async ({
+		page
+	}, info) => {
+		await page.setViewportSize({ width: 320, height: 585 });
+		const writes: string[] = [];
+		page.on('request', (req) => {
+			if (req.method() === 'PUT') writes.push(req.url());
+		});
+		await page.goto('/templates/' + documentOf(info).kind);
+		const preview = page.getByRole('region', { name: 'Превью' });
+		await preview.getByRole('combobox', { name: 'Масштаб' }).click();
+		await page.getByRole('option', { name: '150 %', exact: true }).click();
+		const signature = preview.getByRole('button', { name: /Подпись слева.*клиента/ }).last();
+		await signature.tap();
+		await preview.getByRole('button', { name: 'Править на листе' }).click();
+		const save = page.getByRole('main').getByRole('button', { name: 'Сохранить', exact: true });
+		await expect(save).toBeEnabled();
+		await page.route('**/preview', (route) => route.abort('failed'), { times: 1 });
+		await props(page).getByRole('textbox', { name: 'Слева', exact: true }).fill(uniq('Проба'));
+		await page
+			.getByRole('radiogroup', { name: 'Часть редактора' })
+			.getByRole('radio', { name: 'Превью' })
+			.click({ force: true });
+		const retry = preview.getByRole('button', { name: 'Повторить', exact: true });
+		await expect(retry).toBeVisible();
+		await expect(preview.getByRole('img').first()).toBeVisible();
+		await expect(signature).toHaveCount(0);
+		await expect(save).toBeDisabled();
+		expect(
+			await page.getByRole('main').evaluate((el) => el.scrollWidth - el.clientWidth)
+		).toBeLessThanOrEqual(1);
+		await retry.tap();
+		await expect(save).toBeEnabled();
+		await expect(signature).toHaveAttribute('aria-pressed', 'true');
+		const barcode = preview.getByRole('button', { name: /Штрихкод.*сервиса/ });
+		await barcode.tap();
+		const choice = page.getByRole('dialog', { name: 'Сохранить правку листа?' });
+		await choice.getByRole('button', { name: 'Остаться' }).click();
+		await expect(signature).toHaveAttribute('aria-pressed', 'true');
+		await barcode.tap();
+		await choice.getByRole('button', { name: 'Отменить правку' }).click();
+		await expect(save).toBeHidden();
+		await expect(barcode).toHaveAttribute('aria-pressed', 'true');
+		expect(writes).toEqual([]);
 	});
 });

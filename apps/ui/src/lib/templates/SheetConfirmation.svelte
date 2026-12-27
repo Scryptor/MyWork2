@@ -76,11 +76,21 @@
 			{#if conflict.mode === 'template'}
 				<div>
 					<h3>{t.sheetCurrent} · {t.sheetVersion(conflict.version)}</h3>
-					<TemplatePreview kind={conflict.theirs.kind} template={conflict.theirs} {orderId} />
+					<TemplatePreview
+						kind={conflict.theirs.kind}
+						template={conflict.theirs}
+						{orderId}
+						zoomable
+					/>
 				</div>
 				<div>
 					<h3>{t.sheetLocal}</h3>
-					<TemplatePreview kind={draft.template.kind} template={draft.template} {orderId} />
+					<TemplatePreview
+						kind={draft.template.kind}
+						template={draft.template}
+						{orderId}
+						zoomable
+					/>
 				</div>
 			{:else if draft.terms}
 				<Textarea
@@ -134,6 +144,7 @@
 	}
 	.versions {
 		display: grid;
+		padding-inline: var(--space-4);
 		gap: var(--space-3);
 		grid-template-columns: repeat(2, minmax(0, 1fr));
 	}
@@ -142,7 +153,7 @@
 		grid-template-columns: minmax(0, 1fr);
 	}
 	h3 {
-		margin: 0 0 var(--space-2);
+		margin: var(--space-1) 0 var(--space-2);
 		font-size: var(--text-md);
 	}
 </style>

@@ -646,6 +646,8 @@ test('черновик листа при выходе требует отдел�
 		.getByRole('region', { name: 'Свойства' })
 		.getByRole('textbox', { name: 'Слева', exact: true });
 	const choose = async () => {
+		await page.getByRole('button', { name: 'Блоки', exact: true }).click();
+		await page.getByRole('button', { name: 'Свойства', exact: true }).click();
 		await page
 			.getByRole('button', { name: /^Подписи ·/ })
 			.first()
@@ -698,6 +700,8 @@ test('отмена смены пароля оставляет правку ли�
 	});
 	await page.goto('/templates/intake_act');
 	await submitLogin(page);
+	await page.getByRole('button', { name: 'Блоки', exact: true }).click();
+	await page.getByRole('button', { name: 'Свойства', exact: true }).click();
 	await page
 		.getByRole('button', { name: /^Подписи ·/ })
 		.first()

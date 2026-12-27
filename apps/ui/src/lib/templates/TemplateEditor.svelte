@@ -1,21 +1,20 @@
-<!-- The template editor (plan 7.1, spec 5.1 and section 7 of the interface): on top the document and the
-     order for the example, «Отменить», «Повторить», «Сбросить к стандартному» and the save state; below
-     three columns — the blocks, the live preview, the properties of the chosen item (as wide as the preview
-     while a «Typst-код» block is chosen). Medium screens put the properties under the blocks; narrow ones
-     show one part at a time. Ctrl/⌘Z outside the fields undoes a step of the template (newer than the
-     toasts' own Ctrl/⌘Z, so it wins while the editor is open). -->
+<!-- У актов лист открывается первым. Для наклеек и прежнего сервера остаются три панели редактора. -->
 <script lang="ts">
-	import { setContext, tick } from 'svelte';
+	import { setContext, tick, untrack } from 'svelte';
 	import { SHEET_CONTEXT } from './sheet-draft.svelte.js';
 	import { workspaceKeys, shortcutHint } from '#lib/design/workspace-keys.svelte.js';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import LayoutTemplate from '@lucide/svelte/icons/layout-template';
+	import PanelLeft from '@lucide/svelte/icons/panel-left';
+	import PanelRight from '@lucide/svelte/icons/panel-right';
 	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
 	import Redo2 from '@lucide/svelte/icons/redo-2';
 	import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
 	import Undo2 from '@lucide/svelte/icons/undo-2';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
+	import type { EditorRegion } from '$api/EditorRegion';
+	import { sameTarget, type SheetTarget } from './sheet-geometry.js';
 	import type { DocumentKind } from '$api/DocumentKind';
 	import type { DocumentTermsInfo } from '$api/DocumentTermsInfo';
 	import { errorReason } from '#lib/api/client.js';
@@ -102,7 +101,10 @@
 	});
 
 	function begin() {
-		if (editor.selected !== 'page' && sheet && info) void sheet.begin(editor.selected);
+		if (editor.selected !== 'page' && sheet && info) {
+			showProperties();
+			void sheet.begin(editor.selected);
+		}
 	}
 
 	// «Готовые шаблоны»: the variants the server offers for this document; one replaces the template as a
@@ -201,7 +203,57 @@
 	});
 
 	type Pane = 'blocks' | 'properties' | 'preview';
-	let pane = $state<Pane>('blocks');
+	let pane = $state<Pane>(untrack(() => (sheet ? 'preview' : 'blocks')));
+	let blocksOpen = $state(false);
+	let propertiesOpen = $state(false);
+	const desktop = $derived(!!sheet && !display.narrow);
+	const compact = $derived(!!sheet && display.phone);
+	const uid = $props.id();
+
+	function showProperties() {
+		propertiesOpen = true;
+		pane = 'properties';
+	}
+
+	// Храним адрес источника, никогда не используем старые координаты после смены листа.
+	// Выбор через список даёт другой объект пути и снимает выделение отдельной части.
+	let target = $state.raw<SheetTarget | null>(null);
+	const selected = $derived(editor.selected === target?.path ? target : null);
+	const selectedName = $derived.by(() => {
+		if (!selected) return null;
+		const block = blockAt(shown, selected.path);
+		if (!block) return null;
+		if (selected.row !== null)
+			return [
+				selected.part === 'label' ? t.rowLabel : t.rowValue,
+				t.fieldRow(selected.row + 1)
+			].join(' · ');
+		if (selected.part === 'signature_left' || selected.part === 'signature_right')
+			return t.sheetPart[selected.part];
+		return t.blockTypes[block.body.type];
+	});
+
+	function selectRegion(region: EditorRegion, revision: number) {
+		const ed = editor;
+		const draft = sheet;
+		if (!draft || !info || !ed.current || revision !== draft.revision || busy) return;
+		if (draft.active && selected && sameTarget(selected, region)) return;
+		const source = orderId;
+		// Завершение активной правки увеличивает ревизию ровно один раз.
+		const expected = revision + (draft.active ? 1 : 0);
+		const { path, row, part } = region;
+		ed.transition(
+			() => {
+				if (ed !== editor || !ed.current || orderId !== source || draft.revision !== expected)
+					return;
+				ed.select(path);
+				target = { path, row, part };
+				if (blockAt(ed.template, path)?.body.type === 'typst_code') showProperties();
+			},
+			{ template: shown, path }
+		);
+	}
+
 	const errorBlock = $derived.by(() => {
 		for (const { place } of editor.diagnostics) {
 			if (place && blockAt(shown, place.block)?.body.type === 'typst_code') return place.block;
@@ -215,7 +267,7 @@
 		editor.transition(
 			() => {
 				editor.select(path);
-				pane = 'properties';
+				showProperties();
 			},
 			{ template: shown, path }
 		);
@@ -228,20 +280,50 @@
 	];
 </script>
 
-<div class="editor" class:coding>
+<div
+	class="editor"
+	class:coding
+	class:compact
+	class:desktop
+	class:widePanels={desktop && propertiesOpen && blocksOpen}
+>
 	<header class="head">
 		<div class="title">
-			<Button variant="ghost" size="sm" icon={ArrowLeft} href={resolve('settings/documents')}
-				>{ru.settings.documents}</Button
+			<Button
+				variant="ghost"
+				size="sm"
+				icon={ArrowLeft}
+				href={resolve('settings/documents')}
+				aria-label={ru.settings.documents}
 			>
+				{#if !compact}{ru.settings.documents}{/if}
+			</Button>
 			<h1>{t.title}</h1>
 			<p class="meta">
 				<span>{editor.isStandard ? t.standard : t.custom}</span>
 				{#if !sheet?.active}<SaveIndicator editor={editor.status} />{/if}
 			</p>
+			{#if desktop}
+				<div class="panels">
+					<Button
+						size="sm"
+						icon={PanelLeft}
+						aria-expanded={blocksOpen}
+						aria-controls={uid + '-blocks'}
+						onclick={() => (blocksOpen = !blocksOpen)}>{t.blocks}</Button
+					>
+					<Button
+						size="sm"
+						icon={PanelRight}
+						aria-expanded={propertiesOpen}
+						aria-controls={uid + '-props'}
+						onclick={() => (propertiesOpen = !propertiesOpen)}>{t.properties}</Button
+					>
+				</div>
+			{/if}
 		</div>
 		<div class="tools" inert={locked || busy}>
-			<div class="pick">
+			<div class="pick" class:act={!!sheet}>
 				<Select label={ru.print.document} items={kindItems} bind:value={() => kind, chooseKind} />
 			</div>
 			{#if withOrder}
@@ -272,19 +354,38 @@
 					disabled={!editor.canRedo}
 					onclick={redo}
 				/>
-				<TemplateFileMenu {editor} onmisfit={(m) => (misfit = m)} />
+				<TemplateFileMenu {editor} {compact} onmisfit={(m) => (misfit = m)} />
 				{#if presetItems.length > 0}
 					<DropdownMenu items={presetItems} label={t.presets}>
 						{#snippet trigger(props)}
-							<Button {...props} icon={LayoutTemplate} iconEnd={ChevronDown}>{t.presets}</Button>
+							{#if compact}
+								<IconButton
+									{...props}
+									label={t.presets}
+									icon={LayoutTemplate}
+									variant="secondary"
+								/>
+							{:else}
+								<Button {...props} icon={LayoutTemplate} iconEnd={ChevronDown}>{t.presets}</Button>
+							{/if}
 						{/snippet}
 					</DropdownMenu>
 				{/if}
-				<Button
-					icon={RotateCcw}
-					disabled={!editor.canReset}
-					onclick={() => editor.transition(() => editor.resetToStandard())}>{t.reset}</Button
-				>
+				{#if sheet && display.value.band !== 'xl'}
+					<IconButton
+						label={t.reset}
+						icon={RotateCcw}
+						variant="secondary"
+						disabled={!editor.canReset}
+						onclick={() => editor.transition(() => editor.resetToStandard())}
+					/>
+				{:else}
+					<Button
+						icon={RotateCcw}
+						disabled={!editor.canReset}
+						onclick={() => editor.transition(() => editor.resetToStandard())}>{t.reset}</Button
+					>
+				{/if}
 			</div>
 		</div>
 		{#if locked}
@@ -344,7 +445,8 @@
 	<div class="body">
 		<section
 			class="pane blocks"
-			class:shown={pane === 'blocks'}
+			id={uid + '-blocks'}
+			class:shown={desktop ? blocksOpen : pane === 'blocks'}
 			aria-label={t.blocks}
 			inert={locked || busy}
 		>
@@ -354,6 +456,9 @@
 			<TemplatePreview
 				{kind}
 				template={shown}
+				onselect={sheet ? selectRegion : undefined}
+				enabled={!locked && !busy && !!info}
+				{selected}
 				revision={sheet?.revision}
 				termsDraft={sheet?.terms}
 				{orderId}
@@ -362,11 +467,21 @@
 					else if (error) editor.refuse(error);
 				}}
 				ondiagnostics={(d) => (editor.diagnostics = d)}
-			/>
+			>
+				{#snippet actions()}
+					{#if selectedName}
+						<span class="selection" role="status">{selectedName}</span>
+						{#if sheet && !sheet.active && !coding && (!desktop || !propertiesOpen)}
+							<Button size="sm" onclick={begin}>{t.editSheet}</Button>
+						{/if}
+					{/if}
+				{/snippet}
+			</TemplatePreview>
 		</section>
 		<section
 			class="pane props"
-			class:shown={pane === 'properties'}
+			id={uid + '-props'}
+			class:shown={desktop ? propertiesOpen : pane === 'properties'}
 			aria-label={t.properties}
 			bind:this={propertyPane}
 			inert={locked || busy || sheet?.mode === 'terms'}
@@ -432,10 +547,57 @@
 		width: 16rem;
 		max-width: 100%;
 	}
-	.actions {
+	.actions,
+	.panels {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
 		gap: var(--space-2);
+		min-width: 0;
+	}
+	.panels {
+		margin-inline-start: auto;
+	}
+	.panels :global([aria-expanded='true']) {
+		background: var(--accent-soft);
+		border-color: var(--accent);
+		color: var(--accent-text);
+	}
+	.selection {
+		font-weight: 500;
+		color: var(--accent-text);
+	}
+	.desktop .tools,
+	.compact,
+	.compact .tools,
+	.compact .head {
+		gap: var(--space-2);
+	}
+	.desktop .actions {
+		gap: var(--space-1-5);
+	}
+	.desktop .pick + .pick {
+		flex: 1 0 9rem;
+		max-width: 16rem;
+		min-width: 0;
+	}
+	.compact {
+		padding-top: var(--space-2);
+	}
+	@media (pointer: coarse) {
+		.pick.act,
+		.compact .pick {
+			width: 17rem;
+		}
+		.desktop .pick + .pick {
+			flex-basis: 8rem;
+		}
+		.desktop .actions {
+			gap: var(--space-1);
+		}
+	}
+	.compact .title {
+		gap: var(--space-1) var(--space-2);
 	}
 	/* Wide: the blocks, the preview, the properties side by side, each scrolled on its own. */
 	.body {
@@ -483,6 +645,31 @@
 		grid-template-areas:
 			'blocks preview'
 			'props preview';
+	}
+	/* На широком экране панели освобождают место вместе со своими отступами. */
+	.desktop .body {
+		display: flex;
+	}
+	.desktop .blocks {
+		flex: 0 0 16.25rem;
+	}
+	.desktop .props {
+		flex: 0 0 20rem;
+	}
+	.desktop.coding .props,
+	.desktop .preview {
+		flex: 1;
+	}
+	.desktop .preview {
+		box-sizing: border-box;
+		padding-bottom: var(--space-1);
+	}
+	.desktop .blocks:not(.shown),
+	.desktop .props:not(.shown) {
+		display: none;
+	}
+	:global([data-width='md']) .widePanels .body {
+		display: grid;
 	}
 	/* Narrow: one part at a time, chosen above; the page scrolls as a whole. */
 	:global([data-width='sm']) .editor,

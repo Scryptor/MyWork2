@@ -1,13 +1,12 @@
-<!-- The live preview of the editor (plan 7.1): the model as the server draws it, on the order chosen or the
-     sample, built a moment after the last edit — one request at a time, always of the newest model. A
-     sticker is drawn on the label of «Печать» with its offset and printer's resolution, an act at the
-     resolution of acts: as it is printed. A model the server does not take keeps the pages drawn before,
-     dimmed, under the list of its mistakes; the errors of own Typst code go to `ondiagnostics` too, for
-     the lines of the code editor. The pages are `blob:` addresses, freed when they go. -->
+<!-- Изображения и области одного ответа становятся доступными вместе, после загрузки всех PNG. -->
 <script lang="ts">
+	import Minus from '@lucide/svelte/icons/minus';
+	import Plus from '@lucide/svelte/icons/plus';
 	import type { CodeDiagnostic } from '$api/CodeDiagnostic';
 	import type { DocumentKind } from '$api/DocumentKind';
 	import type { DocumentPages } from '$api/DocumentPages';
+	import type { EditorPage } from '$api/EditorPage';
+	import type { EditorRegion } from '$api/EditorRegion';
 	import type { Template } from '$api/Template';
 	import type { TermsDraft } from '$api/TermsDraft';
 	import type { TemplatePreview } from '$api/TemplatePreview';
@@ -16,13 +15,17 @@
 	import { documentQuery } from '#lib/api/documents.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import { freeUrls, pageUrls } from '#lib/print/pages.js';
-	import { documentOptions } from '#lib/print/print.svelte.js';
+	import { documentOptions, isLabel } from '#lib/print/print.svelte.js';
 	import Callout from '#lib/ui/Callout.svelte';
 	import Button from '#lib/ui/Button.svelte';
+	import IconButton from '#lib/ui/IconButton.svelte';
+	import Select from '#lib/ui/Select.svelte';
 	import Skeleton from '#lib/ui/Skeleton.svelte';
-	import { onDestroy, untrack } from 'svelte';
+	import { onDestroy, untrack, type Snippet } from 'svelte';
 	import { templateErrors } from './editor.svelte.js';
 	import { createPreviewQueue } from './preview-queue.js';
+	import { matchesImage, sameTarget, sheetRegions, type SheetTarget } from './sheet-geometry.js';
+	import SheetPage from './SheetPage.svelte';
 
 	let {
 		kind,
@@ -31,97 +34,47 @@
 		revision = 0,
 		termsDraft,
 		onvalidate,
-		ondiagnostics
+		ondiagnostics,
+		onselect,
+		selected,
+		enabled = true,
+		zoomable = false,
+		actions
 	}: {
 		kind: DocumentKind;
 		template: Template;
-		/** The order whose data is shown; null: the sample. */
 		orderId: number | null;
 		revision?: number;
 		termsDraft?: TermsDraft | null;
 		onvalidate?: (revision: number, valid: boolean, cause?: unknown) => void;
-		/**
-		 * The errors of own code of the newest answer: those of a refused model, none after any other
-		 * answer, so no mark stays on code it may no longer fit.
-		 */
 		ondiagnostics?: (diagnostics: readonly CodeDiagnostic[]) => void;
+		/** Только у актов на сервере с поддержкой редактора листа. */
+		onselect?: (region: EditorRegion, revision: number) => void;
+		selected?: SheetTarget | null;
+		enabled?: boolean;
+		/** В сравнении версий доступен масштаб без кнопок поверх образцов. */
+		zoomable?: boolean;
+		actions?: Snippet;
 	} = $props();
 
 	const t = ru.templates;
-
-	let urls = $state.raw<string[]>([]);
-	/** The mistakes of the newest model (a 422), or why it was not drawn; null: drawn. */
+	const interactive = $derived(!!onselect && !isLabel(kind));
+	const canZoom = $derived(zoomable || interactive);
+	type Request = { kind: DocumentKind; body: TemplatePreview; revision: number };
+	type View = {
+		request: Request;
+		urls: string[];
+		width: number;
+		pages?: EditorPage[];
+		warnings: string[];
+		invalid: boolean;
+	};
+	let view = $state.raw<View | null>(null);
 	let failure = $state.raw<{ title?: string; lines: string[]; retry?: boolean } | null>(null);
 	let attempt = $state(0);
-	let loaded = $state(false);
-	let barcodeTextOnly = $state(false);
-	let qrMinSizeMm = $state<DocumentPages['qr_min_size_mm']>(null);
-
-	let sentRevision = 0;
-	let pending: string[] = [];
-
-	// Ответ сервера без загрузившейся страницы не является проверенным видом правки.
-	function loadedPage(url: string, success: boolean) {
-		if (sentRevision !== revision || !pending.includes(url)) return;
-		if (!success) {
-			pending = [];
-			failure = { lines: [ru.print.pagesFailed], retry: true };
-			onvalidate?.(sentRevision, false);
-			return;
-		}
-		pending = pending.filter((page) => page !== url);
-		if (!pending.length) onvalidate?.(sentRevision, true);
-	}
-
-	function show(doc: DocumentPages) {
-		let made: string[];
-		try {
-			made = pageUrls(doc.pages);
-			if (onvalidate && !made.length) throw new Error(ru.print.pagesFailed);
-		} catch {
-			failure = { lines: [ru.print.pagesFailed], retry: true };
-			loaded = true;
-			onvalidate?.(sentRevision, false);
-			return;
-		}
-		freeUrls(urls);
-		urls = made;
-		pending = onvalidate && !doc.standard_fallback ? made : [];
-		barcodeTextOnly = doc.barcode_text_only;
-		qrMinSizeMm = doc.qr_min_size_mm ?? null;
-		failure = null;
-		loaded = true;
-	}
-
-	const queue = createPreviewQueue(
-		(input: { body: TemplatePreview }, signal) => previewTemplate(kind, input.body, signal),
-		{
-			delayMs: 400,
-			onresult: (doc) => {
-				if (sentRevision !== revision) return;
-				ondiagnostics?.([]);
-				show(doc);
-			},
-			onerror: (e) => {
-				if (sentRevision !== revision) return;
-				onvalidate?.(sentRevision, false, e);
-				ondiagnostics?.(
-					e instanceof ApiError && e.code === 'validation' ? (e.body?.diagnostics ?? []) : []
-				);
-				loaded = true;
-				failure =
-					e instanceof ApiError && e.code === 'validation'
-						? { title: t.previewFailed, lines: templateErrors(e, sent ?? template) }
-						: { lines: [errorMessage(e)], retry: true };
-			}
-		}
-	);
-	/** The model of the newest request: the mistakes of an answer name its blocks. */
-	let sent: Template | null = null;
-
-	$effect(() => {
+	let cancelLoading: (() => void) | null = null;
+	const request = $derived.by((): Request => {
 		void attempt;
-		// The label, its offset and the printer's resolution of this computer for a sticker; acts at theirs.
 		const q = documentQuery('png', documentOptions(kind));
 		const body: TemplatePreview = {
 			template,
@@ -132,21 +85,196 @@
 			offset_y_mm: q.offset_y_mm
 		};
 		if (orderId !== null) body.order_id = orderId;
-		if (termsDraft) body.terms_draft = termsDraft;
-		sent = template;
-		sentRevision = revision;
-		pending = [];
-		untrack(() => onvalidate?.(sentRevision, false));
-		queue.request({ body });
+		if (termsDraft && !isLabel(kind)) body.terms_draft = termsDraft;
+		if (interactive) body.include_regions = true;
+		return { kind, body, revision };
+	});
+	const fresh = $derived(view?.request === request && !failure);
+	const hasSelection = $derived(
+		selected &&
+			view?.pages?.some((page) =>
+				sheetRegions(page, request.body.template).some(
+					(region) => !!selected && sameTarget(region, selected)
+				)
+			)
+	);
+
+	function checkedPages(doc: DocumentPages, images: HTMLImageElement[]) {
+		const pages = doc.editor_pages;
+		if (!pages?.length || pages.length !== images.length || doc.standard_fallback) return;
+		const first = pages[0]!;
+		if (
+			Math.abs(first.width_mm - doc.width_mm) > 0.001 ||
+			Math.abs(first.height_mm - doc.height_mm) > 0.001
+		)
+			return;
+		if (!pages.every((page, i) => matchesImage(page, images[i]!, doc.dpi))) return;
+		return pages;
+	}
+
+	function prepare(
+		input: Request,
+		doc: DocumentPages,
+		urls: string[],
+		images: HTMLImageElement[]
+	): View {
+		const pages = input.body.include_regions ? checkedPages(doc, images) : undefined;
+		const issues = new Set(pages?.flatMap((page) => page.issues.map((i) => i.code)));
+		const warnings: string[] = [];
+		if (doc.barcode_text_only) warnings.push(ru.print.barcodeTextOnly);
+		if (doc.qr_min_size_mm != null) warnings.push(ru.print.qrTooSmall(doc.qr_min_size_mm));
+		if (issues.has('region_limit')) warnings.push(t.sheetRegionLimit);
+		if (issues.has('ambiguous')) warnings.push(t.sheetAmbiguous);
+		if (issues.has('overlap')) warnings.push(t.sheetOverlap);
+		if (issues.has('outside')) warnings.push(t.sheetOutside);
+		return {
+			request: input,
+			urls,
+			pages,
+			width: doc.width_mm,
+			warnings,
+			invalid: doc.standard_fallback || issues.has('overlap') || issues.has('outside')
+		};
+	}
+
+	// Декодирование устаревшего PNG можно не ждать. Сетевой запрос очередь всегда
+	// доводит до конца, чтобы в Typst одновременно не работали два задания.
+	const pngError = Symbol();
+
+	async function loadImage(url: string) {
+		const png = new Image();
+		if (typeof png.decode === 'function') {
+			png.src = url;
+			await png.decode();
+		} else {
+			await new Promise<void>((resolve, reject) => {
+				png.onload = () => resolve();
+				png.onerror = () => reject(pngError);
+				png.src = url;
+			});
+		}
+		return png;
+	}
+
+	async function load(input: Request, signal: AbortSignal) {
+		const doc = await previewTemplate(input.kind, input.body, signal);
+		if (signal.aborted || input !== request) return null;
+		try {
+			const urls = pageUrls(doc.pages);
+			if (!urls.length && (onvalidate || input.body.include_regions)) throw pngError;
+			let cancel!: () => void;
+			const cancelled = new Promise<null>((resolve) => {
+				cancel = () => resolve(null);
+			});
+			cancelLoading = () => {
+				freeUrls(urls);
+				cancel();
+				cancelLoading = null;
+			};
+			const images = await Promise.race([cancelled, Promise.all(urls.map(loadImage))]);
+			if (!images || signal.aborted || input !== request) return null;
+			return prepare(input, doc, urls, images);
+		} catch {
+			throw pngError;
+		}
+	}
+
+	let sent: Request | null = null;
+	const queue = createPreviewQueue(load, {
+		delayMs: 400,
+		onresult(next) {
+			if (!next || next.request !== request) return;
+			cancelLoading = null;
+			ondiagnostics?.([]);
+			const missing = next.request.body.include_regions && !next.pages;
+			failure = missing ? { lines: [t.sheetMappingFailed], retry: true } : null;
+			// Если это первое открытие, можно разглядеть PNG без кнопок.
+			// При повторе оставляем последний проверенный лист до согласованного ответа.
+			if (missing && view) freeUrls(next.urls);
+			else {
+				if (view) freeUrls(view.urls);
+				view = next;
+			}
+			onvalidate?.(next.request.revision, !next.invalid && !failure);
+		},
+		onerror(e) {
+			if (sent !== request) return;
+			cancelLoading?.();
+			const validation = e instanceof ApiError && e.code === 'validation';
+			ondiagnostics?.(validation ? (e.body?.diagnostics ?? []) : []);
+			failure = validation
+				? { title: t.previewFailed, lines: templateErrors(e, sent.body.template) }
+				: { lines: [e === pngError ? ru.print.pagesFailed : errorMessage(e)], retry: true };
+			if (e === pngError) onvalidate?.(sent.revision, false);
+			else onvalidate?.(sent.revision, false, e);
+		}
+	});
+
+	$effect(() => {
+		sent = request;
+		failure = null;
+		untrack(() => onvalidate?.(request.revision, false));
+		queue.request(request);
+		return () => cancelLoading?.();
 	});
 
 	onDestroy(() => {
 		queue.dispose();
-		freeUrls(urls);
+		if (view) freeUrls(view.urls);
 	});
+
+	// Масштаб влияет только на размер изображения в CSS. 100 % — длина в CSS-миллиметрах.
+	const scales = [25, 50, 75, 100, 125, 150, 175, 200, 250, 300];
+	const options = scales.map((n) => ({ value: n, label: n + ' %' }));
+	let zoom = $state(0);
+	let width = $state(0);
+	const actual = $derived(
+		zoom || (width && view?.width ? Math.round((width * 25.4 * 100) / (view.width * 96)) : 100)
+	);
+	const less = $derived(scales.findLast((s) => s < actual));
+	const more = $derived(scales.find((s) => s > actual));
 </script>
 
-<div class="preview" aria-busy={!loaded}>
+<div class="preview" class:interactive class:zoomable={canZoom} aria-busy={!fresh && !failure}>
+	{#if canZoom}
+		<div class="controls">
+			<div class="zoom">
+				<IconButton
+					label={t.sheetZoomOut}
+					icon={Minus}
+					disabled={!less}
+					onclick={() => (zoom = less ?? zoom)}
+				/>
+				<div class="scale">
+					<Select
+						ariaLabel={t.sheetZoom}
+						items={options}
+						placeholder={actual + ' %'}
+						bind:value={
+							() => zoom || null,
+							(value) => {
+								if (value) zoom = value;
+							}
+						}
+					/>
+				</div>
+				<IconButton
+					label={t.sheetZoomIn}
+					icon={Plus}
+					disabled={!more}
+					onclick={() => (zoom = more ?? zoom)}
+				/>
+				<Button size="sm" title={t.sheetFitWidth} aria-pressed={!zoom} onclick={() => (zoom = 0)}
+					>{t.sheetFit}</Button
+				>
+			</div>
+			{#if view && view.request !== request}
+				<span class="previous" role="status">{t.sheetPrevious}</span>
+			{:else if fresh && enabled && hasSelection}
+				{@render actions?.()}
+			{/if}
+		</div>
+	{/if}
 	{#if failure}
 		<Callout tone="danger" title={failure.title}>
 			{#snippet actions()}
@@ -161,27 +289,47 @@
 				</ul>
 			{/if}
 		</Callout>
-	{:else}
-		{#if barcodeTextOnly}<Callout tone="warning">{ru.print.barcodeTextOnly}</Callout>{/if}
-		{#if qrMinSizeMm !== null}
-			<Callout tone="warning">{ru.print.qrTooSmall(qrMinSizeMm)}</Callout>
-		{/if}
+	{:else if view && fresh}
+		{#each view.warnings as warning (warning)}<Callout tone="warning">{warning}</Callout>{/each}
 	{/if}
-	{#if urls.length > 0}
-		<div class="pages" class:stale={failure !== null}>
-			{#each urls as url, i (url)}
-				<figure class="page">
-					<img
-						src={url}
-						alt={ru.print.page(i + 1, urls.length)}
-						onload={() => loadedPage(url, true)}
-						onerror={() => loadedPage(url, false)}
-					/>
-					<figcaption aria-hidden="true">{ru.print.page(i + 1, urls.length)}</figcaption>
-				</figure>
-			{/each}
+	{#if view?.urls.length}
+		{@const frame = view}
+		<div class="viewport">
+			<div class="pages" class:stale={view.request !== request} bind:clientWidth={width}>
+				{#each frame.urls as url, i (url)}
+					{@const page = frame.pages?.[i]}
+					{@const alt = ru.print.page(i + 1, frame.urls.length)}
+					<figure
+						class="page"
+						style:width={zoom && canZoom
+							? ((page?.width_mm ?? frame.width) * zoom) / 100 + 'mm'
+							: '100%'}
+					>
+						<div class="paper">
+							{#if page}
+								<SheetPage
+									src={url}
+									{alt}
+									{page}
+									{selected}
+									template={frame.request.body.template}
+									revision={frame.request.revision}
+									enabled={enabled && fresh}
+									onselect={(region) => {
+										if (enabled && fresh && frame === view)
+											onselect?.(region, frame.request.revision);
+									}}
+								/>
+							{:else}
+								<img src={url} {alt} />
+							{/if}
+						</div>
+						<figcaption aria-hidden="true">{alt}</figcaption>
+					</figure>
+				{/each}
+			</div>
 		</div>
-	{:else if !loaded}
+	{:else if !failure}
 		<div aria-label={t.previewLoading}>
 			<Skeleton height="24rem" />
 		</div>
@@ -192,36 +340,74 @@
 	.preview {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-3);
+		gap: var(--space-2);
+		min-width: 0;
+	}
+	.controls,
+	.zoom {
+		display: flex;
+		align-items: center;
+		gap: var(--space-1);
+	}
+	.controls {
+		flex-wrap: wrap;
+		gap: var(--space-2);
+	}
+	.scale {
+		width: 5.75rem;
+	}
+	.previous {
+		color: var(--text-2);
+		font-size: var(--text-sm);
 	}
 	.errors {
 		margin: 0;
 		padding-inline-start: var(--space-4);
 	}
+	.zoomable .viewport {
+		min-height: 0;
+		max-height: 60vh;
+		overflow: auto;
+		padding: var(--space-1);
+	}
+	.interactive {
+		height: 100%;
+	}
+	.interactive .viewport {
+		max-height: none;
+	}
+	:global([data-width='sm']) .interactive,
+	:global([data-width='xs']) .interactive {
+		height: auto;
+	}
+	:global([data-width='sm']) .interactive .viewport,
+	:global([data-width='xs']) .interactive .viewport {
+		max-height: 70vh;
+	}
 	.pages {
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-4);
-		transition: opacity 0.15s;
 	}
 	.pages.stale {
 		opacity: 0.45;
 	}
 	.page {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-1);
-		margin: 0;
+		flex: none;
+		margin: 0 auto;
 	}
-	.page img {
+	.paper {
+		outline: 1px solid var(--border);
+		box-shadow: var(--shadow-md);
+		background: var(--surface);
+	}
+	.paper img {
 		display: block;
 		width: 100%;
 		height: auto;
-		border: 1px solid var(--border);
-		background: var(--surface);
-		box-shadow: var(--shadow-md);
 	}
 	figcaption {
+		margin-top: var(--space-1);
 		color: var(--text-3);
 		font-size: var(--text-xs);
 		text-align: center;

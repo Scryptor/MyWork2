@@ -1,6 +1,9 @@
+import { createRawSnippet } from 'svelte';
+import type { EditorPage } from '$api/EditorPage';
 import { render, screen, fireEvent } from '@testing-library/svelte';
+import { Tooltip } from 'bits-ui';
 import { ru } from '#lib/i18n/ru.js';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Block } from '$api/Block';
 import type { CodeDiagnostic } from '$api/CodeDiagnostic';
 import type { DocumentPages } from '$api/DocumentPages';
@@ -13,6 +16,17 @@ vi.mock('#lib/api/document-templates.js', async (original) => ({
 	...(await original<typeof import('#lib/api/document-templates.js')>()),
 	previewTemplate
 }));
+
+beforeEach(() => {
+	vi.stubGlobal(
+		'ResizeObserver',
+		class {
+			observe() {}
+			unobserve() {}
+			disconnect() {}
+		}
+	);
+});
 
 afterEach(() => {
 	vi.useRealTimers();
@@ -49,6 +63,12 @@ describe('TemplatePreview: the errors of own code', () => {
 		vi.useFakeTimers();
 		const revokeObjectURL = vi.fn();
 		vi.stubGlobal('URL', { createObjectURL: () => 'blob:act', revokeObjectURL });
+		vi.stubGlobal(
+			'Image',
+			class {
+				async decode() {}
+			}
+		);
 		previewTemplate
 			.mockRejectedValueOnce(new ApiError(0, 'network', 'Нет сети', null))
 			.mockResolvedValueOnce({ ...PAGES, pages: ['iVBORw0KGgo='] });
@@ -176,8 +196,7 @@ it('warns about a text-only barcode and clears the warning on a new preview', as
 
 it('подтверждает только загруженные страницы текущей ревизии и отклоняет старую картинку и ошибку', async () => {
 	vi.useFakeTimers();
-	let id = 0;
-	vi.stubGlobal('URL', { createObjectURL: () => 'blob:act' + ++id, revokeObjectURL: vi.fn() });
+	const { finish } = pngs();
 	const onvalidate = vi.fn();
 	const template = templateOf('intake_act', []);
 	const termsDraft = { group: 'issue' as const, value: { text: 'Мои условия', formatted: true } };
@@ -196,20 +215,396 @@ it('подтверждает только загруженные страниц�
 	});
 	await vi.advanceTimersByTimeAsync(400);
 	expect(previewTemplate.mock.calls[0]![1].terms_draft).toEqual(termsDraft);
-	const old = screen.getAllByRole('img');
-	await fireEvent.load(old[0]!);
+	await finish(0);
 	expect(onvalidate).not.toHaveBeenCalledWith(1, true);
 	await rerender({ revision: 2, termsDraft: null });
-	await fireEvent.load(old[1]!);
+	await finish(1);
 	expect(onvalidate).not.toHaveBeenCalledWith(2, true);
 	await vi.advanceTimersByTimeAsync(400);
 	expect(previewTemplate.mock.calls[1]![1]).not.toHaveProperty('terms_draft');
-	const current = screen.getAllByRole('img');
-	await fireEvent.load(current[0]!);
+	await finish(2);
 	expect(onvalidate).not.toHaveBeenCalledWith(2, true);
-	await fireEvent.load(current[1]!);
+	await finish(3);
 	expect(onvalidate).toHaveBeenLastCalledWith(2, true);
 	await rerender({ revision: 3 });
 	await vi.advanceTimersByTimeAsync(400);
 	expect(onvalidate).toHaveBeenLastCalledWith(3, false, expect.objectContaining({ status: 403 }));
+});
+
+const signature: Block = {
+	copies: 'both',
+	body: { type: 'signatures', left: 'Мастер', right: 'Заказчик' }
+};
+const signed = templateOf('intake_act', [signature]);
+const page: EditorPage = {
+	width_mm: 210,
+	height_mm: 297,
+	issues: [],
+	regions: [
+		{
+			role: 'service',
+			path: [0],
+			part: 'signature_left',
+			row: null,
+			rect_mm: { x: 21, y: 10, width: 84, height: 15 }
+		}
+	]
+};
+const response = (...maps: EditorPage[]): DocumentPages => ({
+	...PAGES,
+	pages: maps.map(() => 'iVBORw0KGgo='),
+	editor_pages: maps
+});
+
+function pngs() {
+	vi.useFakeTimers();
+	let id = 0;
+	const revokeObjectURL = vi.fn();
+	vi.stubGlobal('URL', { createObjectURL: () => 'blob:act' + ++id, revokeObjectURL });
+	const images: {
+		decoded: ReturnType<typeof Promise.withResolvers<void>>;
+		naturalWidth: number;
+		naturalHeight: number;
+	}[] = [];
+	vi.stubGlobal(
+		'Image',
+		class {
+			naturalWidth = 794;
+			naturalHeight = 1123;
+			decoded = Promise.withResolvers<void>();
+			decode() {
+				images.push(this);
+				return this.decoded.promise;
+			}
+		}
+	);
+	return {
+		images,
+		revokeObjectURL,
+		async finish(i: number, success = true) {
+			expect(images, 'Проверяем загрузку PNG до показа карты').toHaveProperty(String(i));
+			if (success) images[i]!.decoded.resolve();
+			else images[i]!.decoded.reject(new Error('PNG'));
+			await vi.advanceTimersByTimeAsync(0);
+		}
+	};
+}
+
+const interactive = () => ({
+	kind: 'intake_act' as const,
+	template: signed,
+	orderId: null,
+	revision: 1,
+	onvalidate: vi.fn(),
+	onselect: vi.fn()
+});
+
+it('late_preview_cannot_replace_current', async () => {
+	const { finish, revokeObjectURL } = pngs();
+	const props = interactive();
+	const later = { ...page, regions: [{ ...page.regions[0]!, part: 'signature_right' as const }] };
+	previewTemplate
+		.mockResolvedValueOnce(response(page))
+		.mockResolvedValueOnce(response(later))
+		.mockResolvedValueOnce(response(page))
+		.mockResolvedValueOnce(response(page));
+	const { rerender, unmount } = render(TemplatePreview, props, { wrapper: Tooltip.Provider });
+	await vi.advanceTimersByTimeAsync(400);
+	expect(previewTemplate.mock.calls[0]![1]).toHaveProperty('include_regions', true);
+	await rerender({ revision: 2 });
+	await vi.advanceTimersByTimeAsync(400);
+	await finish(1);
+	await finish(0);
+	expect(screen.getByRole('img')).toHaveAttribute('src', 'blob:act2');
+	expect(screen.queryAllByRole('button', { name: /Подпись слева/ })).toHaveLength(0);
+	await fireEvent.click(screen.getByRole('button', { name: /Подпись справа/ }));
+	expect(props.onselect).toHaveBeenCalledWith(later.regions[0], 2);
+	expect(props.onvalidate).not.toHaveBeenCalledWith(1, true);
+	expect(props.onvalidate).toHaveBeenLastCalledWith(2, true);
+	// Выбор другого заказа сам по себе не увеличивает ревизию черновика.
+	await rerender({ orderId: 7 });
+	expect(screen.queryAllByRole('button', { name: /Подпись/ })).toHaveLength(0);
+	expect(screen.getByRole('img')).toHaveAttribute('src', 'blob:act2');
+	expect(props.onvalidate).toHaveBeenLastCalledWith(2, false);
+	await vi.advanceTimersByTimeAsync(400);
+	expect(previewTemplate.mock.calls[2]![1]).toHaveProperty('order_id', 7);
+	await rerender({ orderId: null, revision: 3 });
+	await finish(2, false);
+	expect(screen.queryByText(ru.print.pagesFailed)).toBeNull();
+	expect(props.onvalidate).toHaveBeenLastCalledWith(3, false);
+	await vi.advanceTimersByTimeAsync(400);
+	await finish(3);
+	expect(screen.getByRole('img')).toHaveAttribute('src', 'blob:act4');
+	expect(screen.getByRole('button', { name: /Подпись слева/ })).toBeVisible();
+	expect(props.onvalidate).toHaveBeenLastCalledWith(3, true);
+	unmount();
+	expect(revokeObjectURL.mock.calls.flat().sort()).toEqual([
+		'blob:act1',
+		'blob:act2',
+		'blob:act3',
+		'blob:act4'
+	]);
+});
+
+it('при ошибке на второй странице оставляет прежний лист без кнопок и восстанавливает обе страницы после повтора', async () => {
+	const { images, finish } = pngs();
+	const props = interactive();
+	const second: EditorPage = { ...page, width_mm: 105, height_mm: 148.5 };
+	previewTemplate.mockResolvedValueOnce(response(page)).mockResolvedValue(response(page, second));
+	const { rerender } = render(TemplatePreview, props, { wrapper: Tooltip.Provider });
+	await vi.advanceTimersByTimeAsync(400);
+	await finish(0);
+	await rerender({ revision: 2 });
+	await vi.advanceTimersByTimeAsync(400);
+	await finish(1);
+	expect(screen.getByRole('img')).toHaveAttribute('src', 'blob:act1');
+	await finish(2, false);
+	expect(screen.getByText(ru.print.pagesFailed)).toBeVisible();
+	expect(screen.getByRole('img')).toHaveAttribute('src', 'blob:act1');
+	expect(screen.queryByRole('button', { name: /Подпись/ })).toBeNull();
+	expect(props.onvalidate).not.toHaveBeenCalledWith(2, true);
+	await fireEvent.click(screen.getByRole('button', { name: 'Повторить' }));
+	await vi.advanceTimersByTimeAsync(400);
+	images[4]!.naturalWidth = 397;
+	images[4]!.naturalHeight = 561;
+	await finish(4);
+	await finish(3);
+	expect(screen.getAllByRole('img').map((img) => img.getAttribute('src'))).toEqual([
+		'blob:act4',
+		'blob:act5'
+	]);
+	const parts = screen.getAllByRole('button', { name: /Подпись/ });
+	expect(parts[0]).toHaveStyle({ left: '10%' });
+	expect(parts[1]).toHaveStyle({ left: '20%' });
+	expect(props.onvalidate).toHaveBeenLastCalledWith(2, true);
+});
+
+it.each([
+	['нет карты', undefined],
+	['лишняя страница', [page, page]],
+	['неверная ширина', [{ ...page, width_mm: 200 }]],
+	['нулевая высота', [{ ...page, height_mm: 0 }]]
+] as const)(
+	'если у изображения %s, выбор и подтверждение заблокированы',
+	async (_, editor_pages) => {
+		const { finish } = pngs();
+		const props = interactive();
+		previewTemplate.mockResolvedValue({ ...response(page), editor_pages });
+		render(TemplatePreview, props, { wrapper: Tooltip.Provider });
+		await vi.advanceTimersByTimeAsync(400);
+		await finish(0);
+		expect(screen.getByRole('img')).toBeVisible();
+		expect(screen.queryByRole('button', { name: /Подпись/ })).toBeNull();
+		expect(screen.getByText(/области.*Блоки/i)).toBeVisible();
+		expect(props.onvalidate).not.toHaveBeenCalledWith(1, true);
+	}
+);
+
+it.each(['region_limit', 'ambiguous'] as const)(
+	'при %s недоступные части можно найти в списке',
+	async (code) => {
+		const { finish } = pngs();
+		const props = interactive();
+		previewTemplate.mockResolvedValue(response({ ...page, issues: [{ code, path: [0] }] }));
+		render(TemplatePreview, props, { wrapper: Tooltip.Provider });
+		await vi.advanceTimersByTimeAsync(400);
+		await finish(0);
+		expect(screen.getByText(/Блоки/)).toBeVisible();
+		expect(screen.queryAllByRole('button', { name: /Подпись/ })).toHaveLength(0);
+	}
+);
+
+it('отказ сервера после смены заказа блокирует старую карту и галочку, повтор возвращает доступ', async () => {
+	const { finish } = pngs();
+	const props = interactive();
+	previewTemplate
+		.mockResolvedValueOnce(response(page))
+		.mockRejectedValueOnce(new ApiError(403, 'forbidden', 'Нет доступа', null))
+		.mockResolvedValueOnce(response(page));
+	const { rerender } = render(TemplatePreview, props, { wrapper: Tooltip.Provider });
+	await vi.advanceTimersByTimeAsync(400);
+	await finish(0);
+	await rerender({ orderId: 33 });
+	await vi.advanceTimersByTimeAsync(400);
+	expect(screen.getByText('Нет доступа')).toBeVisible();
+	expect(screen.getByRole('img')).toHaveAttribute('src', 'blob:act1');
+	expect(screen.queryByRole('button', { name: /Подпись/ })).toBeNull();
+	expect(props.onvalidate).toHaveBeenLastCalledWith(
+		1,
+		false,
+		expect.objectContaining({ status: 403 })
+	);
+	await fireEvent.click(screen.getByRole('button', { name: 'Повторить' }));
+	await vi.advanceTimersByTimeAsync(400);
+	await finish(1);
+	expect(screen.getByRole('button', { name: /Подпись/ })).toBeVisible();
+	expect(props.onvalidate).toHaveBeenLastCalledWith(1, true);
+});
+
+it('для сравнения версий доступен масштаб, без карт и выбора на образцах', async () => {
+	const { finish } = pngs();
+	previewTemplate.mockResolvedValue(response(page));
+	render(
+		TemplatePreview,
+		{ kind: 'intake_act', template: signed, orderId: null, zoomable: true },
+		{ wrapper: Tooltip.Provider }
+	);
+	await vi.advanceTimersByTimeAsync(400);
+	expect(previewTemplate.mock.calls[0]![1]).not.toHaveProperty('include_regions');
+	await finish(0);
+	expect(screen.queryByRole('button', { name: /Подпись/ })).toBeNull();
+	await fireEvent.click(screen.getByRole('button', { name: 'Увеличить' }));
+	await fireEvent.click(screen.getByRole('button', { name: 'Уменьшить' }));
+	await fireEvent.click(screen.getByRole('button', { name: 'Вписать' }));
+	await vi.advanceTimersByTimeAsync(400);
+	expect(previewTemplate).toHaveBeenCalledTimes(1);
+});
+
+it('наклейка не получает ни карты, ни черновика условий', async () => {
+	const { finish } = pngs();
+	previewTemplate.mockResolvedValue(response(page));
+	render(TemplatePreview, {
+		...interactive(),
+		kind: 'sticker',
+		template: templateOf('sticker', []),
+		termsDraft: { group: 'issue', value: { text: 'Условия', formatted: true } }
+	});
+	await vi.advanceTimersByTimeAsync(400);
+	expect(previewTemplate.mock.calls[0]![1]).not.toHaveProperty('include_regions');
+	expect(previewTemplate.mock.calls[0]![1]).not.toHaveProperty('terms_draft');
+	await finish(0);
+	expect(screen.queryByRole('button', { name: /Подпись/ })).toBeNull();
+});
+
+it('не совмещает лист с картой при расхождении с размером первой страницы в ответе', async () => {
+	const { finish } = pngs();
+	const props = interactive();
+	previewTemplate
+		.mockResolvedValueOnce(response(page))
+		.mockResolvedValueOnce({ ...response(page), width_mm: 297 });
+	const { rerender } = render(TemplatePreview, props, { wrapper: Tooltip.Provider });
+	await vi.advanceTimersByTimeAsync(400);
+	await finish(0);
+	await rerender({ revision: 2 });
+	await vi.advanceTimersByTimeAsync(400);
+	await finish(1);
+	expect(screen.getByText(/области.*Блоки/i)).toBeVisible();
+	expect(screen.getByRole('img')).toHaveAttribute('src', 'blob:act1');
+	expect(screen.queryByRole('button', { name: /Подпись/ })).toBeNull();
+	expect(props.onvalidate).not.toHaveBeenCalledWith(2, true);
+});
+
+it('на старом движке без decode дожидается загрузки, прежде чем отобразить лист', async () => {
+	const { revokeObjectURL } = pngs();
+	let ready!: () => void;
+	vi.stubGlobal(
+		'Image',
+		class {
+			onload?: () => void;
+			set src(_: string) {
+				ready = () => this.onload?.();
+			}
+		}
+	);
+	previewTemplate.mockResolvedValueOnce(response(page));
+	const { unmount } = render(TemplatePreview, {
+		kind: 'intake_act',
+		template: signed,
+		orderId: null
+	});
+	await vi.advanceTimersByTimeAsync(400);
+	expect(screen.queryByRole('img')).toBeNull();
+	ready();
+	await vi.advanceTimersByTimeAsync(0);
+	expect(screen.getByRole('img')).toBeVisible();
+	expect(screen.queryByRole('button', { name: /Подпись/ })).toBeNull();
+	unmount();
+	expect(revokeObjectURL).toHaveBeenCalledExactlyOnceWith('blob:act1');
+});
+
+it('закрытие редактора во время загрузки PNG освобождает все адреса и не подтверждает правку', async () => {
+	const { finish, revokeObjectURL } = pngs();
+	const props = interactive();
+	previewTemplate.mockResolvedValueOnce(response(page, page));
+	const { unmount } = render(TemplatePreview, props, { wrapper: Tooltip.Provider });
+	await vi.advanceTimersByTimeAsync(400);
+	await finish(0);
+	unmount();
+	await finish(1);
+	expect(props.onvalidate).not.toHaveBeenCalledWith(1, true);
+	expect(revokeObjectURL.mock.calls.flat().sort()).toEqual(['blob:act1', 'blob:act2']);
+});
+
+it('обрыв связи с прежним заказом не отменяет проверку вернувшегося образца при той же ревизии', async () => {
+	const { finish } = pngs();
+	const props = interactive();
+	const delayed = Promise.withResolvers<DocumentPages>();
+	previewTemplate.mockReturnValueOnce(delayed.promise).mockResolvedValueOnce(response(page));
+	const { rerender } = render(
+		TemplatePreview,
+		{ ...props, orderId: 7 },
+		{ wrapper: Tooltip.Provider }
+	);
+	await vi.advanceTimersByTimeAsync(400);
+	await rerender({ orderId: null });
+	await vi.advanceTimersByTimeAsync(400);
+	expect(previewTemplate).toHaveBeenCalledTimes(1);
+	delayed.reject(new ApiError(403, 'forbidden', 'Прежний отказ', null));
+	await vi.advanceTimersByTimeAsync(0);
+	expect(previewTemplate).toHaveBeenCalledTimes(2);
+	await finish(0);
+	expect(props.onvalidate).toHaveBeenLastCalledWith(1, true);
+	expect(props.onvalidate).not.toHaveBeenCalledWith(1, false, expect.anything());
+	expect(screen.queryByText('Прежний отказ')).toBeNull();
+	expect(screen.getByRole('button', { name: /Подпись/ })).toBeVisible();
+});
+
+it('фильтр экземпляра оставляет только допустимую роль, неверные пути и прямоугольники недоступны', async () => {
+	const { finish } = pngs();
+	const props = interactive();
+	const service = page.regions[0]!;
+	const client = { ...service, role: 'client' as const };
+	const template = templateOf('intake_act', [{ ...signature, copies: 'client' }]);
+	previewTemplate.mockResolvedValueOnce(
+		response({
+			...page,
+			regions: [
+				service,
+				client,
+				{ ...client, path: [9] },
+				{ ...client, part: 'label', row: 1 },
+				{ ...client, rect_mm: { ...client.rect_mm, x: -40 } }
+			]
+		})
+	);
+	render(TemplatePreview, { ...props, template, selected: service }, { wrapper: Tooltip.Provider });
+	await vi.advanceTimersByTimeAsync(400);
+	await finish(0);
+	const button = screen.getByRole('button', { name: /Подпись/, pressed: true });
+	expect(button).toHaveAccessibleName(/клиента/);
+	expect(screen.queryAllByRole('button', { name: /сервиса/ })).toHaveLength(0);
+	await fireEvent.click(button);
+	expect(props.onselect).toHaveBeenCalledWith(client, 1);
+});
+
+it('команды для выбранной части исчезают, если новый заказ её не печатает', async () => {
+	const { finish } = pngs();
+	const props = interactive();
+	const actions = createRawSnippet(() => ({ render: () => '<button>Править на листе</button>' }));
+	previewTemplate
+		.mockResolvedValueOnce(response(page))
+		.mockResolvedValueOnce(response({ ...page, regions: [] }));
+	const { rerender } = render(
+		TemplatePreview,
+		{ ...props, selected: page.regions[0], actions },
+		{ wrapper: Tooltip.Provider }
+	);
+	await vi.advanceTimersByTimeAsync(400);
+	await finish(0);
+	expect(screen.getByRole('button', { name: 'Править на листе' })).toBeVisible();
+	await rerender({ orderId: 7 });
+	expect(screen.queryByRole('button', { name: 'Править на листе' })).toBeNull();
+	await vi.advanceTimersByTimeAsync(400);
+	await finish(1);
+	expect(screen.queryByRole('button', { name: 'Править на листе' })).toBeNull();
 });

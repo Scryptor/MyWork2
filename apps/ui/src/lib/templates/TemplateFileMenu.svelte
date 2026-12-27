@@ -14,6 +14,7 @@
 	import { downloadBlob } from '#lib/platform/download.js';
 	import Button from '#lib/ui/Button.svelte';
 	import DropdownMenu, { type MenuItem } from '#lib/ui/DropdownMenu.svelte';
+	import IconButton from '#lib/ui/IconButton.svelte';
 	import { toast } from '#lib/ui/toast/toast.svelte.js';
 	import type { TemplateEditor } from './editor.svelte.js';
 	import LegacyTemplateDialog from './LegacyTemplateDialog.svelte';
@@ -22,9 +23,11 @@
 
 	let {
 		editor,
+		compact = false,
 		onmisfit
 	}: {
 		editor: TemplateEditor;
+		compact?: boolean;
 		/** The texts of what the file lacks for this document; null when the file was taken. */
 		onmisfit: (messages: string[] | null) => void;
 	} = $props();
@@ -138,7 +141,11 @@
 
 <DropdownMenu {items} label={t.file}>
 	{#snippet trigger(props)}
-		<Button {...props} icon={FileIcon} iconEnd={ChevronDown}>{t.file}</Button>
+		{#if compact}
+			<IconButton {...props} label={t.file} icon={FileIcon} variant="secondary" />
+		{:else}
+			<Button {...props} icon={FileIcon} iconEnd={ChevronDown}>{t.file}</Button>
+		{/if}
 	{/snippet}
 </DropdownMenu>
 <input
