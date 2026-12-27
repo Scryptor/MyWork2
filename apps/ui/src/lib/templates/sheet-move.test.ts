@@ -193,6 +193,39 @@ describe('перемещение в миллиметрах', () => {
 		blockAt(t, target.path)!.copies = 'client';
 		expect(moveOnSheet(t, target, { type: 'picture', band: 0, x_mm: 90, y_mm: 3 }).ok).toBe(true);
 	});
+	it.each([
+		['issue_act', 'one_per_page', 'service', true],
+		['warranty_intake_act', 'one_per_page', 'client', true],
+		['warranty_issue_act', 'one_per_page', 'service', true],
+		['intake_act', 'one_per_page', 'service', false],
+		['issue_act', 'one_per_page', 'both', false],
+		['issue_act', 'two_across', 'service', false],
+		['issue_act', 'two_per_a4', 'client', false],
+		['issue_act', 'sheet_per_copy', 'service', false]
+	] as const)('QR поверх штрихкода · %s · %s · %s', (kind, layout, copies, allowed) => {
+		const model: Template = {
+			...original,
+			kind,
+			layout,
+			blocks: [band([{ ...bars, copies }, qr])]
+		};
+		const result = moveOnSheet(model, code, { type: 'picture', band: 0, x_mm: 117.5, y_mm: 0 });
+		if (allowed)
+			expect(blockAt(success(result).model, code.path)?.print?.picture?.x_mm).toBe(117.5);
+		else expect(result).toEqual({ ok: false, reason: 'overlap' });
+	});
+	it('место логотипа защищено и при отсутствии картинки на одиночном листе', () => {
+		const logo: Block = {
+			...newBlock('logo'),
+			print: { ...plain, picture: { x_mm: 0, y_mm: 0, width_mm: 20 } }
+		};
+		const model: Template = { ...original, layout: 'one_per_page', blocks: [band([logo, qr])] };
+		expect(moveOnSheet(model, code, { type: 'picture', band: 0, x_mm: 5, y_mm: 0 })).toEqual({
+			ok: false,
+			reason: 'overlap'
+		});
+	});
+
 	it('прежний штрихкод и QR при правом выравнивании смещаются влево без изменения исходника', () => {
 		for (const image of [bars, qr]) {
 			const legacy = structuredClone(image);

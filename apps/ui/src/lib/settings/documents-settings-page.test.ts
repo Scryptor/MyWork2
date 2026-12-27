@@ -15,7 +15,16 @@ vi.mock('#lib/api/document-templates.js', () => ({ getDocumentTermsOrNull }));
 const updateSettings = vi.hoisted(() => vi.fn());
 const openPreview = vi.hoisted(() => vi.fn());
 vi.mock('#lib/api/catalogs.js', () => ({ updateSettings }));
-vi.mock('#lib/api/logo.js', () => ({ getLogoInfo: async () => null }));
+const getLogoInfo = vi.hoisted(() => vi.fn());
+const removeLogo = vi.hoisted(() => vi.fn());
+const uploadLogo = vi.hoisted(() => vi.fn());
+vi.mock('#lib/api/logo.js', () => ({
+	getLogoInfo,
+	removeLogo,
+	uploadLogo,
+	logoUrl: async () => 'blob:logo',
+	releaseLogoUrl: vi.fn()
+}));
 vi.mock('#lib/print/print.svelte.js', () => ({
 	documentName: (kind: string) => kind,
 	openPreview
@@ -49,6 +58,7 @@ const info = {
 };
 beforeEach(() => {
 	refreshMe.mockReset().mockResolvedValue(undefined);
+	getLogoInfo.mockResolvedValue(null);
 	permissions.set('edit', true);
 	servers.set('current', {});
 	can.mockImplementation(() => permissions.get('edit') ?? false);
@@ -329,3 +339,55 @@ it.each(['Телефон сервиса', 'Сайт для проверки ст
 		expect(updateSettings.mock.calls[1]).toEqual(updateSettings.mock.calls[0]);
 	}
 );
+
+it.each([true, false])('образец ждёт ответ на удаление логотипа, успех — %s', async (ok) => {
+	const removed = Promise.withResolvers<void>();
+	getLogoInfo.mockResolvedValueOnce({ width: 4, height: 2, size: 70 });
+	removeLogo.mockReturnValueOnce(removed.promise);
+	render(Page);
+	const sample = toggle('Образец: intake_act');
+	await fireEvent.click(toggle('Логотип'));
+	await fireEvent.click(await screen.findByRole('button', { name: 'Удалить' }));
+	await fireEvent.click(
+		within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Удалить' })
+	);
+	await fireEvent.click(sample);
+	await tick();
+	expect.soft(openPreview).not.toHaveBeenCalled();
+	if (ok) removed.resolve();
+	else removed.reject(new ApiError(503, 'unavailable', 'Не удалось удалить логотип', null));
+	await waitFor(() => expect(openPreview).toHaveBeenCalledWith('intake_act', {}));
+	await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+	if (ok) {
+		expect(screen.getByText('Логотип не загружен')).toBeVisible();
+		expect(toast.items).toHaveLength(0);
+	} else {
+		expect(screen.getByRole('img', { name: 'Логотип сервиса' })).toBeVisible();
+		expect(toast.items.map((t) => t.message)).toEqual([
+			expect.stringContaining('Не удалось удалить логотип')
+		]);
+	}
+});
+
+it('образец ждёт и ввод, сделанный во время загрузки логотипа, и сообщает об обоих отказах', async () => {
+	const upload = Promise.withResolvers<never>();
+	const phone = Promise.withResolvers<never>();
+	uploadLogo.mockReturnValueOnce(upload.promise);
+	updateSettings.mockReturnValueOnce(phone.promise);
+	render(Page);
+	await fireEvent.click(toggle('Фирма и реквизиты'));
+	await fireEvent.click(toggle('Логотип'));
+	await fireEvent.change(await screen.findByLabelText('Файл логотипа'), {
+		target: { files: [new File(['bad'], 'logo.png', { type: 'image/png' })] }
+	});
+	await fireEvent.click(toggle('Образец: intake_act'));
+	await fireEvent.input(text('Телефон сервиса'), { target: { value: '123' } });
+	upload.reject(new ApiError(503, 'unavailable', 'Не удалось загрузить файл', null));
+	await waitFor(() => expect(updateSettings).toHaveBeenCalledWith({ firm_phone: '123' }));
+	expect.soft(openPreview).not.toHaveBeenCalled();
+	phone.reject(new ApiError(0, 'network', 'Нет связи', null));
+	await waitFor(() => expect(openPreview).toHaveBeenCalledWith('intake_act', {}));
+	expect(toast.items).toHaveLength(1);
+	expect(toast.items[0]?.message).toContain('Логотип (Не удалось загрузить файл)');
+	expect(toast.items[0]?.message).toContain('Телефон сервиса (Нет связи)');
+});

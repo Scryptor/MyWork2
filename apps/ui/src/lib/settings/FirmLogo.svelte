@@ -4,31 +4,38 @@
 	import { onDestroy, onMount } from 'svelte';
 	import type { FirmLogo } from '$api/FirmLogo';
 	import { getLogoInfo, logoUrl, releaseLogoUrl, removeLogo, uploadLogo } from '#lib/api/logo.js';
-	import { errorMessage } from '#lib/api/client.js';
+	import { errorReason } from '#lib/api/client.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import Button from '#lib/ui/Button.svelte';
 	import Callout from '#lib/ui/Callout.svelte';
 	import ConfirmDialog from '#lib/ui/ConfirmDialog.svelte';
 	import Spinner from '#lib/ui/Spinner.svelte';
 
-	let { canEdit }: { canEdit: boolean } = $props();
+	let {
+		canEdit,
+		saving = $bindable(),
+		failure = $bindable()
+	}: {
+		canEdit: boolean;
+		saving?: Promise<void>;
+		failure?: string;
+	} = $props();
 
 	const t = ru.settings;
 	/** What is known of the logo; undefined while it is read. */
 	let info = $state<FirmLogo | null | undefined>(undefined);
 	let url = $state<string | null>(null);
-	let busy = $state(false);
-	let error = $state<string | undefined>();
-	let loadFailed = $state(false);
+	let loading = $state(false);
+	let loadError = $state<string>();
+	const busy = $derived(loading || !!saving);
 	let confirming = $state(false);
 	let input = $state<HTMLInputElement | null>(null);
 	/** False once the screen is gone: an address that comes after it is let go at once. */
 	let alive = true;
 
 	async function load() {
-		error = undefined;
-		loadFailed = false;
-		busy = true;
+		loadError = undefined;
+		loading = true;
 		try {
 			const next = await getLogoInfo();
 			const address = next === null ? null : await logoUrl();
@@ -41,12 +48,9 @@
 			// The logo went between the two requests.
 			if (next !== null && address === null) info = null;
 		} catch (e) {
-			if (alive) {
-				error = errorMessage(e);
-				loadFailed = true;
-			}
+			if (alive) loadError = errorReason(e);
 		} finally {
-			busy = false;
+			loading = false;
 		}
 	}
 
@@ -59,52 +63,59 @@
 		if (url !== null) releaseLogoUrl(url);
 	});
 
-	async function choose(event: Event) {
+	// Общая форма ждёт только изменений. Ошибка чтения картинки после записи
+	// не означает, что сервер отказался сохранить логотип.
+	function change(write: () => Promise<void>) {
+		if (!canEdit || busy) return;
+		loadError = undefined;
+		failure = undefined;
+		saving = write()
+			.catch((e) => {
+				if (alive) failure = errorReason(e);
+			})
+			.finally(() => {
+				saving = undefined;
+			});
+		return saving;
+	}
+
+	function choose(event: Event) {
 		const target = event.currentTarget as HTMLInputElement;
 		const file = target.files?.[0];
 		target.value = '';
 		if (!file) return;
-		busy = true;
-		error = undefined;
-		try {
+		return change(async () => {
 			await uploadLogo(file);
-			await load();
-		} catch (e) {
-			error = errorMessage(e);
-		} finally {
-			busy = false;
-		}
+			if (alive) await load();
+		});
 	}
 
-	async function remove() {
-		error = undefined;
-		try {
+	function remove() {
+		return change(async () => {
 			await removeLogo();
-			releaseLogoUrl();
+			if (!alive) return;
+			if (url !== null) releaseLogoUrl(url);
 			url = null;
 			info = null;
-		} catch (e) {
-			error = errorMessage(e);
-		}
+		});
 	}
 </script>
 
 <div class="logo">
 	<p class="note">{t.logoNote}</p>
 	{#if info === undefined}
-		{#if !loadFailed}<Spinner />{/if}
+		{#if !loadError}<Spinner />{/if}
 	{:else if info !== null && url !== null}
 		<div class="picture"><img src={url} alt={t.logoAlt} /></div>
 		<p class="note">{t.logoSize(info.width, info.height)}</p>
 	{:else}
 		<p class="none">{t.logoNone}</p>
 	{/if}
-	{#if error}
+	{#if loadError || failure}
 		<Callout tone="danger">
-			{error}
+			{loadError ?? failure}
 			{#snippet actions()}
-				{#if loadFailed}<Button size="sm" onclick={() => void load()}>{ru.common.retry}</Button
-					>{/if}
+				{#if loadError}<Button size="sm" onclick={() => void load()}>{ru.common.retry}</Button>{/if}
 			{/snippet}
 		</Callout>
 	{/if}

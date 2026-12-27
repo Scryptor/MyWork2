@@ -2121,6 +2121,30 @@ test.describe('перемещение на листе', () => {
 		expect(next.ok(), await next.text()).toBe(true);
 		return template;
 	}
+	test('в одиночном акте выдачи QR занимает место скрытого штрихкода', async ({
+		page,
+		request
+	}) => {
+		await qrTemplate(request, (template) => {
+			template.layout = 'one_per_page';
+			allBlocks(template).find((b) => b.body.type === 'barcode')!.copies = 'service';
+		});
+		await page.goto('/templates/' + kind);
+		const qr = shown(page, /QR-код/);
+		const before = await position(qr);
+		await expect(shown(page, /Штрихкод/)).toHaveCount(0);
+		await qr.click();
+		for (let i = 0; i < 4; i++) await page.keyboard.press('Shift+ArrowLeft');
+		await expect(save(page)).toBeEnabled();
+		expect((await position(qr)).x).toBeCloseTo(before.x - 4, 1);
+		await save(page).click();
+		await expect(save(page)).toBeHidden();
+		const stored = allBlocks((await fetchTemplate(request, kind)).template);
+		expect(stored.find((b) => b.body.type === 'qr')?.print?.picture?.x_mm).toBe(117.5);
+		await page.reload();
+		expect((await position(qr)).x).toBeCloseTo(before.x - 4, 1);
+	});
+
 	const rightQr = (page: Page) => shown(page, /QR-код.*клиента/);
 	async function pressOn(page: Page, button: Locator, inset?: number) {
 		await button.scrollIntoViewIfNeeded();

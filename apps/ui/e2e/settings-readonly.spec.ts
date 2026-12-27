@@ -60,7 +60,7 @@ async function asAdmin(
 	});
 }
 
-async function createClerk(admin: APIRequestContext) {
+async function createClerk(admin: APIRequestContext, extra: Role['permissions'] = []) {
 	const role = await ok<Role>(
 		await admin.post('/api/v1/roles', {
 			data: {
@@ -70,7 +70,8 @@ async function createClerk(admin: APIRequestContext) {
 					'orders_edit',
 					'clients_view',
 					'clients_create',
-					'clients_edit'
+					'clients_edit',
+					...extra
 				]
 			}
 		})
@@ -367,4 +368,103 @@ test('повтор после 403 сохраняет адрес, дописан�
 		}
 		expect((await ok<AppSettings>(await admin.get(path))).status_url).toBe(before.status_url);
 	}
+});
+
+async function changeOwnSettingsRight(page: Page, role: Role, enabled: boolean) {
+	await page.getByRole('button', { name: 'Изменить: ' + role.name, exact: true }).click();
+	const dialog = page.getByRole('dialog', { name: 'Роль', exact: true });
+	const checkbox = dialog.getByRole('checkbox', { name: 'Настройки', exact: true });
+	const changed = page.waitForResponse('**/api/v1/auth/me');
+	await checkbox.setChecked(enabled);
+	expect((await changed).ok()).toBe(true);
+	await expect(checkbox).toBeChecked({ checked: enabled });
+	await page.keyboard.press('Escape');
+	await expect(dialog).toBeHidden();
+}
+
+for (const name of ['Акт приёма', 'Наклейка']) {
+	test(
+		'после выдачи права без перезагрузки открывается редактор · ' + name,
+		async ({ page, admin }) => {
+			const { login, role } = await createClerk(admin, ['users_manage']);
+			await signIn(page, login, CLERK_PASSWORD);
+			await page.goto('/settings/roles');
+			const start = await page.evaluate(() => performance.timeOrigin);
+			await changeOwnSettingsRight(page, role, true);
+			await page
+				.getByRole('navigation', { name: 'Разделы настроек' })
+				.getByRole('link', { name: 'Документы и реквизиты' })
+				.click();
+			const edit = page.getByRole('link', { name: 'Изменить шаблон: ' + name, exact: true });
+			await expect(edit).toBeVisible();
+			const terms: number[] = [];
+			page.on('response', (r) => {
+				if (r.url().endsWith('/document-terms')) terms.push(r.status());
+			});
+			await edit.press('Enter');
+			const preview = page.getByRole('region', { name: 'Превью' });
+			await expect(preview.getByRole('img', { name: /^Страница 1 из/ })).toBeVisible();
+			if (name === 'Акт приёма') {
+				await expect(
+					preview.getByRole('button', { name: /договор_приёма.*клиента/ })
+				).toBeVisible();
+				expect(terms).toEqual([200]);
+			} else {
+				await expect(page.getByRole('region', { name: 'Блоки' })).toBeVisible();
+				expect(terms).toEqual([]);
+			}
+			expect(await page.evaluate(() => performance.timeOrigin)).toBe(start);
+		}
+	);
+}
+
+test('после снятия права возврат к акту без перезагрузки показывает запрет без запроса договоров', async ({
+	page,
+	admin
+}) => {
+	const { login, role } = await createClerk(admin, ['users_manage', 'settings_manage']);
+	await signIn(page, login, CLERK_PASSWORD);
+	await page.goto('/templates/intake_act');
+	await expect(page.getByRole('img', { name: /^Страница 1 из/ })).toBeVisible();
+	const start = await page.evaluate(() => performance.timeOrigin);
+	await page.getByRole('link', { name: 'Документы и реквизиты' }).first().click();
+	await page
+		.getByRole('navigation', { name: 'Разделы настроек' })
+		.getByRole('link', { name: 'Роли' })
+		.click();
+	await changeOwnSettingsRight(page, role, false);
+	const requests: string[] = [];
+	page.on('request', (r) => {
+		if (r.url().endsWith('/document-terms') || r.url().endsWith('/preview')) requests.push(r.url());
+	});
+	await page.goBack();
+	await expect(callout(page)).toBeVisible();
+	await page.goBack();
+	await expect(page).toHaveURL(/\/templates\/intake_act$/);
+	await expect(
+		page.getByText('Изменять шаблоны может пользователь с правом «Настройки»')
+	).toBeVisible();
+	expect(requests).toEqual([]);
+	expect(await page.evaluate(() => performance.timeOrigin)).toBe(start);
+});
+
+test('после снятия права открытый черновик акта остаётся для копирования', async ({
+	page,
+	admin
+}) => {
+	const grant = await openAsManager(page, admin);
+	await page.getByRole('link', { name: 'Изменить шаблон: Акт приёма', exact: true }).click();
+	const preview = page.getByRole('region', { name: 'Превью' });
+	await preview.getByRole('button', { name: /договор_приёма.*клиента/ }).press('Enter');
+	const save = page.getByRole('main').getByRole('button', { name: 'Сохранить', exact: true });
+	await expect(save).toBeEnabled();
+	await grant(false);
+	const refreshed = page.waitForResponse('**/api/v1/auth/me');
+	const value = uniq('Проверить этот пункт');
+	await preview.getByRole('textbox').fill(value);
+	expect((await refreshed).ok()).toBe(true);
+	const copy = page.getByRole('textbox', { name: 'Ваш ввод для копирования' });
+	await expect(copy).toHaveValue(value);
+	await expect(copy).not.toBeEditable();
+	await expect(save).toBeDisabled();
 });

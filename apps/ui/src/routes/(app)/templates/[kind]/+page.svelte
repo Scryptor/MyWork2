@@ -32,7 +32,8 @@
 		const termsInfo = data.termsInfo;
 		const user = data.me.user_id;
 		const server = data.server;
-		if (!data.me.permissions.includes('settings_manage')) return;
+		// Последующий отзыв права блокирует запись, сохраняя открытый черновик.
+		if (!data.canEditAtLoad) return;
 		const ed = untrack(() =>
 			createTemplateEditor(initial, {
 				termsInfo,

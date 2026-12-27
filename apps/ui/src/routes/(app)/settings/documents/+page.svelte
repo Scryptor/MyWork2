@@ -93,7 +93,9 @@
 	const contracts = Object.values(editor.terms);
 	let resolveDiscard = $state.raw<((ok: boolean) => void) | null>(null);
 	let closed = false;
-	const failure = $derived(
+	let logoSaving = $state.raw<Promise<void>>();
+	let logoFailure = $state<string>();
+	const settingsFailure = $derived(
 		editor.lastError && editor.pendingFields().length
 			? t.documentFailure(
 					editor
@@ -105,12 +107,28 @@
 			: undefined
 	);
 
+	const failure = $derived(
+		[settingsFailure, logoFailure && t.documentFailure(t.logo, logoFailure)]
+			.filter(Boolean)
+			.join('. ') || undefined
+	);
+
+	async function flushDocuments() {
+		let saved = await editor.flush();
+		while (!closed && logoSaving) {
+			await logoSaving;
+			// Пока шла запись логотипа, могли изменить и текстовые поля.
+			if (!closed && saved && editor.pendingFields().length) saved = await editor.flush();
+		}
+		return saved && !logoFailure;
+	}
+
 	function collapse(open: boolean) {
 		if (!open && editor.state === 'saving') void editor.flush();
 	}
 
 	async function sample(kind: DocumentKind) {
-		const saved = await editor.flush();
+		const saved = await flushDocuments();
 		if (closed) return;
 		if (!saved) toast.show({ message: t.sampleUnsaved(failure ?? ru.save.checkFields) });
 		openPreview(kind, {});
@@ -118,7 +136,10 @@
 
 	function decideDiscard(ok: boolean) {
 		if (!resolveDiscard) return;
-		if (ok) editor.discard();
+		if (ok) {
+			editor.discard();
+			logoFailure = undefined;
+		}
 		resolveDiscard(ok);
 		resolveDiscard = null;
 	}
@@ -126,9 +147,9 @@
 	// Одна защита для ссылки «Изменить», переходов с клавиатуры и кнопки «Назад».
 	leaveGuard({
 		editor: () => (closed ? null : editor),
-		unsaved: () => editor.pendingFields().length > 0,
+		unsaved: () => !!logoSaving || !!logoFailure || editor.pendingFields().length > 0,
 		saved: async () => {
-			if (await editor.flush()) return true;
+			if (await flushDocuments()) return true;
 			if (closed) return false;
 			if (contracts.some((c) => c.conflict)) {
 				toast.show({ message: t.chooseTerms });
@@ -271,8 +292,8 @@
 				</Disclosure>
 			</div>
 			<div class="section">
-				<Disclosure title={t.logo} icon={Image}>
-					<FirmLogo canEdit={!locked} />
+				<Disclosure title={t.logo} icon={Image} meta={logoSaving ? ru.save.saving : undefined}>
+					<FirmLogo canEdit={!locked} bind:saving={logoSaving} bind:failure={logoFailure} />
 				</Disclosure>
 			</div>
 		</Card>

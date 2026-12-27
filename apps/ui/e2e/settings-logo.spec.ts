@@ -68,3 +68,85 @@ test('a file that is not a picture is refused with the server’s text', async (
 	await expect(page.getByRole('alert')).toBeVisible();
 	await expect(page.getByText('Логотип не загружен')).toBeVisible();
 });
+
+for (const edit of [false, true]) {
+	for (const valid of [true, false]) {
+		const action = edit ? 'Изменить' : 'Образец';
+		test(
+			'ожидание логотипа · ' + action + ' · ' + (valid ? 'успех' : 'отказ сервера'),
+			async ({ page, request }) => {
+				const path = '/api/v1/settings/logo';
+				const release = Promise.withResolvers<void>();
+				const started = Promise.withResolvers<void>();
+				const order: string[] = [];
+				await page.route('**' + path, async (route) => {
+					if (route.request().method() !== 'PUT') return route.continue();
+					started.resolve();
+					await release.promise;
+					await route.continue();
+				});
+				page.on('response', (r) => {
+					if (r.url().endsWith(path) && r.request().method() === 'PUT')
+						order.push('logo ' + r.status());
+				});
+				page.on('request', (r) => {
+					const url = new URL(r.url());
+					if (
+						url.pathname.endsWith(edit ? '/document-templates/intake_act' : '/documents/intake_act')
+					)
+						order.push('open');
+				});
+				await page.goto('/settings/documents');
+				const toggle = page.getByRole('button', { name: 'Логотип', exact: true });
+				await toggle.click();
+				await expect(page.getByText('Логотип не загружен')).toBeVisible();
+				const target = edit
+					? page.getByRole('link', { name: 'Изменить шаблон: Акт приёма', exact: true })
+					: page.getByRole('button', { name: 'Образец: Акт приёма', exact: true });
+				const preview = page.getByRole('dialog', { name: 'Образец · Акт приёма', exact: true });
+				const file = { name: 'logo.png', mimeType: 'image/png', buffer: PNG };
+				try {
+					await page
+						.getByLabel('Файл логотипа')
+						.setInputFiles(valid ? file : { ...file, buffer: Buffer.from('bad') });
+					await started.promise;
+					await toggle.press('Enter');
+					if (valid) await toggle.click();
+					if (edit) await target.press('Enter');
+					else await target.click();
+					await expect(page).toHaveURL(/\/settings\/documents$/);
+					await expect(preview).toBeHidden();
+					expect(order).toEqual([]);
+				} finally {
+					release.resolve();
+				}
+				if (!valid) {
+					const failure = 'Логотип — картинка PNG, JPEG или WebP';
+					if (edit) {
+						const dialog = page.getByRole('alertdialog');
+						await expect(dialog).toContainText(failure);
+						await dialog.getByRole('button', { name: 'Отмена' }).click();
+						expect(order).toEqual(['logo 422']);
+					} else {
+						await expect(preview).toBeVisible();
+						await expect(page.getByRole('status', { name: 'Уведомления' })).toContainText(failure);
+						expect(order).toEqual(['logo 422', 'open']);
+						await page.keyboard.press('Escape');
+						await expect(preview).toBeHidden();
+					}
+					await expect(page.getByRole('status').filter({ hasText: failure }).first()).toBeVisible();
+					await toggle.click();
+					await page.getByLabel('Файл логотипа').setInputFiles(file);
+					await expect(page.getByRole('img', { name: 'Логотип сервиса' })).toBeVisible();
+					await target.click();
+				}
+				const shown = edit ? page.getByRole('region', { name: 'Превью' }) : preview;
+				await expect(shown.getByRole('img', { name: /^Страница 1 из/ })).toBeVisible();
+				expect(order.slice(-2)).toEqual(['logo 200', 'open']);
+				if (edit)
+					await expect(shown.getByRole('button', { name: /Логотип.*клиента/ })).toBeVisible();
+				expect((await request.get(path + '/info')).ok()).toBe(true);
+			}
+		);
+	}
+}

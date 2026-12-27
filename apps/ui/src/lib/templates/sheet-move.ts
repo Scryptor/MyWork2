@@ -144,11 +144,16 @@ function movePicture(
 		y_mm + h > height - before_mm + 0.0001
 	)
 		return fail('outside');
+	// Как в PrintArea::for_copy, обычный акт приёма можно разово напечатать в двух экземплярах.
+	const singleOnly = model.layout === 'one_per_page' && model.kind !== 'intake_act';
 	for (const [i, other] of parent.body.columns[1].entries()) {
 		const pos = other.print?.picture;
 		if (!pos || (same && i === from[2])) continue;
 		const filters = [block.copies, other.copies, parent.copies];
-		if (filters.includes('client') && filters.includes('service')) continue;
+		const shareCopy = singleOnly
+			? filters.every((filter) => filter === 'both')
+			: !filters.includes('client') || !filters.includes('service');
+		if (!shareCopy) continue;
 		if (
 			x_mm + 0.0001 < pos.x_mm + pos.width_mm &&
 			x_mm + width_mm > pos.x_mm + 0.0001 &&
