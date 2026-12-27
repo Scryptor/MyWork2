@@ -211,9 +211,12 @@ test('чужая правка договора не теряется, телеф
 			.toBeGreaterThan(0);
 		const modifier = await mod(page);
 		const scrollTop = () => compare.evaluate((el) => el.scrollTop);
-		if ((await scrollTop()) !== 0) {
-			await page.keyboard.press(modifier === 'Meta' ? 'Meta+ArrowUp' : 'Control+Home');
-		}
+		// После Tab Chromium на Linux показывает конец поля. В режиме чтения Ctrl+Home
+		// может переместить курсор без прокрутки. Задаём начало перед проверкой PageDown.
+		await compare.evaluate((el: HTMLTextAreaElement) => {
+			el.setSelectionRange(0, 0);
+			el.scrollTop = 0;
+		});
 		await expect.poll(scrollTop).toBe(0);
 		await expect(compare).toBeFocused();
 		await page.keyboard.press('PageDown');

@@ -499,31 +499,25 @@ test('на узком экране можно исправить дату вру
 
 test('столбик открывает состав выручки с возвратом из заказа', async ({ page, playwright }) => {
 	await withOrders(page, playwright, async (api, brand, _master, { a }) => {
+		// Проверяем сверку сумм при открытии состава. События ready и изменения заказа
+		// иначе могут обновить отчёт до клика или заменить столбик под курсором.
+		await page.routeWebSocket('**/api/v1/orders/events*', () => {});
 		await page.goto('/reports?period=all&b=' + encodeURIComponent(brand));
 		const chart = page.getByRole('img', { name: 'Динамика по месяцам' });
-		const color = await chart.evaluate((el) =>
-			getComputedStyle(el).getPropertyValue('--chart-3').trim()
-		);
-		const bar = chart.locator(`svg path[fill="${color}" i]`).first();
-		// Сетевое уведомление о созданных заказах может перерисовать график под курсором.
-		// При смене SVG наводим мышь заново, пока не увидим настоящую подсказку.
-		await expect(async () => {
-			await page.mouse.move(0, 0);
-			await bar.hover({ timeout: 1500 });
-			await expect(chart.getByText(/^Выручка:/)).toBeVisible({ timeout: 1000 });
-		}).toPass({ timeout: 5000 });
+		// Подсветка ECharts меняет цвет столбика. У сетки нет заливки, у метки выручки есть transform.
+		const bar = chart.locator('svg path[fill]:not([fill="none"]):not([transform])').first();
+		await bar.hover();
+		await expect(chart.getByText(/^Выручка:/)).toBeVisible();
 		const panel = page.getByRole('dialog', { name: /^Выданные заказы за/ });
 		await expect(panel).toBeHidden();
 		// Пока отчёт был открыт, на другом рабочем месте поправили цену заказа.
 		await patchOrder(api, a, { final_price: 110_000 });
-		// Курсор уже на столбике, который ECharts подсветил при наведении.
-		await page.mouse.down();
-		await page.mouse.up();
+		const totals = page.getByRole('group', { name: 'Итоги' });
+		await expect(totals.getByText(money(140_000))).toBeVisible();
+		await bar.click();
 		await expect(panel).toBeVisible();
 		await expect(panel.getByText(money(150_000))).toBeVisible();
-		await expect(
-			page.getByRole('group', { name: 'Итоги' }).getByText(money(150_000))
-		).toBeVisible();
+		await expect(totals.getByText(money(150_000))).toBeVisible();
 		await expect(panel.getByText('Замена дисплея', { exact: false })).toBeVisible();
 		await expect(panel.getByText('Без ремонта', { exact: false })).toBeVisible();
 		const orders = panel.getByRole('button', { name: /№/ });
