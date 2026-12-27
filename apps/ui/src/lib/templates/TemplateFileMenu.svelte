@@ -74,7 +74,8 @@
 				ed.transition(() => {
 					if (closed || editor !== ed) return;
 					onmisfit(null);
-					ed.edit(read.template);
+					// Номер строки старого шаблона не определяет строку из файла.
+					ed.edit(read.template, undefined, null);
 					toast.show({ message: t.fileLoaded, tone: 'success' });
 				});
 			} else if (read.problem === 'misfit') {

@@ -610,3 +610,54 @@ it('после отмены правки неизменная цель оста�
 	await vi.advanceTimersByTimeAsync(0);
 	expect(ed.selected).toEqual([1]);
 });
+
+it('часть блока хранится в шаге истории, замена модели и явный выбор блока не наследуют её', async () => {
+	const { draft } = open();
+	const part = { part: 'text' as const, row: null };
+	const path = [0];
+	ed.select(path, part);
+	expect(ed.selectedPart).toEqual(part);
+	await draft.begin([...path]);
+	draft.stage(moved(3));
+	expect(draft.selectedPart).toEqual(part);
+	draft.validate(draft.revision, true);
+	expect(await draft.confirm()).toBe(true);
+	expect(ed.selectedPart).toEqual(part);
+	ed.resetToStandard();
+	expect(ed.selectedPart).toBeNull();
+	ed.undo();
+	expect(ed.selectedPart).toEqual(part);
+	ed.redo();
+	expect(ed.selectedPart).toBeNull();
+	ed.undo();
+	ed.applyPreset(moved(5));
+	expect(ed.selectedPart).toBeNull();
+	ed.undo();
+	expect(ed.selectedPart).toEqual(part);
+	ed.select([0]);
+	expect(ed.selectedPart).toBeNull();
+	await ed.flush();
+});
+
+it('перемещение значения между идентичными строками не пишет модель и не создаёт лишний шаг', async () => {
+	const { api } = open();
+	const row = { label: 'Клиент', value: 'Пример', bold: false, hide_if_empty: false };
+	const template: Template = {
+		...original,
+		blocks: [{ copies: 'both', body: { type: 'fields', grid: true, rows: [row, { ...row }] } }]
+	};
+	ed.edit(template);
+	await ed.flush();
+	api.saveTemplate.mockClear();
+	ed.select([0], { part: 'value', row: 0 });
+	ed.edit(structuredClone(template), undefined, { part: 'value', row: 1 });
+	await ed.flush();
+	expect(ed.selectedPart).toEqual({ part: 'value', row: 1 });
+	expect(api.saveTemplate).not.toHaveBeenCalled();
+	ed.undo();
+	expect(ed.template).toEqual(original);
+	await ed.flush();
+	ed.redo();
+	expect(ed.selectedPart).toEqual({ part: 'value', row: 1 });
+	await ed.flush();
+});

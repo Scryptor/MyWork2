@@ -16,7 +16,8 @@ export function toSheetPoint(
 	};
 }
 
-export type SheetTarget = Pick<EditorRegion, 'path' | 'part' | 'row'>;
+export type SheetPart = Readonly<Pick<EditorRegion, 'part' | 'row'>>;
+export type SheetTarget = SheetPart & { path: readonly number[] };
 
 /** Один источник у нескольких страниц и разных экземпляров. */
 export function sameTarget(a: SheetTarget, b: SheetTarget): boolean {

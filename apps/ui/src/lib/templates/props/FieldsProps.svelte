@@ -36,11 +36,18 @@
 	});
 	const rows = $derived((body?.rows ?? []).map((row, i) => ({ row, i, id: ids[i] ?? -1 - i })));
 
-	function setRows(next: FieldRow[], field?: string) {
+	function setRows(next: FieldRow[], field?: string, from?: number[]) {
 		if (!block || !body) return;
+		let part = editor.selectedPart;
+		if (from && part && part.row !== null) {
+			// from[newIndex] — индекс исходной строки до перемещения или удаления.
+			const row = from.indexOf(part.row);
+			part = row < 0 ? null : { ...part, row };
+		}
 		editor.edit(
 			replaceBlock(editor.template, path, { ...block, body: { ...body, rows: next } as Body }),
-			field === undefined ? undefined : `${key}.${field}`
+			field === undefined ? undefined : `${key}.${field}`,
+			part
 		);
 	}
 
@@ -63,18 +70,24 @@
 		setRows([...body.rows, { label: '', value: '', hide_if_empty: false, bold: false }]);
 	}
 
+	function applyOrder(order: number[]) {
+		if (!body || body.rows.length !== ids.length) return;
+		const from = order.map((id) => ids.indexOf(id));
+		if (from.some((i) => i < 0)) return;
+		ids = order;
+		setRows(
+			from.map((i) => body.rows[i]!),
+			undefined,
+			from
+		);
+	}
+
 	function remove(i: number) {
-		if (!body) return;
-		ids = ids.filter((_, j) => j !== i);
-		setRows(body.rows.filter((_, j) => j !== i));
+		applyOrder(ids.filter((_, j) => j !== i));
 	}
 
 	function reorder(order: number[]) {
-		if (!body) return;
-		const from = order.map((id) => ids.indexOf(id));
-		if (from.length !== body.rows.length || from.some((i) => i < 0)) return;
-		ids = order;
-		setRows(from.map((i) => body.rows[i]!));
+		if (order.length === ids.length) applyOrder(order);
 	}
 </script>
 

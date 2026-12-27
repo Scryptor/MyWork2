@@ -16,6 +16,7 @@
 	import { ru } from '#lib/i18n/ru.js';
 	import { freeUrls, pageUrls } from '#lib/print/pages.js';
 	import { documentOptions, isLabel } from '#lib/print/print.svelte.js';
+	import { withReadTimeout } from '#lib/support/read-timeout.js';
 	import Callout from '#lib/ui/Callout.svelte';
 	import Button from '#lib/ui/Button.svelte';
 	import IconButton from '#lib/ui/IconButton.svelte';
@@ -157,7 +158,18 @@
 	}
 
 	async function load(input: Request, signal: AbortSignal) {
-		const doc = await previewTemplate(input.kind, input.body, signal);
+		// Оставляем запас над запуском рендера и расчётом. Если чтение не реагирует
+		// на abort, всё равно отпускаем очередь и игнорируем запоздалый результат.
+		const doc = await withReadTimeout(signal, 120_000, (read) => {
+			const deadline = new Promise<never>((_, reject) => {
+				read.addEventListener(
+					'abort',
+					() => reject(new ApiError(0, 'network', t.sheetTimeout, null)),
+					{ once: true }
+				);
+			});
+			return Promise.race([deadline, previewTemplate(input.kind, input.body, read)]);
+		});
 		if (signal.aborted || input !== request) return null;
 		try {
 			const urls = pageUrls(doc.pages);
@@ -276,19 +288,23 @@
 		</div>
 	{/if}
 	{#if failure}
-		<Callout tone="danger" title={failure.title}>
-			{#snippet actions()}
-				{#if failure?.retry}<Button size="sm" onclick={() => attempt++}>{ru.common.retry}</Button
-					>{/if}
-			{/snippet}
-			{#if failure.lines.length === 1}
-				{failure.lines[0]}
-			{:else}
-				<ul class="errors">
-					{#each failure.lines as line, i (i)}<li>{line}</li>{/each}
-				</ul>
-			{/if}
-		</Callout>
+		<!-- Ошибки прокручиваются отдельно от последнего успешно построенного листа. -->
+		<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+		<div class="diagnostics" role="region" aria-label={t.previewFailed} tabindex="0">
+			<Callout tone="danger" title={failure.title}>
+				{#snippet actions()}
+					{#if failure?.retry}<Button size="sm" onclick={() => attempt++}>{ru.common.retry}</Button
+						>{/if}
+				{/snippet}
+				{#if failure.lines.length === 1}
+					{failure.lines[0]}
+				{:else}
+					<ul class="errors">
+						{#each failure.lines as line, i (i)}<li>{line}</li>{/each}
+					</ul>
+				{/if}
+			</Callout>
+		</div>
 	{:else if view && fresh}
 		{#each view.warnings as warning (warning)}<Callout tone="warning">{warning}</Callout>{/each}
 	{/if}
@@ -359,6 +375,11 @@
 	.previous {
 		color: var(--text-2);
 		font-size: var(--text-sm);
+	}
+	.diagnostics {
+		max-height: min(16rem, 30vh);
+		overflow: auto;
+		overflow-wrap: anywhere;
 	}
 	.errors {
 		margin: 0;

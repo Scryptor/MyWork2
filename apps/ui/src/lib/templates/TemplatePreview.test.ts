@@ -608,3 +608,79 @@ it('команды для выбранной части исчезают, есл
 	await finish(1);
 	expect(screen.queryByRole('button', { name: 'Править на листе' })).toBeNull();
 });
+
+it('если сервер не ответил за две минуты, повтор проверяет тот же черновик без поздней подмены', async () => {
+	const { finish, images } = pngs();
+	const lost = Promise.withResolvers<DocumentPages>();
+	const props = interactive();
+	previewTemplate
+		.mockResolvedValueOnce(response(page))
+		.mockReturnValueOnce(lost.promise)
+		.mockResolvedValueOnce(response(page));
+	const { rerender } = render(TemplatePreview, props, { wrapper: Tooltip.Provider });
+	await vi.advanceTimersByTimeAsync(400);
+	await finish(0);
+	await rerender({ revision: 2 });
+	await vi.advanceTimersByTimeAsync(400);
+	const signal = previewTemplate.mock.calls[1]![2] as AbortSignal;
+	await vi.advanceTimersByTimeAsync(119999);
+	expect(signal.aborted).toBe(false);
+	expect(screen.queryByRole('button', { name: 'Повторить' })).toBeNull();
+	await vi.advanceTimersByTimeAsync(1);
+	expect(signal.aborted).toBe(true);
+	expect(screen.getByText(/Сервер не ответил/)).toBeVisible();
+	expect(screen.getByRole('img')).toHaveAttribute('src', 'blob:act1');
+	expect(screen.queryByRole('button', { name: /Подпись/ })).toBeNull();
+	expect(props.onvalidate).not.toHaveBeenCalledWith(2, true);
+	await fireEvent.click(screen.getByRole('button', { name: 'Повторить' }));
+	await vi.advanceTimersByTimeAsync(400);
+	expect(previewTemplate.mock.calls[2]![1]).toEqual(previewTemplate.mock.calls[1]![1]);
+	await finish(1);
+	expect(props.onvalidate).toHaveBeenLastCalledWith(2, true);
+	lost.resolve(response(page));
+	await vi.advanceTimersByTimeAsync(400);
+	expect(images).toHaveLength(2);
+	expect(screen.getByRole('img')).toHaveAttribute('src', 'blob:act2');
+	expect(screen.queryByRole('alert')).toBeNull();
+});
+
+it('при потере ответа очередь дожидается предела и проверяет только последний заказ', async () => {
+	const { finish } = pngs();
+	const lost = Promise.withResolvers<DocumentPages>();
+	const props = interactive();
+	previewTemplate.mockReturnValueOnce(lost.promise).mockResolvedValueOnce(response(page));
+	const { rerender } = render(TemplatePreview, props, { wrapper: Tooltip.Provider });
+	await vi.advanceTimersByTimeAsync(400);
+	await rerender({ orderId: 10 });
+	await vi.advanceTimersByTimeAsync(400);
+	await rerender({ orderId: 20 });
+	await vi.advanceTimersByTimeAsync(119599);
+	expect(previewTemplate.mock.calls[0]![2].aborted).toBe(false);
+	expect(previewTemplate).toHaveBeenCalledTimes(1);
+	await vi.advanceTimersByTimeAsync(1);
+	expect(previewTemplate).toHaveBeenCalledTimes(2);
+	expect(previewTemplate.mock.calls[1]![1]).toHaveProperty('order_id', 20);
+	expect(screen.queryByRole('alert')).toBeNull();
+	await finish(0);
+	lost.reject(new Error('Поздний отказ'));
+	await vi.advanceTimersByTimeAsync(400);
+	expect(props.onvalidate).toHaveBeenLastCalledWith(1, true);
+	expect(screen.queryByRole('alert')).toBeNull();
+});
+
+it('закрытие до предела ожидания тихо отменяет сетевое чтение и его таймер', async () => {
+	pngs();
+	const props = interactive();
+	const lost = Promise.withResolvers<DocumentPages>();
+	previewTemplate.mockReturnValueOnce(lost.promise);
+	const { unmount } = render(TemplatePreview, props, { wrapper: Tooltip.Provider });
+	await vi.advanceTimersByTimeAsync(400);
+	const signal = previewTemplate.mock.calls[0]![2] as AbortSignal;
+	props.onvalidate.mockClear();
+	unmount();
+	expect(signal.aborted).toBe(true);
+	await vi.advanceTimersByTimeAsync(120001);
+	expect(vi.getTimerCount()).toBe(0);
+	expect(props.onvalidate).not.toHaveBeenCalled();
+	expect(previewTemplate).toHaveBeenCalledTimes(1);
+});

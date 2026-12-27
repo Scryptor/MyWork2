@@ -151,6 +151,155 @@ test('предупреждение на наклейке исчезает при
 	}
 });
 
+test.describe('выделенная строка на листе', () => {
+	test.afterEach(({ request }, info) => restoreStandard(request, documentOf(info).kind));
+
+	const figures = (page: Page) => page.getByRole('region', { name: 'Превью' }).getByRole('figure');
+	const selected = (page: Page) => figures(page).getByRole('button', { pressed: true });
+	const row = (page: Page, n: number) =>
+		props(page).getByRole('group', { name: 'Строка ' + n, exact: true });
+	const button = (page: Page, name: string) =>
+		page.getByRole('main').getByRole('button', { name, exact: true });
+	const loaded = (page: Page) => expect(figures(page).getByRole('button').first()).toBeVisible();
+	async function pair(page: Page, n: number, label = 'Клиент') {
+		await loaded(page);
+		await expect(selected(page)).toHaveCount(2);
+		for (const role of ['сервиса', 'клиента']) {
+			await expect(
+				figures(page).getByRole('button', {
+					name: 'Название · Строка ' + n + ' · ' + label + ' · Экземпляр ' + role,
+					pressed: true,
+					exact: true
+				})
+			).toHaveCount(1);
+		}
+	}
+	async function start(page: Page, info: TestInfo) {
+		const { kind } = documentOf(info);
+		const n = kind === 'warranty_issue_act' ? 3 : 2;
+		await page.goto('/templates/' + kind);
+		await figures(page)
+			.getByRole('button', { name: /Название · Строка \d+ · Клиент · Экземпляр клиента/ })
+			.click();
+		await pair(page, n);
+		await button(page, 'Свойства').click();
+		return n;
+	}
+
+	test('удаление выше, отмена и повтор сохраняют выбор, удаление выбранной строки его снимает', async ({
+		page
+	}, info) => {
+		const n = await start(page, info);
+		await row(page, 1).getByRole('button', { name: 'Удалить строку' }).click();
+		await pair(page, n - 1);
+		await button(page, 'Отменить').click();
+		await pair(page, n);
+		await button(page, 'Повторить').click();
+		await pair(page, n - 1);
+		await row(page, n - 1)
+			.getByRole('button', { name: 'Удалить строку' })
+			.click();
+		await loaded(page);
+		await expect(selected(page)).toHaveCount(0);
+		await button(page, 'Отменить').click();
+		await pair(page, n - 1);
+	});
+
+	test('после перестановки в черновике Esc и сохранение возвращают выбор соответствующей версии', async ({
+		page
+	}, info) => {
+		const n = await start(page, info);
+		const move = async () => {
+			await button(page, 'Править на листе').click();
+			await expect(button(page, 'Сохранить')).toBeEnabled();
+			await props(page).getByRole('button', { name: 'Переместить „Клиент“' }).press('ArrowDown');
+			await pair(page, n + 1);
+		};
+		let writes = 0;
+		page.on('request', (req) => {
+			if (req.method() === 'PUT') writes++;
+		});
+		await move();
+		await page.keyboard.press('Escape');
+		await pair(page, n);
+		expect(writes).toBe(0);
+		await move();
+		await button(page, 'Сохранить').click();
+		await expect(button(page, 'Сохранить')).toBeHidden();
+		await pair(page, n + 1);
+		expect(writes).toBe(1);
+		await button(page, 'Отменить').click();
+		await pair(page, n);
+		await button(page, 'Повторить').click();
+		await pair(page, n + 1);
+	});
+
+	test('одинаковые строки различаются при перестановке даже без изменения данных', async ({
+		page,
+		request
+	}, info) => {
+		const { kind } = documentOf(info);
+		const before = await fetchTemplate(request, kind);
+		const table = before.template.blocks.find((b) => b.body.type === 'fields')!.body;
+		if (table.type !== 'fields') throw Error('Нет таблицы');
+		const i = table.rows.findIndex((r) => r.label === 'Клиент');
+		table.rows[i + 1] = { ...table.rows[i]! };
+		const update = await request.put('/api/v1/document-templates/' + kind, {
+			data: { template: before.template, version: before.version }
+		});
+		expect(update.ok()).toBe(true);
+		await page.goto('/templates/' + kind);
+		await figures(page)
+			.getByRole('button', { name: /Название · Строка \d+ · Клиент · Экземпляр клиента/ })
+			.first()
+			.click();
+		await pair(page, i + 1);
+		await button(page, 'Свойства').click();
+		await props(page)
+			.getByRole('button', { name: 'Переместить „Клиент“' })
+			.first()
+			.press('ArrowDown');
+		await pair(page, i + 2);
+		await row(page, i + 2)
+			.getByRole('textbox', { name: 'Название' })
+			.fill('Заказчик');
+		await pair(page, i + 2, 'Заказчик');
+	});
+
+	test('импорт и готовый вариант не наследуют номер строки другого бланка', async ({
+		page,
+		request
+	}, info) => {
+		const { kind } = documentOf(info);
+		const original = await request.get('/api/v1/document-templates/' + kind + '/file');
+		expect(original.ok()).toBe(true);
+		const n = await start(page, info);
+		await props(page).getByRole('button', { name: 'Переместить „Клиент“' }).press('ArrowDown');
+		await pair(page, n + 1);
+		const loading = page.waitForEvent('filechooser');
+		await button(page, 'Файл').click();
+		await page.getByRole('menuitem', { name: 'Загрузить из файла…' }).click();
+		await (
+			await loading
+		).setFiles({
+			name: 'original.mwtemplate',
+			mimeType: 'application/json',
+			buffer: await original.body()
+		});
+		await expect(page.getByText('Шаблон загружен из файла')).toBeVisible();
+		await loaded(page);
+		await expect(selected(page)).toHaveCount(0);
+		await button(page, 'Отменить').click();
+		await pair(page, n + 1);
+		await button(page, 'Готовые шаблоны').click();
+		await page.getByRole('menuitem', { name: 'Прежний книжный бланк', exact: true }).click();
+		await loaded(page);
+		await expect(selected(page)).toHaveCount(0);
+		await button(page, 'Отменить').click();
+		await pair(page, n + 1);
+	});
+});
+
 test.describe('the editor', () => {
 	test.afterEach(({ request }, info) => restoreStandard(request, documentOf(info).kind));
 
@@ -943,6 +1092,34 @@ test.describe('own Typst code', () => {
 			(r) => r.url().includes('/preview') && (r.request().postData() ?? '').includes('"typst_code"')
 		);
 
+	test('длинная диагностика прокручивается, предыдущий лист остаётся виден до исправления', async ({
+		page
+	}, info) => {
+		await openEditor(page, info);
+		const ready = codePreview(page);
+		await addBlock(page, 'Typst-код');
+		expect((await ready).status()).toBe(200);
+		const figure = preview(page).getByRole('figure').first();
+		await expect(figure.getByRole('button').first()).toBeVisible();
+		const image = pageImage(page).first();
+		const original = await image.getAttribute('src');
+		const response = codePreview(page);
+		await code(page).fill(Array(20).fill('#let broken = ').join('\n'));
+		expect((await response).status()).toBe(422);
+		const messages = failure(page).getByRole('listitem');
+		await expect(messages).toHaveCount(20);
+		await expect(image).toHaveAttribute('src', original!);
+		await expect(figure.getByRole('button')).toHaveCount(0);
+		await expect(image).toBeInViewport({ ratio: 0.25, timeout: 2000 });
+		await messages.last().scrollIntoViewIfNeeded();
+		await expect(messages.last()).toBeInViewport();
+		await expect(messages.first()).not.toBeInViewport();
+		await expect(image).toBeInViewport({ ratio: 0.25 });
+		await code(page).fill(DEFAULT_CODE);
+		await expect(failure(page)).toHaveCount(0);
+		await expect(figure.getByRole('button').first()).toBeVisible();
+		await expect(image).not.toHaveAttribute('src', original!);
+	});
 	test('a Typst code block previews and shows its error at the line', async ({ page }, info) => {
 		await openEditor(page, info);
 		const drawn = codePreview(page);

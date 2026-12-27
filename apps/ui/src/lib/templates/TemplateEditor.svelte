@@ -95,8 +95,9 @@
 		return {
 			...editor,
 			selected: draft.path,
+			selectedPart: draft.selectedPart,
 			template: draft.template,
-			edit: (next) => draft.stage(next)
+			edit: (next, _field, part) => draft.stage(next, undefined, part)
 		};
 	});
 
@@ -215,10 +216,13 @@
 		pane = 'properties';
 	}
 
-	// Храним адрес источника, никогда не используем старые координаты после смены листа.
-	// Выбор через список даёт другой объект пути и снимает выделение отдельной части.
-	let target = $state.raw<SheetTarget | null>(null);
-	const selected = $derived(editor.selected === target?.path ? target : null);
+	// Берём путь и часть из одного снимка. Номер из черновика не попадает
+	// на исходную строку при Esc, даже если путь таблицы не менялся.
+	const selected = $derived.by((): SheetTarget | null => {
+		const path = sheet?.path ?? editor.selected;
+		const part = sheet?.active ? sheet.selectedPart : editor.selectedPart;
+		return path !== 'page' && part ? { ...part, path } : null;
+	});
 	const selectedName = $derived.by(() => {
 		if (!selected) return null;
 		const block = blockAt(shown, selected.path);
@@ -246,8 +250,7 @@
 			() => {
 				if (ed !== editor || !ed.current || orderId !== source || draft.revision !== expected)
 					return;
-				ed.select(path);
-				target = { path, row, part };
+				ed.select(path, { row, part });
 				if (blockAt(ed.template, path)?.body.type === 'typst_code') showProperties();
 			},
 			{ template: shown, path }

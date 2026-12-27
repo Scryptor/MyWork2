@@ -26,6 +26,7 @@ import { toast } from '#lib/ui/toast/toast.svelte.js';
 import { createHistory } from './history.svelte.js';
 import { blockAt, type BlockPath, type Selection } from './ops.js';
 import { createSheetDraft, type SheetDraft } from './sheet-draft.svelte.js';
+import type { SheetPart } from './sheet-geometry.js';
 import { linkName, qrSource } from './qr.js';
 
 const t = ru.templates;
@@ -69,12 +70,14 @@ export interface TemplateEditor {
 	readonly printWarning: string | null;
 	/** The chosen item; a block that is gone (an undo took it) leaves «Страница». */
 	readonly selected: Selection;
-	select(s: Selection): void;
+	readonly selectedPart: SheetPart | null;
+	select(s: Selection, part?: SheetPart | null): void;
 	/**
-	 * A new model: a step of the history and a write. `mergeKey` (typing in one field) joins the steps
-	 * within a second and lets the write wait for a pause; a model equal to the shown one changes nothing.
+	 * Набор текста с одним mergeKey объединяется в шаг истории. Для новой модели
+	 * указываем новую позицию выбранной части, null при удалении или замене всего
+	 * шаблона. По умолчанию позиция не меняется. Равная модель не требует записи.
 	 */
-	edit(next: Template, mergeKey?: string): void;
+	edit(next: Template, mergeKey?: string, part?: SheetPart | null): void;
 	undo(): void;
 	redo(): void;
 	readonly canUndo: boolean;
@@ -137,9 +140,17 @@ export function createTemplateEditor(
 	const makeHistory = (template: Template) =>
 		createHistory<Template>(template, { limit: 100, mergeMs: 1000 });
 	let history = $state.raw(makeHistory(initial.template));
-	let chosen = $state.raw<Selection>('page');
-	const selections = new WeakMap<Template, Selection>();
-	selections.set(initial.template, 'page');
+	// В каждом шаге хранится выбранная часть именно этой модели. Порядок
+	// строк у предыдущего шага может отличаться даже при том же пути блока.
+	type Choice = { block: Selection; part: SheetPart | null };
+	const initialChoice: Choice = { block: 'page', part: null };
+	let chosen = $state.raw<Choice>(initialChoice);
+	const selections = new WeakMap<Template, Choice>();
+	selections.set(initial.template, initialChoice);
+	function choose(block: Selection, part: SheetPart | null = null) {
+		chosen = { block, part: block === 'page' ? null : part };
+		selections.set(history.current, chosen);
+	}
 	let diagnostics = $state.raw<readonly CodeDiagnostic[]>([]);
 
 	/** The answer to the last write of this editor; every other record that arrives was read from the server. */
@@ -233,13 +244,12 @@ export function createTemplateEditor(
 			// истории. После чужой правки старый Undo не должен переписать её.
 			if (r === draftAnswer) follow(r.template);
 			else {
-				if (
-					chosen !== 'page' &&
-					!sameValue(blockAt(history.current, chosen), blockAt(r.template, chosen))
-				)
-					chosen = 'page';
+				const { block } = chosen;
+				const changed =
+					block !== 'page' &&
+					!sameValue(blockAt(history.current, block), blockAt(r.template, block));
 				history = makeHistory(r.template);
-				selections.set(history.current, chosen);
+				choose(changed ? 'page' : block);
 			}
 			return;
 		}
@@ -289,21 +299,26 @@ export function createTemplateEditor(
 		if (!sameValue(history.current, saved)) push(saved);
 	}
 
-	function push(next: Template, mergeKey?: string) {
+	function push(next: Template, mergeKey?: string, part: SheetPart | null = null) {
 		// Один и тот же готовый вариант можно применить повторно. У каждого шага свой выбор.
 		history.push(selections.has(next) ? { ...next } : next, mergeKey);
-		selections.set(history.current, chosen);
+		choose(chosen.block, part);
 	}
 
 	function restore(step: Template | undefined) {
 		if (step === undefined) return;
-		chosen = selections.get(step) ?? 'page';
+		chosen = selections.get(step) ?? initialChoice;
 		send(step, false);
 	}
 
-	function edit(next: Template, mergeKey?: string) {
-		if (!editable() || sameValue(next, history.current)) return;
-		push(next, mergeKey);
+	function edit(next: Template, mergeKey?: string, part: SheetPart | null = chosen.part) {
+		if (!editable()) return;
+		if (sameValue(next, history.current)) {
+			// Перестановка двух одинаковых строк меняет только выбор.
+			if (part !== chosen.part) choose(chosen.block, part);
+			return;
+		}
+		push(next, mergeKey, part);
 		send(next, mergeKey !== undefined);
 	}
 
@@ -396,12 +411,14 @@ export function createTemplateEditor(
 			return ed.record.print_warning;
 		},
 		get selected() {
-			return chosen !== 'page' && blockAt(history.current, chosen) === undefined ? 'page' : chosen;
+			const { block } = chosen;
+			return block !== 'page' && blockAt(history.current, block) === undefined ? 'page' : block;
 		},
-		select(s) {
-			if (!editable()) return;
-			chosen = s;
-			selections.set(history.current, s);
+		get selectedPart() {
+			return chosen.part;
+		},
+		select(s, part) {
+			if (editable()) choose(s, part);
 		},
 		edit,
 		undo() {
@@ -418,7 +435,7 @@ export function createTemplateEditor(
 		},
 		resetToStandard() {
 			if (!editable()) return;
-			edit(ed.record.standard);
+			edit(ed.record.standard, undefined, null);
 			// Повреждённая запись уже выглядит стандартной, но её нужно заменить на сервере.
 			if (damaged) ed.autosave.commit('template', ed.record.standard);
 		},
@@ -426,7 +443,7 @@ export function createTemplateEditor(
 			return ed.record.presets;
 		},
 		applyPreset(template) {
-			edit(template);
+			edit(template, undefined, null);
 		},
 		get diagnostics() {
 			return diagnostics;

@@ -6,8 +6,10 @@ import type { TermsValue } from '$api/TermsValue';
 import { getSettings } from '#lib/api/catalogs.js';
 import { errorReason } from '#lib/api/client.js';
 import { trackQueue } from '#lib/app/session-reset.js';
+import { sameValue } from '#lib/orders/merge.js';
 import { createDocumentTerms } from '#lib/settings/document-terms.svelte.js';
 import { termsValue } from '#lib/settings/terms-patch.js';
+import type { SheetPart } from './sheet-geometry.js';
 import type { TemplateEditor } from './editor.svelte.js';
 import { blockAt, type BlockPath } from './ops.js';
 
@@ -16,6 +18,7 @@ type Conflict =
 	{ mode: 'template'; version: number; theirs: Template } | { mode: 'terms'; theirs: TermsValue };
 type Operation = {
 	path: BlockPath;
+	part: SheetPart | null;
 	baseVersion: number;
 	version: number;
 	template: Template;
@@ -74,6 +77,7 @@ export function createSheetDraft(editor: TemplateEditor) {
 		if (!current() || !editor.canEdit || starting || saving || operation) return false;
 		const template = editor.template;
 		const at = [...path];
+		const part = sameValue(editor.selected, path) ? editor.selectedPart : null;
 		const target = blockAt(template, at);
 		if (!target || target.body.type === 'typst_code') return false;
 		starting = true;
@@ -90,6 +94,7 @@ export function createSheetDraft(editor: TemplateEditor) {
 			const version = editor.version;
 			const base = {
 				path: Object.freeze(at),
+				part,
 				baseVersion: version,
 				version,
 				template: freeze(structuredClone(template))
@@ -121,12 +126,13 @@ export function createSheetDraft(editor: TemplateEditor) {
 	}
 
 	const editable = () => current() && editor.canEdit && !saving && !question;
-	function stage(next: Template, path?: BlockPath) {
+	function stage(next: Template, path?: BlockPath, part?: SheetPart | null) {
 		if (operation?.mode !== 'template' || !editable() || next.kind !== editor.kind) return;
 		operation = {
 			...operation,
 			template: freeze(structuredClone(next)),
-			path: path ? Object.freeze([...path]) : operation.path
+			path: path ? Object.freeze([...path]) : operation.path,
+			part: part === undefined ? operation.part : part
 		};
 		invalidate();
 	}
@@ -167,7 +173,7 @@ export function createSheetDraft(editor: TemplateEditor) {
 			}
 			if (!current() || operation !== op) return false;
 			clear();
-			if (op.mode === 'template') editor.select(op.path);
+			if (op.mode === 'template') editor.select(op.path, op.part);
 			return true;
 		} catch (e) {
 			if (!current() || operation !== op) return false;
@@ -266,6 +272,9 @@ export function createSheetDraft(editor: TemplateEditor) {
 		},
 		get path() {
 			return operation?.path ?? null;
+		},
+		get selectedPart() {
+			return operation?.part ?? null;
 		},
 		// Исходная структура привязана к первой версии даже после «Оставить моё».
 		get baseVersion() {
