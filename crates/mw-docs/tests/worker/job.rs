@@ -80,6 +80,62 @@ fn batch_job_merges_and_reports_each() {
     assert!(pdf(&result).starts_with(b"%PDF"));
 }
 
+/// Округление высоты листа в PNG может отнять до половины пикселя.
+#[test]
+fn act_signatures_at_the_zero_margin_keep_their_last_pixel() {
+    use mw_domain::act_terms::TERMS_V1;
+    use mw_domain::document_regions::RegionPart;
+
+    let kind = DocumentKind::IntakeAct;
+    let mut task = job(standard_template(kind), 1, JobOutput::Png { dpi: 110 });
+    task.include_regions = true;
+    let mut data = sample_data(kind);
+    data.values
+        .insert("firm.intake_terms".into(), TERMS_V1.into());
+    data.intake_terms_formatted = true;
+    task.docs = vec![data];
+    let last = task.template.blocks.len() - 1;
+    let before = task.template.blocks[last].print.unwrap().before_mm.unwrap();
+    let signature_bottom = |result: &JobResult| {
+        result.editor_pages.as_ref().unwrap()[0]
+            .regions
+            .iter()
+            .filter(|r| {
+                matches!(
+                    r.part,
+                    RegionPart::SignatureLeft | RegionPart::SignatureRight
+                )
+            })
+            .map(|r| r.rect_mm.y + r.rect_mm.height)
+            .reduce(f64::max)
+            .unwrap()
+    };
+    let original = run(&task).unwrap();
+    assert_eq!(original.page_count, 1);
+    assert_eq!(task.template.page.margins_mm.bottom, 0.0);
+    // Положение зависит от метрик шрифта. Отсчитываем шаги редактора от
+    // измеренного края подписей, независимо от высоты остальных блоков.
+    let last_step = ((210.0 - signature_bottom(&original)) * 10.0).floor();
+    for (steps, expected_pages) in [(last_step - 2.0, 1), (last_step, 4)] {
+        task.template.blocks[last].print.as_mut().unwrap().before_mm =
+            Some(before + (steps / 10.0) as f32);
+        task.template.validate().unwrap();
+        let preview = run(&task).unwrap();
+        assert_eq!(preview.page_count, expected_pages);
+        if expected_pages == 1 {
+            let bottom = signature_bottom(&preview);
+            assert!((bottom - signature_bottom(&original) - steps / 10.0).abs() < 0.001);
+            assert!(bottom <= 210.0 - 25.4 / 110.0 / 2.0);
+        }
+        let printed = run(&Job {
+            output: JobOutput::Pdf,
+            ..task.clone()
+        })
+        .unwrap();
+        assert_eq!(printed.page_count, expected_pages);
+    }
+}
+
 #[test]
 fn png_job_gives_a_page_each() {
     let result = run(&job(sticker(), 2, JobOutput::Png { dpi: 72 })).unwrap();

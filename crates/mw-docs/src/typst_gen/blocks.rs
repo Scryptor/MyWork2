@@ -509,10 +509,19 @@ impl Generator {
                     }
                 });
                 let [left, right] = self.cells(path, copy, None, cells);
+                // Высота А4 в растре округляется до пикселя. У нулевого поля
+                // оставляем под буквами полпикселя при 110 dpi, не сдвигая текст.
+                let reserve = block.print.is_some() && self.page.bottom == 0.0;
+                if reserve {
+                    out.push_str("block(width: 100%, inset: (bottom: 0.12mm), ");
+                }
                 let _ = write!(
                     out,
                     "grid(columns: (1fr, 1fr), column-gutter: 10mm, {left}, {right})"
                 );
+                if reserve {
+                    out.push(')');
+                }
             }
             BlockBody::Separator {} => out.push_str("line(length: 100%, stroke: 0.5pt)"),
             BlockBody::Spacer { mm: space } => {

@@ -624,16 +624,30 @@ fn act_pair_keeps_qr_margin_after_one_arrow_step() {
         )
         .unwrap();
         let pages = editor.editor_pages().unwrap();
-        assert_eq!(pages.len(), 1);
-        let page = &pages[0];
         if step > 1.0 {
-            assert!(
-                page.issues
-                    .iter()
-                    .any(|issue| issue.code == LayoutIssueCode::Overlap)
-            );
+            // Такой черновик сохранять нельзя. QR попадает в защитное поле
+            // штрихкода и уходит под него. Под подписями остаётся лишь 0,049 мм
+            // вместо 0,12 мм для растра, поэтому у каждой копии есть продолжение.
+            assert_eq!(pages.len(), 4);
+            for (pair, role) in pages
+                .chunks_exact(2)
+                .zip([PageRole::Service, PageRole::Client])
+            {
+                let (first, next) = (&pair[0], &pair[1]);
+                assert_eq!(first.issues.len(), 1);
+                assert_eq!(first.issues[0].code, LayoutIssueCode::Overlap);
+                assert_eq!(first.issues[0].path, [0, 1, 2]);
+                assert!(next.issues.is_empty());
+                assert!(pair.iter().flat_map(|p| &p.regions).all(|r| r.role == role));
+                for part in [RegionPart::SignatureLeft, RegionPart::SignatureRight] {
+                    assert!(!first.regions.iter().any(|r| r.part == part));
+                    assert_eq!(next.regions.iter().filter(|r| r.part == part).count(), 1);
+                }
+            }
             continue;
         }
+        assert_eq!(pages.len(), 1, "шаг {step} мм");
+        let page = &pages[0];
         assert!(page.issues.is_empty(), "шаг {step} мм: {:?}", page.issues);
         for (role, start) in [(PageRole::Service, 6.0), (PageRole::Client, 152.5)] {
             let at = |i| {
