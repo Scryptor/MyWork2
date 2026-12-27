@@ -14,6 +14,8 @@ import { termsFields } from './terms-patch.js';
 const t = ru.settings;
 
 export type SettingsField = keyof SettingsPatch & keyof AppSettings;
+// Исходную пару договора фиксируем сразу при первой правке, до фонового чтения.
+type TypedField = Exclude<SettingsField, (typeof termsFields)[number][number]>;
 
 /** Fields kept as a whole number: what is typed stays in `drafts` until the field is left. */
 const INTEGER = /^\d+$/;
@@ -52,6 +54,7 @@ function fieldMessage(field: string, code: string, fallback: string): string {
 export interface SettingsEditor {
 	/** Without `settings_manage` the screen only shows the settings. */
 	readonly canEdit: boolean;
+	readonly canRetry: boolean;
 	readonly terms: Record<TermsGroup, TermsAutosave>;
 	readonly state: SaveState;
 	/** The failed save as a whole (no answer, no right), not a field's mistake. */
@@ -66,9 +69,9 @@ export interface SettingsEditor {
 	/** Text: saved a moment after the last key. */
 	edit<K extends SettingsField>(field: K, value: SettingsPatch[K]): void;
 	/** Text that is saved only on Enter or when the field is left (`commitTyped`), not after a pause. */
-	type<K extends SettingsField>(field: K, value: SettingsPatch[K]): void;
+	type<K extends TypedField>(field: K, value: SettingsPatch[K]): void;
 	/** Enter or leaving the field: what was typed there goes into the queue. */
-	commitTyped(field: SettingsField): void;
+	commitTyped(field: TypedField): void;
 	/** A choice or a switch: saved at once. */
 	commit<K extends SettingsField>(field: K, value: SettingsPatch[K]): void;
 	/** A whole number typed into a field; anything else is shown as a mistake and not sent. */
@@ -82,6 +85,7 @@ export interface SettingsEditor {
 	/** Some fields have a mistake (of the server or of what was typed), and it is not a failure of the whole save. */
 	readonly fieldsFailed: boolean;
 	pendingFields(): string[];
+	discard(): void;
 	flush(): Promise<boolean>;
 	retry(): void;
 	dispose(): void;
@@ -98,15 +102,21 @@ export function closeSettingsEditor(editor: SettingsEditor): void {
 
 export function createSettingsEditor(opts: {
 	can: () => boolean;
+	/** Повтор договора, в том числе по blur, требует подтверждения совместимости сервера. */
+	termsAvailable?: () => boolean;
 	settings: () => AppSettings;
 	save: (patch: SettingsPatch) => Promise<AppSettings>;
 	/** Called after every answer: the catalogs of the program catch up. */
 	refresh: () => Promise<void>;
 	delayMs?: number;
 }): SettingsEditor {
+	const termsOptions = {
+		...opts,
+		can: () => opts.can() && (opts.termsAvailable?.() ?? true)
+	};
 	const terms = {
-		intake: createTermsAutosave('intake', opts),
-		issue: createTermsAutosave('issue', opts)
+		intake: createTermsAutosave('intake', termsOptions),
+		issue: createTermsAutosave('issue', termsOptions)
 	};
 	const contract = (field: string) => {
 		if (field === 'intake_terms') return terms.intake;
@@ -201,12 +211,12 @@ export function createSettingsEditor(opts: {
 	}
 
 	function pendingFields() {
-		const fields = Object.keys(inner.pending);
+		const fields = Object.keys({ ...inner.pending, ...typed });
 		if (terms.intake.pending) fields.push('intake_terms');
 		if (terms.issue.pending) fields.push('issue_terms');
 		return fields;
 	}
-	const unsaved = () => pendingFields().length > 0 || Object.keys(typed).length > 0;
+	const unsaved = () => pendingFields().length > 0;
 	async function flush(): Promise<boolean> {
 		commitAllTyped();
 		// При отказе одного договора всё равно дожидаемся остальных записей.
@@ -214,21 +224,22 @@ export function createSettingsEditor(opts: {
 		return results.every((result) => result.status === 'fulfilled') && !unsaved();
 	}
 
-	const untrack = trackQueue({
-		unsaved,
-		flush,
-		discard: () => {
-			typed = {};
-			terms.intake.discard();
-			terms.issue.discard();
-			inner.discard(...(Object.keys(inner.pending) as SettingsField[]));
-		}
-	});
+	function discard() {
+		typed = {};
+		terms.intake.discard();
+		terms.issue.discard();
+		inner.discard(...(Object.keys(inner.pending) as SettingsField[]));
+	}
+	const untrack = trackQueue({ unsaved, flush, discard });
 
 	return {
 		terms,
+		discard,
 		get canEdit() {
 			return opts.can();
+		},
+		get canRetry() {
+			return inner.error ? opts.can() : termsOptions.can();
 		},
 		get state() {
 			const states = queues.map((q) => q.state);

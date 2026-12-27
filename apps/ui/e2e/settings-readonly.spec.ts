@@ -114,6 +114,11 @@ test('without «settings_manage» every section opens read-only, without failure
 
 	await page.goto('/settings/documents');
 	await expect(callout(page)).toBeVisible();
+	await expect(page.getByRole('link', { name: /^Изменить шаблон: / })).toHaveCount(0);
+	await expect(page.getByRole('button', { name: /^Образец: / })).toHaveCount(8);
+	for (const name of ['Фирма и реквизиты', 'Условия приёма', 'Условия выдачи']) {
+		await page.getByRole('button', { name, exact: true }).press('Enter');
+	}
 	for (const name of [
 		'Телефон сервиса',
 		'Адрес и часы работы',
@@ -121,7 +126,10 @@ test('without «settings_manage» every section opens read-only, without failure
 		'Условия приёма',
 		'Условия выдачи'
 	]) {
-		await expect(page.getByRole('textbox', { name, exact: true })).toBeDisabled();
+		const field = page.getByRole('textbox', { name, exact: true });
+		await expect(field).not.toBeEditable();
+		await field.focus();
+		await expect(field).toBeFocused();
 	}
 	for (const name of ['Условия приёма', 'Условия выдачи']) {
 		await expect(

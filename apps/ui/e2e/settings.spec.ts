@@ -551,6 +551,7 @@ test.describe('signed in as the administrator', () => {
 
 test('the section menu stays in view while a long settings page scrolls', async ({ page }) => {
 	await page.goto('/settings/documents');
+	await page.getByRole('button', { name: 'Условия приёма', exact: true }).click();
 	await expect(page.getByRole('link', { name: 'Документы и реквизиты' })).toBeVisible();
 	await page.locator('main').evaluate((el) => el.scrollTo(0, el.scrollHeight));
 	await expect.poll(() => page.locator('main').evaluate((el) => el.scrollTop)).toBeGreaterThan(0);

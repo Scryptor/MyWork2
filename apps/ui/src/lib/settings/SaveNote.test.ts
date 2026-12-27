@@ -5,7 +5,14 @@ import SaveNote from './SaveNote.svelte';
 import type { SettingsEditor } from './settings-editor.svelte.js';
 
 const fake = (p: Partial<SettingsEditor>) =>
-	({ state: 'idle', error: null, fieldsFailed: false, retry: () => {}, ...p }) as SettingsEditor;
+	({
+		canRetry: true,
+		state: 'idle',
+		error: null,
+		fieldsFailed: false,
+		retry: () => {},
+		...p
+	}) as SettingsEditor;
 
 describe('SaveNote', () => {
 	it('says to check the fields when only fields have a mistake', () => {
@@ -23,6 +30,18 @@ describe('SaveNote', () => {
 		});
 		expect(screen.getByText('Не сохранено: Сбой сервера')).toBeInTheDocument();
 		expect(screen.getByRole('button', { name: 'Повторить' })).toBeInTheDocument();
+	});
+
+	it('после потери права оставляет сообщение и убирает повтор', () => {
+		render(SaveNote, {
+			editor: fake({
+				canRetry: false,
+				state: 'error',
+				error: new ApiError(403, 'forbidden', 'Право отозвано', null)
+			})
+		});
+		expect(screen.getByText('Не сохранено: Право отозвано')).toBeVisible();
+		expect(screen.queryByRole('button', { name: 'Повторить' })).toBeNull();
 	});
 
 	it('nothing about mistakes while all is well', () => {

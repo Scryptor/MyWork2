@@ -1,110 +1,144 @@
-<!-- «Документы и реквизиты» (spec 6.8, plan 6): the firm's phone, details and legal details and the terms
-     of the acts, as they are printed; the server's settings, saved as they are typed. Below, every document
-     with its «Образец»: the preview on a sample order and these settings; with the right to change the
-     settings, «Изменить» opens the editor of its template (all but the calibration label). -->
 <script lang="ts">
+	import Building2 from '@lucide/svelte/icons/building-2';
+	import Image from '@lucide/svelte/icons/image';
+	import Package from '@lucide/svelte/icons/package';
+	import QrCode from '@lucide/svelte/icons/qr-code';
 	import { onDestroy } from 'svelte';
 	import { resolve } from '$app/paths';
 	import type { DocumentKind } from '$api/DocumentKind';
+	import type { DocumentTermsInfo } from '$api/DocumentTermsInfo';
 	import { errorReason } from '#lib/api/client.js';
-	import { toast } from '#lib/ui/toast/toast.svelte.js';
 	import { updateSettings } from '#lib/api/catalogs.js';
+	import { getDocumentTermsOrNull } from '#lib/api/document-templates.js';
 	import { app } from '#lib/app/context.svelte.js';
+	import { display } from '#lib/design/prefs.svelte.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import { leaveGuard } from '#lib/navigation/leave-guard.svelte.js';
 	import { documentName, openPreview } from '#lib/print/print.svelte.js';
-	import Button from '#lib/ui/Button.svelte';
+	import DocumentTerms from '#lib/settings/DocumentTerms.svelte';
+	import FirmLinks from '#lib/settings/FirmLinks.svelte';
+	import FirmLogo from '#lib/settings/FirmLogo.svelte';
 	import SaveNote from '#lib/settings/SaveNote.svelte';
 	import {
 		closeSettingsEditor,
-		createSettingsEditor,
-		type SettingsField
+		createSettingsEditor
 	} from '#lib/settings/settings-editor.svelte.js';
-	import TermsActions from '#lib/settings/TermsActions.svelte';
-	import FirmLinks from '#lib/settings/FirmLinks.svelte';
-	import FirmLogo from '#lib/settings/FirmLogo.svelte';
+	import Button from '#lib/ui/Button.svelte';
 	import Callout from '#lib/ui/Callout.svelte';
 	import Card from '#lib/ui/Card.svelte';
 	import ConfirmDialog from '#lib/ui/ConfirmDialog.svelte';
+	import Disclosure from '#lib/ui/Disclosure.svelte';
 	import TextInput from '#lib/ui/TextInput.svelte';
 	import Textarea from '#lib/ui/Textarea.svelte';
+	import { toast } from '#lib/ui/toast/toast.svelte.js';
 
 	const t = ru.settings;
 	const help = ru.help.documents;
+	let info = $state.raw<DocumentTermsInfo | null | undefined>();
 	const editor = createSettingsEditor({
 		can: () => app.can('settings_manage'),
+		termsAvailable: () => !!info,
 		settings: () => app.settings,
 		save: updateSettings,
 		refresh: () => app.refreshCatalogs()
 	});
 	const s = $derived(app.settings);
+	const server = $derived(app.server);
 	const locked = $derived(!editor.canEdit);
-
-	type TextField = Extract<
-		SettingsField,
-		'firm_details' | 'firm_legal_details' | 'intake_terms' | 'issue_terms' | 'client_part_warranty'
-	>;
-	/** The texts of several lines, in the order of the act: the head, the terms, the foot. */
-	const TEXTS: { field: TextField; label: string; help: readonly string[]; rows: number }[] = [
-		{ field: 'firm_details', label: t.firmDetails, help: help.firmDetails, rows: 3 },
-		{ field: 'intake_terms', label: t.intakeTerms, help: help.intakeTerms, rows: 5 },
-		{ field: 'issue_terms', label: t.issueTerms, help: help.issueTerms, rows: 4 },
-		{
-			field: 'client_part_warranty',
-			label: t.clientPartWarranty,
-			help: help.clientPartWarranty,
-			rows: 2
-		},
-		{ field: 'firm_legal_details', label: t.firmLegal, help: help.firmLegal, rows: 3 }
-	];
-
-	/** Every document, in the order of the work: the acts, the blank one, the labels. */
-	const DOCUMENTS: DocumentKind[] = [
+	const acts: DocumentKind[] = [
 		'intake_act',
 		'issue_act',
 		'warranty_intake_act',
 		'warranty_issue_act',
-		'blank_intake_act',
-		'sticker',
-		'cell_sticker',
-		'calibration'
+		'blank_intake_act'
 	];
+	const labels: DocumentKind[] = ['sticker', 'cell_sticker', 'calibration'];
+	const fields: Record<string, string> = {
+		firm_phone: t.firmPhone,
+		firm_details: t.firmDetails,
+		firm_legal_details: t.firmLegal,
+		intake_terms: t.intakeTerms,
+		issue_terms: t.issueTerms,
+		client_part_warranty: t.clientPartWarranty,
+		status_url: t.statusUrl,
+		firm_links: t.qrLinks
+	};
 
-	/** The sample is drawn with what is typed: the save of it (in its pause or on its way) comes first. */
-	async function sample(kind: DocumentKind) {
-		if (!(await editor.flush()))
-			toast.show({ message: t.sampleUnsaved(errorReason(editor.lastError)) });
-		openPreview(kind, {});
-	}
+	let firmOpen = $state(false);
+	let partOpen = $state(false);
+	let infoError = $state<string>();
+	let reload = $state(0);
+	$effect(() => {
+		// Обновление справочников не меняет сервер и не сбрасывает открытые секции.
+		void server;
+		void reload;
+		info = undefined;
+		infoError = undefined;
+		if (locked) return;
+		let current = true;
+		void getDocumentTermsOrNull().then(
+			(result) => {
+				if (current) info = result;
+			},
+			(error) => {
+				if (current) infoError = errorReason(error);
+			}
+		);
+		return () => {
+			current = false;
+		};
+	});
 
-	// Нельзя закрыть черновик раньше, чем сервер проверит обе исходные версии.
 	const contracts = Object.values(editor.terms);
 	let resolveDiscard = $state.raw<((ok: boolean) => void) | null>(null);
 	let closed = false;
+	const failure = $derived(
+		editor.lastError && editor.pendingFields().length
+			? t.documentFailure(
+					editor
+						.pendingFields()
+						.map((field) => fields[field] ?? field)
+						.join(', '),
+					errorReason(editor.lastError)
+				)
+			: undefined
+	);
+
+	function collapse(open: boolean) {
+		if (!open && editor.state === 'saving') void editor.flush();
+	}
+
+	async function sample(kind: DocumentKind) {
+		const saved = await editor.flush();
+		if (closed) return;
+		if (!saved) toast.show({ message: t.sampleUnsaved(failure ?? ru.save.checkFields) });
+		openPreview(kind, {});
+	}
 
 	function decideDiscard(ok: boolean) {
 		if (!resolveDiscard) return;
-		if (ok) for (const contract of contracts) contract.discard();
+		if (ok) editor.discard();
 		resolveDiscard(ok);
 		resolveDiscard = null;
 	}
 
+	// Одна защита для ссылки «Изменить», переходов с клавиатуры и кнопки «Назад».
 	leaveGuard({
 		editor: () => (closed ? null : editor),
-		unsaved: () => contracts.some((c) => c.pending),
+		unsaved: () => editor.pendingFields().length > 0,
 		saved: async () => {
-			await Promise.allSettled(contracts.map((c) => c.flush()));
+			if (await editor.flush()) return true;
 			if (closed) return false;
 			if (contracts.some((c) => c.conflict)) {
 				toast.show({ message: t.chooseTerms });
 				return false;
 			}
-			if (contracts.some((c) => c.pending && c.error)) {
+			if (failure) {
 				return new Promise<boolean>((resolve) => {
 					resolveDiscard = resolve;
 				});
 			}
-			return !contracts.some((c) => c.pending);
+			return false;
 		}
 	});
 
@@ -115,64 +149,11 @@
 	});
 </script>
 
-<h1 class="title">{t.documents}</h1>
-
-{#if locked}<Callout tone="info">{t.readOnly}</Callout>{/if}
-
-<Card>
-	<div class="fields">
-		<p class="note">{t.documentsNote}</p>
-		<TextInput
-			label={t.firmPhone}
-			help={help.firmPhone}
-			disabled={locked}
-			error={editor.fieldError('firm_phone')}
-			bind:value={
-				() => editor.value('firm_phone', s.firm_phone) ?? '', (v) => editor.edit('firm_phone', v)
-			}
-			onblur={() => void editor.flush()}
-		/>
-		{#each TEXTS as f (f.field)}
-			<Textarea
-				label={f.label}
-				help={f.help}
-				minRows={f.rows}
-				maxRows={16}
-				disabled={locked}
-				error={editor.fieldError(f.field)}
-				bind:value={() => editor.value(f.field, s[f.field]) ?? '', (v) => editor.edit(f.field, v)}
-				onblur={() => void editor.flush()}
-			/>
-			{#if f.field === 'intake_terms' || f.field === 'issue_terms'}
-				<TermsActions
-					terms={editor.terms[f.field === 'intake_terms' ? 'intake' : 'issue']}
-					label={f.label}
-					{locked}
-				/>
-			{/if}
-		{/each}
-		<SaveNote {editor} />
-	</div>
-</Card>
-
-<Card>
-	<div class="fields">
-		<h2 class="subtitle">{t.qrLinks}</h2>
-		<p class="note">{t.qrLinksNote}</p>
-		<FirmLinks {editor} />
-	</div>
-</Card>
-
-<Card>
-	<FirmLogo canEdit={!locked} />
-</Card>
-
-<Card>
-	<div class="fields">
-		<h2 class="subtitle">{ru.print.documentsList}</h2>
-		<p class="note">{ru.print.documentsNote}</p>
-		<ul class="documents" aria-label={ru.print.documentsList}>
-			{#each DOCUMENTS as kind (kind)}
+{#snippet documents(title: string, kinds: DocumentKind[])}
+	<Card>
+		<h2>{title}</h2>
+		<ul class="documents" aria-label={title} data-sveltekit-preload-data="off">
+			{#each kinds as kind (kind)}
 				<li>
 					<span>{documentName(kind)}</span>
 					<span class="buttons">
@@ -181,7 +162,7 @@
 							aria-label={ru.print.sampleOf(documentName(kind))}
 							onclick={() => void sample(kind)}>{ru.print.sampleButton}</Button
 						>
-						{#if !locked && kind !== 'calibration'}
+						{#if !locked && info !== undefined && kind !== 'calibration'}
 							<Button
 								size="sm"
 								href={resolve(`templates/${kind}`)}
@@ -193,8 +174,109 @@
 				</li>
 			{/each}
 		</ul>
+	</Card>
+{/snippet}
+
+{#snippet text(
+	field: 'firm_details' | 'firm_legal_details' | 'client_part_warranty',
+	hint: readonly string[]
+)}
+	<Textarea
+		label={fields[field]}
+		help={hint}
+		minRows={3}
+		maxRows={16}
+		readonly={locked}
+		error={editor.fieldError(field)}
+		bind:value={() => editor.value(field, s[field]) ?? '', (v) => editor.edit(field, v)}
+		onblur={() => void editor.flush()}
+	/>
+{/snippet}
+
+<h1>{t.documents}</h1>
+{#if locked}<Callout tone="info">{t.readOnly}</Callout>{/if}
+<div class="columns" class:wide={display.cardColumns}>
+	<div class="catalog">
+		{@render documents(ru.print.actsList, acts)}
+		{@render documents(ru.print.labelsList, labels)}
+		<p>{ru.print.documentsNote}</p>
 	</div>
-</Card>
+	<div class="common">
+		<div class="heading">
+			<h2>{t.commonDocuments}</h2>
+			<SaveNote {editor} {failure} />
+		</div>
+		{#if infoError}
+			<Callout tone="danger">
+				{t.termsUnavailable(infoError)}
+				<Button size="sm" onclick={() => reload++}>{ru.common.retry}</Button>
+			</Callout>
+		{:else if info === null}
+			<Callout tone="info">{t.termsLegacy}</Callout>
+		{/if}
+		<Card padding="none">
+			<Disclosure
+				title={t.firmSection}
+				icon={Building2}
+				bind:expanded={
+					() => firmOpen,
+					(open) => {
+						collapse(open);
+						firmOpen = open;
+					}
+				}
+			>
+				<p>{t.documentsNote}</p>
+				<TextInput
+					label={t.firmPhone}
+					help={help.firmPhone}
+					readonly={locked}
+					error={editor.fieldError('firm_phone')}
+					bind:value={
+						() => editor.value('firm_phone', s.firm_phone) ?? '',
+						(v) => editor.edit('firm_phone', v)
+					}
+					onblur={() => void editor.flush()}
+				/>
+				{#if firmOpen}
+					{@render text('firm_details', help.firmDetails)}
+					{@render text('firm_legal_details', help.firmLegal)}
+				{/if}
+			</Disclosure>
+			{#each ['intake', 'issue'] as const as group (group)}
+				<div class="section"><DocumentTerms {group} {editor} {info} /></div>
+			{/each}
+			<div class="section">
+				<Disclosure
+					title={t.clientPartSection}
+					icon={Package}
+					bind:expanded={
+						() => partOpen,
+						(open) => {
+							collapse(open);
+							partOpen = open;
+						}
+					}
+				>
+					{#if partOpen}
+						{@render text('client_part_warranty', help.clientPartWarranty)}
+					{/if}
+				</Disclosure>
+			</div>
+			<div class="section">
+				<Disclosure title={t.linksSection} icon={QrCode}>
+					<p>{t.qrLinksNote}</p>
+					<FirmLinks {editor} />
+				</Disclosure>
+			</div>
+			<div class="section">
+				<Disclosure title={t.logo} icon={Image}>
+					<FirmLogo canEdit={!locked} />
+				</Disclosure>
+			</div>
+		</Card>
+	</div>
+</div>
 
 {#if resolveDiscard}
 	<ConfirmDialog
@@ -205,55 +287,84 @@
 			}
 		}
 		title={ru.save.discardTitle}
-		description={t.unsavedTerms}
+		description={t.discardDocuments(failure ?? ru.save.checkFields)}
 		confirmLabel={ru.save.discard}
 		onconfirm={() => decideDiscard(true)}
 	/>
 {/if}
 
 <style>
-	.title {
+	h1,
+	h2 {
 		margin: 0;
-		font-size: var(--text-xl);
 		font-weight: 600;
 	}
-	.fields {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-4);
+	h1 {
+		font-size: var(--text-xl);
 	}
-	.note {
+	h2 {
+		font-size: var(--text-lg);
+	}
+	p {
 		margin: 0;
-		color: var(--text-3);
+		color: var(--text-2);
 		font-size: var(--text-sm);
 	}
-	.subtitle {
-		margin: 0;
-		font-size: var(--text-lg);
-		font-weight: 600;
+	.columns {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		gap: var(--space-4);
+		align-items: start;
 	}
-	.documents {
+	.wide {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+	.catalog,
+	.common {
 		display: flex;
 		flex-direction: column;
-		margin: 0;
+		gap: var(--space-3);
+		min-width: 0;
+	}
+	.wide .catalog {
+		position: sticky;
+		top: var(--space-4);
+		max-height: calc(100dvh - var(--topbar-height) - 2 * var(--space-4));
+		overflow-y: auto;
+	}
+	.heading {
+		display: flex;
+		align-items: center;
+		flex-wrap: wrap;
+		justify-content: space-between;
+		gap: var(--space-2);
+	}
+	.documents {
+		margin: var(--space-2) 0 0;
 		padding: 0;
 		list-style: none;
 	}
 	.documents li {
-		display: flex;
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto;
 		align-items: center;
-		justify-content: space-between;
-		gap: var(--space-3);
+		gap: var(--space-2);
 		padding: var(--space-2) 0;
+		overflow-wrap: anywhere;
+	}
+	.documents li + li,
+	.section {
 		border-top: 1px solid var(--border);
 	}
-	.documents li:first-child {
-		border-top: 0;
+	.documents li:last-child {
+		padding-bottom: 0;
 	}
 	.buttons {
 		display: flex;
 		flex-wrap: wrap;
-		justify-content: flex-end;
 		gap: var(--space-2);
+	}
+	:global([data-width='xs']) .documents li {
+		grid-template-columns: minmax(0, 1fr);
 	}
 </style>

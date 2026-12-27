@@ -80,7 +80,7 @@
 	placeholder="https://service.example"
 	inputmode="url"
 	maxlength={500}
-	disabled={locked}
+	readonly={locked}
 	error={editor.fieldError('status_url')}
 	bind:value={
 		() => editor.value('status_url', app.settings.status_url) ?? '',
@@ -106,7 +106,7 @@
 			<div class="pair">
 				<TextInput
 					label={t.linkName}
-					disabled={locked}
+					readonly={locked}
 					error={editor.fieldError(`firm_links.${i}.name`)}
 					bind:value={() => link.name, (v) => change(i, { name: v }, false)}
 					onblur={() => void editor.flush()}
@@ -115,7 +115,7 @@
 					label={t.linkUrl}
 					placeholder={t.linkUrlPlaceholder}
 					inputmode="url"
-					disabled={locked}
+					readonly={locked}
 					error={editor.fieldError(`firm_links.${i}.url`)}
 					bind:value={() => link.url, (v) => change(i, { url: v }, false)}
 					onblur={() => void editor.flush()}
@@ -165,6 +165,9 @@
 		display: grid;
 		grid-template-columns: 1fr 2fr;
 		gap: var(--space-3);
+	}
+	:global([data-width='xs']) .pair {
+		grid-template-columns: minmax(0, 1fr);
 	}
 	.error {
 		margin: 0;

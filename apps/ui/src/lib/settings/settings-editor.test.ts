@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
 import type { AppSettings } from '$api/AppSettings';
 import type { FirmLink } from '$api/FirmLink';
 import type { SettingsPatch } from '$api/SettingsPatch';
@@ -40,9 +40,9 @@ let refresh: ReturnType<typeof vi.fn<() => Promise<void>>>;
 let editor: SettingsEditor;
 
 let server: AppSettings;
-function make(can = true) {
+function make(can: boolean | (() => boolean) = true) {
 	editor = createSettingsEditor({
-		can: () => can,
+		can: typeof can === 'boolean' ? () => can : can,
 		settings: () => server,
 		save,
 		refresh,
@@ -476,4 +476,53 @@ describe('Договоры мастерской', () => {
 			expect(queue.discard).toHaveBeenCalledExactlyOnceWith('firm_phone');
 		}
 	);
+});
+
+describe('Договоры при смене прав', () => {
+	// Отложенный ввод до ухода из поля исключает договоры и их проверки.
+	type Protected = 'intake_terms' | 'issue_terms' | 'intake_terms_guard' | 'issue_terms_guard';
+	type Delayed =
+		Parameters<SettingsEditor['type']>[0] | Parameters<SettingsEditor['commitTyped']>[0];
+	expectTypeOf<Extract<Delayed, Protected>>().toEqualTypeOf<never>();
+
+	it('не повторяет отказанный договор без права, после его возврата сверяет исходную пару', async () => {
+		let allowed = true;
+		make(() => allowed);
+		save.mockRejectedValueOnce(new ApiError(403, 'forbidden', 'Право отозвано', null));
+		editor.edit('issue_terms', 'Черновик');
+		expect(await editor.flush()).toBe(false);
+		allowed = false;
+		server = { ...server, issue_terms: 'Чужая правка' };
+		editor.retry();
+		expect(await editor.flush()).toBe(false);
+		expect(await settleQueues(1000)).toBe(false);
+		expect(save).toHaveBeenCalledTimes(1);
+		expect(editor.terms.issue.text).toBe('Черновик');
+		expect(editor.terms.issue.error?.status).toBe(403);
+		allowed = true;
+		editor.retry();
+		expect(await editor.flush()).toBe(true);
+		expect(save).toHaveBeenLastCalledWith({
+			issue_terms: 'Черновик',
+			issue_terms_guard: { expected: { text: 'Выдача', formatted: true }, formatted: true }
+		});
+	});
+
+	it('проверяет право ещё раз по таймеру и даёт явно отказаться от набранного', async () => {
+		let allowed = true;
+		make(() => allowed);
+		editor.edit('intake_terms', 'Не терять');
+		allowed = false;
+		await vi.advanceTimersByTimeAsync(600);
+		expect(save).not.toHaveBeenCalled();
+		expect(editor.terms.intake.text).toBe('Не терять');
+		expect(editor.terms.intake.error?.status).toBe(403);
+		expect(await editor.flush()).toBe(false);
+		discardQueues();
+		expect(hasUnsaved()).toBe(false);
+		expect(editor.terms.intake.text).toBe(SERVER.intake_terms);
+		expect(await editor.flush()).toBe(true);
+		expect(editor.error).toBeNull();
+		expect(save).not.toHaveBeenCalled();
+	});
 });

@@ -59,7 +59,11 @@
 		</nav>
 	{/if}
 	{#if showContent}
-		<div class="content" class:checklists={current?.id === 'checklists'}>
+		<div
+			class="content"
+			class:checklists={current?.id === 'checklists'}
+			class:documents={current?.id === 'documents'}
+		>
 			{#if display.phone}
 				<a class="back" href={ROOT}>
 					<ArrowLeft size={16} aria-hidden="true" />
@@ -140,6 +144,9 @@
 		gap: var(--space-3);
 		min-width: 0;
 		max-width: 44rem;
+	}
+	.content.documents {
+		max-width: calc(3 * var(--panel-width));
 	}
 	.content.checklists {
 		max-width: calc(2 * var(--panel-width));

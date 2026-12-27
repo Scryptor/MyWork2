@@ -1,5 +1,6 @@
 import { expect, test as base, type APIRequestContext, type Page } from '@playwright/test';
 import type { AppSettings } from '$api/AppSettings';
+import type { DocumentTermsInfo } from '$api/DocumentTermsInfo';
 import type { TermsGroup } from '$api/TermsGroup';
 import { uniq, uniqPhone } from './support/api';
 import { mod } from './support/ui';
@@ -49,6 +50,19 @@ async function restoreTerms(request: APIRequestContext, before: AppSettings, res
 		...contract(current, 'issue', before.issue_terms, before.issue_terms_formatted)
 	};
 	expect((await request.patch('/api/v1/settings', { data })).ok()).toBe(true);
+}
+
+const section = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
+async function openFields(page: Page) {
+	for (const name of [
+		'Фирма и реквизиты',
+		'Условия приёма',
+		'Условия выдачи',
+		'Запчасть клиента',
+		'Ссылки и QR-коды'
+	]) {
+		await section(page, name).click();
+	}
 }
 
 const fieldOf = (page: Page, f: Field) =>
@@ -102,6 +116,7 @@ test('the details and the terms are saved as they are typed and are there after 
 				.getByRole('navigation', { name: 'Разделы настроек' })
 				.getByRole('link', { name: 'Документы и реквизиты' })
 		).toHaveAttribute('aria-current', 'page');
+		await openFields(page);
 		for (const f of Object.keys(FIELDS) as Field[]) {
 			await expect(fieldOf(page, f)).toBeEnabled();
 			await fieldOf(page, f).fill(values[f]);
@@ -117,6 +132,7 @@ test('the details and the terms are saved as they are typed and are there after 
 		await expect(page.getByRole('status').filter({ hasText: 'Сохранено' })).toBeVisible();
 
 		await page.reload();
+		await openFields(page);
 		for (const f of Object.keys(FIELDS) as Field[]) {
 			await expect(fieldOf(page, f)).toHaveValue(values[f]);
 		}
@@ -130,6 +146,8 @@ test('чужая правка договора не теряется, телеф
 	page,
 	request
 }) => {
+	const errors: string[] = [];
+	page.on('pageerror', (error) => errors.push(error.message));
 	const before = await currentSettings(request);
 	const path = '/api/v1/settings';
 	const local = uniq('Мой договор');
@@ -160,11 +178,16 @@ test('чужая правка договора не теряется, телеф
 	});
 	try {
 		await page.goto('/settings/documents');
+		await section(page, 'Условия приёма').click();
 		await field.fill(local);
-		await field.blur();
+		await section(page, 'Условия приёма').click();
 		await pending.promise;
 		await patch(remote);
 		release.resolve();
+		const compareButton = section(page, 'Сравнить версии');
+		await expect(compareButton).toBeVisible();
+		await expect(section(page, 'Условия приёма')).toHaveAttribute('aria-expanded', 'false');
+		await compareButton.press('Enter');
 		await expect(compare).toHaveValue(shown);
 		await page.getByRole('switch', { name: 'Условия приёма с нумерацией и припиской' }).focus();
 		await page.keyboard.press('Tab');
@@ -182,6 +205,7 @@ test('чужая правка договора не теряется, телеф
 		await page.keyboard.press('KeyX');
 		await expect(compare).toHaveValue(shown);
 		await expect(field).toHaveValue(local);
+		await section(page, 'Фирма и реквизиты').click();
 		await fieldOf(page, 'firm_phone').fill(phone);
 		await fieldOf(page, 'firm_phone').blur();
 		await expect.poll(async () => (await currentSettings(request)).firm_phone).toBe(phone);
@@ -211,7 +235,9 @@ test('чужая правка договора не теряется, телеф
 		await expect(field).toHaveValue(shown);
 		await expect(compare).toHaveCount(0);
 		await page.reload();
+		await section(page, 'Условия приёма').click();
 		await expect(field).toHaveValue(shown);
+		expect(errors).toEqual([]);
 	} finally {
 		release.resolve();
 		await restoreTerms(request, before, { firm_phone: before.firm_phone });
@@ -240,6 +266,7 @@ for (const group of ['intake', 'issue'] as const) {
 			});
 			try {
 				await page.goto('/settings/documents');
+				await section(page, FIELDS[field]).click();
 				await expect(fieldOf(page, field)).toHaveValue(before[field]);
 				const data = contract(before, group, remote, false);
 				expect((await request.patch('/api/v1/settings', { data })).ok()).toBe(true);
@@ -287,11 +314,16 @@ test('при недоступности сервера можно остатьс
 		route.request().method() === 'PATCH' ? route.abort('failed') : route.continue()
 	);
 	await page.goto('/settings/documents');
+	await section(page, 'Условия выдачи').click();
 	await fieldOf(page, 'issue_terms').fill(draft);
 	await general.click();
 	const dialog = page.getByRole('alertdialog');
 	await expect(dialog).toBeVisible();
 	await dialog.getByRole('button', { name: 'Отмена' }).click();
+	await expect(fieldOf(page, 'issue_terms')).toHaveValue(draft);
+	await section(page, 'Условия выдачи').click();
+	await expect(fieldOf(page, 'issue_terms')).toBeHidden();
+	await section(page, 'Условия выдачи').click();
 	await expect(fieldOf(page, 'issue_terms')).toHaveValue(draft);
 	await general.click();
 	await dialog.getByRole('button', { name: 'Не сохранять' }).click();
@@ -309,6 +341,7 @@ test('смена оформления через переключатель со
 	try {
 		expect((await request.patch('/api/v1/settings', { data })).ok()).toBe(true);
 		await page.goto('/settings/documents');
+		await section(page, 'Условия выдачи').click();
 		const style = page.getByRole('switch', { name: 'Условия выдачи с нумерацией и припиской' });
 		await expect(fieldOf(page, 'issue_terms')).toHaveValue(raw.replace('\r\n', '\n'));
 		await style.check();
@@ -317,6 +350,7 @@ test('смена оформления через переключатель со
 		expect(now.issue_terms).toBe(raw);
 		expect(now.issue_terms_formatted).toBe(true);
 		await page.reload();
+		await section(page, 'Условия выдачи').click();
 		await expect(style).toBeChecked();
 	} finally {
 		await restoreTerms(request, before);
@@ -330,7 +364,7 @@ test('firm links: builtins, own link, switch off', async ({ page, request }) => 
 	const row = (name: string) => page.getByRole('group', { name, exact: true });
 	try {
 		await page.goto('/settings/documents');
-		await expect(page.getByRole('heading', { name: 'Ссылки для QR-кодов' })).toBeVisible();
+		await section(page, 'Ссылки и QR-коды').click();
 		for (const name of ['Яндекс Карты', '2ГИС', 'Telegram', 'MAX']) {
 			await expect(row(name)).toBeVisible();
 			await expect(row(name).getByRole('button', { name: 'Удалить ссылку' })).toHaveCount(0);
@@ -368,6 +402,7 @@ test('firm links: builtins, own link, switch off', async ({ page, request }) => 
 			.toEqual([address, 'https://vk.com/example', false]);
 
 		await page.reload();
+		await section(page, 'Ссылки и QR-коды').click();
 		await expect(row('Telegram').getByRole('textbox', { name: 'Адрес', exact: true })).toHaveValue(
 			address
 		);
@@ -451,4 +486,146 @@ test.describe('«Печать» in a browser', () => {
 		const stored = await page.evaluate(() => localStorage.getItem('mw.print'));
 		expect(JSON.parse(stored!)).toMatchObject({ labelMm: [70, 50.5] });
 	});
+});
+
+test('acts_first_on_document_settings', async ({ page }) => {
+	const errors: string[] = [];
+	page.on('pageerror', (error) => errors.push(error.message));
+	await page.goto('/settings/documents');
+	const acts = page.getByRole('list', { name: 'Акты' });
+	const intake = section(page, 'Условия приёма');
+	const actions = acts.getByRole('button').or(acts.getByRole('link'));
+	await expect(acts.getByRole('listitem')).toHaveCount(5);
+	await expect(actions).toHaveCount(10);
+	await expect(intake).toHaveAttribute('aria-expanded', 'false');
+	const checkActions = async () => {
+		for (const action of await actions.all()) {
+			await expect(action).toBeInViewport({ ratio: 1 });
+			expect(
+				await action.evaluate(
+					(el) =>
+						el.scrollWidth <= el.clientWidth &&
+						[...el.querySelectorAll('span')].every((s) => s.scrollWidth <= s.clientWidth)
+				)
+			).toBe(true);
+		}
+	};
+	await checkActions();
+	expect((await acts.boundingBox())!.x).toBeLessThan((await intake.boundingBox())!.x);
+	await intake.press('Enter');
+	await expect(fieldOf(page, 'intake_terms')).toBeEditable();
+	await intake.press('Enter');
+	await expect(fieldOf(page, 'intake_terms')).toBeHidden();
+	await intake.press('Enter');
+	await expect(fieldOf(page, 'intake_terms')).toBeEditable();
+	await section(page, 'Условия выдачи').press('Space');
+	await expect(fieldOf(page, 'issue_terms')).toBeEditable();
+	await fieldOf(page, 'issue_terms').focus();
+	await checkActions();
+	expect(errors).toEqual([]);
+	await page.setViewportSize({ width: 375, height: 812 });
+	await expect(page.locator('html')).toHaveAttribute('data-width', 'xs');
+	await expect(intake).toHaveAttribute('aria-expanded', 'true');
+	expect((await acts.boundingBox())!.y).toBeLessThan((await intake.boundingBox())!.y);
+	for (const action of await actions.all()) {
+		const box = (await action.boundingBox())!;
+		expect(box.x).toBeGreaterThanOrEqual(0);
+		expect(box.x + box.width).toBeLessThanOrEqual(375);
+	}
+	expect(await page.locator('main').evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+	await section(page, 'Фирма и реквизиты').click();
+	await expect(fieldOf(page, 'firm_details')).toBeVisible();
+	await section(page, 'Запчасть клиента').click();
+	await expect(fieldOf(page, 'client_part_warranty')).toBeVisible();
+	expect(errors).toEqual([]);
+});
+
+test('типовой договор можно прочитать, отменить и восстановить только для выдачи', async ({
+	page,
+	request
+}) => {
+	const before = await currentSettings(request);
+	const original = uniq('Моя выдача');
+	const data = contract(before, 'issue', original, false);
+	const changes: unknown[] = [];
+	try {
+		expect((await request.patch('/api/v1/settings', { data })).ok()).toBe(true);
+		page.on('request', (r) => {
+			if (r.url().endsWith('/api/v1/settings') && r.method() === 'PATCH')
+				changes.push(r.postDataJSON());
+		});
+		const info = await request.get('/api/v1/document-terms');
+		const { standard } = (await info.json()) as DocumentTermsInfo;
+		await page.goto('/settings/documents');
+		await section(page, 'Условия выдачи').click();
+		const restore = section(page, 'Вернуть типовой текст');
+		const dialog = page.getByRole('alertdialog');
+		await restore.click();
+		await expect(dialog.getByRole('textbox')).toHaveValue(standard.text);
+		await expect(dialog).toContainText(/тариф/i);
+		await dialog.getByRole('button', { name: 'Отмена' }).click();
+		await expect(fieldOf(page, 'issue_terms')).toHaveValue(original);
+		expect(changes).toEqual([]);
+		await restore.click();
+		await dialog.getByRole('button', { name: 'Восстановить' }).click();
+		await expect(dialog).toBeHidden();
+		await expect(fieldOf(page, 'issue_terms')).toHaveValue(standard.text);
+		await expect(section(page, 'Условия выдачи')).toHaveAttribute('aria-expanded', 'true');
+		expect(changes).toEqual([
+			{
+				issue_terms: standard.text,
+				issue_terms_guard: {
+					expected: { text: original, formatted: false },
+					formatted: standard.formatted
+				}
+			}
+		]);
+		const now = await currentSettings(request);
+		expect(now.intake_terms).toBe(before.intake_terms);
+		expect(now.issue_terms).toBe(standard.text);
+		expect(now.issue_terms_formatted).toBe(standard.formatted);
+	} finally {
+		await restoreTerms(request, before);
+	}
+});
+
+test('«Изменить» с клавиатуры дожидается сохранения телефона, при сбое даёт остаться с правкой', async ({
+	page,
+	request
+}) => {
+	const before = await currentSettings(request);
+	const phone = uniqPhone();
+	const entered = Promise.withResolvers<void>();
+	const release = Promise.withResolvers<void>();
+	let offline = true;
+	await page.route('**/api/v1/settings', async (route) => {
+		if (route.request().method() !== 'PATCH') return route.continue();
+		if (offline) return route.abort('failed');
+		entered.resolve();
+		await release.promise;
+		return route.continue();
+	});
+	try {
+		await page.goto('/settings/documents');
+		await section(page, 'Фирма и реквизиты').click();
+		await fieldOf(page, 'firm_phone').fill(phone);
+		const edit = page.getByRole('link', { name: 'Изменить шаблон: Акт приёма', exact: true });
+		await edit.press('Enter');
+		const dialog = page.getByRole('alertdialog');
+		await expect(dialog).toContainText('Телефон сервиса');
+		await dialog.getByRole('button', { name: 'Отмена' }).click();
+		await expect(fieldOf(page, 'firm_phone')).toHaveValue(phone);
+		offline = false;
+		await edit.press('Enter');
+		await entered.promise;
+		await expect(page).toHaveURL(/\/settings\/documents$/);
+		release.resolve();
+		await expect(page).toHaveURL(/\/templates\/intake_act$/);
+		expect((await currentSettings(request)).firm_phone).toBe(phone);
+	} finally {
+		release.resolve();
+		expect(
+			(await request.patch('/api/v1/settings', { data: { firm_phone: before.firm_phone } })).ok()
+		).toBe(true);
+	}
 });

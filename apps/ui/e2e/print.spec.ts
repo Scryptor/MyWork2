@@ -648,12 +648,13 @@ test('«Образец» waits for the terms just typed: the sample is asked for
 		if (new URL(r.url()).pathname === '/api/v1/documents/intake_act') events.push('sample');
 	});
 	await page.goto('/settings/documents');
+	await page.getByRole('button', { name: 'Условия приёма', exact: true }).click();
 	const field = page.getByRole('textbox', { name: 'Условия приёма' });
 	await expect(field).toBeEnabled();
 	await field.fill(uniq('Условия'));
 	// Right away, before the pause of the autosave is over.
 	await page
-		.getByRole('list', { name: 'Документы' })
+		.getByRole('list', { name: 'Акты' })
 		.getByRole('button', { name: 'Образец: Акт приёма', exact: true })
 		.click();
 	await expectPage(previewOf(page, 'Образец · Акт приёма'));
@@ -665,18 +666,21 @@ test('settings: «Образец» of every document and «Пробная нак
 	page
 }) => {
 	await page.goto('/settings/documents');
-	const list = page.getByRole('list', { name: 'Документы' });
+	const list = page.getByRole('list', { name: 'Акты' });
 	await expect(list.getByRole('listitem')).toHaveText([
 		/^Акт приёма/,
 		/^Акт выдачи/,
 		/^Акт приёма по гарантии/,
 		/^Акт выдачи после гарантии/,
-		/^Пустой акт приёма/,
+		/^Пустой акт приёма/
+	]);
+	const labels = page.getByRole('list', { name: 'Наклейки и калибровка' });
+	await expect(labels.getByRole('listitem')).toHaveText([
 		/^Наклейка/,
 		/^Наклейка ячейки/,
 		/^Пробная наклейка/
 	]);
-	await list.getByRole('button', { name: 'Образец: Наклейка', exact: true }).click();
+	await labels.getByRole('button', { name: 'Образец: Наклейка', exact: true }).click();
 	const sample = previewOf(page, 'Образец · Наклейка');
 	await expectPage(sample);
 	await page.keyboard.press('Escape');

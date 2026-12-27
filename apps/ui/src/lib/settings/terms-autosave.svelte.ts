@@ -4,6 +4,7 @@ import type { TermsGroup } from '$api/TermsGroup';
 import type { TermsValue } from '$api/TermsValue';
 import { getSettings } from '#lib/api/catalogs.js';
 import { ApiError } from '#lib/api/client.js';
+import { ru } from '#lib/i18n/ru.js';
 import { createAutosave } from '#lib/orders/autosave.js';
 import { termsPatch, termsValue } from './terms-patch.js';
 
@@ -37,6 +38,8 @@ export function createTermsAutosave(
 		delayMs: opts.delayMs ?? 600,
 		async save({ terms }) {
 			if (!terms) return;
+			// Между вводом и таймером (либо повтором) право могло исчезнуть.
+			if (!opts.can()) throw new ApiError(403, 'forbidden', ru.settings.readOnly, null);
 			let saved;
 			try {
 				saved = await opts.save(termsPatch(group, expected, terms));
@@ -111,6 +114,13 @@ export function createTermsAutosave(
 			if (text === original.text.replace(/\r\n?/g, '\n')) text = original.text;
 			change({ text, formatted: value.formatted }, immediate);
 		},
+		/** Правка с просмотром до подтверждения. Сравнить с тем, что видел пользователь до просмотра. */
+		confirm(initial: TermsValue, next: TermsValue): boolean {
+			if (!opts.can() || dispute || queue.state === 'saving') return false;
+			expected = initial;
+			queue.commit('terms', next);
+			return true;
+		},
 		setFormatted(formatted: boolean) {
 			change({ text: current().text, formatted }, true);
 		},
@@ -127,13 +137,18 @@ export function createTermsAutosave(
 			expected = server;
 			queue.commit('terms', mine);
 		},
-		flush: () => queue.flush(),
+		flush: () => {
+			if (queue.error && !opts.can()) return Promise.reject(queue.error);
+			return queue.flush();
+		},
 		retry: () => {
-			if (!dispute) queue.retry();
+			if (!dispute && opts.can()) queue.retry();
 		},
 		discard() {
 			dispute = null;
 			queue.discard('terms');
+			// Пустая очередь сбрасывает предыдущую ошибку без сетевого запроса.
+			if (queue.error) queue.retry();
 		},
 		dispose: () => queue.dispose()
 	};

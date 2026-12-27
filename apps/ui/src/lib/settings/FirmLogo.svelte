@@ -90,7 +90,6 @@
 </script>
 
 <div class="logo">
-	<h2 class="subtitle">{t.logo}</h2>
 	<p class="note">{t.logoNote}</p>
 	{#if info === undefined}
 		{#if !loadFailed}<Spinner />{/if}
@@ -144,11 +143,6 @@
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-3);
-	}
-	.subtitle {
-		margin: 0;
-		font-size: var(--text-lg);
-		font-weight: 600;
 	}
 	.note,
 	.none {

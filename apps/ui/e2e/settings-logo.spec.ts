@@ -24,6 +24,7 @@ test.afterEach(async ({ request }) => {
 
 test('uploads_and_removes_logo', async ({ page }) => {
 	await page.goto('/settings/documents');
+	await page.getByRole('button', { name: 'Логотип', exact: true }).click();
 	await expect(page.getByRole('heading', { name: 'Логотип' })).toBeVisible();
 	await expect(page.getByText('Логотип не загружен')).toBeVisible();
 
@@ -58,6 +59,7 @@ test('uploads_and_removes_logo', async ({ page }) => {
 
 test('a file that is not a picture is refused with the server’s text', async ({ page }) => {
 	await page.goto('/settings/documents');
+	await page.getByRole('button', { name: 'Логотип', exact: true }).click();
 	await page.getByLabel('Файл логотипа').setInputFiles({
 		name: 'logo.txt',
 		mimeType: 'text/plain',

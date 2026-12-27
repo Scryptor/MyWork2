@@ -4,15 +4,17 @@
 	import Button from '#lib/ui/Button.svelte';
 	import type { SettingsEditor } from './settings-editor.svelte.js';
 
-	let { editor }: { editor: SettingsEditor } = $props();
+	let { editor, failure }: { editor: SettingsEditor; failure?: string } = $props();
 
 	const t = ru.save;
 </script>
 
 <div class="note" role="status">
-	{#if editor.error}
-		<span class="failed">{t.failed}: {editor.error.message}</span>
-		<Button size="sm" variant="ghost" onclick={() => editor.retry()}>{ru.common.retry}</Button>
+	{#if failure || editor.error}
+		<span class="failed">{failure ?? `${t.failed}: ${editor.error?.message}`}</span>
+		{#if editor.error && editor.canRetry}
+			<Button size="sm" variant="ghost" onclick={() => editor.retry()}>{ru.common.retry}</Button>
+		{/if}
 	{:else if editor.fieldsFailed}
 		<span class="failed">{t.checkFields}</span>
 	{:else if editor.state === 'saving'}
@@ -25,6 +27,7 @@
 <style>
 	.note {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
 		gap: var(--space-2);
 		min-height: var(--control-sm);
@@ -33,5 +36,6 @@
 	}
 	.failed {
 		color: var(--danger-text);
+		overflow-wrap: anywhere;
 	}
 </style>
