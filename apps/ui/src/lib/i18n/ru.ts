@@ -4651,6 +4651,8 @@ export const ru = {
 		misfitFile: 'Шаблон из файла не подходит этому документу',
 		fileLoaded: 'Шаблон загружен из файла',
 		filePreview: 'Черновик из файла',
+		fileReading: 'Открываю шаблон…',
+		cancelFileRead: 'Отменить открытие',
 		fileTooLarge: 'Размер файла шаблона превышает 1 МиБ.',
 		chooseFile: 'Выбрать файл…',
 		chooseFileHint: 'Выберите файл шаблона MyWork для предпросмотра.',

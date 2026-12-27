@@ -9,6 +9,7 @@ import type { CodeDiagnostic } from '$api/CodeDiagnostic';
 import type { DocumentPages } from '$api/DocumentPages';
 import { ApiError } from '#lib/api/client.js';
 import { editorOf, templateOf } from './editor-fixtures.test-helper.js';
+import SheetConfirmation from './SheetConfirmation.svelte';
 import TemplatePreview from './TemplatePreview.svelte';
 import { createSheetDraft } from './sheet-draft.svelte.js';
 
@@ -345,13 +346,13 @@ it('late_preview_cannot_replace_current', async () => {
 	await rerender({ orderId: 7 });
 	expect(screen.queryAllByRole('button', { name: /Подпись/ })).toHaveLength(0);
 	expect(screen.getByRole('img')).toHaveAttribute('src', 'blob:act2');
-	expect(props.onvalidate).toHaveBeenLastCalledWith(2, false);
+	expect(props.onvalidate).toHaveBeenLastCalledWith(2, 'pending');
 	await vi.advanceTimersByTimeAsync(400);
 	expect(previewTemplate.mock.calls[2]![1]).toHaveProperty('order_id', 7);
 	await rerender({ orderId: null, revision: 3 });
 	await finish(2, false);
 	expect(screen.queryByText(ru.print.pagesFailed)).toBeNull();
-	expect(props.onvalidate).toHaveBeenLastCalledWith(3, false);
+	expect(props.onvalidate).toHaveBeenLastCalledWith(3, 'pending');
 	await vi.advanceTimersByTimeAsync(400);
 	await finish(3);
 	expect(screen.getByRole('img')).toHaveAttribute('src', 'blob:act4');
@@ -833,3 +834,72 @@ it('двойной щелчок и Enter передают только дейс�
 	await fireEvent.dblClick(button);
 	expect(onedit).toHaveBeenCalledTimes(2);
 });
+
+it.each(['overlap', 'outside', 'карта', 'PNG', 'сеть'] as const)(
+	'проверка правки завершается и при отказе — %s',
+	async (problem) => {
+		const { finish } = pngs();
+		const editor = editorOf(signed);
+		const draft = createSheetDraft(editor);
+		expect(await draft.begin([0])).toBe(true);
+		const revision = draft.revision;
+		const result = response(page);
+		if (problem === 'сеть')
+			previewTemplate.mockRejectedValueOnce(new ApiError(0, 'network', 'Сбой проверки', null));
+		else {
+			if (problem === 'overlap' || problem === 'outside')
+				result.editor_pages = [{ ...page, issues: [{ code: problem, path: [0] }] }];
+			if (problem === 'карта') delete result.editor_pages;
+			previewTemplate.mockResolvedValueOnce(result);
+		}
+		previewTemplate.mockResolvedValueOnce(response(page));
+		const view = render(
+			TemplatePreview,
+			{ ...interactive(), revision, draft, onvalidate: draft.validate },
+			{ wrapper: Tooltip.Provider }
+		);
+		const confirmation = render(
+			SheetConfirmation,
+			{ draft, orderId: null, canEdit: true, info: null },
+			{ wrapper: Tooltip.Provider }
+		);
+		const checking = () => screen.queryByText('Проверяю правку…');
+		const save = screen.getByRole('button', { name: 'Сохранить' });
+		try {
+			expect(checking()).toBeVisible();
+			expect(save).toBeDisabled();
+			await vi.advanceTimersByTimeAsync(400);
+			if (problem !== 'сеть') await finish(0, problem !== 'PNG');
+			expect(save).toBeDisabled();
+			expect(checking()).toBeNull();
+			if (problem === 'overlap' || problem === 'outside') {
+				expect(
+					screen.getByText(
+						problem === 'overlap' ? ru.templates.sheetOverlap : ru.templates.sheetOutside
+					)
+				).toBeVisible();
+				draft.stage(signed);
+				await view.rerender({ revision: draft.revision });
+				draft.validate(revision, true);
+				draft.validate(revision, false, new ApiError(403, 'forbidden', 'Старый отказ', null));
+				expect(editor.canEdit).toBe(true);
+			} else {
+				if (problem === 'сеть')
+					expect(screen.getAllByText('Сбой проверки').length).toBeGreaterThan(0);
+				await fireEvent.click(screen.getByRole('button', { name: 'Повторить' }));
+				expect(screen.queryAllByText('Сбой проверки')).toHaveLength(0);
+			}
+			expect(checking()).toBeVisible();
+			expect(save).toBeDisabled();
+			await vi.advanceTimersByTimeAsync(400);
+			await finish(problem === 'сеть' ? 0 : 1);
+			expect(checking()).toBeNull();
+			expect(save).toBeEnabled();
+		} finally {
+			confirmation.unmount();
+			view.unmount();
+			draft.dispose();
+			editor.dispose();
+		}
+	}
+);

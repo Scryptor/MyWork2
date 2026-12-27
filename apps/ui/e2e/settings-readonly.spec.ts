@@ -1,6 +1,6 @@
 import {
 	expect,
-	test,
+	test as base,
 	type APIRequestContext,
 	type Page,
 	type PlaywrightWorkerArgs
@@ -16,15 +16,22 @@ import {
 	E2E_ADMIN_PASSWORD,
 	uniq
 } from './support/api';
+import { adminOrigin } from './support/fresh';
 import { signIn } from './support/ui';
 
-// «Настройки» for a user without «settings_manage» (an imported user of MyWork 2, or a role of plan 8). The
-// server of 4174 has an administrator: through the API it makes a role without the right and a user with
-// it. Every section opens, the fields are disabled and say so, no request of the screen fails in a toast,
-// and the counts that need the right are not shown as 0.
-
-const ORIGIN = 'http://127.0.0.1:4174';
-test.use({ baseURL: ORIGIN });
+// Для проверки настоящего отказа 403 администратор меняет права коллеги.
+// Общие договоры и адрес статуса каждого браузера остаются в его собственной базе.
+const test = base.extend<{ admin: APIRequestContext }>({
+	baseURL: async ({ browserName }, use) => use(adminOrigin('settingsReadonly', browserName)),
+	admin: async ({ playwright, baseURL }, use) => {
+		const admin = await asAdmin(playwright.request, baseURL);
+		try {
+			await use(admin);
+		} finally {
+			await admin.dispose();
+		}
+	}
+});
 
 /** Test password of the user made here (fictional). */
 const CLERK_PASSWORD = 'e2e-clerk-password';
@@ -36,8 +43,11 @@ async function ok<T>(response: Awaited<ReturnType<APIRequestContext['post']>>): 
 	return (await response.json()) as T;
 }
 
-async function asAdmin(playwright: PlaywrightWorkerArgs['playwright']['request']) {
-	const anonymous = await playwright.newContext({ baseURL: ORIGIN });
+async function asAdmin(
+	playwright: PlaywrightWorkerArgs['playwright']['request'],
+	baseURL: string | undefined
+) {
+	const anonymous = await playwright.newContext({ baseURL });
 	const { token } = await ok<LoginResponse>(
 		await anonymous.post('/api/v1/auth/login', {
 			data: { login: E2E_ADMIN_LOGIN, password: E2E_ADMIN_PASSWORD, device_label: '' }
@@ -45,7 +55,7 @@ async function asAdmin(playwright: PlaywrightWorkerArgs['playwright']['request']
 	);
 	await anonymous.dispose();
 	return playwright.newContext({
-		baseURL: ORIGIN,
+		baseURL,
 		extraHTTPHeaders: { Authorization: `Bearer ${token}` }
 	});
 }
@@ -84,16 +94,6 @@ async function createClerk(admin: APIRequestContext) {
 	return { login, brand, role };
 }
 
-/** A role without «settings_manage», a user with it, and a brand in one order; the login and the brand. */
-async function makeClerk(playwright: PlaywrightWorkerArgs['playwright']['request']) {
-	const admin = await asAdmin(playwright);
-	try {
-		return await createClerk(admin);
-	} finally {
-		await admin.dispose();
-	}
-}
-
 const callout = (page: Page) => page.getByText('Изменять настройки может администратор');
 const toasts = (page: Page) => page.getByRole('status', { name: 'Уведомления' });
 /** «в 3 заказах», «в 0 заказах», «у 1 клиента»: a count of usage. */
@@ -101,9 +101,9 @@ const COUNT = /^(в|у) \d+ (заказ|клиент)/;
 
 test('without «settings_manage» every section opens read-only, without failures and without counts', async ({
 	page,
-	playwright
+	admin
 }) => {
-	const { login, brand } = await makeClerk(playwright.request);
+	const { login, brand } = await createClerk(admin);
 	await signIn(page, login, CLERK_PASSWORD);
 	const quiet = () => expect(toasts(page)).toHaveText('');
 
@@ -195,9 +195,9 @@ test('without «settings_manage» every section opens read-only, without failure
 
 test('приёмщик без управления настройками добавляет разъём только в свой заказ', async ({
 	page,
-	playwright
+	admin
 }) => {
-	const { login, brand } = await makeClerk(playwright.request);
+	const { login, brand } = await createClerk(admin);
 	await signIn(page, login, CLERK_PASSWORD);
 	await expect(page.getByRole('heading', { name: 'Заказы', level: 1 })).toBeVisible();
 	await page.keyboard.press('n');
@@ -239,12 +239,10 @@ async function openAsManager(page: Page, admin: APIRequestContext) {
 
 test('после отзыва права на другом рабочем месте договор остаётся до проверки и явного повтора', async ({
 	page,
-	playwright,
+	admin,
 	browserName
 }) => {
-	const admin = await asAdmin(playwright.request);
 	const path = '/api/v1/settings';
-	// На общем сервере браузеры меняют разные договоры и возвращают только свой.
 	const intake = browserName === 'chromium';
 	const field = intake ? 'intake_terms' : 'issue_terms';
 	const formatted = intake ? 'intake_terms_formatted' : 'issue_terms_formatted';
@@ -293,33 +291,29 @@ test('после отзыва права на другом рабочем мес
 		await expect(input).toHaveValue(draft);
 		expect((await ok<AppSettings>(await admin.get(path)))[field]).toBe(draft);
 	} finally {
-		try {
-			const current = await ok<AppSettings>(await admin.get(path));
-			if (current[field] === draft) {
-				const data = {
-					[field]: before[field],
-					[`${field}_guard`]: {
-						expected: { text: draft, formatted: current[formatted] },
-						formatted: before[formatted]
-					}
-				};
-				expect((await admin.patch(path, { data })).ok()).toBe(true);
-			}
-		} finally {
-			await admin.dispose();
+		const current = await ok<AppSettings>(await admin.get(path));
+		if (current[field] === draft) {
+			const data = {
+				[field]: before[field],
+				[`${field}_guard`]: {
+					expected: { text: draft, formatted: current[formatted] },
+					formatted: before[formatted]
+				}
+			};
+			expect((await admin.patch(path, { data })).ok()).toBe(true);
 		}
 	}
 });
 
 test('повтор после 403 сохраняет адрес, дописанный до ответа сервера, без открытия образца', async ({
 	page,
-	playwright
+	admin
 }) => {
-	const admin = await asAdmin(playwright.request);
 	const path = '/api/v1/settings';
 	const first = `https://${uniq('first')}.example`;
 	const latest = `https://${uniq('latest')}.example`;
 	const before = await ok<AppSettings>(await admin.get(path));
+	expect(before.status_url).toBe('');
 	const pending = Promise.withResolvers<number>();
 	const release = Promise.withResolvers<void>();
 	const patches: unknown[] = [];
@@ -367,13 +361,10 @@ test('повтор после 403 сохраняет адрес, дописан�
 		expect(patches).toEqual([{ status_url: first }, { status_url: latest }]);
 	} finally {
 		release.resolve();
-		try {
-			const current = await ok<AppSettings>(await admin.get(path));
-			if (current.status_url === first || current.status_url === latest) {
-				await ok<AppSettings>(await admin.patch(path, { data: { status_url: before.status_url } }));
-			}
-		} finally {
-			await admin.dispose();
+		const current = await ok<AppSettings>(await admin.get(path));
+		if (current.status_url === first || current.status_url === latest) {
+			await ok<AppSettings>(await admin.patch(path, { data: { status_url: before.status_url } }));
 		}
+		expect((await ok<AppSettings>(await admin.get(path))).status_url).toBe(before.status_url);
 	}
 });

@@ -553,6 +553,10 @@ fn act_pair_write_off_is_separate_from_discount() {
     for kind in [IssueAct, WarrantyIssueAct] {
         let template = landscape_act(kind).unwrap();
         let mut data = full_sample(kind);
+        // В обычном образце суммы за срочность и списания одинаковы.
+        // Здесь у каждой из шести строк по обе стороны таблицы своё значение.
+        data.values
+            .insert("order.urgency_fee".into(), "314 руб.".into());
         // Для нулевой суммы Core передаёт пустое значение.
         for (discount, waiver) in [
             ("211 руб.", "127 руб."),
@@ -567,11 +571,22 @@ fn act_pair_write_off_is_separate_from_discount() {
             for printed in halves(&doc) {
                 let (header, _) = printed.split_once(TERMS_HEADING).unwrap();
                 assert!(!header.contains("Уступка"), "{header}");
-                for (label, amount) in [("Скидка", discount), ("Списано", waiver)] {
+                for (label, amount) in [
+                    ("Стоимость", "2 100 руб."),
+                    ("За срочность", "314 руб."),
+                    ("Скидка", discount),
+                    ("Списано", waiver),
+                    ("Предоплата", "500 руб."),
+                    ("К оплате", "1 400 руб."),
+                ] {
                     if amount.is_empty() {
                         assert!(!header.contains(label), "{header}");
                     } else {
-                        assert!(header.contains(&format!("{label} {amount}")), "{header}");
+                        assert_eq!(
+                            header.matches(&format!("{label} {amount}")).count(),
+                            1,
+                            "{header}"
+                        );
                     }
                 }
             }
@@ -591,6 +606,47 @@ fn act_pair_write_off_is_separate_from_discount() {
             assert_eq!(text.matches("Уступка").count(), 2);
             assert!(!text.contains("Списано"));
         }
+    }
+}
+
+#[test]
+fn act_pair_blank_qr_can_move_into_space_left_by_the_order_barcode() {
+    use mw_docs::model::BlockBody;
+
+    let mut template = landscape_act(BlankIntakeAct).unwrap();
+    let BlockBody::Columns { columns, .. } = &mut template.blocks[0].body else {
+        panic!("шапка");
+    };
+    let (index, qr) = columns[1]
+        .iter_mut()
+        .enumerate()
+        .find(|(_, block)| matches!(block.body, BlockBody::Qr { .. }))
+        .unwrap();
+    qr.print.as_mut().unwrap().picture.as_mut().unwrap().x_mm -= 4.0;
+    template.validate().unwrap();
+    let data = full_sample(BlankIntakeAct);
+    let (editor, _) = render_marked(
+        &template,
+        &data,
+        data.logo.as_deref(),
+        &RenderOptions::default(),
+        &FontSet::new(&Default::default()),
+    )
+    .unwrap();
+    let pages = editor.editor_pages().unwrap();
+    for page in pages {
+        assert!(page.issues.is_empty(), "{:?}", page.issues);
+    }
+    assert_eq!(pages.len(), 1);
+    for (role, start) in [(PageRole::Service, 6.0), (PageRole::Client, 152.5)] {
+        let position = pages[0]
+            .regions
+            .iter()
+            .find(|r| r.role == role && r.path == [0, 1, index])
+            .unwrap()
+            .rect_mm;
+        assert!((position.x - (start + 117.5)).abs() < 0.01);
+        assert!((position.y - 6.0).abs() < 0.01);
     }
 }
 

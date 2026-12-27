@@ -1,8 +1,19 @@
-import { expect, test as base, type APIRequestContext, type Page } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
+import {
+	expect,
+	test as base,
+	type APIRequestContext,
+	type Locator,
+	type Page,
+	type Response
+} from '@playwright/test';
+import type { DocumentPages } from '$api/DocumentPages';
+import type { DocumentTemplate } from '$api/DocumentTemplate';
 import type { AppSettings } from '$api/AppSettings';
 import type { DocumentTermsInfo } from '$api/DocumentTermsInfo';
 import type { TermsGroup } from '$api/TermsGroup';
-import { uniq, uniqPhone } from './support/api';
+import { createOrder, patchOrder, tinyPng, uniq, uniqPhone } from './support/api';
+import { pdfPageCount } from './support/pdf';
 import { mod } from './support/ui';
 
 import { ownOrigin } from './support/fresh';
@@ -639,5 +650,185 @@ test('«Изменить» с клавиатуры дожидается сохр
 		expect(
 			(await request.patch('/api/v1/settings', { data: { firm_phone: before.firm_phone } })).ok()
 		).toBe(true);
+	}
+});
+
+test.describe('пять актов с полным договором', () => {
+	const forms = [
+		['intake_act', 'Акт приёма'],
+		['issue_act', 'Акт выдачи'],
+		['warranty_intake_act', 'Акт приёма по гарантии'],
+		['warranty_issue_act', 'Акт выдачи после гарантии'],
+		['blank_intake_act', 'Пустой акт приёма']
+	] as const;
+
+	async function checkPair(pending: Promise<Response>, editor: boolean) {
+		const response = await pending;
+		expect(response.status()).toBe(200);
+		const pages = (await response.json()) as DocumentPages;
+		expect(pages.width_mm).toBeCloseTo(297, 1);
+		expect(pages.height_mm).toBeCloseTo(210, 1);
+		expect(pages.dpi).toBe(110);
+		expect(pages.pages).toHaveLength(1);
+		expect(pages.layout).toBe('two_across');
+		expect(pages.split_acts).toBe(0);
+		expect(pages.standard_fallback).toBe(false);
+		expect(pages.barcode_text_only).toBe(false);
+		if (editor) {
+			expect(pages.editor_pages).toHaveLength(1);
+			const sheet = pages.editor_pages![0]!;
+			expect(sheet.issues).toEqual([]);
+			for (const role of ['service', 'client']) {
+				const parts = sheet.regions.filter((r) => r.role === role).map((r) => r.part);
+				expect(parts).toContain('signature_left');
+				expect(parts).toContain('signature_right');
+			}
+		}
+		return pages.pages[0]!;
+	}
+
+	async function xmm(target: Locator) {
+		await expect(target).toBeVisible();
+		return target.evaluate((button) => {
+			const image = button.closest('figure')!.querySelector('img')!.getBoundingClientRect();
+			return ((button.getBoundingClientRect().left - image.left) * 297) / image.width;
+		});
+	}
+
+	for (const [kind, name] of forms) {
+		test(name, async ({ page, request }) => {
+			test.setTimeout(60_000);
+			const blank = kind === 'blank_intake_act';
+			const before = await currentSettings(request);
+			const terms = kind.endsWith('issue_act') ? before.issue_terms : before.intake_terms;
+			const lines = terms.split('\n');
+			expect(lines).toHaveLength(13);
+			lines.forEach((line, i) => expect(line.startsWith(i + 1 + '. ')).toBe(true));
+			expect(lines[9]).toContain('*Правила');
+			const path = '/api/v1/document-templates/' + kind;
+			const get = async () => (await (await request.get(path)).json()) as DocumentTemplate;
+			const initial = await get();
+			expect(initial.custom).toBe(false);
+			const graphics = initial.template.blocks.flatMap((b) =>
+				b.body.type === 'columns' ? b.body.columns.flat() : [b]
+			);
+			expect(graphics.filter((b) => b.body.type === 'barcode')).toHaveLength(blank ? 0 : 1);
+			const logo = '/api/v1/settings/logo';
+			expect((await request.get(logo + '/info')).status()).toBe(404);
+			const client = uniq('Заказчик');
+			const order = blank ? null : await createOrder(request, { clientName: client });
+			if (order)
+				await patchOrder(request, order.id, {
+					received_at: '2026-11-01T09:00:00',
+					issued_at: '2026-11-01T12:00:00',
+					work_done: 'Замена разъёма'
+				});
+			const link = 'https://example.test/' + uniq('service');
+			const firm_links = before.firm_links.map((l) =>
+				l.id === 'yandex_maps' ? { ...l, url: link, enabled: true } : l
+			);
+			const preview = (id?: number) =>
+				page.waitForResponse(
+					(response) =>
+						response.url().endsWith(path + '/preview') &&
+						response.request().postDataJSON().order_id === id
+				);
+			const sheet = page.getByRole('region', { name: 'Превью' }).getByRole('figure');
+			const code = sheet.getByRole('button', {
+				name: blank ? /QR-код.*клиента/ : /Штрихкод.*клиента/
+			});
+			try {
+				await expect(await request.patch('/api/v1/settings', { data: { firm_links } })).toBeOK();
+				await expect(await request.put(logo, { data: tinyPng() })).toBeOK();
+				await page.goto('/settings/documents');
+				const first = preview();
+				await page.getByRole('link', { name: 'Изменить шаблон: ' + name, exact: true }).click();
+				await checkPair(first, true);
+				await expect(sheet.getByRole('button', { name: /Логотип/ })).toHaveCount(2);
+				await expect(sheet.getByRole('button', { name: /QR-код/ })).toHaveCount(2);
+				await expect(sheet.getByRole('button', { name: /Штрихкод/ })).toHaveCount(blank ? 0 : 2);
+				await expect(sheet.getByRole('button', { name: /Условия обслуживания/ })).toHaveCount(2);
+				const start = await xmm(code);
+				const delta = blank ? 4 : 1;
+				await code.click();
+				const save = page.getByRole('button', { name: 'Сохранить', exact: true });
+				for (let i = 0; i < delta; i++) {
+					await page.keyboard.press('Shift+ArrowLeft');
+					await expect(save).toBeEnabled();
+				}
+				const saved = await xmm(code);
+				expect(Math.abs(start - saved - delta)).toBeLessThanOrEqual(0.1);
+				await save.click();
+				await expect(save).toBeHidden();
+				const confirmed = await get();
+				expect(confirmed.version).toBe(initial.version + 1);
+				const reopened = preview();
+				await page.reload();
+				let editorPng = await checkPair(reopened, true);
+				expect(Math.abs((await xmm(code)) - saved)).toBeLessThanOrEqual(0.1);
+				const choose = page.getByRole('combobox', { name: 'Заказ для примера' });
+				if (order) {
+					const selected = preview(order.id);
+					await choose.fill(client);
+					await page.getByRole('option', { name: new RegExp('№ ' + order.id + '\\b') }).click();
+					editorPng = await checkPair(selected, true);
+					expect(Math.abs((await xmm(code)) - saved)).toBeLessThanOrEqual(0.1);
+				} else await expect(choose).toHaveCount(0);
+
+				const documentPath =
+					(order ? '/api/v1/orders/' + order.id : '/api/v1') + '/documents/' + kind;
+				const responseFor = (format: string) =>
+					page.waitForResponse((r) => {
+						const url = new URL(r.url());
+						return url.pathname === documentPath && url.searchParams.get('format') === format;
+					});
+				await page.goto(order ? '/orders/' + order.id : '/settings/documents');
+				const printed = responseFor('png');
+				if (order) {
+					await page.getByRole('main').getByRole('button', { name: 'Печать', exact: true }).click();
+					await page
+						.getByRole('menuitem', {
+							name: kind === 'intake_act' ? /2 акта.*Для клиента и сервиса/ : name,
+							exact: true
+						})
+						.click();
+				} else await section(page, 'Образец: ' + name).click();
+				const dialog = page.getByRole('dialog', {
+					name: order ? name + ' · № ' + order.id : name,
+					exact: true
+				});
+				const png = await checkPair(printed, false);
+				expect(png === editorPng, 'Редактор и предпросмотр показывают одинаковый растр').toBe(true);
+				const image = dialog.getByRole('img', { name: 'Страница 1 из 1' });
+				await expect(image).toBeVisible();
+				await expect
+					.poll(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth))
+					.toBeGreaterThan(0);
+				const file = page.waitForEvent('download');
+				const pdfResponse = responseFor('pdf');
+				await dialog.getByRole('button', { name: 'Сохранить PDF' }).click();
+				expect((await pdfResponse).headers()['x-mw-split-acts']).toBe('0');
+				const pdf = await readFile(await (await file).path());
+				expect(pdf.subarray(0, 5).toString()).toBe('%PDF-');
+				expect(pdfPageCount(pdf)).toBe(1);
+				expect(await get()).toEqual(confirmed);
+			} finally {
+				const current = await get();
+				const restored = await request.put(path, {
+					data: { template: initial.template, version: current.version }
+				});
+				const deleted = await request.delete(logo, {
+					headers: { 'Content-Type': 'application/json' }
+				});
+				const settings = await request.patch('/api/v1/settings', {
+					data: { firm_links: before.firm_links }
+				});
+				await expect(restored).toBeOK();
+				expect(deleted.status()).toBe(204);
+				await expect(settings).toBeOK();
+				expect((await get()).custom).toBe(false);
+				expect((await currentSettings(request)).firm_links).toEqual(before.firm_links);
+			}
+		});
 	}
 });

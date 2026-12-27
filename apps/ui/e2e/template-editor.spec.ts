@@ -1720,6 +1720,44 @@ test.describe('перемещение на листе', () => {
 		});
 	}
 	test.afterEach(({ request }) => restoreStandard(request, kind));
+	test('отмена перемещения не меняет печать', async ({ page, request }) => {
+		const writes = await start(page);
+		const code = barcode(page);
+		const saveButton = save(page);
+		await code.click();
+		await page.keyboard.press('Shift+ArrowLeft');
+		await expect(saveButton).toBeEnabled();
+		await saveButton.click();
+		await expect(saveButton).toBeHidden();
+		const confirmed = await fetchTemplate(request, kind);
+		const saved = await position(code);
+		const render = async (format: 'png' | 'pdf') => {
+			const response = await request.get('/api/v1/documents/' + kind + '?format=' + format);
+			await expect(response).toBeOK();
+			return response.body();
+		};
+		const before = await render('png');
+		const pdf = await render('pdf');
+		await code.click();
+		await page.keyboard.press('Shift+ArrowLeft');
+		await expect(saveButton).toBeEnabled();
+		expect((await position(code)).x).toBeCloseTo(saved.x - 1, 1);
+		expect((await render('png')).equals(before)).toBe(true);
+		await page.keyboard.press('Escape');
+		await expect(saveButton).toBeHidden();
+		expect(await position(code)).toEqual(saved);
+		expect(await fetchTemplate(request, kind)).toEqual(confirmed);
+		expect(writes).toEqual([confirmed.template]);
+		expect((await render('png')).equals(before)).toBe(true);
+		expect((await render('pdf')).equals(pdf)).toBe(true);
+		const download = page.waitForEvent('download');
+		await fileMenu(page, 'Сохранить в файл…');
+		const savedFile = JSON.parse(
+			await readFile(await (await download).path(), 'utf8')
+		) as TemplateFile;
+		expect(savedFile.template).toEqual(confirmed.template);
+	});
+
 	test('act_file_preserves_layout', async ({ page, request }) => {
 		const logoPath = '/api/v1/settings/logo';
 		const png = Buffer.from(
@@ -1900,6 +1938,7 @@ test.describe('перемещение на листе', () => {
 			await page.keyboard.press('ArrowLeft');
 			await expect(page.getByText(/перекрывают друг друга/)).toBeVisible();
 			await expect(save(page)).toBeDisabled();
+			await expect(page.getByText('Проверяю правку…')).toBeHidden();
 			await page.keyboard.press('ArrowRight');
 			await expect(save(page)).toBeEnabled();
 			expect((await position(qr)).x).toBeCloseTo(before.x, 1);
@@ -3244,5 +3283,137 @@ test.describe('ввод на листе', () => {
 				.toMatchObject({ left: first, right: second });
 			expect(writes).toEqual(['PUT', 'PUT']);
 		});
+	});
+});
+
+test.describe('обмен файлами на листе', () => {
+	const kind = 'intake_act';
+	const endpoint = '/api/v1/document-templates/' + kind + '/file';
+	const code = (page: Page) =>
+		page.getByRole('figure').getByRole('button', { name: /Штрихкод.*сервиса/ });
+	const cancel = (page: Page) => page.getByRole('button', { name: /Отменить открытие/ });
+
+	test.beforeEach(async ({ page }) => {
+		await page.goto('/templates/' + kind);
+		await expect(code(page)).toBeVisible();
+	});
+
+	// Задерживаем ответ реального сервера, не подменяя проверку содержимого файла.
+	async function holdResponse(page: Page, method: 'GET' | 'POST') {
+		const ready = Promise.withResolvers<void>();
+		const release = Promise.withResolvers<void>();
+		await page.route('**' + endpoint, async (route) => {
+			if (route.request().method() !== method) return route.continue();
+			const response = await route.fetch();
+			await expect(response).toBeOK();
+			ready.resolve();
+			await release.promise;
+			await route.fulfill({ response });
+		});
+		return {
+			ready: ready.promise,
+			async finish() {
+				release.resolve();
+				await page.unrouteAll({ behavior: 'wait' });
+			}
+		};
+	}
+
+	test('выбор соседнего блока во время скачивания не теряет файл', async ({ page, request }) => {
+		const before = await fetchTemplate(request, kind);
+		const pending = await holdResponse(page, 'GET');
+		const files: string[] = [];
+		page.on('download', async (file) => files.push(await file.path()));
+		try {
+			await fileMenu(page, 'Сохранить в файл…');
+			await pending.ready;
+			await code(page).click();
+			await expect(code(page)).toHaveAttribute('aria-pressed', 'true');
+			expect(files).toEqual([]);
+		} finally {
+			await pending.finish();
+		}
+		await expect.poll(() => files.length).toBe(1);
+		const received = JSON.parse(await readFile(files[0]!, 'utf8')) as TemplateFile;
+		expect(received.template).toEqual(before.template);
+		expect(await fetchTemplate(request, kind)).toEqual(before);
+	});
+
+	for (const menu of [false, true]) {
+		test(
+			'Esc во время разбора файла · ' + (menu ? 'сначала меню' : 'отмена открытия'),
+			async ({ page, request }) => {
+				const before = await fetchTemplate(request, kind);
+				const file = await request.get(endpoint);
+				const pending = await holdResponse(page, 'POST');
+				try {
+					await pickFile(page, await file.body());
+					await pending.ready;
+					if (menu) {
+						await page.getByRole('button', { name: 'Файл', exact: true }).click();
+						await expect(page.getByRole('menuitem', { name: 'Загрузить из файла…' })).toBeVisible();
+					}
+					await page.keyboard.press('Escape');
+					if (menu) await expect(page.getByRole('menu')).toBeHidden();
+				} finally {
+					await pending.finish();
+				}
+				const draft = page.getByText('Черновик из файла', { exact: true });
+				if (menu) {
+					await expect(draft).toBeVisible();
+					await page.keyboard.press('Escape');
+				} else {
+					// Следующий ввод адресован исходному листу. Отменённый файл не должен его блокировать.
+					await code(page).click();
+					await page.keyboard.press('ArrowLeft');
+					await expect(page.getByText('Черновик', { exact: true })).toBeVisible();
+					await page.keyboard.press('Escape');
+				}
+				await expect(draft).toBeHidden();
+				await expect(cancel(page)).toBeHidden();
+				expect(await fetchTemplate(request, kind)).toEqual(before);
+			}
+		);
+	}
+
+	test('Esc при чтении файла не даёт начать разбор и не мешает второй попытке', async ({
+		page,
+		request
+	}) => {
+		const before = await fetchTemplate(request, kind);
+		const file = await (await request.get(endpoint)).body();
+		const reading = Promise.withResolvers<void>();
+		const release = Promise.withResolvers<void>();
+		await page.exposeFunction('holdRead', async () => {
+			reading.resolve();
+			await release.promise;
+		});
+		await page.evaluate(() => {
+			const read = File.prototype.text;
+			File.prototype.text = async function () {
+				File.prototype.text = read;
+				const text = await read.call(this);
+				await (window as unknown as { holdRead(): Promise<void> }).holdRead();
+				return text;
+			};
+		});
+		const posts: string[] = [];
+		page.on('request', (req) => {
+			if (req.method() === 'POST' && req.url().endsWith(endpoint)) posts.push(req.url());
+		});
+		try {
+			await pickFile(page, file);
+			await reading.promise;
+			await expect(cancel(page)).toBeVisible();
+			await page.keyboard.press('Escape');
+			await expect(cancel(page)).toBeHidden();
+		} finally {
+			release.resolve();
+		}
+		await pickFile(page, file);
+		await expect(page.getByText('Черновик из файла')).toBeVisible();
+		await page.keyboard.press('Escape');
+		expect(posts).toHaveLength(1);
+		expect(await fetchTemplate(request, kind)).toEqual(before);
 	});
 });

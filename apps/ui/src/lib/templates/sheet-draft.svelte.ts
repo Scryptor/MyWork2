@@ -71,6 +71,7 @@ export function createSheetDraft(editor: TemplateEditor) {
 	let saving = $state(false);
 	let revision = $state(0);
 	let validatedRevision = $state<number | null>(null);
+	let checking = $state(false);
 	let error = $state<string | null>(null);
 	let placementError = $state<string | null>(null);
 	let conflict = $state.raw<Conflict | null>(null);
@@ -85,6 +86,7 @@ export function createSheetDraft(editor: TemplateEditor) {
 	function invalidate() {
 		revision++;
 		validatedRevision = null;
+		checking = false;
 		placementError = null;
 		error = null;
 	}
@@ -217,13 +219,17 @@ export function createSheetDraft(editor: TemplateEditor) {
 		invalidate();
 	}
 
-	function validate(number: number, valid: boolean, cause?: unknown) {
+	function validate(number: number, valid: boolean | 'pending', cause?: unknown) {
 		if (!current() || number !== revision || saving) return;
 		if (cause) {
 			editor.refuse(cause);
 			if (operation) error = errorReason(cause);
-		} else if (operation && valid) error = null;
-		if (operation) validatedRevision = valid && editor.canEdit ? number : null;
+		} else if (operation) error = null;
+		if (operation) {
+			// Запрет подтверждения может быть итогом уже завершённой проверки.
+			checking = valid === 'pending';
+			validatedRevision = valid === true && editor.canEdit ? number : null;
+		}
 	}
 
 	const canConfirm = () =>
@@ -388,6 +394,9 @@ export function createSheetDraft(editor: TemplateEditor) {
 		},
 		get revision() {
 			return revision;
+		},
+		get checking() {
+			return checking;
 		},
 		get validatedRevision() {
 			return validatedRevision;

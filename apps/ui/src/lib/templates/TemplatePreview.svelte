@@ -61,7 +61,7 @@
 		orderId: number | null;
 		revision?: number;
 		termsDraft?: TermsDraft | null;
-		onvalidate?: (revision: number, valid: boolean, cause?: unknown) => void;
+		onvalidate?: SheetDraft['validate'];
 		ondiagnostics?: (diagnostics: readonly CodeDiagnostic[]) => void;
 		/** Только у актов на сервере с поддержкой редактора листа. */
 		onselect?: (region: EditorRegion, revision: number) => void;
@@ -315,7 +315,7 @@
 	$effect(() => {
 		sent = request;
 		failure = null;
-		untrack(() => onvalidate?.(request.revision, false));
+		untrack(() => onvalidate?.(request.revision, 'pending'));
 		queue.request(request);
 		return () => cancelLoading?.();
 	});

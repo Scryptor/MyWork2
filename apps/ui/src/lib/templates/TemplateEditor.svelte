@@ -218,6 +218,7 @@
 	}
 	let propertyPane: HTMLElement;
 	let blockList: ReturnType<typeof BlockList>;
+	let fileMenu: ReturnType<typeof TemplateFileMenu>;
 
 	// The template's undo and redo, outside the fields: in a field the browser undoes what is typed.
 	$effect(() => {
@@ -239,9 +240,7 @@
 		}
 		function escape(e: KeyboardEvent) {
 			if (
-				!sheet ||
-				(!sheet.active && !sheet.starting) ||
-				sheet.saving ||
+				sheet?.saving ||
 				e.repeat ||
 				e.defaultPrevented ||
 				owned.has(e) ||
@@ -255,6 +254,11 @@
 					(!propertyPane.contains(e.target) && !previewPane.contains(e.target)))
 			)
 				return;
+			if (fileMenu?.cancelRead()) {
+				e.preventDefault();
+				return;
+			}
+			if (!sheet || (!sheet.active && !sheet.starting)) return;
 			e.preventDefault();
 			sheet.cancel();
 		}
@@ -577,7 +581,13 @@
 					disabled={!editor.canRedo}
 					onclick={redo}
 				/>
-				<TemplateFileMenu {editor} {compact} {orderId} onmisfit={(m) => (misfit = m)} />
+				<TemplateFileMenu
+					bind:this={fileMenu}
+					{editor}
+					{compact}
+					{orderId}
+					onmisfit={(m) => (misfit = m)}
+				/>
 				{#if presetItems.length > 0}
 					<DropdownMenu items={presetItems} label={t.presets}>
 						{#snippet trigger(props)}

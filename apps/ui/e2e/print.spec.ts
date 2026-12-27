@@ -15,6 +15,7 @@ import {
 	uniqPhone
 } from './support/api';
 import { mod, orderPanel as panelOf } from './support/ui';
+import { pdfPageCount } from './support/pdf';
 
 // Printing from a browser (server of 4173: open mode, every right). A browser prints no document by
 // itself: every one opens in the preview, its pages and «Сохранить PDF» with the server's file name. The
@@ -156,10 +157,6 @@ test('«Печать ▾ → Предпросмотр…» shows the pages, «С
 	await expect(panel).toBeVisible();
 });
 
-/** Pages of a PDF: objects `/Type /Page` (not `/Pages`, the tree, nor `/PageLabel`). */
-const pdfPageCount = (pdf: Buffer) =>
-	pdf.toString('latin1').match(/\/Type\s*\/Page(?![A-Za-z])/g)?.length ?? 0;
-
 test('a two-page document saves only the checked page', async ({ page, request }) => {
 	const m = uniq('M');
 	// Один клиентский экземпляр. У коротких строк фиксированные переносы,
@@ -209,7 +206,7 @@ test('у длинного акта в PDF столько же страниц, с
 	const m = uniq('M');
 	const o = await createOrder(request, {
 		model: m,
-		malfunction: `${m}. ${'Не включается после падения в воду. '.repeat(60)}`
+		malfunction: Array.from({ length: 1_000 }, (_, i) => 'Осмотр' + (i + 1)).join(' ')
 	});
 	const panel = await openPanel(page, m, o.id);
 	await panel.getByRole('button', { name: 'Печать' }).click();
@@ -221,11 +218,18 @@ test('у длинного акта в PDF столько же страниц, с
 	const pages = preview.getByRole('img', { name: /^Страница \d+ из \d+$/ });
 	await expect.poll(() => pages.count()).toBeGreaterThan(1);
 	const count = await pages.count();
+	expect(count % 2).toBe(0);
+	await expect(
+		preview.getByText('Два экземпляра не поместились на одном листе. Листов ' + count)
+	).toBeVisible();
 	await expectPage(preview, `Страница ${count} из ${count}`);
 	const saving = page.waitForEvent('download');
 	await preview.getByRole('button', { name: 'Сохранить PDF' }).click();
 	const pdf = await fs.readFile((await (await saving).path())!);
 	expect(pdfPageCount(pdf)).toBe(count);
+	await expect(page.getByRole('status', { name: 'Уведомления' })).toContainText(
+		'Два экземпляра не поместились на одном листе.'
+	);
 });
 
 test('an issued order has the warranty acts too', async ({ page, request }) => {

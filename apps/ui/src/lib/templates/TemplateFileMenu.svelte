@@ -42,25 +42,23 @@
 
 	// Номер черновика меняется и после отмены. Пока читается файл, можно
 	// выбрать другой заказ, начать правку на листе или в обычных свойствах.
-	const scope = $derived({
-		editor,
-		orderId,
-		template: editor.template,
-		selected: editor.selected,
-		part: editor.selectedPart,
-		revision: editor.sheet?.revision,
-		allowed: editor.canEdit
-	});
+	const owner = $derived({ editor, orderId, allowed: editor.canEdit });
+	// Экспорт относится ко всему бланку. Только при открытии чужого файла
+	// выбор другой строки или блока прерывает замену текущего листа.
+	const model = $derived({ owner, template: editor.template, revision: editor.sheet?.revision });
+	const scope = $derived({ editor, model, selected: editor.selected, part: editor.selectedPart });
 	type Scope = typeof scope;
 	let picked: Scope | null = null;
 	let resume = $state.raw<Scope | null>(null);
-	let reading: { source: Scope; controller: AbortController } | null = null;
+	let reading = $state.raw<{ source: Scope; controller: AbortController } | null>(null);
 	function current(ed: TemplateEditor) {
 		return !closed && editor === ed && ed.current && ed.canEdit;
 	}
-	function cancelRead() {
-		reading?.controller.abort();
+	export function cancelRead() {
+		if (!reading) return false;
+		reading.controller.abort();
 		reading = null;
+		return true;
 	}
 	$effect(() => {
 		const source = scope;
@@ -74,10 +72,10 @@
 	});
 
 	// Повтор из уведомления проходит тот же вопрос о незаконченной правке.
-	function exchange(ed: TemplateEditor, action: (source: Scope) => void) {
-		if (!current(ed)) return;
-		ed.transition(() => {
-			if (!current(ed)) return;
+	function exchange(action: (source: Scope) => void, target = owner) {
+		if (target !== owner || !current(target.editor)) return;
+		target.editor.transition(() => {
+			if (target !== owner || !current(target.editor)) return;
 			cancelRead();
 			action(scope);
 		});
@@ -85,7 +83,7 @@
 
 	async function download(source: Scope) {
 		const ed = source.editor;
-		const active = () => current(ed) && source === scope;
+		const active = () => current(ed) && source.model === model;
 		try {
 			const saved = await ed.flush();
 			if (!active()) return;
@@ -93,7 +91,11 @@
 				toast.show({
 					message: ru.save.failed,
 					tone: 'danger',
-					action: { label: ru.common.retry, run: () => exchange(ed, download) }
+					action: {
+						label: ru.common.retry,
+						// Явный повтор берёт актуальный бланк того же заказа.
+						run: () => exchange(download, source.model.owner)
+					}
 				});
 				return;
 			}
@@ -208,8 +210,8 @@
 	}
 
 	const items = $derived<MenuItem[]>([
-		{ label: t.saveFile, icon: Download, onselect: () => exchange(editor, download) },
-		{ label: t.loadFile, icon: Upload, onselect: () => exchange(editor, chooseFile) },
+		{ label: t.saveFile, icon: Download, onselect: () => exchange(download) },
+		{ label: t.loadFile, icon: Upload, onselect: () => exchange(chooseFile) },
 		...(legacy === null
 			? []
 			: [
@@ -234,6 +236,10 @@
 		{/if}
 	{/snippet}
 </DropdownMenu>
+{#if reading}
+	<span role="status">{t.fileReading}</span>
+	<Button size="sm" shortcut="Escape" onclick={cancelRead}>{t.cancelFileRead}</Button>
+{/if}
 <input
 	bind:this={input}
 	type="file"

@@ -1,7 +1,9 @@
+import type { DocumentPages } from '$api/DocumentPages';
 import fs from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
 import { createOrder, sessionToken, uniq } from './support/api';
 import { signInAdmin, submitLogin } from './support/ui';
+import { pdfPageCount } from './support/pdf';
 
 // «Печать ▾» of the selection bar (server of 4173, open mode). A browser prints nothing itself: the menu
 // has only «Сохранить PDF», which gives one file with a sticker of each selected order. The core tests pin
@@ -112,4 +114,40 @@ test.describe('смена сеанса при сохранении пачки', 
 			expect(downloads).toEqual([]);
 		});
 	}
+});
+
+test('в общем PDF один длинный акт даёт одно предупреждение о переносе', async ({
+	page,
+	request
+}) => {
+	const marker = uniq('Пачка');
+	const long = await createOrder(request, { model: marker, malfunction: 'осмотр '.repeat(1_000) });
+	const short = await createOrder(request, { model: marker });
+	const raster = await request.get(
+		'/api/v1/orders/' + long.id + '/documents/intake_act?format=png'
+	);
+	await expect(raster).toBeOK();
+	const pages = (await raster.json()) as DocumentPages;
+	expect(pages.split_acts).toBe(1);
+	expect(pages.pages.length).toBeGreaterThan(1);
+	await page.goto('/orders?q=' + encodeURIComponent(marker) + '&chips=all');
+	const grid = page.getByRole('grid', { name: 'Заказы' });
+	for (const { id } of [long, short]) {
+		await expect(grid.getByRole('gridcell', { name: String(id), exact: true })).toBeVisible();
+	}
+	await grid.getByRole('checkbox', { name: 'Выбрать все видимые' }).click();
+	const bar = page.getByRole('region', { name: 'Выбранные строки' });
+	await expect(bar).toContainText('Выбрано 2');
+	await bar.getByRole('button', { name: 'Печать' }).click();
+	const pending = page.waitForResponse((response) =>
+		response.url().endsWith('/api/v1/documents/intake_act/batch')
+	);
+	const download = page.waitForEvent('download');
+	await page.getByRole('menuitem', { name: 'Акт приёма', exact: true }).click();
+	expect((await pending).headers()['x-mw-split-acts']).toBe('1');
+	const pdf = await fs.readFile(await (await download).path());
+	expect(pdfPageCount(pdf)).toBe(pages.pages.length + 1);
+	await expect(
+		page.getByRole('status', { name: 'Уведомления' }).getByText(/Актов с переносом — 1/)
+	).toHaveCount(1);
 });

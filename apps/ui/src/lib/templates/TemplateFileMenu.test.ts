@@ -372,3 +372,119 @@ it.each(['заказ', 'блок'] as const)('смена цели прерыва
 	expect(onmisfit).not.toHaveBeenCalled();
 	expect(toast.items).toHaveLength(0);
 });
+
+it.each(['сохранение', 'скачивание', 'повтор'] as const)(
+	'выбор на том же листе не отменяет экспорт — %s',
+	async (stage) => {
+		const { editor } = openAct();
+		const saved = Promise.withResolvers<boolean>();
+		const downloaded = Promise.withResolvers<{ blob: Blob; filename: string }>();
+		const blob = new Blob(['{}']);
+		const flush = vi.spyOn(editor, 'flush');
+		if (stage === 'сохранение') flush.mockReturnValueOnce(saved.promise);
+		if (stage === 'повтор') flush.mockResolvedValueOnce(false);
+		exportFile.mockReturnValueOnce(downloaded.promise);
+		await menu('Сохранить в файл…');
+		if (stage === 'повтор') {
+			const retry = toast.items.find(({ action }) => action?.label === 'Повторить')!.action!;
+			await retry.run();
+		}
+		if (stage !== 'сохранение') await waitFor(() => expect(exportFile).toHaveBeenCalledOnce());
+		editor.select([0], { part: 'text', row: null });
+		saved.resolve(true);
+		downloaded.resolve({ blob, filename: 'акт.mwtemplate' });
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(download).toHaveBeenCalledExactlyOnceWith('акт.mwtemplate', blob);
+	}
+);
+
+it.each(['заказ', 'новая правка', 'другая версия', 'нет прав'] as const)(
+	'запоздавший файл не предлагается после смены контекста — %s',
+	async (target) => {
+		let allowed = true;
+		const { editor, view, move, template } = openAct({ can: () => allowed });
+		const pending = Promise.withResolvers<{ blob: Blob; filename: string }>();
+		exportFile.mockReturnValueOnce(pending.promise);
+		await menu('Сохранить в файл…');
+		await waitFor(() => expect(exportFile).toHaveBeenCalledOnce());
+		if (target === 'заказ') await view.rerender({ orderId: 7 });
+		else if (target === 'новая правка') await move();
+		else if (target === 'другая версия') editor.edit({ ...template, font_size_pt: 13 });
+		else allowed = false;
+		pending.resolve({ blob: new Blob(['{}']), filename: 'старый.mwtemplate' });
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(download).not.toHaveBeenCalled();
+		expect(toast.items).toHaveLength(0);
+	}
+);
+
+it('повтор экспорта из уведомления после смены заказа не скачивает другой документ', async () => {
+	const { editor, view } = openAct();
+	vi.spyOn(editor, 'flush').mockResolvedValueOnce(false);
+	exportFile.mockResolvedValue({ blob: new Blob(['{}']), filename: 'новый.mwtemplate' });
+	await menu('Сохранить в файл…');
+	const retry = toast.items.find(({ action }) => action?.label === 'Повторить')!.action!;
+	await view.rerender({ orderId: 8 });
+	await retry.run();
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	expect(exportFile).not.toHaveBeenCalled();
+	expect(download).not.toHaveBeenCalled();
+});
+
+it.each(['чтение', 'сбой чтения', 'разбор', 'сохранение'] as const)(
+	'кнопка отменяет открытие файла до появления черновика — %s',
+	async (stage) => {
+		const { editor, load, draft, template, writes } = openAct();
+		const text = Promise.withResolvers<string>();
+		const parsed = Promise.withResolvers<Template>();
+		const saved = Promise.withResolvers<boolean>();
+		const flush = vi.spyOn(editor, 'flush').mockReturnValueOnce(saved.promise);
+		importFile.mockReturnValueOnce(parsed.promise);
+		const local = stage === 'чтение' || stage === 'сбой чтения';
+		if (!local) text.resolve('{}');
+		if (stage === 'сохранение') parsed.resolve({ ...template, font_size_pt: 15 });
+		await load(() => text.promise);
+		if (!local) await waitFor(() => expect(importFile).toHaveBeenCalledOnce());
+		if (stage === 'сохранение') await waitFor(() => expect(flush).toHaveBeenCalledOnce());
+		const cancel = screen.getByRole('button', { name: /Отменить открытие/ });
+		await userEvent.click(cancel);
+		if (!local) expect((importFile.mock.calls[0]![2] as AbortSignal).aborted).toBe(true);
+		if (stage === 'сбой чтения') text.reject(new Error('Ошибка после отмены'));
+		else text.resolve('{}');
+		parsed.resolve({ ...template, font_size_pt: 15 });
+		saved.resolve(true);
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		if (local) expect(importFile).not.toHaveBeenCalled();
+		expect(cancel).not.toBeInTheDocument();
+		expect(draft.active).toBe(false);
+		expect(editor.template).toEqual(template);
+		expect(writes).toEqual([]);
+		expect(toast.items).toHaveLength(0);
+	}
+);
+
+it.each(['save', 'discard'] as const)(
+	'повтор экспорта после сохранения в свойствах учитывает новый черновик — %s',
+	async (decision) => {
+		const { editor, draft, template, writes } = openAct();
+		vi.spyOn(editor, 'flush').mockResolvedValueOnce(false);
+		await menu('Сохранить в файл…');
+		const retry = toast.items.find(({ action }) => action?.label === 'Повторить')!.action!;
+		const fromProperties = { ...template, font_size_pt: 11 };
+		editor.edit(fromProperties);
+		expect(await editor.flush()).toBe(true);
+		expect(writes).toEqual([fromProperties]);
+		expect(await draft.begin([0])).toBe(true);
+		const fromSheet = { ...template, font_size_pt: 12 };
+		draft.stage(fromSheet);
+		draft.validate(draft.revision, true);
+		exportFile.mockResolvedValueOnce({ blob: new Blob(['{}']), filename: 'акт.mwtemplate' });
+		await retry.run();
+		expect(draft.asking).toBe(true);
+		expect(exportFile).not.toHaveBeenCalled();
+		draft.decide(decision);
+		await waitFor(() => expect(download).toHaveBeenCalledOnce());
+		expect(editor.template).toEqual(decision === 'save' ? fromSheet : fromProperties);
+		expect(writes).toEqual(decision === 'save' ? [fromProperties, fromSheet] : [fromProperties]);
+	}
+);

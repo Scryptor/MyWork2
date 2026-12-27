@@ -34,7 +34,7 @@ pub fn landscape_act(kind: DocumentKind) -> Option<Template> {
     // Обводка Typst центрируется на границе блока. Половина 0,6 пт — 0,106 мм.
     title.print.get_or_insert_default().left_mm = Some(0.11);
     title.print.get_or_insert_default().right_mm = Some(0.11);
-    let mut blocks = vec![header(), title];
+    let mut blocks = vec![header(kind), title];
     let (fault, terms) = match group {
         TermsGroup::Intake => {
             let mut rows = vec![row(
@@ -162,7 +162,7 @@ fn picture(body: BlockBody, x_mm: f32, width_mm: f32) -> Block {
     block
 }
 
-fn header() -> Block {
+fn header(kind: DocumentKind) -> Block {
     let mut name = spaced(text("{фирма.название}", Some(11.0), true, Align::Left), 1.0);
     name.print.get_or_insert_default().before_mm = Some(0.7);
     let firm = vec![
@@ -176,17 +176,19 @@ fn header() -> Block {
         ),
         spaced(both(BlockBody::CopyLabel { align: Align::Left }), 0.9),
     ];
-    let images = vec![
-        picture(
-            BlockBody::Logo {
-                width_mm: 17.0,
-                height_mm: 17.0,
-                align: Align::Left,
-            },
-            0.0,
-            17.0,
-        ),
-        picture(
+    let mut images = vec![picture(
+        BlockBody::Logo {
+            width_mm: 17.0,
+            height_mm: 17.0,
+            align: Align::Left,
+        },
+        0.0,
+        17.0,
+    )];
+    // У пустого бланка нет заказа. Даже невидимый блок занимал бы место
+    // при проверке нового положения QR-кода.
+    if kind != DocumentKind::BlankIntakeAct {
+        images.push(picture(
             BlockBody::Barcode {
                 height_mm: 12.0,
                 digits: true,
@@ -196,18 +198,18 @@ fn header() -> Block {
             },
             78.5,
             40.0,
-        ),
-        picture(
-            BlockBody::Qr {
-                link: "{ссылка.yandex_maps}".into(),
-                size_mm: 17.0,
-                caption: String::new(),
-                align: Align::Right,
-            },
-            121.5,
-            17.0,
-        ),
-    ];
+        ));
+    }
+    images.push(picture(
+        BlockBody::Qr {
+            link: "{ссылка.yandex_maps}".into(),
+            size_mm: 17.0,
+            caption: String::new(),
+            align: Align::Right,
+        },
+        121.5,
+        17.0,
+    ));
     let mut block = spaced(
         both(BlockBody::Columns {
             columns: vec![firm, images],

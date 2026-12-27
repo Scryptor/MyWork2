@@ -68,7 +68,7 @@
 			<span role="alert">{draft.error}</span>
 		{:else if draft.saving}
 			<span role="status">{ru.save.saving}</span>
-		{:else if !draft.canConfirm && canEdit}
+		{:else if (draft.starting || draft.checking) && canEdit}
 			<span role="status">{t.sheetChecking}</span>
 		{/if}
 	</div>
