@@ -17,6 +17,8 @@ type Decision = 'save' | 'discard' | 'stay';
 type Conflict =
 	{ mode: 'template'; version: number; theirs: Template } | { mode: 'terms'; theirs: TermsValue };
 type Operation = {
+	originPath: BlockPath;
+	temporaryBand: number | null;
 	path: BlockPath;
 	part: SheetPart | null;
 	baseVersion: number;
@@ -95,6 +97,8 @@ export function createSheetDraft(editor: TemplateEditor) {
 			if (!(await editor.flush()) || !ready()) return false;
 			const version = editor.version;
 			const base = {
+				originPath: Object.freeze(at),
+				temporaryBand: null,
 				path: Object.freeze(at),
 				part,
 				baseVersion: version,
@@ -128,11 +132,17 @@ export function createSheetDraft(editor: TemplateEditor) {
 	}
 
 	const editable = () => current() && editor.canEdit && !saving && !question;
-	function stage(next: Template, path?: BlockPath, part?: SheetPart | null) {
+	function stage(
+		next: Template,
+		path?: BlockPath,
+		part?: SheetPart | null,
+		temporaryBand = operation?.temporaryBand ?? null
+	) {
 		if (operation?.mode !== 'template' || !editable() || next.kind !== editor.kind) return;
 		operation = {
 			...operation,
 			template: freeze(structuredClone(next)),
+			temporaryBand,
 			path: path ? Object.freeze([...path]) : operation.path,
 			part: part === undefined ? operation.part : part
 		};
@@ -275,6 +285,13 @@ export function createSheetDraft(editor: TemplateEditor) {
 		},
 		get path() {
 			return operation?.path ?? null;
+		},
+		// Временная привязка относится к одному черновику, в шаблон не попадает.
+		get originPath() {
+			return operation?.originPath;
+		},
+		get temporaryBand() {
+			return operation?.temporaryBand ?? null;
 		},
 		get selectedPart() {
 			return operation?.part ?? null;

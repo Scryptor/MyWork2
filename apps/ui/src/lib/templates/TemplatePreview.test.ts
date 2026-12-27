@@ -10,6 +10,7 @@ import type { DocumentPages } from '$api/DocumentPages';
 import { ApiError } from '#lib/api/client.js';
 import { editorOf, templateOf } from './editor-fixtures.test-helper.js';
 import TemplatePreview from './TemplatePreview.svelte';
+import { createSheetDraft } from './sheet-draft.svelte.js';
 
 const previewTemplate = vi.hoisted(() => vi.fn());
 vi.mock('#lib/api/document-templates.js', async (original) => ({
@@ -683,4 +684,77 @@ it('закрытие до предела ожидания тихо отменя�
 	expect(vi.getTimerCount()).toBe(0);
 	expect(props.onvalidate).not.toHaveBeenCalled();
 	expect(previewTemplate).toHaveBeenCalledTimes(1);
+});
+
+it('стрелка в фокусе соседней кнопки не сдвигает прежнее выделение', async () => {
+	const { finish } = pngs();
+	const props = interactive();
+	const selected = page.regions[0]!;
+	const other = {
+		...selected,
+		part: 'signature_right' as const,
+		rect_mm: { ...selected.rect_mm, x: 110 }
+	};
+	previewTemplate.mockResolvedValueOnce(response({ ...page, regions: [selected, other] }));
+	const editor = editorOf(signed);
+	const draft = createSheetDraft(editor);
+	const begin = vi.spyOn(draft, 'begin');
+	render(TemplatePreview, { ...props, selected, draft }, { wrapper: Tooltip.Provider });
+	await vi.advanceTimersByTimeAsync(400);
+	await finish(0);
+	const button = screen.getByRole('button', { name: /Подпись справа/ });
+	button.focus();
+	await fireEvent.keyDown(button, { key: 'ArrowLeft' });
+	expect(begin).not.toHaveBeenCalled();
+	expect(button).toHaveFocus();
+	draft.dispose();
+	editor.dispose();
+});
+
+it('ошибка 422 шага восстанавливает снимок и ждёт проверку новой карты', async () => {
+	const { finish } = pngs();
+	const selected = page.regions[0]!;
+	const editor = editorOf(signed);
+	const draft = createSheetDraft(editor);
+	editor.select([0], { part: selected.part, row: selected.row });
+	expect(await draft.begin([0])).toBe(true);
+	const prior = draft.template;
+	const error = new ApiError(422, 'validation', 'Не помещается', {
+		code: 'validation',
+		message: 'Не помещается',
+		fields: [{ field: 'blocks.0.print', code: 'no_room', message: 'Уменьшите отступы' }],
+		current_version: null,
+		permission: null,
+		retry_after_secs: null,
+		diagnostics: []
+	});
+	previewTemplate
+		.mockResolvedValueOnce(response(page))
+		.mockRejectedValueOnce(error)
+		.mockResolvedValueOnce(response(page));
+	const current = () => ({ revision: draft.revision, template: draft.template });
+	const { rerender } = render(
+		TemplatePreview,
+		{ ...interactive(), ...current(), selected, draft, onvalidate: draft.validate },
+		{ wrapper: Tooltip.Provider }
+	);
+	await vi.advanceTimersByTimeAsync(400);
+	await finish(0);
+	const button = screen.getByRole('button', { name: /Подпись слева/ });
+	button.focus();
+	await fireEvent.keyDown(button, { key: 'ArrowDown' });
+	expect(draft.template).not.toEqual(prior);
+	await rerender(current());
+	await vi.advanceTimersByTimeAsync(400);
+	expect(draft.template).toEqual(prior);
+	expect(draft.placementError).toContain('Уменьшите отступы');
+	expect(draft.canConfirm).toBe(false);
+	await rerender(current());
+	expect(screen.queryByRole('button', { name: /Подпись слева/ })).toBeNull();
+	await vi.advanceTimersByTimeAsync(400);
+	await finish(1);
+	expect(screen.getByRole('button', { name: /Подпись слева/ })).toBeVisible();
+	expect(draft.canConfirm).toBe(false);
+	draft.dispose();
+	editor.dispose();
 });

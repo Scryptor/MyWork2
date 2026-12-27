@@ -4337,6 +4337,8 @@ export const ru = {
 		sheetTable: 'Вся таблица',
 		sheetStep: 'Перетащите элемент или сдвиньте стрелками на 0,5 мм. С Shift шаг 1 мм.',
 		sheetRowStep: 'Перетащите строку или переместите её стрелками вверх и вниз.',
+		sheetRestored: (reason: string) =>
+			reason + ' Возвращено предыдущее положение. Выберите другое место.',
 		sheetMoveUnsupported: 'Здесь элемент разместить нельзя. Выберите другое место.',
 		sheetPosition: (x: string, y: string) => `От края экземпляра ${x} мм, от верха участка ${y} мм`,
 		sheetArrows: {

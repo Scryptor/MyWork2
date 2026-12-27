@@ -311,18 +311,164 @@ it('стрелки пересекают разрыв таблицы, счита�
 	const third = { ...page, regions: [cell(4, 6)] };
 	const pages = [first, second, third];
 	const from = cell(3, 6);
-	expect(destinationFor(original, second, from, { dx: 0, dy: -0.5 }, true, -1, pages)).toEqual({
+	expect(destinationFor(original, second, from, { dx: 0, dy: -0.5 }, true, [-0.5], pages)).toEqual({
 		type: 'row',
 		index: 0
 	});
-	expect(destinationFor(original, first, cell(0, 192), { dx: 0, dy: 1 }, true, 2, pages)).toEqual({
+	expect(
+		destinationFor(original, first, cell(0, 192), { dx: 0, dy: 1 }, true, [0.5, 0.5], pages)
+	).toEqual({
 		type: 'row',
 		index: 4
 	});
-	expect(destinationFor(original, third, cell(4, 6), { dx: 0, dy: -0.5 }, true, -1, pages)).toEqual(
-		{
-			type: 'row',
-			index: 3
-		}
+	expect(
+		destinationFor(original, third, cell(4, 6), { dx: 0, dy: -0.5 }, true, [-0.5], pages)
+	).toEqual({
+		type: 'row',
+		index: 3
+	});
+});
+
+it.each([
+	[0.5, [-0.5, -0.5], 0, 0],
+	[1, [-1, -0.5], 0, 0],
+	[1, [-0.5, -1], 1, 0],
+	[0.25, [-0.5, -1], 0, 0],
+	[0.5, [-0.5, -0.5, 1], 0, 1]
+] as const)(
+	'серия при отступе %s с шагами %j даёт тот же результат, что отдельные шаги',
+	(before, steps, index, after) => {
+		const model = structuredClone(original);
+		model.blocks[1]!.print!.before_mm = before;
+		const delta = { dx: 0, dy: steps.reduce((n: number, d) => n + d, 0) };
+		const dest = destinationFor(model, page, heading, delta, true, steps);
+		const moved = success(moveOnSheet(model, heading, dest));
+		expect(moved.path).toEqual([index]);
+		expect(moved.model.blocks[index]?.print?.before_mm ?? 0).toBe(after);
+	}
+);
+
+it('при подъёме выше соседа мышью полностью расходует даже дробный отступ', () => {
+	const model = structuredClone(original);
+	model.blocks[1]!.print!.before_mm = 0.25;
+	const dest = destinationFor(model, page, heading, { dx: 0, dy: -14 }, false);
+	const moved = success(moveOnSheet(model, heading, dest));
+	expect(moved.path).toEqual([0]);
+	expect(moved.model.blocks[0]?.print?.before_mm ?? 0).toBe(0);
+});
+
+it('защитные штрихи, цифры и подпись QR занимают место даже при скрытой картинке', () => {
+	const place = (model: Template, y_mm: number) =>
+		moveOnSheet(model, code, { type: 'picture', band: 0, x_mm: 116.5, y_mm });
+	expect(place(original, 13)).toEqual({ ok: false, reason: 'overlap' });
+	expect(place(original, 15.9)).toEqual({ ok: false, reason: 'overlap' });
+	expect(place(original, 16).ok).toBe(true);
+	const t = structuredClone(original);
+	const b = blockAt(t, [0, 1, 0])!.body;
+	if (b.type !== 'barcode') throw Error();
+	b.digits = false;
+	expect(place(t, 13)).toEqual({ ok: false, reason: 'overlap' });
+	expect(place(t, 13.7).ok).toBe(true);
+	const q = blockAt(t, code.path)!.body;
+	if (q.type !== 'qr') throw Error();
+	q.caption = 'Подпись';
+	const at = { ...code, path: [0, 1, 0], rect_mm: { x: 231, y: 6, width: 38, height: 13.6 } };
+	expect(moveOnSheet(t, at, { type: 'picture', band: 0, x_mm: 90, y_mm: 20 })).toEqual({
+		ok: false,
+		reason: 'overlap'
+	});
+	expect(moveOnSheet(t, at, { type: 'picture', band: 0, x_mm: 90, y_mm: 20.3 }).ok).toBe(true);
+});
+it('ограничивает QR шириной слота как у подвижного рисунка, так и у соседа', () => {
+	const t = structuredClone(original);
+	const q = blockAt(t, code.path)!.body;
+	if (q.type !== 'qr') throw Error();
+	q.size_mm = 40;
+	const logo: Block = {
+		...newBlock('logo'),
+		body: { type: 'logo', width_mm: 17, height_mm: 17, align: 'left' },
+		print: { ...plain, picture: { x_mm: 121.5, y_mm: 25, width_mm: 17 } }
+	};
+	const list = t.blocks[0]!.body;
+	if (list.type !== 'columns') throw Error();
+	list.columns[1]![0] = logo;
+	expect(moveOnSheet(t, code, { type: 'picture', band: 0, x_mm: 121, y_mm: 0 }).ok).toBe(true);
+	expect(
+		moveOnSheet(t, { ...code, path: [0, 1, 0] }, { type: 'picture', band: 0, x_mm: 121, y_mm: 25 })
+			.ok
+	).toBe(true);
+});
+it('вертикальное движение не округляет неизменную горизонтальную координату у границы', () => {
+	const t = structuredClone(original);
+	blockAt(t, code.path)!.print!.picture = { x_mm: 121.475, y_mm: 0, width_mm: 17.025 };
+	const dest = destinationFor(t, page, code, { dx: 0, dy: 0.5 }, true);
+	const moved = success(moveOnSheet(t, code, dest));
+	expect(blockAt(moved.model, code.path)?.print?.picture).toEqual({
+		x_mm: 121.475,
+		y_mm: 0.5,
+		width_mm: 17.025
+	});
+});
+
+it('временный участок до исходного места удаляется при возврате, пользовательские участки не исчезают', () => {
+	const start = structuredClone(original);
+	start.blocks.unshift(band());
+	const first = { ...code, path: [1, 1, 1] };
+	const moved = success(
+		moveOnSheet(start, first, { type: 'picture', band: 1, create: true, x_mm: 12, y_mm: 0 })
 	);
+	expect(moved.path).toEqual([1, 1, 0]);
+	const temp = { ...code, path: [...moved.path] };
+	const back = success(
+		moveOnSheet(moved.model, temp, {
+			type: 'picture',
+			band: 2,
+			x_mm: 121.5,
+			y_mm: 0,
+			temporaryBand: 1
+		})
+	);
+	expect(back.path).toEqual(first.path);
+	expect(back.model).toEqual(start);
+	const other = success(
+		moveOnSheet(moved.model, temp, {
+			type: 'picture',
+			band: 4,
+			create: true,
+			x_mm: 10,
+			y_mm: 1,
+			temporaryBand: 1
+		})
+	);
+	expect(other.path).toEqual([3, 1, 0]);
+	expect(other.model.blocks).toHaveLength(start.blocks.length + 1);
+	expect(other.model.blocks.at(-1)).toEqual(start.blocks.at(-1));
+	const preexisting = success(
+		moveOnSheet(moved.model, temp, { type: 'picture', band: 2, x_mm: 121.5, y_mm: 0 })
+	);
+	expect(preexisting.model.blocks).toHaveLength(moved.model.blocks.length);
+});
+
+it('возврат первого из двух рисунков восстанавливает его исходный индекс и всю модель', () => {
+	const path = [0, 1, 0];
+	const target = { ...code, path, rect_mm: { x: 231, y: 6, width: 38, height: 16 } };
+	const away = success(
+		moveOnSheet(original, target, { type: 'picture', band: 0, create: true, x_mm: 8, y_mm: 2 })
+	);
+	const back = success(
+		moveOnSheet(
+			away.model,
+			{ ...target, path: [...away.path] },
+			{
+				type: 'picture',
+				band: 1,
+				x_mm: 78.5,
+				y_mm: 0,
+				origin: path,
+				temporaryBand: 0
+			}
+		)
+	);
+	expect(back.path).toEqual(path);
+	expect(back.model).toEqual(original);
 });

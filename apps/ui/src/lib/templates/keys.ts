@@ -91,7 +91,13 @@ export function createBlockKeys() {
 		 * `after` is `before` with the block at `from` moved to `to` (`moveBlock`): the block keeps its key
 		 * wherever it goes, and the other rows keep theirs, in a list of the same length too.
 		 */
-		moved(before: Template, after: Template, from: BlockPath, to: BlockPath): void {
+		moved(
+			before: Template,
+			after: Template,
+			from: BlockPath,
+			to: BlockPath,
+			removedBand = false
+		): void {
 			const { top, columns } = copyOf(before);
 			const at = (list: unknown[], i: number) => Math.max(0, Math.min(i, list.length));
 			let key: number | undefined;
@@ -103,6 +109,10 @@ export function createBlockKeys() {
 				key = columns[from[0]!]?.[from[1]!]?.splice(from[2]!, 1)[0];
 			}
 			if (key === undefined) return;
+			if (removedBand) {
+				top.splice(from[0]!, 1);
+				columns.splice(from[0]!, 1);
+			}
 			if (to.length === 1) {
 				const i = at(top, to[0]!);
 				top.splice(i, 0, key);

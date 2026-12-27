@@ -17,6 +17,7 @@
 		enabled,
 		onselect,
 		ondrag,
+		onhold,
 		oncancel,
 		guide = null,
 		template,
@@ -29,6 +30,7 @@
 		enabled: boolean;
 		onselect: (region: EditorRegion) => void;
 		ondrag?: (region: EditorRegion, delta: Delta, drop: boolean) => void;
+		onhold?: (active: boolean) => void;
 		oncancel?: () => void;
 		guide?: SheetGuide | null;
 		template?: Template;
@@ -115,12 +117,17 @@
 		if (movesTable(target)) target = tableRegion(page, target) ?? target;
 		const button = event.currentTarget as HTMLButtonElement;
 		button.setPointerCapture(event.pointerId);
+		onhold?.(true);
 		pointer = {
 			id: event.pointerId,
 			target,
 			origin: toSheetPoint(event.clientX, event.clientY, image.getBoundingClientRect(), page),
 			moving: false
 		};
+	}
+	function release() {
+		pointer = null;
+		onhold?.(false);
 	}
 	function move(event: PointerEvent, drop: boolean) {
 		if (!pointer || event.pointerId !== pointer.id) return;
@@ -129,19 +136,18 @@
 		const point = toSheetPoint(event.clientX, event.clientY, image.getBoundingClientRect(), page);
 		const delta = { dx: point.x - origin.x, dy: point.y - origin.y, point };
 		if (!pointer.moving && Math.hypot(delta.dx, delta.dy) < 0.1) {
-			if (drop) pointer = null;
+			if (drop) release();
 			return;
 		}
 		pointer.moving = true;
 		skipClick = true;
-		if (drop) pointer = null;
+		if (drop) release();
 		ondrag(target, delta, drop);
 	}
 	function cancel(event?: PointerEvent) {
-		if (!pointer || (event && event.pointerId !== pointer.id && event.type !== 'pointercancel'))
-			return;
+		if (!pointer || (event && event.pointerId !== pointer.id)) return;
 		if (pointer.moving) oncancel?.();
-		pointer = null;
+		release();
 	}
 	onDestroy(cancel);
 </script>

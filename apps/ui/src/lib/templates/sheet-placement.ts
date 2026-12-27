@@ -96,10 +96,16 @@ function pictureDestination(
 		model.layout === 'two_per_a4' &&
 		page.regions.some((r) => r.role === 'service') &&
 		target.role === 'client';
-	const x_mm = mm((pos?.x_mm ?? rect.x - left - (pairedX ? width + 8 : 0)) + dx);
+	const x_mm =
+		pos && !dx ? pos.x_mm : mm((pos?.x_mm ?? rect.x - left - (pairedX ? width + 8 : 0)) + dx);
 	const y = rect.y + dy;
 	const start = top + (pairedY ? height + 8 : 0);
-	const same = { type: 'picture' as const, band: path[0]!, x_mm, y_mm: mm((pos?.y_mm ?? 0) + dy) };
+	const same = {
+		type: 'picture' as const,
+		band: path[0]!,
+		x_mm,
+		y_mm: pos && !dy ? pos.y_mm : mm((pos?.y_mm ?? 0) + dy)
+	};
 	if (y < start - 0.05 || y + rect.height > start + height + 0.05) return { ...same, y_mm: -1 };
 	if (!dy && pos) return same;
 	// Цель выбирает указатель. Область большого блока не должна оказаться
@@ -138,7 +144,7 @@ export function destinationFor(
 	target: EditorRegion,
 	delta: Delta,
 	keyboard: boolean,
-	rowSteps = Math.sign(delta.dy),
+	verticalSteps: readonly number[] = [delta.dy],
 	pages: EditorPage[] = [page]
 ): SheetDestination {
 	const { path, row } = target;
@@ -153,6 +159,7 @@ export function destinationFor(
 		}
 		const rows = [...indices].sort((a, b) => a - b);
 		const source = rows.indexOf(row);
+		const rowSteps = verticalSteps.reduce((count, n) => count + Math.sign(n), 0);
 		const at = Math.max(0, Math.min(rows.length - 1, source + rowSteps));
 		return { type: 'row', index: source < 0 ? row : rows[at]! };
 	}
@@ -187,19 +194,20 @@ export function destinationFor(
 				? { type: 'flow', index, dx, dy, outside: true }
 				: { type: 'row', index, outside: true };
 	}
+	if (keyboard) {
+		// Шаг с Shift может целиком израсходовать отступ. Следующий шаг
+		// поднимает блок на одно место независимо от времени ответа сервера.
+		let before = block?.print?.before_mm ?? 0;
+		let at = source;
+		for (const step of verticalSteps) {
+			if (step < 0 && before === 0) at = Math.max(0, at - 1);
+			else if (step) before = Math.max(0, Math.round((before + step) * 1000) / 1000);
+		}
+		return { type: 'flow', index: list[at]?.index ?? index, dx, dy, before_mm: before };
+	}
 	let to = index;
 	if (dy < 0) {
-		const before = block?.print?.before_mm ?? 0;
-		const prior = list.slice(0, source);
-		// Последний шаг, сокращающий отступ, не меняет порядок. Со
-		// следующего шага идём по видимым соседям в исходной колонке.
-		const steps = Math.abs(rowSteps);
-		const used = before > 0 ? Math.ceil((before * steps) / Math.abs(dy)) : 0;
-		const hit = keyboard
-			? steps > used
-				? prior[Math.max(0, prior.length - steps + used)]
-				: undefined
-			: prior.find((b) => y < end(b.rect));
+		const hit = list.slice(0, source).find((b) => y < end(b.rect));
 		to = hit?.index ?? index;
 	} else if (dy > 0) {
 		const hit = list.slice(source + 1).findLast((b) => y > b.rect.y);

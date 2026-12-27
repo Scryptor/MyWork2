@@ -683,3 +683,17 @@ it('неверное положение исключает запись пред
 	expect(draft.placementError).toBeNull();
 	expect(ed.template).toBe(original);
 });
+
+it('признак временного участка принадлежит одной правке и переживает изменение свойств', async () => {
+	const { draft } = open();
+	expect(await draft.begin([0])).toBe(true);
+	expect(draft.temporaryBand).toBeNull();
+	draft.stage(moved(3), [0], null, 0);
+	expect(draft.temporaryBand).toBe(0);
+	draft.stage(moved(2));
+	expect(draft.temporaryBand).toBe(0);
+	draft.cancel();
+	expect(draft.temporaryBand).toBeNull();
+	expect(await draft.begin([0])).toBe(true);
+	expect(draft.temporaryBand).toBeNull();
+});

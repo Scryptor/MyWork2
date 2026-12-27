@@ -141,3 +141,25 @@ it('рисунок сохраняет ключ при переносе с лис
 	expect(after.columns[2]?.[1]).toEqual([]);
 	expect(keys.of(initial)).toEqual(original);
 });
+
+it('при удалении временного участка ключи остальных блоков и самого рисунка сохраняются', () => {
+	const keys = createBlockKeys();
+	const image: Block = {
+		copies: 'both',
+		body: { type: 'logo', width_mm: 17, height_mm: 17, align: 'left' },
+		print: { band: false, keep_next: false, picture: { x_mm: 0, y_mm: 0, width_mm: 17 } }
+	};
+	const band = (images: Block[]): Block => ({
+		copies: 'both',
+		body: { type: 'columns', columns: [[], images], gap_mm: 2 },
+		print: { band: true, keep_next: false }
+	});
+	const before = { ...T, blocks: [band([]), band([image]), text('Акт'), band([])] };
+	const original = keys.of(before);
+	const back = { ...T, blocks: [band([]), text('Акт'), band([image])] };
+	keys.moved(before, back, [1, 1, 0], [2, 1, 0], true);
+	const result = keys.of(back);
+	expect(result.top).toEqual(original.top.toSpliced(1, 1));
+	expect(result.columns[2]?.[1]).toEqual(original.columns[1]?.[1]);
+	expect(result.columns[0]).toEqual(original.columns[0]);
+});

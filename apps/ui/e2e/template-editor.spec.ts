@@ -1866,4 +1866,207 @@ test.describe('перемещение на листе', () => {
 		expect(writes).toHaveLength(0);
 		expect((await fetchTemplate(request, kind)).template).toEqual(preset);
 	});
+	async function qrTemplate(request: APIRequestContext, adjust?: (model: Template) => void) {
+		const { template, version } = await fetchTemplate(request, kind);
+		const code = allBlocks(template).find((b) => b.body.type === 'qr')!;
+		if (code.body.type !== 'qr') throw Error();
+		code.body.link = 'https://example.test/repair';
+		adjust?.(template);
+		const next = await request.put('/api/v1/document-templates/' + kind, {
+			data: { template, version }
+		});
+		expect(next.ok(), await next.text()).toBe(true);
+		return template;
+	}
+	const rightQr = (page: Page) => shown(page, /QR-код.*клиента/);
+	async function pressOn(page: Page, button: Locator, inset?: number) {
+		await button.scrollIntoViewIfNeeded();
+		const box = (await button.boundingBox())!;
+		const px = (await figure(page).first().getByRole('img').boundingBox())!.width / 297;
+		const x = box.x + box.width / 2,
+			y = box.y + (inset === undefined ? box.height / 2 : inset * px);
+		await page.mouse.move(x, y);
+		await page.mouse.down();
+		return (dx: number, dy: number) => page.mouse.move(x + dx * px, y + dy * px, { steps: 8 });
+	}
+
+	for (const mode of ['захват', 'движение', 'фокус'] as const)
+		test('другая цель и стрелка · ' + mode, async ({ page, request }) => {
+			await qrTemplate(request);
+			const writes = await start(page);
+			const code = barcode(page),
+				target = rightQr(page);
+			const before = await position(code),
+				qr = await position(target);
+			await code.click();
+			if (mode === 'фокус') {
+				await target.focus();
+				await page.keyboard.press('ArrowLeft');
+				await expect(target).toBeFocused();
+				await expect(save(page)).toHaveCount(0);
+			} else {
+				const move = await pressOn(page, target);
+				if (mode === 'движение') await move(0, 2);
+				await page.keyboard.press('ArrowLeft');
+				if (mode === 'захват') await move(0, 2);
+				await page.mouse.up();
+				await expect(save(page)).toBeEnabled();
+				expect((await position(target)).y).toBeGreaterThan(qr.y + 1.5);
+				await expect(target).toHaveAttribute('aria-pressed', 'true');
+			}
+			expect(await position(code)).toEqual(before);
+			expect(writes).toEqual([]);
+			await page.keyboard.press('Escape');
+		});
+	for (const mode of ['быстро', 'Shift', 'мышь'] as const)
+		test('подъём над шапкой расходует отступ · ' + mode, async ({ page }) => {
+			const writes = await start(page);
+			const title = shown(page, /Текст · Акт выдачи.*клиента/);
+			await title.click();
+			const shift = mode === 'Shift' ? 'Shift+' : '';
+			await page.keyboard.press(shift + 'ArrowDown');
+			await expect(save(page)).toBeEnabled();
+			if (mode === 'мышь') {
+				await drag(page, title, 0, -13);
+				await page.mouse.up();
+			} else {
+				await page.keyboard.press(shift + 'ArrowUp');
+				await page.keyboard.press('ArrowUp');
+			}
+			await expect(save(page)).toBeEnabled();
+			expect(writes).toHaveLength(0);
+			await save(page).click();
+			await expect(save(page)).toBeHidden();
+			expect(writes).toHaveLength(1);
+			expect(writes[0]!.blocks[0]!.body.type).toBe('text');
+			expect(writes[0]!.blocks[0]!.print?.before_mm ?? 0).toBe(0);
+		});
+	test('положение возле цифр штрихкода можно исправить без потери первого шага', async ({
+		page,
+		request
+	}) => {
+		await qrTemplate(request);
+		const writes = await start(page);
+		const qr = rightQr(page);
+		await qr.click();
+		await page.keyboard.press('Shift+ArrowLeft');
+		await expect(save(page)).toBeEnabled();
+		const statuses: number[] = [];
+		page.on('response', (r) => {
+			if (r.url().endsWith('/preview')) statuses.push(r.status());
+		});
+		const move = await pressOn(page, qr, 1);
+		await move(-4, 13);
+		await page.mouse.up();
+		await expect(page.getByText(/перекрывают друг друга/).first()).toBeVisible();
+		await expect(save(page)).toBeDisabled();
+		await expect(qr).toBeVisible();
+		for (let i = 0; i < 8; i++) await page.keyboard.press('Shift+ArrowDown');
+		await expect(save(page)).toBeEnabled();
+		expect(statuses).not.toContain(422);
+		await save(page).click();
+		await expect(save(page)).toBeHidden();
+		expect(writes).toHaveLength(1);
+		expect(allBlocks(writes[0]!).find((b) => b.body.type === 'qr')!.print!.picture).toMatchObject({
+			x_mm: 120.5,
+			y_mm: 8
+		});
+	});
+	function emptyBand(model: Template): Block {
+		const band = structuredClone(model.blocks[0]!);
+		if (band.body.type !== 'columns') throw Error();
+		band.body.columns = [[], []];
+		band.print!.gap_mm = 1.5;
+		return band;
+	}
+	test('отказ 422 возвращает последнюю правку только по новой карте', async ({ page, request }) => {
+		await qrTemplate(request, (model) => {
+			const extra = emptyBand(model);
+			const count = 200 - allBlocks(model).length;
+			for (let i = 0; i < count; i++) model.blocks.push(extra);
+		});
+		const writes = await start(page);
+		const qr = rightQr(page);
+		await qr.click();
+		await page.keyboard.press('Shift+ArrowLeft');
+		await expect(save(page)).toBeEnabled();
+		const prior = await position(qr);
+		const failed = page.waitForResponse((r) => r.url().endsWith('/preview') && r.status() === 422);
+		const statuses: number[] = [];
+		page.on('response', (r) => {
+			if (r.url().endsWith('/preview')) statuses.push(r.status());
+		});
+		await drag(page, qr, -8, 36);
+		await page.mouse.up();
+		await failed;
+		await expect(save(page)).toBeDisabled();
+		await expect.poll(() => statuses).toEqual([422, 200]);
+		await expect(qr).toHaveAttribute('aria-pressed', 'true');
+		expect(await position(qr)).toEqual(prior);
+		await expect(save(page)).toBeDisabled();
+		await page.keyboard.press('ArrowDown');
+		await expect(save(page)).toBeEnabled();
+		expect(writes).toEqual([]);
+		await save(page).click();
+		await expect(save(page)).toBeHidden();
+		expect(allBlocks(writes[0]!).find((b) => b.body.type === 'qr')!.print!.picture).toMatchObject({
+			x_mm: 120.5,
+			y_mm: 0.5
+		});
+	});
+	test('возврат QR в шапку убирает только временный участок', async ({ page, request }) => {
+		const initial = await qrTemplate(request, (model) => {
+			model.blocks.splice(4);
+			model.blocks[0]!.print!.before_mm = 3;
+			model.blocks.push(emptyBand(model));
+		});
+		const writes = await start(page);
+		const qr = rightQr(page);
+		const old = await position(qr);
+		const previews: Template[] = [];
+		page.on('request', (r) => {
+			if (r.url().endsWith('/preview'))
+				previews.push((r.postDataJSON() as { template: Template }).template);
+		});
+		for (let i = 0; i < 4; i++) {
+			const dy = i % 2 === 0 ? 36 : old.y - (await position(qr)).y - 1;
+			await drag(page, qr, 0, dy);
+			await page.mouse.up();
+			await expect(save(page)).toBeEnabled();
+			await expect(qr).toHaveAttribute('aria-pressed', 'true');
+			const result = previews.at(-1)!;
+			expect(result.blocks.length).toBe(initial.blocks.length + (i % 2 === 0 ? 1 : 0));
+			expect(result.blocks.at(-1)).toEqual(initial.blocks.at(-1));
+			if (i % 2 !== 0) expect(result).toEqual(initial);
+		}
+		await save(page).click();
+		await expect(save(page)).toBeHidden();
+		expect(writes).toEqual([]);
+	});
+	test('фокус по Tab не двигает выделенный ранее код и не теряется', async ({
+		page,
+		request,
+		browserName
+	}) => {
+		await qrTemplate(request);
+		const writes = await start(page);
+		const code = barcode(page);
+		await code.click();
+		await expect(code).toBeFocused();
+		// Как в print.spec.ts, WebKit на Mac включает кнопки в обход через Option+Tab.
+		const tab = browserName === 'webkit' && process.platform === 'darwin' ? 'Alt+Tab' : 'Tab';
+		await page.keyboard.press(tab);
+		const focused = figure(page).locator('button:focus');
+		await expect(focused).toHaveAttribute('aria-pressed', 'false');
+		const label = await focused.getAttribute('aria-label');
+		await page.keyboard.press('ArrowLeft');
+		await expect(focused).toHaveAttribute('aria-label', label!);
+		await expect(focused).toBeInViewport();
+		await expect(save(page)).toHaveCount(0);
+		await expect(code).toHaveAttribute('aria-pressed', 'true');
+		await page.keyboard.press('Enter');
+		await expect(focused).toHaveAttribute('aria-pressed', 'true');
+		await expect(code).toHaveAttribute('aria-pressed', 'false');
+		expect(writes).toEqual([]);
+	});
 });

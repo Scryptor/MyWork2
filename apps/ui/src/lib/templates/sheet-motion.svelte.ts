@@ -27,14 +27,16 @@ type Proposal = Focus & {
 	model: Template;
 	guide: SheetGuide;
 	result: MoveResult;
-	steps: number;
+	steps: readonly number[];
 	keyboard: boolean;
+	temporaryBand: number | null;
 };
 export type OnSheetMove = (
 	before: Template,
 	after: Template,
 	from: BlockPath,
-	to: BlockPath
+	to: BlockPath,
+	removedBand?: boolean
 ) => void;
 
 const t = ru.templates;
@@ -52,6 +54,7 @@ export function createSheetMotion(
 	focusViewport: () => void,
 	moved: OnSheetMove
 ) {
+	let held = false;
 	let last = $state.raw<Focus | null>(null);
 	let drag = $state.raw<Proposal | null>(null);
 	let pending = $state.raw<{ draft: SheetDraft; revision: number; proposal: Proposal } | null>(
@@ -114,9 +117,15 @@ export function createSheetMotion(
 		{ page, target }: Focus,
 		delta: Delta,
 		keyboard: boolean,
-		steps: number
+		steps: readonly number[],
+		temporaryBand = read().draft?.temporaryBand ?? null
 	): Proposal {
-		const destination = destinationFor(model, page, target, delta, keyboard, steps, read().pages);
+		const { pages, draft } = read();
+		const destination = destinationFor(model, page, target, delta, keyboard, steps, pages);
+		if (destination.type === 'picture') {
+			destination.temporaryBand = temporaryBand;
+			destination.origin = draft?.originPath;
+		}
 		const result = moveOnSheet(model, target, destination);
 		return {
 			model,
@@ -124,6 +133,7 @@ export function createSheetMotion(
 			target,
 			guide: { target, delta, destination, invalid: !result.ok },
 			steps,
+			temporaryBand,
 			result,
 			keyboard
 		};
@@ -139,12 +149,15 @@ export function createSheetMotion(
 		if (!result.ok) draft.rejectPosition(reasons[result.reason]);
 		else {
 			const row = destination.type === 'row' ? destination.index : null;
-			draft.stage(result.model, result.path, { part: target.part, row });
-			if (
-				!sameTarget(target, { ...target, path: result.path }) ||
-				model.blocks.length !== result.model.blocks.length
-			)
-				moved(model, draft.template, target.path, result.path);
+			const creates = destination.type === 'picture' && !!destination.create;
+			const removes =
+				destination.type === 'picture' &&
+				p.temporaryBand === target.path[0] &&
+				model.blocks.length + Number(creates) > result.model.blocks.length;
+			const temporary = creates ? result.path[0]! : removes ? null : p.temporaryBand;
+			draft.stage(result.model, result.path, { part: target.part, row }, temporary);
+			if (creates || removes || !sameTarget(target, { ...target, path: result.path }))
+				moved(model, draft.template, target.path, result.path, removes);
 		}
 		pending = { draft, revision: draft.revision, proposal: p };
 	}
@@ -184,10 +197,31 @@ export function createSheetMotion(
 				apply(draft, pending.proposal);
 		});
 	}
+	// Сервер иногда отклоняет положение до подготовки PNG. Восстанавливаем
+	// только последний жест и запрашиваем карту восстановленной версии заново.
+	function recover(revision: number, message: string) {
+		const { draft, enabled, template } = read();
+		if (
+			!draft ||
+			!enabled ||
+			!current?.result.ok ||
+			draft.mode !== 'template' ||
+			draft.revision !== revision ||
+			template !== draft.template
+		)
+			return false;
+		const { model, target, temporaryBand } = current;
+		pending = null;
+		draft.stage(model, target.path, { part: target.part, row: target.row }, temporaryBand);
+		moved(model, draft.template, target.path, target.path);
+		draft.rejectPosition(message);
+		return true;
+	}
 	function step(key: string, shift: boolean) {
 		const { fresh, draft, template } = read();
 		const delta = arrowStep(key, shift);
 		if (!delta || !draft || draft.mode === 'terms') return false;
+		if (held) return true;
 		// Только однородная серия нажатий использует снимок начала жеста.
 		const repeat = !fresh && current?.keyboard ? current : null;
 		if (!repeat && !chosen) return false;
@@ -197,14 +231,14 @@ export function createSheetMotion(
 		if (point.target.row !== null && !delta.dy) return false;
 		const previous = repeat?.guide.delta;
 		const sum = { dx: (previous?.dx ?? 0) + delta.dx, dy: (previous?.dy ?? 0) + delta.dy };
-		const steps = (repeat?.steps ?? 0) + Math.sign(delta.dy);
-		commit(proposal(model, point, sum, true, steps), !!repeat);
+		const steps = [...(repeat?.steps ?? []), delta.dy];
+		commit(proposal(model, point, sum, true, steps, repeat?.temporaryBand), !!repeat);
 		return true;
 	}
 	function pointer(page: EditorPage, target: EditorRegion, delta: Delta, drop: boolean) {
 		const { enabled, fresh, template, draft, pages } = read();
 		if (!enabled || !fresh || !draft || !pages?.includes(page)) return;
-		const p = proposal(template, { page, target }, delta, false, 0);
+		const p = proposal(template, { page, target }, delta, false, []);
 		drag = drop ? null : p;
 		if (drop) commit(p);
 	}
@@ -221,8 +255,18 @@ export function createSheetMotion(
 		get moving() {
 			return !!drag;
 		},
+		hold(active: boolean) {
+			held = active;
+		},
+		get holding() {
+			return held;
+		},
 		cancel() {
 			drag = null;
+		},
+		recover,
+		received(revision: number) {
+			if (pending?.revision === revision && pending.proposal.result.ok) pending = null;
 		},
 		select,
 		selectTable,

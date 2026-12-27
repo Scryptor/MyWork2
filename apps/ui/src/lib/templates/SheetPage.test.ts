@@ -67,3 +67,42 @@ it('клик при наложении попадает в самую конкр
 	expect(p.onselect).toHaveBeenCalledWith(service);
 	expect(screen.queryByRole('button', { name: /Блок/ })).toBeNull();
 });
+
+it('захват блокирует стрелки уже при нажатии и заканчивается только своим указателем', async () => {
+	const holding = vi.fn(),
+		ondrag = vi.fn(),
+		oncancel = vi.fn();
+	const sign = { ...service, row: null, path: [0], part: 'signature_left' as const };
+	render(SheetPage, {
+		...props(),
+		page: { ...page, regions: [sign] },
+		template: {
+			kind: 'intake_act',
+			layout: 'sheet_per_copy',
+			font_size_pt: 9,
+			page: { size: 'a4', landscape: false, margins_mm: { top: 1, left: 1, bottom: 1, right: 1 } },
+			blocks: [{ body: { type: 'signatures', left: 'Заказчик', right: 'Мастер' }, copies: 'both' }]
+		},
+		ondrag,
+		oncancel,
+		onhold: holding
+	});
+	vi.spyOn(screen.getByRole('img'), 'getBoundingClientRect').mockReturnValue(
+		new DOMRect(0, 0, 200, 100)
+	);
+	const button = screen.getByRole('button');
+	button.setPointerCapture = vi.fn();
+	const pointer = { button: 0, pointerId: 9, isPrimary: true, clientX: 12, clientY: 17 };
+	await fireEvent.pointerDown(button, pointer);
+	expect(button.setPointerCapture).toHaveBeenCalledWith(9);
+	expect(holding).toHaveBeenLastCalledWith(true);
+	await fireEvent.pointerMove(button, { ...pointer, clientY: 21 });
+	await fireEvent.pointerCancel(button, { ...pointer, pointerId: 10 });
+	expect(oncancel).not.toHaveBeenCalled();
+	await fireEvent.pointerUp(button, { ...pointer, clientY: 22 });
+	expect(ondrag).toHaveBeenLastCalledWith(sign, expect.objectContaining({ dx: 0, dy: 5 }), true);
+	expect(holding).toHaveBeenLastCalledWith(false);
+	await fireEvent.pointerDown(button, pointer);
+	await fireEvent.pointerCancel(button, pointer);
+	expect(holding.mock.calls.flat()).toEqual([true, false, true, false]);
+});

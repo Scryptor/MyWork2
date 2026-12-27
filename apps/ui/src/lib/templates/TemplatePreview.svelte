@@ -133,6 +133,15 @@
 			!viewport?.contains(event.target)
 		)
 			return;
+		// После Tab фокус может быть на другой, ещё не выбранной части.
+		// Захват мыши запрещает стрелки и до первого pointermove.
+		if (
+			!motion.holding &&
+			event.target !== viewport &&
+			(!(event.target instanceof HTMLButtonElement) ||
+				event.target.getAttribute('aria-pressed') !== 'true')
+		)
+			return;
 		if (motion.step(event.key, event.shiftKey)) event.preventDefault();
 	}
 
@@ -251,6 +260,7 @@
 							page.regions.some((r) => r.role === 'client' && r.rect_mm.x < 148.5)
 						);
 			}
+			motion.received(next.request.revision);
 			onvalidate?.(next.request.revision, !next.invalid && !failure);
 		},
 		onerror(e) {
@@ -258,6 +268,18 @@
 			cancelLoading?.();
 			const validation = e instanceof ApiError && e.code === 'validation';
 			ondiagnostics?.(validation ? (e.body?.diagnostics ?? []) : []);
+			if (
+				validation &&
+				e.status === 422 &&
+				!e.body?.diagnostics?.length &&
+				view &&
+				view.request.body.order_id === sent.body.order_id &&
+				motion.recover(
+					sent.revision,
+					t.sheetRestored(templateErrors(e, sent.body.template).join(' '))
+				)
+			)
+				return;
 			failure = validation
 				? { title: t.previewFailed, lines: templateErrors(e, sent.body.template) }
 				: { lines: [e === pngError ? ru.print.pagesFailed : errorMessage(e)], retry: true };
@@ -394,6 +416,7 @@
 									ondrag={draft && draft.mode !== 'terms'
 										? (region, delta, drop) => motion.pointer(page, region, delta, drop)
 										: undefined}
+									onhold={motion.hold}
 									oncancel={motion.cancel}
 								/>
 							{:else}

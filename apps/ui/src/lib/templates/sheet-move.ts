@@ -2,12 +2,27 @@ import type { Block } from '$api/Block';
 import type { BlockPrint } from '$api/BlockPrint';
 import type { EditorRegion } from '$api/EditorRegion';
 import type { Template } from '$api/Template';
-import { blockAt, insertBlock, moveBlock, replaceBlock, type BlockPath } from './ops.js';
+import {
+	blockAt,
+	insertBlock,
+	moveBlock,
+	removeBlock,
+	replaceBlock,
+	type BlockPath
+} from './ops.js';
 
 export type Delta = { dx: number; dy: number; point?: { x: number; y: number } };
 export type SheetDestination =
-	| { type: 'picture'; band: number; create?: boolean; x_mm: number; y_mm: number }
-	| ({ type: 'flow'; index: number; outside?: boolean } & Delta)
+	| {
+			type: 'picture';
+			band: number;
+			create?: boolean;
+			temporaryBand?: number | null;
+			origin?: BlockPath;
+			x_mm: number;
+			y_mm: number;
+	  }
+	| ({ type: 'flow'; index: number; outside?: boolean; before_mm?: number } & Delta)
 	| { type: 'row'; index: number; outside?: boolean };
 export type MoveReason = 'outside' | 'overlap' | 'unsupported';
 export type MoveResult =
@@ -51,16 +66,30 @@ export function copySize({ page, layout }: Template) {
 	};
 }
 
-/** Проверяем занятые места, включая невидимые на примере рисунки. Уточнение
- * высоты подписи, тихих зон и переноса выполняет Typst на настоящих данных. */
-function pictureHeight({ body }: Block) {
+// Минимальные высоты для проверки модели из mw-domain/document_template/print.rs.
+// Фактические переносы, размеры при данном DPI и тихие зоны проверяет Typst.
+function pictureHeight({ body }: Block, width: number, font: number) {
+	const printed = (n: number) => Math.round(n * 1000) / 1000;
+	const line = (pt: number) => (pt * 0.658 * 25.4) / 72;
 	switch (body.type) {
-		case 'qr':
-			return body.size_mm;
+		case 'qr': {
+			const side = Math.min(body.size_mm, width);
+			const caption = body.caption.trim()
+				? printed(Math.max(1, side * 0.1)) + line(0.85 * printed(font))
+				: 0;
+			return printed(side) + caption;
+		}
 		case 'logo':
 			return body.height_mm;
-		case 'barcode':
-			return body.height_mm;
+		case 'barcode': {
+			// UPC-A с тихими зонами занимает 113 модулей, защитные штрихи длиннее на пять.
+			const widest = Math.max(width / 113, 0.25);
+			const moduleWidth = body.stretch ? widest : Math.min(widest, 0.33);
+			const digits = body.digits
+				? 0.5 + line(printed(Math.min(14, Math.max(7, moduleWidth * 24))))
+				: 0;
+			return printed(body.height_mm + 5 * moduleWidth) + digits;
+		}
 		default:
 			return 0;
 	}
@@ -75,8 +104,7 @@ function movePicture(
 	const from = target.path;
 	const old = block.print?.picture;
 	const { band, create } = at;
-	if (!Number.isInteger(band) || band < 0 || band > model.blocks.length || !pictureHeight(block))
-		return fail('unsupported');
+	if (!Number.isInteger(band) || band < 0 || band > model.blocks.length) return fail('unsupported');
 	const current = model.blocks[from[0]!]!;
 	const same = old && !create && band === from[0];
 	// Свободная позиция прежнего рисунка появляется только при явном переносе в участок.
@@ -87,8 +115,8 @@ function movePicture(
 			: block.body.type === 'qr'
 				? block.body.size_mm
 				: Math.max(28.25, mm(target.rect_mm.width)));
-	const x_mm = mm(at.x_mm),
-		y_mm = mm(at.y_mm);
+	const x_mm = old?.x_mm === at.x_mm ? at.x_mm : mm(at.x_mm),
+		y_mm = old?.y_mm === at.y_mm ? at.y_mm : mm(at.y_mm);
 	const picture = { x_mm, y_mm, width_mm };
 	const copies = from.length === 3 ? current.copies : 'both';
 	const parent: Block | undefined = create
@@ -104,7 +132,9 @@ function movePicture(
 	if (!same && copies !== parent.copies && block.copies === 'both') return fail('unsupported');
 	const { width, height } = copySize(model);
 	const { left_mm = 0, right_mm = 0, before_mm = 0 } = parent.print;
-	const h = Math.max(target.rect_mm.height, pictureHeight(block));
+	const minimum = pictureHeight(block, width_mm, model.font_size_pt);
+	if (!minimum) return fail('unsupported');
+	const h = Math.max(target.rect_mm.height, minimum);
 	if (
 		!Number.isFinite(x_mm) ||
 		!Number.isFinite(y_mm) ||
@@ -122,7 +152,7 @@ function movePicture(
 		if (
 			x_mm + 0.0001 < pos.x_mm + pos.width_mm &&
 			x_mm + width_mm > pos.x_mm + 0.0001 &&
-			y_mm + 0.0001 < pos.y_mm + pictureHeight(other) &&
+			y_mm + 0.0001 < pos.y_mm + pictureHeight(other, pos.width_mm, model.font_size_pt) &&
 			y_mm + h > pos.y_mm + 0.0001
 		)
 			return fail('overlap');
@@ -139,9 +169,35 @@ function movePicture(
 		if (band <= from[0]!) source = [from[0]! + 1, ...from.slice(1)];
 	}
 	const index = source.length === 1 && source[0]! < band ? band - 1 : band;
-	const path = [index, 1, parent.body.columns[1].length];
+	// Индекс родной шапки сдвинут, если перед ней появился временный участок.
+	const home = at.origin;
+	const originalIndex = band - Number(at.temporaryBand != null && at.temporaryBand < band);
+	const end = parent.body.columns[1].length;
+	const child =
+		!create && home?.length === 3 && home[1] === 1 && home[0] === originalIndex
+			? Math.min(home[2]!, end)
+			: end;
+	const path = [index, 1, child];
 	const moved = moveBlock(next, source, path);
-	return moved === next ? fail('unsupported') : { ok: true, model: moved, path };
+	if (moved === next) return fail('unsupported');
+	// Только участок, созданный текущей правкой для этого рисунка. Пустые
+	// участки пользователя в том числе рядом с ним сохраняются как есть.
+	if (from.length === 3 && at.temporaryBand === from[0]) {
+		const previous = source[0]!;
+		const vacant = moved.blocks[previous];
+		if (
+			vacant?.print?.band &&
+			vacant.body.type === 'columns' &&
+			vacant.body.columns.every((c) => !c.length)
+		) {
+			return {
+				ok: true,
+				model: removeBlock(moved, [previous]),
+				path: [index - Number(previous < index), 1, child]
+			};
+		}
+	}
+	return { ok: true, model: moved, path };
 }
 
 function moveFlow(
@@ -168,7 +224,10 @@ function moveFlow(
 	const before = block.print?.before_mm ?? 0;
 	const moved = at.index !== path.at(-1);
 	const print = { ...(block.print ?? plain) };
-	if (dy) print.before_mm = Math.max(0, sum(before, dy));
+	const nextBefore =
+		at.before_mm ?? (at.index < path.at(-1)! ? 0 : dy ? Math.max(0, sum(before, dy)) : before);
+	if (!Number.isFinite(nextBefore) || nextBefore < 0) return fail('outside');
+	if (before !== nextBefore) print.before_mm = nextBefore;
 	if (dx) {
 		// Рамка текста и сетка обведены с двух сторон границы. Не съедаем
 		// предусмотренные формой 0,11 и 0,08 мм даже при движении влево.
@@ -219,7 +278,7 @@ function moveFlow(
 	}
 	const changed: Block = { ...block, print };
 	if (!print.keep_next && !print.band && Object.keys(print).length === 2) delete changed.print;
-	const next = dx || dy ? replaceBlock(model, path, changed) : model;
+	const next = dx || before !== nextBefore ? replaceBlock(model, path, changed) : model;
 	if (!moved) return { ok: true, model: next, path };
 	const to = [...path.slice(0, -1), at.index];
 	const result = moveBlock(next, path, to);
