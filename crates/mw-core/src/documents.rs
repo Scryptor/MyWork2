@@ -17,6 +17,8 @@ use mw_docs::{
     DocsError, DocumentData, FontSources, Job, JobBytes, JobLimits, JobOutput, JobResult,
     RenderOptions, RenderPool, WorkerLimits, sample_data, standard_template,
 };
+use mw_domain::act_terms::{TermsGroup, TermsValue};
+use mw_domain::document_regions::EditorPage;
 use mw_domain::document_template::{Layout, Template};
 use mw_domain::documents::DocumentKind;
 use mw_domain::money::{Money, doc_text, format_money_doc};
@@ -289,6 +291,39 @@ fn check_options(options: &RenderOptions) -> Result<(), CoreError> {
     }
 }
 
+/// Локальная подмена одного договора на время предпросмотра.
+#[derive(Clone, PartialEq, Eq, serde::Deserialize, ts_rs::TS, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TermsDraft {
+    pub group: TermsGroup,
+    pub value: TermsValue,
+}
+
+impl std::fmt::Debug for TermsDraft {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TermsDraft")
+            .field("group", &self.group)
+            .field("formatted", &self.value.formatted)
+            .finish_non_exhaustive()
+    }
+}
+
+impl TermsDraft {
+    fn apply(self, data: &mut DocumentData) {
+        let (key, formatted) = match self.group {
+            TermsGroup::Intake => ("firm.intake_terms", &mut data.intake_terms_formatted),
+            TermsGroup::Issue => ("firm.issue_terms", &mut data.issue_terms_formatted),
+        };
+        // Та же подготовка текста, что в firm_values и format_fields при печати.
+        let mut text = plain_text(&self.value.text);
+        if let Cow::Owned(converted) = doc_text(&text) {
+            text = converted;
+        }
+        data.values.insert(key.to_owned(), text);
+        *formatted = self.value.formatted;
+    }
+}
+
 /// Что напечатать.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DocumentRequest {
@@ -304,6 +339,10 @@ pub struct DocumentRequest {
     /// Несохранённый шаблон для предпросмотра в редакторе; нужен `SettingsManage`. Без него — сохранённый
     /// шаблон предприятия, а при его отсутствии стандартный.
     pub draft: Option<Template>,
+    /// Области для редактора. Только вместе с черновиком и всеми страницами PNG.
+    pub include_regions: bool,
+    /// Несохранённые условия одной группы, независимо от вида бланка.
+    pub terms_draft: Option<TermsDraft>,
     /// Какие страницы выгрузить; `None` — все. Страницы, которой нет в документе, —
     /// `pages`/`out_of_range`.
     pub pages: Option<PageSelection>,
@@ -381,6 +420,8 @@ pub struct DocumentFile {
     pub page_size_mm: (f64, f64),
     pub page_count: usize,
     pub bytes: DocumentBytes,
+    /// Области в порядке изображений PNG, только по запросу редактора.
+    pub editor_pages: Option<Vec<EditorPage>>,
     /// Штрихкод не поместился, на его месте напечатан текст.
     pub barcode_text_only: bool,
     /// Рекомендуемая сторона слишком мелкого QR-кода на выбранных наклейках, мм.
@@ -395,6 +436,7 @@ impl DocumentFile {
             layout,
             page_size_mm: result.page_size_mm,
             page_count: result.page_count,
+            editor_pages: result.editor_pages,
             barcode_text_only: result.barcode_text_only,
             qr_min_size_mm: result.qr_min_size_mm,
             standard_fallback: false,
@@ -433,14 +475,32 @@ impl Core {
                 "out_of_range",
             )]));
         }
+        if req.draft.is_none()
+            || req.pages.is_some()
+            || !matches!(output, DocumentOutput::Png { .. })
+        {
+            let mut errors = Vec::new();
+            if req.include_regions {
+                errors.push(FieldError::new("include_regions", "not_allowed"));
+            }
+            if req.terms_draft.is_some() {
+                errors.push(FieldError::new("terms_draft", "not_allowed"));
+            }
+            if !errors.is_empty() {
+                return Err(CoreError::Validation(errors));
+            }
+        }
         let ((template, source), mut data) = self.prepared(actor, &req).await?;
+        if let Some(terms) = req.terms_draft {
+            terms.apply(&mut data);
+        }
         let job = Job {
             template,
             options: req.options,
             logo: data.logo.take(),
             docs: vec![data],
             output: output.into(),
-            include_regions: false,
+            include_regions: req.include_regions,
             limits: job_limits(MAX_PAGES),
             pages: req.pages.clone(),
         };
@@ -1593,6 +1653,8 @@ mod tests {
             sample: false,
             options: RenderOptions::default(),
             draft: None,
+            include_regions: false,
+            terms_draft: None,
             pages: None,
         }
     }

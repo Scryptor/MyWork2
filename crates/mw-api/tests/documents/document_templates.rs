@@ -1,7 +1,7 @@
 //! Шаблоны документов: список, правка, превью черновика, файл `.mwtemplate`.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use crate::common::{Listen, apis};
+use crate::common::{Listen, apis, create_order, new_order};
 use axum::http::Method;
 use mw_domain::permission::Permission;
 use serde_json::{Value, json};
@@ -158,7 +158,7 @@ async fn preview_names_the_code_block_and_line_of_an_error() {
                 Method::POST,
                 &format!("{BASE}/intake_act/preview"),
                 Some(&token),
-                Some(json!({"template": template})),
+                Some(json!({"template": template, "include_regions": true})),
             )
             .await;
         assert_eq!(r.status, 422, "{}: {}", t.label, r.body);
@@ -787,5 +787,179 @@ async fn code_refusal_support_detail_has_no_field_values() {
             let message = details.body["entries"][0]["message"].as_str().unwrap();
             assert!(message.contains("ошибок в своём коде: 1"), "{message}");
         }
+    }
+}
+
+#[tokio::test]
+async fn editor_preview_is_read_only() {
+    for t in apis(Listen::Network).await {
+        let admin = t.admin_token().await;
+        let editor = t.token_with("editor", &[Permission::SettingsManage]).await;
+        let plain = t.token_with("plain", &[Permission::OrdersEdit]).await;
+        let order = create_order(&t, &admin, new_order("Выбор", "", "А", "Б")).await;
+        let path = format!("{BASE}/intake_act");
+        let preview = format!("{path}/preview");
+        let before = t.get(&path, Some(&editor)).await.body;
+        let settings = t.core.settings();
+        let mut template = before["template"].clone();
+        template["blocks"] = json!([
+            text_block("Условия: {Фирма.Договор_Выдачи}"),
+            text_block("{ФИРМА.ДОГОВОР_ПРИЕМА}"),
+            text_block("{клиент.фио}")
+        ]);
+        let original = json!({"template": template, "order_id": order["id"], "dpi": 72});
+        let mut body = original.clone();
+        body["include_regions"] = json!(true);
+        body["terms_draft"] = json!({"group": "issue", "value": {"text":"Черновик<br>Обмен за 200 ₽", "formatted":false}});
+        let post = |token: &str, body: Value| {
+            let path = &preview;
+            let token = token.to_owned();
+            let api = &t;
+            async move { api.send(Method::POST, path, Some(&token), Some(body)).await }
+        };
+
+        // Доступ проверяется до загрузки чужого заказа, даже если его нет.
+        let mut missing = body.clone();
+        missing["order_id"] = json!(999999);
+        for request in [body.clone(), missing.clone()] {
+            let denied = post(&plain, request).await;
+            assert_eq!(denied.status, 403, "{}: {}", t.label, denied.body);
+            assert_eq!(denied.body["permission"], "settings_manage");
+        }
+        assert_eq!(post(&editor, missing).await.status, 404);
+        let response = post(&editor, body.clone()).await;
+        assert_eq!(response.status, 200, "{}: {}", t.label, response.body);
+        assert_eq!(response.headers["cache-control"], "private, no-store");
+        let maps = response.body["editor_pages"].as_array().unwrap();
+        assert_eq!(maps.len(), response.body["pages"].as_array().unwrap().len());
+        assert_eq!(maps.len(), 1);
+        assert_eq!(maps[0]["regions"].as_array().unwrap().len(), 6);
+        for private in ["Черновик", "Выбор", "Обмен", "ФИРМА"] {
+            assert!(!maps[0].to_string().contains(private));
+        }
+        let old = post(&editor, original).await;
+        assert_eq!(old.status, 200, "{}", t.label);
+        assert!(old.body.get("editor_pages").is_none());
+        assert!(old.body["pages"] != response.body["pages"]);
+
+        // Тот же заказ с теми же блоками и уже подставленным текстом выдачи.
+        let mut expected = template.clone();
+        expected["blocks"][0] = text_block("Условия: Черновик\nОбмен за 200 руб.");
+        let baseline = post(
+            &editor,
+            json!({"template":expected,"order_id":order["id"],"dpi":72}),
+        )
+        .await;
+        assert_eq!(baseline.status, 200, "{}", t.label);
+        assert!(
+            baseline.body["pages"] == response.body["pages"],
+            "{}",
+            t.label
+        );
+        let after = t.get(&path, Some(&editor)).await.body;
+        assert_eq!(after["template"], before["template"]);
+        assert_eq!(after["version"], before["version"]);
+        assert_eq!(t.core.settings(), settings);
+
+        let mut invalid = body.clone();
+        invalid["terms_draft"]["value"]["firm_phone"] = json!("подмена");
+        assert_eq!(post(&editor, invalid).await.status, 400);
+        let mut invalid = body.clone();
+        invalid["terms_draft"]["group"] = json!("firm_phone");
+        assert_eq!(post(&editor, invalid).await.status, 400);
+        let batch = t
+            .send(
+                Method::POST,
+                "/api/v1/documents/intake_act/batch",
+                Some(&editor),
+                Some(json!({
+                    "order_ids":[order["id"]],
+                    "include_regions":true,
+                    "terms_draft":body["terms_draft"]
+                })),
+            )
+            .await;
+        assert_eq!(batch.status, 400);
+        let pdf = t
+            .get(
+                "/api/v1/documents/intake_act?format=pdf&include_regions=true",
+                Some(&editor),
+            )
+            .await;
+        assert_eq!(pdf.status, 400);
+    }
+}
+
+#[tokio::test]
+async fn editor_preview_terms_info_uses_saved_models() {
+    for t in apis(Listen::Network).await {
+        let admin = t.admin_token().await;
+        let plain = t.token_with("plain", &[Permission::OrdersEdit]).await;
+        let terms = "/api/v1/document-terms";
+        assert_eq!(t.get(terms, Some(&plain)).await.status, 403, "{}", t.label);
+        let r = t.get(terms, Some(&admin)).await;
+        assert_eq!(r.status, 200, "{}", t.label);
+        assert_eq!(r.headers["cache-control"], "private, no-store");
+        assert_eq!(
+            r.body["file_version"],
+            mw_domain::document_template::TEMPLATE_FILE_VERSION
+        );
+        assert_eq!(
+            r.body["standard"],
+            json!({"text": mw_domain::act_terms::TERMS_V1, "formatted": true})
+        );
+        assert_eq!(
+            r.body["intake_kinds"],
+            json!(["intake_act", "warranty_intake_act", "blank_intake_act"])
+        );
+        assert_eq!(
+            r.body["issue_kinds"],
+            json!(["issue_act", "warranty_issue_act"])
+        );
+        assert_eq!(r.body["has_custom_code"], false);
+        let path = format!("{BASE}/intake_act");
+        let mut template = t.get(&path, Some(&admin)).await.body["template"].clone();
+        template["blocks"] = json!([
+            {"copies":"both","body":{"type":"columns","gap_mm":2.0,"columns":[
+                [text_block("Пометка {ФИРМА.ДОГОВОР_ПРИЕМА}")],
+                [text_block("{Фирма.Договор_Выдачи} {фирма.договор_выдачи}")]
+            ]}},
+            {"copies":"both","body":{"type":"typst_code","code":"Свой код"}}
+        ]);
+        let saved = t
+            .send(
+                Method::PUT,
+                &path,
+                Some(&admin),
+                Some(json!({"template":template,"version":0})),
+            )
+            .await;
+        assert_eq!(saved.status, 200, "{}: {}", t.label, saved.body);
+        let mixed = t.get(terms, Some(&admin)).await.body;
+        assert_eq!(mixed["intake_kinds"], r.body["intake_kinds"]);
+        assert_eq!(
+            mixed["issue_kinds"],
+            json!(["intake_act", "issue_act", "warranty_issue_act"])
+        );
+        assert_eq!(mixed["has_custom_code"], true);
+        assert!(!mixed.to_string().contains("Пометка"));
+        assert!(!mixed.to_string().contains("Свой код"));
+        template["blocks"] = json!([text_block("Свой договор")]);
+        let saved = t
+            .send(
+                Method::PUT,
+                &path,
+                Some(&admin),
+                Some(json!({"template":template,"version":1})),
+            )
+            .await;
+        assert_eq!(saved.status, 200, "{}", t.label);
+        let custom = t.get(terms, Some(&admin)).await.body;
+        assert_eq!(
+            custom["intake_kinds"],
+            json!(["warranty_intake_act", "blank_intake_act"])
+        );
+        assert_eq!(custom["issue_kinds"], r.body["issue_kinds"]);
+        assert_eq!(custom["has_custom_code"], false);
     }
 }

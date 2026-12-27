@@ -466,6 +466,7 @@ fn document_routes() -> OpenApiRouter<AppState> {
             document_templates::import_template_file
         ))
         .routes(routes!(document_templates::list_fields))
+        .routes(routes!(document_templates::document_terms))
 }
 
 /// Пользователи, роли и журнал.

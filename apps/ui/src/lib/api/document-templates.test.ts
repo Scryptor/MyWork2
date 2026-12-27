@@ -3,6 +3,8 @@ import type { Template } from '$api/Template';
 import {
 	documentFields,
 	exportTemplateFile,
+	getDocumentTerms,
+	getDocumentTermsOrNull,
 	getTemplate,
 	importTemplateFile,
 	listTemplates,
@@ -42,6 +44,49 @@ describe('document templates API', () => {
 		expect(sent(fn)).toMatchObject({
 			path: '/api/v1/document-templates/intake_act',
 			method: 'GET'
+		});
+	});
+
+	it('читает область применения договоров без передачи данных заказа', async () => {
+		const response = {
+			file_version: 7,
+			standard: { text: 'Условия', formatted: true },
+			intake_kinds: ['intake_act'],
+			issue_kinds: ['issue_act'],
+			has_custom_code: false
+		};
+		const fn = stubFetch(() => json(response));
+		expect(await getDocumentTerms()).toEqual(response);
+		expect(sent(fn)).toEqual({ path: '/api/v1/document-terms', method: 'GET', body: undefined });
+	});
+
+	it('включает старый режим только при отсутствии маршрута', async () => {
+		const old = stubFetch(() => new Response(null, { status: 404 }));
+		expect(await getDocumentTermsOrNull()).toBeNull();
+		expect(old).toHaveBeenCalledOnce();
+		for (const status of [403, 500]) {
+			const denied = stubFetch(() => new Response(null, { status }));
+			await expect(getDocumentTermsOrNull()).rejects.toMatchObject({ status });
+			expect(denied).toHaveBeenCalledOnce();
+		}
+	});
+
+	it('передаёт в предпросмотр карту и одну группу условий', async () => {
+		const response = {
+			pages: ['png'],
+			editor_pages: [{ width_mm: 297, height_mm: 210, regions: [], issues: [] }]
+		};
+		const fn = stubFetch(() => json(response));
+		const body = {
+			template,
+			include_regions: true,
+			terms_draft: { group: 'issue' as const, value: { text: 'Черновик', formatted: false } }
+		};
+		expect(await previewTemplate('intake_act', body)).toEqual(response);
+		expect(sent(fn)).toEqual({
+			path: '/api/v1/document-templates/intake_act/preview',
+			method: 'POST',
+			body
 		});
 	});
 

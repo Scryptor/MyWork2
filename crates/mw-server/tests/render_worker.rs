@@ -267,8 +267,24 @@ async fn http_preview_with_endless_code_times_out() {
 
         // Рабочий код: после ответа процесс-рендерер готов.
         let good = good_job().template;
-        let (status, body) = http(addr, preview, &serde_json::json!({ "template": good })).await;
+        let (status, body) = http(
+            addr,
+            preview,
+            &serde_json::json!({
+                "template": good, "include_regions": true,
+                "terms_draft": {"group":"issue","value":{"text":"Условие","formatted":false}}
+            }),
+        )
+        .await;
         assert_eq!(status, 200, "{label}: {body}");
+        let rendered: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(rendered["pages"].as_array().unwrap().len(), 1);
+        assert_eq!(rendered["editor_pages"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            rendered["editor_pages"][0]["regions"][0]["path"],
+            serde_json::json!([0])
+        );
+        assert!(!rendered["editor_pages"].to_string().contains("Условие"));
 
         let endless = code_job(ENDLESS_CODE, Duration::from_secs(20)).template;
         let started = Instant::now();

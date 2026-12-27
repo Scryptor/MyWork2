@@ -4034,6 +4034,41 @@
         ]
       }
     },
+    "/api/v1/document-terms": {
+      "get": {
+        "tags": [
+          "Документы"
+        ],
+        "summary": "Типовой текст и использование общих условий в шаблонах (право «настройки»).",
+        "operationId": "document_terms",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentTermsInfo"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/documents/{kind}": {
       "get": {
         "tags": [
@@ -18509,7 +18544,7 @@
       },
       "DocumentPages": {
         "type": "object",
-        "description": "Документ как страницы PNG.",
+        "description": "Документ как страницы PNG. Только по запросу редактора добавляются\nобласти `editor_pages` в порядке изображений.",
         "required": [
           "checklist_version",
           "barcode_text_only",
@@ -18539,6 +18574,12 @@
             "format": "int32",
             "description": "Разрешение растра, точек на дюйм.",
             "minimum": 0
+          },
+          "editor_pages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EditorPage"
+            }
           },
           "height_mm": {
             "type": "number",
@@ -18668,6 +18709,109 @@
           "version": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "DocumentTermsInfo": {
+        "type": "object",
+        "description": "Типовой договор и виды документов с прямыми подстановками общих условий.\n`has_custom_code` предупреждает о возможных обращениях к ним из авторского кода.",
+        "required": [
+          "file_version",
+          "standard",
+          "intake_kinds",
+          "issue_kinds",
+          "has_custom_code"
+        ],
+        "properties": {
+          "file_version": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "has_custom_code": {
+            "type": "boolean"
+          },
+          "intake_kinds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DocumentKind"
+            }
+          },
+          "issue_kinds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DocumentKind"
+            }
+          },
+          "standard": {
+            "$ref": "#/components/schemas/TermsValue"
+          }
+        }
+      },
+      "EditorPage": {
+        "type": "object",
+        "required": [
+          "width_mm",
+          "height_mm",
+          "regions",
+          "issues"
+        ],
+        "properties": {
+          "height_mm": {
+            "type": "number",
+            "format": "double"
+          },
+          "issues": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LayoutIssue"
+            }
+          },
+          "regions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EditorRegion"
+            }
+          },
+          "width_mm": {
+            "type": "number",
+            "format": "double"
+          }
+        }
+      },
+      "EditorRegion": {
+        "type": "object",
+        "description": "Видимая область элемента. В `path` идут индексы исходного шаблона, включая\nколонку и вложенный блок. В `row` передаётся индекс строки до скрытия пустых полей.",
+        "required": [
+          "role",
+          "path",
+          "part",
+          "row",
+          "rect_mm"
+        ],
+        "properties": {
+          "part": {
+            "$ref": "#/components/schemas/RegionPart"
+          },
+          "path": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "rect_mm": {
+            "$ref": "#/components/schemas/RectMm"
+          },
+          "role": {
+            "$ref": "#/components/schemas/PageRole"
+          },
+          "row": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
           }
         }
       },
@@ -19592,6 +19736,34 @@
           "two_per_a4",
           "sheet_per_copy",
           "two_across"
+        ]
+      },
+      "LayoutIssue": {
+        "type": "object",
+        "required": [
+          "path",
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/LayoutIssueCode"
+          },
+          "path": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        }
+      },
+      "LayoutIssueCode": {
+        "type": "string",
+        "enum": [
+          "overlap",
+          "outside",
+          "region_limit",
+          "ambiguous"
         ]
       },
       "LegacyImportCheck": {
@@ -22829,6 +23001,14 @@
           }
         }
       },
+      "PageRole": {
+        "type": "string",
+        "enum": [
+          "service",
+          "client",
+          "single"
+        ]
+      },
       "PageSetup": {
         "type": "object",
         "required": [
@@ -23081,6 +23261,46 @@
             "$ref": "#/components/schemas/ReceiptTotals"
           }
         }
+      },
+      "RectMm": {
+        "type": "object",
+        "description": "От верхнего левого угла физического листа, в миллиметрах.",
+        "required": [
+          "x",
+          "y",
+          "width",
+          "height"
+        ],
+        "properties": {
+          "height": {
+            "type": "number",
+            "format": "double"
+          },
+          "width": {
+            "type": "number",
+            "format": "double"
+          },
+          "x": {
+            "type": "number",
+            "format": "double"
+          },
+          "y": {
+            "type": "number",
+            "format": "double"
+          }
+        }
+      },
+      "RegionPart": {
+        "type": "string",
+        "enum": [
+          "block",
+          "text",
+          "label",
+          "value",
+          "signature_left",
+          "signature_right",
+          "graphic"
+        ]
       },
       "ReorderRequest": {
         "type": "object",
@@ -27015,7 +27235,7 @@
       },
       "TemplatePreview": {
         "type": "object",
-        "description": "Превью черновика шаблона: модель и параметры отрисовки (как у `DocumentQuery`, PNG).",
+        "description": "Превью черновика шаблона в PNG с параметрами отрисовки из `DocumentQuery`.\nПо `include_regions` возвращаются области элементов на листах редактора.\n`terms_draft` подменяет условия одной группы только для этого предпросмотра.",
         "required": [
           "template"
         ],
@@ -27028,6 +27248,10 @@
             "format": "int32",
             "description": "Разрешение растра, точек на дюйм (72–600); по умолчанию 110.",
             "minimum": 0
+          },
+          "include_regions": {
+            "type": "boolean",
+            "default": false
           },
           "label_h_mm": {
             "type": [
@@ -27081,6 +27305,16 @@
           "template": {
             "$ref": "#/components/schemas/Template",
             "description": "Черновик шаблона; не сохраняется."
+          },
+          "terms_draft": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TermsDraft"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false
@@ -27099,6 +27333,23 @@
           "version": {
             "type": "integer",
             "format": "int64"
+          }
+        },
+        "additionalProperties": false
+      },
+      "TermsDraft": {
+        "type": "object",
+        "description": "Локальная подмена одного договора на время предпросмотра.",
+        "required": [
+          "group",
+          "value"
+        ],
+        "properties": {
+          "group": {
+            "$ref": "#/components/schemas/TermsGroup"
+          },
+          "value": {
+            "$ref": "#/components/schemas/TermsValue"
           }
         },
         "additionalProperties": false

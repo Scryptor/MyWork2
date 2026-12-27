@@ -1312,7 +1312,9 @@ pub struct DocumentBatch {
     pub offset_y_mm: Option<f32>,
 }
 
-/// Превью черновика шаблона: модель и параметры отрисовки (как у `DocumentQuery`, PNG).
+/// Превью черновика шаблона в PNG с параметрами отрисовки из `DocumentQuery`.
+/// По `include_regions` возвращаются области элементов на листах редактора.
+/// `terms_draft` подменяет условия одной группы только для этого предпросмотра.
 #[derive(Debug, Clone, Deserialize, TS, ToSchema)]
 #[serde(deny_unknown_fields)]
 #[ts(optional_fields)]
@@ -1340,9 +1342,16 @@ pub struct TemplatePreview {
     /// Сдвиг содержимого вниз, мм (от −10 до 10).
     #[serde(default)]
     pub offset_y_mm: Option<f32>,
+    #[serde(default)]
+    #[schema(default = false)]
+    #[ts(as = "Option<bool>", optional)]
+    pub include_regions: bool,
+    #[serde(default)]
+    pub terms_draft: Option<mw_core::documents::TermsDraft>,
 }
 
-/// Документ как страницы PNG.
+/// Документ как страницы PNG. Только по запросу редактора добавляются
+/// области `editor_pages` в порядке изображений.
 #[derive(Debug, Clone, PartialEq, Serialize, TS, ToSchema)]
 pub struct DocumentPages {
     /// Версия заказа, по которой построен чек-лист. Для других документов — null.
@@ -1366,6 +1375,10 @@ pub struct DocumentPages {
     pub height_mm: f32,
     /// Страницы: PNG в base64.
     pub pages: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    #[ts(optional)]
+    pub editor_pages: Option<Vec<mw_domain::document_regions::EditorPage>>,
 }
 
 /// Запрос кода блока: шаблон (возможно, несохранённый) и путь к блоку.

@@ -4,7 +4,8 @@ use axum::extract::State;
 use axum::response::{IntoResponse, Response};
 use mw_core::documents::{DocumentOutput, DocumentRequest};
 use mw_core::{
-    DocumentField, DocumentTemplate, DocumentTemplateInfo, LegacyTemplate, TemplateSave,
+    DocumentField, DocumentTemplate, DocumentTemplateInfo, DocumentTermsInfo, LegacyTemplate,
+    TemplateSave,
 };
 use mw_domain::document_template::{Template, TemplateFile};
 use mw_domain::documents::DocumentKind;
@@ -18,6 +19,22 @@ use crate::dto::{
 use crate::error::ApiError;
 use crate::extract::{Json, Path, Query};
 use crate::state::AppState;
+
+/// Типовой текст и использование общих условий в шаблонах (право «настройки»).
+#[utoipa::path(
+    get,
+    path = "/api/v1/document-terms",
+    tag = "Документы",
+    security(("bearer" = [])),
+    responses((status = 200, body = DocumentTermsInfo))
+)]
+pub(super) async fn document_terms(
+    State(state): State<AppState>,
+    CurrentActor(actor): CurrentActor,
+) -> Result<Response, ApiError> {
+    let info = state.core.document_terms(&actor).await?;
+    Ok(no_store(Json(info).into_response()))
+}
 
 /// Виды документов, шаблоны которых можно менять (достаточно войти).
 #[utoipa::path(
@@ -127,6 +144,8 @@ pub(super) async fn preview_template(
         sample: body.order_id.is_none() && kind.for_order(),
         options,
         draft: Some(body.template),
+        include_regions: body.include_regions,
+        terms_draft: body.terms_draft,
         pages: None,
     };
     let file = state

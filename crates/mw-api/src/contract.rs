@@ -229,6 +229,7 @@ pub fn export_typescript(dir: &Path) -> Result<(), ts_rs::ExportError> {
     mw_core::ReportGroupBy::export_all(&cfg)?;
     crate::DocumentBatch::export_all(&cfg)?;
     DocumentPages::export_all(&cfg)?;
+    mw_core::DocumentTermsInfo::export_all(&cfg)?;
     mw_domain::documents::DocumentKind::export_all(&cfg)?;
     crate::TemplatePreview::export_all(&cfg)?;
     crate::BlockCodeRequest::export_all(&cfg)?;

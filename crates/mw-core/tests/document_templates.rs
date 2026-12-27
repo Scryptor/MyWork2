@@ -23,6 +23,8 @@ fn sample(kind: DocumentKind, draft: Option<Template>) -> DocumentRequest {
         sample: true,
         options: RenderOptions::default(),
         draft,
+        include_regions: false,
+        terms_draft: None,
         pages: None,
     }
 }
@@ -205,6 +207,15 @@ async fn needs_settings_manage() -> Result<(), CoreError> {
                 .await
                 .map(|_| ()),
         );
+        let (reader, log) = logged_core(&t).await;
+        log.take();
+        denied(reader.document_terms(&nobody).await.map(|_| ()));
+        assert!(log.take().is_empty(), "отказ до чтения БД");
+        reader.document_terms(&admin()).await?;
+        let queries = log.take();
+        assert_eq!(queries.len(), 1, "{}", t.label);
+        assert!(queries[0].sql.contains("document_templates"));
+        assert!(!queries[0].sql.contains("orders"));
         t.core.get_document_template(&nobody, kind).await?;
         t.core.list_document_templates(&nobody).await?;
     }
@@ -434,6 +445,13 @@ async fn unreadable_stored_model_prints_standard() -> Result<(), CoreError> {
         assert_eq!(got.template, standard_template(kind));
         let fallback = t.core.render_document(&admin(), sample(kind, None)).await?;
         assert!(fallback.text().contains("*Правила"));
+        assert!(
+            t.core
+                .document_terms(&admin())
+                .await?
+                .intake_kinds
+                .contains(&kind)
+        );
         assert_eq!(
             document_template::Entity::find_by_id(kind.as_str())
                 .one(t.core.db())
@@ -940,6 +958,62 @@ async fn act_terms_preserve_old_templates_with_bound_or_literal_contract() -> Re
             assert!(!out.contains("Подпись заказчика"));
             assert!(out.contains("Сдал"));
         }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn editor_preview_terms_only_count_direct_substitutions() -> Result<(), CoreError> {
+    use mw_domain::document_template::{Block, CopyFilter, FieldRow};
+
+    let block = |body| Block {
+        body,
+        copies: CopyFilter::Both,
+        print: None,
+    };
+    for t in cores().await {
+        let kind = DocumentKind::IssueAct;
+        let mut model = standard_template(kind);
+        model.blocks = vec![
+            block(BlockBody::Fields {
+                rows: vec![FieldRow {
+                    label: "{фирма.договор_выдачи}".into(),
+                    value: "См. { ФИРМА.ДОГОВОР_ПРИЕМА }".into(),
+                    hide_if_empty: false,
+                    bold: false,
+                }],
+                grid: true,
+            }),
+            block(BlockBody::TypstCode {
+                code: "{фирма.договор_выдачи}".into(),
+            }),
+        ];
+        t.core
+            .save_document_template(&admin(), kind, save(model.clone(), 0))
+            .await?;
+        let info = t.core.document_terms(&admin()).await?;
+        assert!(info.has_custom_code);
+        assert!(info.intake_kinds.contains(&kind));
+        assert!(!info.issue_kinds.contains(&kind));
+        model.blocks = vec![
+            block(BlockBody::Signatures {
+                left: "{фирма.договор_выдачи}".into(),
+                right: "".into(),
+            }),
+            block(BlockBody::Qr {
+                link: "{фирма.договор_приёма}".into(),
+                caption: String::new(),
+                align: Align::Left,
+                size_mm: 20.0,
+            }),
+        ];
+        t.core
+            .save_document_template(&admin(), kind, save(model, 1))
+            .await?;
+        let info = t.core.document_terms(&admin()).await?;
+        assert!(info.intake_kinds.contains(&kind));
+        assert!(info.issue_kinds.contains(&kind));
+        assert!(!info.has_custom_code);
     }
     Ok(())
 }

@@ -26,6 +26,8 @@ fn request(kind: DocumentKind, order_id: Option<i64>) -> DocumentRequest {
         sample: false,
         options: RenderOptions::default(),
         draft: None,
+        include_regions: false,
+        terms_draft: None,
         pages: None,
     }
 }
@@ -2417,6 +2419,99 @@ async fn act_terms_without_format_flag_keep_plain_html_on_reopen() -> Result<(),
                 assert!(!out.contains(absent), "{}: {kind:?}: {absent}", t.label);
             }
         }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn editor_preview_forbids_print_parameters_outside_a_complete_draft_png() {
+    use mw_core::documents::TermsDraft;
+    use mw_domain::act_terms::TermsGroup;
+
+    for t in cores().await {
+        let png = DocumentOutput::Png { dpi: 72 };
+        for field in ["include_regions", "terms_draft"] {
+            let mut req = draft_request(mw_docs::standard_template(DocumentKind::IntakeAct));
+            req.include_regions = field == "include_regions";
+            req.terms_draft = (field == "terms_draft").then(|| TermsDraft {
+                group: TermsGroup::Intake,
+                value: initial_terms(None),
+            });
+            assert_validation(
+                t.core
+                    .export_document(&admin(), req.clone(), DocumentOutput::Pdf)
+                    .await,
+                &[(field, "not_allowed")],
+            );
+            req.pages = Some(PageSelection::parse("1").unwrap());
+            assert_validation(
+                t.core.export_document(&admin(), req.clone(), png).await,
+                &[(field, "not_allowed")],
+            );
+            req.pages = None;
+            req.draft = None;
+            assert_validation(
+                t.core.export_document(&admin(), req, png).await,
+                &[(field, "not_allowed")],
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn editor_preview_uses_the_same_text_and_style_as_print() -> Result<(), CoreError> {
+    use mw_core::documents::TermsDraft;
+    use mw_domain::act_terms::{TermsGroup, TermsValue};
+
+    for t in cores().await {
+        let kind = DocumentKind::IntakeAct;
+        let order = create_order_with(&t, |_| {}).await;
+        let ordinary = request(kind, Some(order.id));
+        let mut draft = ordinary.clone();
+        draft.draft = Some(mw_docs::standard_template(kind));
+        let text = "Первое условие<br>Обмен за 200 ₽.";
+        draft.terms_draft = Some(TermsDraft {
+            group: TermsGroup::Intake,
+            value: TermsValue {
+                text: text.into(),
+                formatted: false,
+            },
+        });
+        assert!(!format!("{draft:?}").contains(text));
+        let before = t.core.settings();
+        let log = audit_details(&t.core, "settings.updated").await;
+        let preview = png_pages(&t, draft.clone()).await?;
+        draft.include_regions = true;
+        let png = DocumentOutput::Png { dpi: 72 };
+        let mapped = t.core.export_document(&admin(), draft.clone(), png).await?;
+        assert_eq!(mapped.editor_pages.unwrap().len(), preview.len());
+        assert!(mapped.bytes == DocumentBytes::Png(preview.clone()));
+        draft.terms_draft.as_mut().unwrap().value.formatted = true;
+        assert!(preview != png_pages(&t, draft).await?);
+        assert_eq!(t.core.settings(), before);
+        assert_eq!(audit_details(&t.core, "settings.updated").await, log);
+        assert!(
+            audit_details(&t.core, "document_template.updated")
+                .await
+                .is_empty()
+        );
+
+        t.core
+            .update_settings(
+                &admin(),
+                SettingsPatch {
+                    intake_terms: Some(text.into()),
+                    intake_terms_guard: Some(TermsGuard {
+                        expected: initial_terms(None),
+                        formatted: false,
+                    }),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        let printed = t.core.export_document(&admin(), ordinary, png).await?;
+        assert!(printed.editor_pages.is_none());
+        assert!(printed.bytes == DocumentBytes::Png(preview), "{}", t.label);
     }
     Ok(())
 }

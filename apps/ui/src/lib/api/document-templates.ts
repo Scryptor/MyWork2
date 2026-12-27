@@ -5,6 +5,7 @@ import type { DocumentKind } from '$api/DocumentKind';
 import type { DocumentPages } from '$api/DocumentPages';
 import type { DocumentTemplate } from '$api/DocumentTemplate';
 import type { DocumentTemplateInfo } from '$api/DocumentTemplateInfo';
+import type { DocumentTermsInfo } from '$api/DocumentTermsInfo';
 import type { LegacyTemplate } from '$api/LegacyTemplate';
 import type { Template } from '$api/Template';
 import type { TemplatePreview } from '$api/TemplatePreview';
@@ -16,6 +17,18 @@ const base = (kind: DocumentKind) => `/document-templates/${kind}`;
 
 export const listTemplates = (): Promise<DocumentTemplateInfo[]> =>
 	request('GET', '/document-templates');
+
+export const getDocumentTerms = (): Promise<DocumentTermsInfo> => request('GET', '/document-terms');
+
+/** Старый сервер без этого маршрута поддерживает только прежний редактор блоков. */
+export async function getDocumentTermsOrNull(): Promise<DocumentTermsInfo | null> {
+	try {
+		return await getDocumentTerms();
+	} catch (e) {
+		if (e instanceof ApiError && e.status === 404) return null;
+		throw e;
+	}
+}
 
 export const getTemplate = (kind: DocumentKind): Promise<DocumentTemplate> =>
 	request('GET', base(kind));

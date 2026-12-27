@@ -9,8 +9,12 @@ use std::sync::Mutex;
 
 use chrono::NaiveDateTime;
 use mw_db::entity::document_template;
+use mw_docs::fields::field_by_placeholder;
 use mw_docs::{presets, standard_template};
-use mw_domain::document_template::{Template, TemplateFile};
+use mw_domain::act_terms::{TermsGroup, TermsValue, initial_terms};
+use mw_domain::document_template::{
+    Block, BlockBody, TEMPLATE_FILE_VERSION, Template, TemplateFile,
+};
 use mw_domain::documents::DocumentKind;
 use mw_domain::permission::Permission;
 use mw_domain::validation::FieldError;
@@ -121,6 +125,67 @@ pub struct DocumentTemplateInfo {
     pub updated_at: Option<NaiveDateTime>,
 }
 
+/// Типовой договор и виды документов с прямыми подстановками общих условий.
+/// `has_custom_code` предупреждает о возможных обращениях к ним из авторского кода.
+#[derive(Clone, PartialEq, Eq, Serialize, ts_rs::TS, utoipa::ToSchema)]
+pub struct DocumentTermsInfo {
+    pub file_version: u32,
+    pub standard: TermsValue,
+    pub intake_kinds: Vec<DocumentKind>,
+    pub issue_kinds: Vec<DocumentKind>,
+    pub has_custom_code: bool,
+}
+
+/// Только строки с подстановками. Названия строк таблицы печатаются буквально.
+fn collect_terms(blocks: &[Block], groups: &mut HashSet<TermsGroup>) {
+    for block in blocks {
+        let mut scan = |text: &str| {
+            // Следующая открывающая скобка начинает новую подстановку, как в Typst.
+            for field in text
+                .split('{')
+                .skip(1)
+                .filter_map(|s| s.split_once('}'))
+                .filter_map(|(name, _)| field_by_placeholder(name))
+            {
+                match field.key {
+                    "firm.intake_terms" => {
+                        groups.insert(TermsGroup::Intake);
+                    }
+                    "firm.issue_terms" => {
+                        groups.insert(TermsGroup::Issue);
+                    }
+                    _ => {}
+                }
+            }
+        };
+        match &block.body {
+            BlockBody::Text { text, .. } => scan(text),
+            BlockBody::Fields { rows, .. } => rows.iter().for_each(|row| scan(&row.value)),
+            BlockBody::Signatures { left, right } => {
+                scan(left);
+                scan(right);
+            }
+            BlockBody::Qr { link, caption, .. } => {
+                scan(link);
+                scan(caption);
+            }
+            BlockBody::Columns { columns, .. } => {
+                for column in columns {
+                    collect_terms(column, groups);
+                }
+            }
+            BlockBody::TypstCode { .. }
+            | BlockBody::Logo { .. }
+            | BlockBody::Pattern { .. }
+            | BlockBody::CopyLabel { .. }
+            | BlockBody::Spacer { .. }
+            | BlockBody::Barcode { .. }
+            | BlockBody::Separator {}
+            | BlockBody::CalibrationMarks {} => {}
+        }
+    }
+}
+
 /// Что сохранить: модель и номер правки, на которой она основана.
 #[derive(Debug, Clone, PartialEq, Deserialize, ts_rs::TS, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -212,6 +277,36 @@ fn assemble(kind: DocumentKind, row: Option<&document_template::Model>) -> Docum
 }
 
 impl Core {
+    /// Определяем привязки по действующим моделям, без чтения заказов и компиляции кода.
+    pub async fn document_terms(&self, actor: &Actor) -> Result<DocumentTermsInfo, CoreError> {
+        actor.require(Permission::SettingsManage)?;
+        let rows = document_template::Entity::find().all(&self.db).await?;
+        let mut info = DocumentTermsInfo {
+            file_version: TEMPLATE_FILE_VERSION,
+            standard: initial_terms(None),
+            intake_kinds: Vec::new(),
+            issue_kinds: Vec::new(),
+            has_custom_code: false,
+        };
+        for kind in DocumentKind::ALL.into_iter().filter(|kind| kind.editable()) {
+            let template = rows
+                .iter()
+                .find(|r| r.kind == kind.as_str())
+                .and_then(|row| usable_model(row, kind))
+                .unwrap_or_else(|| standard_template(kind));
+            let mut groups = HashSet::new();
+            collect_terms(&template.blocks, &mut groups);
+            if groups.contains(&TermsGroup::Intake) {
+                info.intake_kinds.push(kind);
+            }
+            if groups.contains(&TermsGroup::Issue) {
+                info.issue_kinds.push(kind);
+            }
+            info.has_custom_code |= template.has_code();
+        }
+        Ok(info)
+    }
+
     /// Виды, которые можно менять, в порядке `DocumentKind::ALL`.
     pub async fn list_document_templates(
         &self,

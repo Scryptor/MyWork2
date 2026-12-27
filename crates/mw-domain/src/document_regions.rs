@@ -42,13 +42,13 @@ pub struct RectMm {
     pub height: f64,
 }
 
+/// Видимая область элемента. В `path` идут индексы исходного шаблона, включая
+/// колонку и вложенный блок. В `row` передаётся индекс строки до скрытия пустых полей.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS, ToSchema)]
 pub struct EditorRegion {
     pub role: PageRole,
-    /// Индексы в исходном шаблоне, включая колонку и вложенный блок.
     pub path: Vec<usize>,
     pub part: RegionPart,
-    /// Индекс строки до скрытия пустых полей.
     #[schema(required = true)]
     pub row: Option<usize>,
     pub rect_mm: RectMm,

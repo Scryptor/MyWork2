@@ -83,7 +83,8 @@ pub use dictionaries::{
 };
 pub use dictionaries_stock::{DictionaryStockMatch, DictionaryStockPreview};
 pub use document_templates::{
-    DocumentField, DocumentTemplate, DocumentTemplateInfo, TemplatePreset, TemplateSave,
+    DocumentField, DocumentTemplate, DocumentTemplateInfo, DocumentTermsInfo, TemplatePreset,
+    TemplateSave,
 };
 pub use error::CoreError;
 pub use export::contacts::ContactsFormat;

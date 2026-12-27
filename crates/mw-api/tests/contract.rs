@@ -284,7 +284,7 @@ fn documented_operations_match_the_api_map() {
             }
         }
     }
-    assert_eq!(ops.len(), 220, "{ops:#?}");
+    assert_eq!(ops.len(), 221, "{ops:#?}");
     for expected in [
         "POST /api/v1/stock/catalog/search",
         "GET /api/v1/stock/catalog/suppliers",
@@ -462,12 +462,29 @@ fn documented_operations_match_the_api_map() {
         "GET /api/v1/document-templates/{kind}/file",
         "POST /api/v1/document-templates/{kind}/file",
         "GET /api/v1/document-fields",
+        "GET /api/v1/document-terms",
         "GET /api/v1/settings/logo",
         "GET /api/v1/settings/logo/info",
         "PUT /api/v1/settings/logo",
         "DELETE /api/v1/settings/logo",
     ] {
         assert!(ops.iter().any(|o| o == expected), "нет операции {expected}");
+    }
+}
+
+#[test]
+fn editor_preview_keeps_the_ordinary_request_and_response_compatible() {
+    let doc = serde_json::to_value(mw_api::openapi()).unwrap();
+    let schemas = &doc["components"]["schemas"];
+    let preview = &schemas["TemplatePreview"];
+    assert_eq!(preview["required"], serde_json::json!(["template"]));
+    assert_eq!(preview["properties"]["include_regions"]["default"], false);
+    assert_eq!(
+        schemas["DocumentPages"]["properties"]["editor_pages"]["type"],
+        "array"
+    );
+    for name in ["TemplatePreview", "TermsDraft", "TermsValue"] {
+        assert_eq!(schemas[name]["additionalProperties"], false, "{name}");
     }
 }
 
@@ -496,6 +513,7 @@ fn response_schemas_require_every_property() {
             .filter(|k| !required.contains(k))
             .collect();
         let optional: &[&str] = match name.as_str() {
+            "DocumentPages" => &["editor_pages"],
             "StockLoadExisting" => &[
                 "brand",
                 "category_path",

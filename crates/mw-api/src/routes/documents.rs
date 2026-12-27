@@ -149,6 +149,8 @@ async fn respond(
         sample: order_id.is_none() && kind.for_order(),
         options,
         draft: None,
+        include_regions: false,
+        terms_draft: None,
         pages,
     };
     let file = state.core.export_document(actor, request, output).await?;
@@ -271,6 +273,7 @@ fn png_response_with_version(
     Ok(Json(DocumentPages {
         checklist_version,
         layout: file.layout,
+        editor_pages: file.editor_pages,
         barcode_text_only: file.barcode_text_only,
         qr_min_size_mm: file.qr_min_size_mm,
         standard_fallback: file.standard_fallback,
