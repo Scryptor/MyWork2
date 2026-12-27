@@ -6,6 +6,7 @@ import { currentSessionToken } from '#lib/api/client.js';
 import { getToken } from '#lib/api/session.js';
 import { sessionEpoch } from '#lib/app/session-reset.js';
 import { ru } from '#lib/i18n/ru.js';
+import { sessionGuard } from '#lib/orders/write-context.js';
 import { isTauri } from '#lib/platform/tauri.js';
 import { commandFields, commandResult, httpsDetails } from '#lib/support/desktop.js';
 import { causeText } from '#lib/support/cause.js';
@@ -141,7 +142,10 @@ export async function desktopCommand<T = void>(command: string, args?: InvokeArg
 			/* Диагностика не должна прерывать работу. */
 		}
 	}
+	// Пока загружается мост, сотрудник может смениться. Проверяем до отправки задания.
+	const canSend = command === 'print_pdf' || command === 'print_pages' ? sessionGuard() : null;
 	const { invoke } = await import('@tauri-apps/api/core');
+	if (canSend && !canSend()) throw new DOMException('', 'AbortError');
 	try {
 		if (
 			command.startsWith('vps_') &&

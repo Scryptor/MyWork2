@@ -2,6 +2,7 @@ import { supportReport } from '#lib/support/journal.js';
 import { ru } from '#lib/i18n/ru.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '#lib/api/client.js';
+import { clearToken, setToken } from '#lib/api/session.js';
 import { resetSession } from '#lib/app/session-reset.js';
 import { __resetHotkeysForTests } from '#lib/design/hotkeys.svelte.js';
 import { layers } from '#lib/design/layers.svelte.js';
@@ -478,6 +479,182 @@ describe('a failure', () => {
 	});
 });
 
+describe('смена сеанса во время печати', () => {
+	const target = { orderId: 42 };
+	const file = { filename: 'akt.pdf', blob: new Blob(['%PDF']), splitActs: 1 };
+
+	it.each(['акт', 'пачка'])(
+		'запоздавший PDF не скачивается и не показывает перенос · %s',
+		async (kind) => {
+			const response = Promise.withResolvers<typeof file>();
+			const batch = kind === 'пачка';
+			const request = batch ? documents.documentBatchPdf : documents.documentPdf;
+			request.mockReturnValueOnce(response.promise);
+			URL.createObjectURL = () => 'blob:pdf';
+			URL.revokeObjectURL = () => {};
+			const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+			try {
+				const saving = batch ? savePdfBatch('intake_act', [42, 43]) : savePdf('intake_act', target);
+				expect(request).toHaveBeenCalledOnce();
+				resetSession();
+				response.resolve(file);
+				await saving;
+				expect(click).not.toHaveBeenCalled();
+				expect(toasts()).toEqual([]);
+			} finally {
+				click.mockRestore();
+			}
+		}
+	);
+
+	it('до события storage уже не отдаёт акт другому сотруднику', async () => {
+		setToken('сессия-1', true, 1);
+		try {
+			const response = Promise.withResolvers<typeof file>();
+			documents.documentPdf.mockReturnValueOnce(response.promise);
+			const printing = printDocument('intake_act', target);
+			await settle();
+			expect(documents.documentPdf).toHaveBeenCalledOnce();
+			localStorage.setItem('mw.session', JSON.stringify({ token: 'сессия-2', user_id: 2 }));
+			response.resolve(file);
+			await printing;
+			expect(platform.printPdf).not.toHaveBeenCalled();
+			expect(toasts()).toEqual([]);
+		} finally {
+			clearToken();
+		}
+	});
+
+	it.each(['есть', 'нет', 'отказ'])(
+		'после ожидания списка принтеров ничего не открывает · %s',
+		async (state) => {
+			const printers = Promise.withResolvers<typeof PRINTERS>();
+			platform.listPrinters.mockReturnValueOnce(printers.promise);
+			const printing = printDocument('intake_act', target);
+			resetSession();
+			if (state === 'отказ') printers.reject(new Error('Нет доступа'));
+			else printers.resolve(state === 'есть' ? PRINTERS : []);
+			await printing;
+			expect(platform.printFormat).not.toHaveBeenCalled();
+			expect(documents.documentPdf).not.toHaveBeenCalled();
+			expect(preview.current).toBeNull();
+			expect(toasts()).toEqual([]);
+		}
+	);
+
+	it('после ожидания формата не запрашивает акт или следующую наклейку', async () => {
+		const format = Promise.withResolvers<string>();
+		platform.printFormat.mockReturnValueOnce(format.promise);
+		const printing = printDocuments(['intake_act', 'sticker'], target);
+		await settle();
+		expect(platform.printFormat).toHaveBeenCalledOnce();
+		resetSession();
+		format.resolve('pdf');
+		await printing;
+		expect(platform.listPrinters).toHaveBeenCalledOnce();
+		expect(documents.documentPdf).not.toHaveBeenCalled();
+		expect(toasts()).toEqual([]);
+	});
+
+	it('401 прекращает печать комплекта без отправки наклейки и старой ошибки', async () => {
+		documents.documentPdf.mockRejectedValueOnce(
+			new ApiError(401, 'unauthenticated', 'Сеанс завершён', null)
+		);
+		await printDocuments(['intake_act', 'sticker'], target);
+		expect(documents.documentPdf).toHaveBeenCalledOnce();
+		expect(platform.printPdf).not.toHaveBeenCalled();
+		expect(toasts()).toEqual([]);
+	});
+
+	it('завершение преобразования PDF в base64 после выхода не отправляет файл', async () => {
+		const bytes = Promise.withResolvers<ArrayBuffer>();
+		const blob = { arrayBuffer: vi.fn(() => bytes.promise) };
+		documents.documentPdf.mockResolvedValueOnce({ ...file, blob });
+		const printing = printDocument('issue_act', target);
+		await settle();
+		expect(blob.arrayBuffer).toHaveBeenCalledOnce();
+		resetSession();
+		bytes.resolve(new ArrayBuffer(4));
+		await printing;
+		expect(platform.printPdf).not.toHaveBeenCalled();
+		expect(toasts()).toEqual([]);
+	});
+
+	it.each(['успех', 'лимит'])(
+		'не отправляет растр и не повторяет построение после выхода · %s',
+		async (state) => {
+			platform.printFormat.mockResolvedValue('png');
+			platform.printerDpi.mockResolvedValue(600);
+			const pages = Promise.withResolvers<typeof PAGES>();
+			documents.documentPages.mockReturnValueOnce(pages.promise);
+			const printing = printDocument('issue_act', target);
+			await settle();
+			expect(documents.documentPages).toHaveBeenCalledOnce();
+			resetSession();
+			if (state === 'лимит') pages.reject(rasterError());
+			else pages.resolve(PAGES);
+			await printing;
+			expect(documents.documentPages).toHaveBeenCalledOnce();
+			expect(platform.printPages).not.toHaveBeenCalled();
+			expect(toasts()).toEqual([]);
+		}
+	);
+
+	it.each(['успех', 'отказ'])(
+		'не повторяет отправленное задание и не сообщает старый результат · %s',
+		async (state) => {
+			const sent = Promise.withResolvers<void>();
+			documents.documentPdf.mockResolvedValueOnce(file);
+			platform.printPdf.mockReturnValueOnce(sent.promise);
+			const printing = printDocuments(['intake_act', 'sticker'], target);
+			await vi.waitFor(() => expect(platform.printPdf).toHaveBeenCalledOnce());
+			resetSession();
+			if (state === 'отказ') sent.reject(new Error('Нет бумаги'));
+			else sent.resolve();
+			await printing;
+			expect(platform.printPdf).toHaveBeenCalledOnce();
+			expect(documents.documentPdf).toHaveBeenCalledOnce();
+			expect(toasts()).toEqual([]);
+			expect(preview.current).toBeNull();
+		}
+	);
+
+	it('действия из прежних уведомлений не открывают заказ или настройки', async () => {
+		platform.printPdf.mockRejectedValueOnce(new Error('Нет бумаги'));
+		await printDocument('issue_act', target);
+		platform.listPrinters.mockResolvedValueOnce([]);
+		await printDocument('intake_act', target, { noPreview: true });
+		const actions = toast.items.map((item) => item.action!);
+		expect(actions.map((a) => a.label)).toEqual(['Предпросмотр', 'Настройки печати']);
+		resetSession();
+		for (const action of actions) await action.run();
+		expect(preview.current).toBeNull();
+		expect(navigation.goto).not.toHaveBeenCalled();
+	});
+
+	it('новое задание того же заказа проходит и остаётся единственным после старого ответа', async () => {
+		const old = Promise.withResolvers<typeof file>();
+		const next = Promise.withResolvers<typeof file>();
+		documents.documentPdf.mockReturnValueOnce(old.promise).mockReturnValueOnce(next.promise);
+		const first = printDocument('issue_act', target);
+		await settle();
+		resetSession();
+		const second = printDocument('issue_act', target);
+		await settle();
+		const requested = documents.documentPdf.mock.calls.length;
+		old.resolve(file);
+		await first;
+		const duplicate = printDocument('issue_act', target);
+		await settle();
+		next.resolve({ ...file, splitActs: 0 });
+		await Promise.all([second, duplicate]);
+		expect(requested).toBe(2);
+		expect(documents.documentPdf).toHaveBeenCalledTimes(2);
+		expect(platform.printPdf).toHaveBeenCalledOnce();
+		expect(toasts()).toEqual([['Отправлено на Акты HP', 'success', undefined]]);
+	});
+});
+
 describe('one job at a time', () => {
 	/** `printPdf` that answers every job sent to it when told to. */
 	function slowPrinter() {
@@ -788,6 +965,28 @@ describe('printing a batch of orders', () => {
 		const result = await running;
 		expect(sentIds()).toEqual([11]);
 		silentStop(result);
+	});
+
+	it('смена сеанса освобождает пачку, а прежний ответ не сбрасывает новую', async () => {
+		const previous = Promise.withResolvers<void>();
+		const current = Promise.withResolvers<void>();
+		platform.printPdf.mockReturnValueOnce(previous.promise).mockReturnValueOnce(current.promise);
+		const first = printBatch('intake_act', ORDERS);
+		await vi.waitFor(() => expect(platform.printPdf).toHaveBeenCalledOnce());
+		resetSession();
+		const idle = batch.progress;
+		const second = printBatch('intake_act', ORDERS.slice(0, 1));
+		await settle();
+		previous.resolve();
+		silentStop(await first);
+		const progress = batch.progress;
+		current.resolve();
+		const finished = await second;
+		expect(idle).toBeNull();
+		expect(progress).toEqual({ done: 0, total: 1 });
+		expect(finished.sent).toBe(1);
+		expect(sentIds()).toEqual([11, 11]);
+		expect(batch.progress).toBeNull();
 	});
 
 	it('401 завершает пачку', async () => {

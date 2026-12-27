@@ -1,5 +1,6 @@
 import { mockIPC } from '@tauri-apps/api/mocks';
 import { afterEach, describe, expect, it } from 'vitest';
+import { resetSession } from '#lib/app/session-reset.js';
 import { leaveDesktop } from '#lib/platform/fake-desktop.js';
 import {
 	canPrintDirectly,
@@ -47,6 +48,23 @@ describe('in a browser', () => {
 });
 
 describe('in the desktop program', () => {
+	it('смена сеанса при загрузке моста останавливает PDF и растр до IPC', async () => {
+		const calls = desktop(PRINTERS);
+		const pdf = printPdf({ printer: 'Акты HP', pdfBase64: 'JVBERg==', copies: 1, mediaMm: null });
+		const png = printPages({
+			printer: 'Акты HP',
+			pagesBase64: ['iVBORw0KGgo='],
+			dpi: 300,
+			widthMm: 297,
+			heightMm: 210,
+			label: false,
+			copies: 1
+		});
+		resetSession();
+		await Promise.allSettled([pdf, png]);
+		expect(calls).toEqual([]);
+	});
+
 	it('lists the printers and the format the system prints', async () => {
 		const calls = desktop(PRINTERS);
 		expect(canPrintDirectly()).toBe(true);

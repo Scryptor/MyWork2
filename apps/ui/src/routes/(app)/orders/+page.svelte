@@ -70,6 +70,7 @@
 		type OrderFilters,
 		type OrdersView
 	} from '#lib/orders/view.js';
+	import { sessionGuard } from '#lib/orders/write-context.js';
 	import DropdownMenu, { type MenuItem } from '#lib/ui/DropdownMenu.svelte';
 	import Badge from '#lib/ui/Badge.svelte';
 	import EmptyState from '#lib/ui/EmptyState.svelte';
@@ -329,16 +330,17 @@
 	async function printSelected(kind: DocumentKind) {
 		const orders = selectedOrders;
 		if (selectionLocked || orders.length === 0) return;
-		showBatchResult(
-			await printBatch(
-				kind,
-				orders.map((o) => ({ id: o.id, number: ru.order.title(o.id) }))
-			)
+		const active = sessionGuard();
+		const result = await printBatch(
+			kind,
+			orders.map((o) => ({ id: o.id, number: ru.order.title(o.id) }))
 		);
+		if (active()) showBatchResult(result);
 	}
 	async function savePdfSelected(kind: DocumentKind) {
 		const orders = selectedOrders;
 		if (selectionLocked || orders.length === 0) return;
+		const active = sessionGuard();
 		bulkBusy = true;
 		try {
 			await savePdfBatch(
@@ -346,9 +348,9 @@
 				orders.map((o) => o.id)
 			);
 		} catch (e) {
-			toast.show({ message: errorMessage(e), tone: 'danger' });
+			if (active()) toast.show({ message: errorMessage(e), tone: 'danger' });
 		} finally {
-			bulkBusy = false;
+			if (active()) bulkBusy = false;
 		}
 	}
 	/** An issued status asks first whether to stamp the issue date. */

@@ -16,6 +16,7 @@
 	import type { DocumentTarget } from '#lib/api/documents.js';
 	import { registerHotkey } from '#lib/design/hotkeys.svelte.js';
 	import { ru } from '#lib/i18n/ru.js';
+	import { sessionGuard } from '#lib/orders/write-context.js';
 	import Button from '#lib/ui/Button.svelte';
 	import Callout from '#lib/ui/Callout.svelte';
 	import Checkbox from '#lib/ui/Checkbox.svelte';
@@ -114,11 +115,12 @@
 		const k = kind;
 		void attempt;
 		if (!r) return;
+		const active = sessionGuard();
 		const controller = new AbortController();
 		let urls: string[] = [];
 		load(k, r.target, controller.signal, summaryOnly ? '1' : undefined).then(
 			(doc) => {
-				if (controller.signal.aborted) return;
+				if (controller.signal.aborted || !active()) return;
 				try {
 					urls = pageUrls(doc.pages);
 				} catch {
@@ -141,7 +143,7 @@
 				};
 			},
 			(e: unknown) => {
-				if (!controller.signal.aborted)
+				if (!controller.signal.aborted && active())
 					error = r.target.checklist ? errorReason(e) : errorMessage(e);
 			}
 		);
@@ -169,6 +171,10 @@
 	});
 
 	let saving = $state(false);
+	$effect.pre(() => {
+		void request;
+		saving = false;
+	});
 	let saveError = $state<string | null>(null);
 	$effect.pre(() => {
 		void request;
@@ -180,17 +186,18 @@
 	async function saveShown() {
 		const r = request;
 		if (!r || saving || unavailable) return;
+		const active = sessionGuard();
 		const document = shown;
 		saving = true;
 		saveError = null;
 		try {
 			await save(kind, document?.target ?? r.target, selection ?? undefined);
 		} catch (e) {
-			if (document !== shown || request !== r) return;
+			if (!active() || document !== shown || request !== r) return;
 			if (r.target.checklist && e instanceof ApiError && e.status === 409) stale = true;
 			else saveError = errorMessage(e);
 		} finally {
-			saving = false;
+			if (request === r && active()) saving = false;
 		}
 	}
 

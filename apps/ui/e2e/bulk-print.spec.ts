@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
-import { createOrder, uniq } from './support/api';
+import { createOrder, sessionToken, uniq } from './support/api';
+import { signInAdmin, submitLogin } from './support/ui';
 
 // «Печать ▾» of the selection bar (server of 4173, open mode). A browser prints nothing itself: the menu
 // has only «Сохранить PDF», which gives one file with a sticker of each selected order. The core tests pin
@@ -42,4 +43,73 @@ test('«Сохранить PDF» of three selected orders is one file named afte
 	const path = await file.path();
 	const bytes = await fs.readFile(path);
 	expect(bytes.subarray(0, 4).toString('latin1')).toBe('%PDF');
+});
+
+test.describe('смена сеанса при сохранении пачки', () => {
+	test.use({ baseURL: 'http://127.0.0.1:4174' });
+
+	for (const outcome of ['файл', 'отказ']) {
+		test(`после выхода и нового входа прежний ответ игнорируется · ${outcome}`, async ({
+			page,
+			playwright,
+			baseURL
+		}) => {
+			await signInAdmin(page);
+			const marker = uniq('Пачка');
+			const api = await playwright.request.newContext({
+				baseURL,
+				extraHTTPHeaders: { Authorization: 'Bearer ' + (await sessionToken(page)) }
+			});
+			try {
+				await createOrder(api, { model: marker, malfunction: 'осмотр '.repeat(1000) });
+				await createOrder(api, { model: marker });
+			} finally {
+				await api.dispose();
+			}
+			await page.goto(`/orders?q=${encodeURIComponent(marker)}&chips=all`);
+			const grid = page.getByRole('grid', { name: 'Заказы' });
+			await grid.getByRole('checkbox', { name: 'Выбрать все видимые' }).click();
+			const bar = page.getByRole('region', { name: 'Выбранные строки' });
+			await expect(bar).toContainText('Выбрано 2');
+			const path = '/api/v1/documents/intake_act/batch';
+			const ready = Promise.withResolvers<void>();
+			const release = Promise.withResolvers<void>();
+			const oldError = 'Ошибка прежнего сеанса';
+			await page.route('**' + path, async (route) => {
+				const response = await route.fetch();
+				await expect(response).toBeOK();
+				expect(response.headers()['x-mw-split-acts']).toBe('1');
+				ready.resolve();
+				await release.promise;
+				if (outcome === 'файл') await route.fulfill({ response });
+				else await route.fulfill({ status: 404, json: { code: 'not_found', message: oldError } });
+			});
+			const downloads: string[] = [];
+			page.on('download', (file) => downloads.push(file.suggestedFilename()));
+			const done = page.waitForEvent('requestfinished', (request) => request.url().endsWith(path));
+			try {
+				await bar.getByRole('button', { name: 'Печать' }).click();
+				await page.getByRole('menuitem', { name: 'Акт приёма', exact: true }).click();
+				await ready.promise;
+				await page.getByRole('button', { name: /Администратор/ }).click();
+				await page.getByRole('menuitem', { name: 'Выйти' }).click();
+				await expect(page).toHaveURL(/\/login$/);
+				await submitLogin(page);
+				await expect(page).toHaveURL(/\/orders$/);
+			} finally {
+				release.resolve();
+			}
+			await done;
+			await page.evaluate(
+				() =>
+					new Promise<void>((complete) =>
+						requestAnimationFrame(() => requestAnimationFrame(() => complete()))
+					)
+			);
+			const notices = page.getByRole('status', { name: 'Уведомления' });
+			await expect(notices).not.toContainText(oldError);
+			await expect(notices).not.toContainText('Два экземпляра не поместились');
+			expect(downloads).toEqual([]);
+		});
+	}
 });

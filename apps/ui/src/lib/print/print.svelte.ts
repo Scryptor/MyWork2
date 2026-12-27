@@ -14,13 +14,15 @@ import {
 	documentBatchPdf,
 	documentPages,
 	documentPdf,
+	type DocumentPdf,
 	type DocumentTarget,
 	type PdfOptions
 } from '#lib/api/documents.js';
-import { onSessionReset, sessionEpoch } from '#lib/app/session-reset.js';
+import { onSessionReset } from '#lib/app/session-reset.js';
 import { registerHotkey } from '#lib/design/hotkeys.svelte.js';
 import { layers } from '#lib/design/layers.svelte.js';
 import { ru } from '#lib/i18n/ru.js';
+import { sessionGuard } from '#lib/orders/write-context.js';
 import { downloadBlob } from '#lib/platform/download.js';
 import { toast } from '#lib/ui/toast/toast.svelte.js';
 import {
@@ -193,8 +195,13 @@ class Preview {
 
 export const preview = new Preview();
 
-onSessionReset(() => preview.reset());
-onSessionReset(() => stopBatch());
+onSessionReset(() => {
+	preview.reset();
+	sending.clear();
+	stopBatch();
+	batch.stopper = null;
+	batch.progress = null;
+});
 
 /** The preview of a document; `kinds` — the documents of the same order it can switch to. */
 export function openPreview(
@@ -236,32 +243,47 @@ const withPages = <T extends object>(opts: T, pages: string | undefined): T =>
 	pages === undefined ? opts : { ...opts, pages };
 
 /**
+ * При 401 останавливаем весь комплект, даже если интерфейс ещё не завершил сеанс.
+ * В том числе не отправляем наклейку после отказа в печати акта.
+ */
+function printSessionExpired() {
+	const active = sessionGuard();
+	let unauthorized = false;
+	return (error?: unknown) => {
+		if (error instanceof ApiError && error.code === 'unauthenticated') unauthorized = true;
+		return unauthorized || !active();
+	};
+}
+
+async function downloadPdf(load: () => Promise<DocumentPdf>, warning: (count: number) => string) {
+	const expired = printSessionExpired();
+	try {
+		const { blob, filename, splitActs = 0 } = await load();
+		if (expired()) return;
+		downloadBlob(filename, blob);
+		if (splitActs > 0 && !expired()) toast.show({ message: warning(splitActs) });
+	} catch (error) {
+		if (!expired(error)) throw error;
+	}
+}
+
+/**
  * «Сохранить PDF»: the file under the name the server gave it; the desktop program keeps it in Downloads.
  * `pages`: only those («1,3-4», from the preview).
  */
-export async function savePdf(
-	kind: DocumentKind,
-	target: DocumentTarget,
-	pages?: string
-): Promise<void> {
-	const {
-		blob,
-		filename,
-		splitActs = 0
-	} = await documentPdf(kind, target, withPages(documentOptions(kind), pages));
-	downloadBlob(filename, blob);
-	if (splitActs > 0) toast.show({ message: ru.print.splitAct });
+export function savePdf(kind: DocumentKind, target: DocumentTarget, pages?: string): Promise<void> {
+	return downloadPdf(
+		() => documentPdf(kind, target, withPages(documentOptions(kind), pages)),
+		() => ru.print.splitAct
+	);
 }
 
 /** «Сохранить PDF» of several orders: one file, a document of each; a failure (no such order) throws. */
-export async function savePdfBatch(kind: DocumentKind, orderIds: number[]): Promise<void> {
-	const {
-		blob,
-		filename,
-		splitActs = 0
-	} = await documentBatchPdf(kind, orderIds, documentOptions(kind));
-	downloadBlob(filename, blob);
-	if (splitActs > 0) toast.show({ message: ru.print.splitBatch(splitActs) });
+export function savePdfBatch(kind: DocumentKind, orderIds: number[]): Promise<void> {
+	return downloadPdf(
+		() => documentBatchPdf(kind, orderIds, documentOptions(kind)),
+		ru.print.splitBatch
+	);
 }
 
 /** Bytes in base64, a piece at a time: `String.fromCharCode` takes only so many arguments. */
@@ -304,7 +326,7 @@ async function send(
 	kind: DocumentKind,
 	target: DocumentTarget,
 	printer: string,
-	settings: PrintOptions & { expired?: () => boolean } = {}
+	settings: PrintOptions & { expired: () => boolean }
 ): Promise<number> {
 	let copies = settings.copies ?? printTarget(kind).copies;
 	const { expired } = settings;
@@ -313,18 +335,18 @@ async function send(
 	const { mediaMm } = printTarget(kind);
 	const opts = withPages(documentOptions(kind), settings.pages);
 	const format = await printFormat();
-	if (expired?.()) return 0;
+	if (expired()) return 0;
 	if (format === 'png') {
 		const label = isLabel(kind);
 		const dpi = label ? printerDpi(kind) : await deviceDpi(printer).catch(() => ACT_DPI);
-		if (expired?.()) return 0;
+		if (expired()) return 0;
 		const render = (resolution: number) =>
 			documentPages(kind, target, { ...opts, dpi: resolution, printerDpi: resolution });
 		// Большой акт (например, A3 при 600 dpi) может превысить предел растра.
 		// Повторяем только построение страниц, пока принтер не получал задание.
 		const pages = await render(dpi).catch((error: unknown) => {
 			if (
-				!expired?.() &&
+				!expired() &&
 				!label &&
 				dpi > ACT_DPI &&
 				error instanceof ApiError &&
@@ -334,7 +356,7 @@ async function send(
 				return render(ACT_DPI);
 			throw error;
 		});
-		if (expired?.()) return 0;
+		if (expired()) return 0;
 		await printPages({
 			printer,
 			pagesBase64: pages.pages,
@@ -347,9 +369,9 @@ async function send(
 		return pages.split_acts ?? 0;
 	}
 	const { blob, splitActs = 0 } = await documentPdf(kind, target, opts);
-	if (expired?.()) return 0;
+	if (expired()) return 0;
 	const pdfBase64 = await base64Of(blob);
-	if (expired?.()) return 0;
+	if (expired()) return 0;
 	await printPdf({ printer, pdfBase64, copies, mediaMm });
 	return splitActs;
 }
@@ -359,11 +381,16 @@ const noPrinterText = (e: NoPrinter) =>
 	!e.found ? ru.print.noPrintersFound : ru.print.noPrinterChosen;
 
 /** The notice of a document asked over a form: no printer, and the way to «Настройки → Печать». */
-const showNoPrinter = (message: string) =>
+const showNoPrinter = (message: string, expired: () => boolean) =>
 	toast.show({
 		message,
 		tone: 'danger',
-		action: { label: ru.print.printSettings, run: () => goto(resolve('settings/print')) }
+		action: {
+			label: ru.print.printSettings,
+			run: () => {
+				if (!expired()) return goto(resolve('settings/print'));
+			}
+		}
 	});
 
 function failureReason(e: unknown): string {
@@ -381,7 +408,7 @@ function failureText(e: unknown): string {
  * Other pages of the same document (chosen in the preview) are another job.
  */
 // eslint-disable-next-line svelte/prefer-svelte-reactivity -- bookkeeping, nothing renders it
-const sending = new Set<string>();
+const sending = new Map<string, () => boolean>();
 
 export interface PrintOptions {
 	/** Количество копий для одного задания принтеру. */
@@ -407,32 +434,38 @@ export async function printDocument(
 	target: DocumentTarget,
 	opts: PrintOptions = {}
 ): Promise<void> {
-	const noPrinterNotice = await printOne(kind, target, opts);
-	if (noPrinterNotice !== null) showNoPrinter(noPrinterNotice);
+	const expired = printSessionExpired();
+	const noPrinterNotice = await printOne(kind, target, opts, expired);
+	if (noPrinterNotice !== null && !expired()) showNoPrinter(noPrinterNotice, expired);
 }
 
 /** `printDocument` without the notice about a missing printer: its text is returned for the caller to show. */
 async function printOne(
 	kind: DocumentKind,
 	target: DocumentTarget,
-	opts: PrintOptions
+	opts: PrintOptions,
+	expired: (error?: unknown) => boolean
 ): Promise<string | null> {
+	if (expired()) return null;
 	if (!canPrintDirectly()) {
 		openPreview(kind, target, [kind], opts.copies);
 		return null;
 	}
 	const job = `${kind}:${targetKey(target)}:${opts.pages ?? ''}`;
 	if (sending.has(job)) return null;
-	sending.add(job);
+	sending.set(job, expired);
 	try {
 		const printer = await printerName(printTarget(kind).printer);
-		const splitActs = await send(kind, target, printer, opts);
+		if (expired()) return null;
+		const splitActs = await send(kind, target, printer, { ...opts, expired });
+		if (expired()) return null;
 		const sent = ru.print.sent(printer);
 		toast.show({
 			message: splitActs > 0 ? `${sent}. ${ru.print.splitAct}` : sent,
 			tone: 'success'
 		});
 	} catch (e) {
+		if (expired(e)) return null;
 		if (e instanceof NoPrinter) {
 			if (opts.noPreview) return noPrinterText(e);
 			openPreview(kind, target, [kind], opts.copies);
@@ -441,10 +474,16 @@ async function printOne(
 		toast.show({
 			message: failureText(e),
 			tone: 'danger',
-			action: { label: ru.print.preview, run: () => openPreview(kind, target, [kind], opts.copies) }
+			action: {
+				label: ru.print.preview,
+				run: () => {
+					if (!expired()) openPreview(kind, target, [kind], opts.copies);
+				}
+			}
 		});
 	} finally {
-		sending.delete(job);
+		// В новом сеансе уже могли отправить документ с таким же номером.
+		if (sending.get(job) === expired) sending.delete(job);
 	}
 	return null;
 }
@@ -458,14 +497,16 @@ export async function printDocuments(
 	target: DocumentTarget,
 	opts: PrintOptions = {}
 ): Promise<void> {
+	const expired = printSessionExpired();
 	const notices: string[] = [];
 	for (const kind of kinds) {
 		const document =
 			kind !== 'intake_act' && target.intakeCopies ? { orderId: target.orderId } : target;
-		const notice = await printOne(kind, document, opts);
+		const notice = await printOne(kind, document, opts, expired);
+		if (expired()) return;
 		if (notice !== null && !notices.includes(notice)) notices.push(notice);
 	}
-	for (const notice of notices) showNoPrinter(notice);
+	for (const notice of notices) showNoPrinter(notice, expired);
 }
 
 /**
@@ -518,8 +559,6 @@ export function stopBatch(): void {
 	batch.stopper?.abort();
 }
 
-let batchRunning = false;
-
 /**
  * The documents of several orders to the printer of their kind, one order after another (`send`). The
  * printer is chosen once; a failure of one order is noted and the rest go on. `signal` stops it after the
@@ -538,10 +577,8 @@ export async function printBatch(
 		stopped: false,
 		printer: null
 	};
-	if (batchRunning) return result;
-	const epoch = sessionEpoch();
-	const expired = (e?: unknown) =>
-		epoch !== sessionEpoch() || (e instanceof ApiError && e.code === 'unauthenticated');
+	if (batch.stopper) return result;
+	const expired = printSessionExpired();
 	const ended: BatchPrintResult = {
 		sent: 0,
 		splitActs: 0,
@@ -549,7 +586,7 @@ export async function printBatch(
 		stopped: true,
 		printer: null
 	};
-	batchRunning = true;
+	if (expired()) return ended;
 	const stopper = new AbortController();
 	const stopped = () => stopper.signal.aborted || opts.signal?.aborted === true;
 	batch.stopper = stopper;
@@ -560,7 +597,7 @@ export async function printBatch(
 			printer = await printerName(printTarget(kind).printer);
 		} catch (e) {
 			if (expired(e)) return ended;
-			if (e instanceof NoPrinter) showNoPrinter(noPrinterText(e));
+			if (e instanceof NoPrinter) showNoPrinter(noPrinterText(e), expired);
 			else toast.show({ message: failureText(e), tone: 'danger' });
 			return result;
 		}
@@ -590,9 +627,10 @@ export async function printBatch(
 		}
 		return result;
 	} finally {
-		batchRunning = false;
-		batch.progress = null;
-		batch.stopper = null;
+		if (batch.stopper === stopper) {
+			batch.progress = null;
+			batch.stopper = null;
+		}
 	}
 }
 

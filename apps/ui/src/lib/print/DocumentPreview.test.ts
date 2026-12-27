@@ -4,6 +4,7 @@ import type { DocumentKind } from '$api/DocumentKind';
 import type { DocumentPages } from '$api/DocumentPages';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '#lib/api/client.js';
+import { resetSession } from '#lib/app/session-reset.js';
 import type { DocumentTarget } from '#lib/api/documents.js';
 import { __resetHotkeysForTests } from '#lib/design/hotkeys.svelte.js';
 
@@ -206,6 +207,52 @@ describe('the preview', () => {
 		expect(await screen.findByText('Нет связи с сервером')).toBeInTheDocument();
 		await userEvent.click(screen.getByRole('button', { name: 'Повторить' }));
 		await screen.findByRole('img', { name: 'Страница 1 из 1' });
+	});
+
+	it('запоздавшая картинка не появляется после завершения сеанса', async () => {
+		const response = Promise.withResolvers<DocumentPages>();
+		render(DocumentPreview, {
+			request: request(),
+			load: () => response.promise,
+			save: vi.fn(),
+			print: null,
+			onclose: vi.fn()
+		});
+		resetSession();
+		response.resolve({ ...pages(2), split_acts: 1 });
+		await response.promise;
+		expect(made).toEqual([]);
+		expect(screen.queryByText(/Два экземпляра не поместились/)).toBeNull();
+	});
+
+	it('после смены сеанса старый отказ не меняет сохранение нового акта', async () => {
+		const first = Promise.withResolvers<void>();
+		const second = Promise.withResolvers<void>();
+		const save = vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+		const view = render(DocumentPreview, {
+			request: request(),
+			load: async () => pages(1),
+			save,
+			print: null,
+			onclose: vi.fn()
+		});
+		const button = () => screen.getByRole('button', { name: /Сохранить PDF/ });
+		await screen.findByRole('img', { name: 'Страница 1 из 1' });
+		await userEvent.click(button());
+		expect(button()).toHaveAttribute('aria-busy', 'true');
+		resetSession();
+		await view.rerender({ request: null });
+		await view.rerender({ request: request() });
+		await screen.findByRole('img', { name: 'Страница 1 из 1' });
+		expect(button()).not.toHaveAttribute('aria-busy');
+		await userEvent.click(button());
+		expect(save).toHaveBeenCalledTimes(2);
+		first.reject(new ApiError(400, 'validation', 'Отказ старого заказа', null));
+		await first.promise.catch(() => {});
+		expect(screen.queryByText('Отказ старого заказа')).toBeNull();
+		expect(button()).toHaveAttribute('aria-busy', 'true');
+		second.resolve();
+		await waitFor(() => expect(button()).not.toHaveAttribute('aria-busy'));
 	});
 
 	it('«Сохранить PDF» saves the document shown', async () => {
