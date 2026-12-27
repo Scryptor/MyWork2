@@ -266,9 +266,11 @@ export function createTemplateEditor(
 		requireAccess();
 		if (savingDraft || ed.unsaved || expectedVersion !== ed.record.version)
 			throw new ApiError(409, 'conflict', t.conflictTitle, null);
-		// После потери ответа исходное значение могло уже измениться. Сверяем
-		// его защищённым PUT. Core при совпадении не создаёт запись и версию.
-		if (uncertainVersion !== expectedVersion && sameValue(next, history.current)) return;
+		// Файл заменяет весь бланк. Даже при совпадении с экраном в мастерской
+		// могла появиться другая версия. После потери ответа тоже нужен PUT.
+		// При совпадении с сохранённой моделью Core не создаёт новую версию.
+		const verify = sheet?.mode === 'file' || uncertainVersion === expectedVersion;
+		if (!verify && sameValue(next, history.current)) return;
 		const snapshot = structuredClone(next);
 		savingDraft = true;
 		sentRevision = sheet?.active ? sheet.revision : null;

@@ -991,6 +991,54 @@ test.describe('the editor', () => {
 		await expect(item(page, `Текст · ${mark}`)).toBeVisible();
 	});
 
+	for (const decision of ['Взять новое', 'Оставить моё']) {
+		test(`совпадающий файл после изменения в мастерской — ${decision}`, async ({
+			page,
+			request
+		}, info) => {
+			const { kind } = documentOf(info);
+			const path = '/api/v1/document-templates/' + kind;
+			await openEditor(page, info);
+			const before = await fetchTemplate(request, kind);
+			const file = await request.get(path + '/file');
+			expect(file.ok()).toBe(true);
+			const other = { ...before.template, font_size_pt: before.template.font_size_pt + 1 };
+			const saved = await request.put(path, { data: { template: other, version: before.version } });
+			expect(saved.ok()).toBe(true);
+			const versions: number[] = [];
+			page.on('request', (req) => {
+				if (req.method() === 'PUT' && req.url().endsWith(path))
+					versions.push(req.postDataJSON().version);
+			});
+			await pickFile(page, await file.body());
+			const save = page.getByRole('button', { name: 'Сохранить', exact: true });
+			const undo = page.getByRole('button', { name: 'Отменить', exact: true });
+			await expect(save).toBeEnabled();
+			expect(versions).toEqual([]);
+			await save.click();
+			const compare = page.getByRole('button', { name: 'Сравнить версии' });
+			await expect(compare).toBeVisible();
+			expect(versions).toEqual([before.version]);
+			await compare.click();
+			const dialog = page.getByRole('dialog', { name: 'Сравнить версии' });
+			await dialog.getByRole('button', { name: decision }).click();
+			await expect(dialog).toBeHidden();
+			expect((await fetchTemplate(request, kind)).template).toEqual(other);
+			if (decision === 'Оставить моё') {
+				await save.click();
+				await expect(save).toBeHidden();
+				expect((await fetchTemplate(request, kind)).template).toEqual(before.template);
+				await undo.click();
+				await expect.poll(async () => (await fetchTemplate(request, kind)).template).toEqual(other);
+				expect(versions).toEqual([before.version, before.version + 1, before.version + 2]);
+			} else {
+				await expect(save).toBeHidden();
+				expect(versions).toEqual([before.version]);
+			}
+			await expect(undo).toBeDisabled();
+		});
+	}
+
 	test('файл с ошибкой Typst не заменяет исправный бланк', async ({ page, request }, info) => {
 		const { kind } = documentOf(info);
 		const initial = await fetchTemplate(request, kind);

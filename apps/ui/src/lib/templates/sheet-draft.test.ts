@@ -552,6 +552,60 @@ it('после потери ответа возврат к исходному ш
 	await ed.flush();
 });
 
+it('совпадающий файл сверяется с мастерской без новой версии и шага в истории', async () => {
+	const { api, draft } = open();
+	expect(draft.previewFile(original)).toBe(true);
+	draft.validate(draft.revision, true);
+	expect(api.saveTemplate).not.toHaveBeenCalled();
+	expect(await draft.confirm()).toBe(true);
+	expect(api.saveTemplate).toHaveBeenCalledExactlyOnceWith(kind, original, initial.version);
+	expect(ed.version).toBe(initial.version);
+	expect(ed.canUndo).toBe(false);
+	expect(ed.canRedo).toBe(false);
+});
+
+it('файл со стандартным бланком заменяет повреждённую запись с тем же видом на экране', async () => {
+	const damaged = { ...initial, print_warning: 'Сохранённый шаблон повреждён' };
+	const repaired = { ...initial, version: initial.version + 1 };
+	const api = {
+		getTemplate: async () => repaired,
+		saveTemplate: vi.fn(async () => repaired)
+	};
+	ed = createTemplateEditor(damaged, { api, termsInfo: info });
+	expect(ed.canReset).toBe(true);
+	const draft = ed.sheet!;
+	expect(draft.previewFile(original)).toBe(true);
+	draft.validate(draft.revision, true);
+	expect(await draft.confirm()).toBe(true);
+	expect(api.saveTemplate).toHaveBeenCalledExactlyOnceWith(kind, original, initial.version);
+	expect(ed.version).toBe(repaired.version);
+	expect(ed.printWarning).toBeNull();
+	expect(ed.canReset).toBe(false);
+	expect(ed.canUndo).toBe(false);
+});
+
+it('при импорте прежнего файла после чужой правки отмена замены возвращает чужую версию', async () => {
+	const { api, draft, elsewhere, current } = open();
+	elsewhere(moved(3));
+	expect(draft.previewFile(original)).toBe(true);
+	draft.validate(draft.revision, true);
+	expect(await draft.confirm()).toBe(false);
+	expect(api.saveTemplate).toHaveBeenCalledExactlyOnceWith(kind, original, initial.version);
+	expect(draft.conflict).toMatchObject({ mode: 'template', version: 5, theirs: moved(3) });
+	expect(draft.template).toEqual(original);
+	expect(ed.canUndo).toBe(false);
+	draft.keepMine();
+	expect(await draft.confirm()).toBe(false);
+	draft.validate(draft.revision, true);
+	expect(await draft.confirm()).toBe(true);
+	expect(current().template).toEqual(original);
+	expect(current().version).toBe(6);
+	ed.undo();
+	await ed.flush();
+	expect(current().template).toEqual(moved(3));
+	expect(ed.canUndo).toBe(false);
+});
+
 it('при локальном совпадении без обрыва и после 422 лишних запросов нет', async () => {
 	const { api, draft } = open();
 	await draft.begin([0]);
