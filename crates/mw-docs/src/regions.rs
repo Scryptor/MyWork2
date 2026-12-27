@@ -322,6 +322,12 @@ impl Fragments {
         for (id, rect) in self.ink {
             let target = &marks.targets[id];
             let size = rect.size();
+            if let Some(code) = target.issue {
+                page.issues.push(LayoutIssue {
+                    path: target.path.clone(),
+                    code,
+                });
+            }
             if ambiguous.contains(&id) || size.x <= Abs::zero() || size.y <= Abs::zero() {
                 page.issues.push(LayoutIssue {
                     path: target.path.clone(),

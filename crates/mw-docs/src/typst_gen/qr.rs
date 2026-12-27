@@ -9,6 +9,26 @@ use crate::qr::qr_svg;
 
 use super::text::{Piece, pieces};
 
+/// SVG не содержит белых полей. Для размещения соседей освобождаем тот же
+/// зазор, который ставим перед подписью. Под уже выведенной подписью он не нужен.
+pub(super) fn quiet_zone(body: &BlockBody, width_mm: f64) -> (f64, f64) {
+    let BlockBody::Qr {
+        size_mm, caption, ..
+    } = body
+    else {
+        return (0.0, 0.0);
+    };
+    let border = crate::model::qr_caption_gap_mm(f64::from(*size_mm).min(width_mm));
+    (
+        border,
+        if caption.trim().is_empty() {
+            border
+        } else {
+            0.0
+        },
+    )
+}
+
 /// The name of the code of a QR block with `link` at `path` (`[i]`, or `[i, column, j]` inside
 /// columns), the document's file being `qr-<name>.svg`. A link of exactly one firm-link substitution,
 /// spaces around it aside, is named by the link's key (`link.telegram`): every such block shows one

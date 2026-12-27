@@ -1,7 +1,7 @@
 //! Номер служебной метки имеет смысл только в текущем файле генератора. Пути,
 //! роли и исходные номера строк не читаем из Typst-кода.
 
-use mw_domain::document_regions::{PageRole, RegionPart};
+use mw_domain::document_regions::{LayoutIssueCode, PageRole, RegionPart};
 use typst::foundations::{Content, ContextElem};
 use typst::layout::GridCell;
 use typst::model::TableCell;
@@ -17,6 +17,7 @@ pub(crate) struct Target {
     pub path: Vec<usize>,
     pub part: RegionPart,
     pub row: Option<usize>,
+    pub issue: Option<LayoutIssueCode>,
 }
 
 #[derive(Default)]
@@ -39,6 +40,7 @@ impl MarkerIndex {
             path: path.to_vec(),
             part,
             row,
+            issue: None,
         });
         id
     }
@@ -67,6 +69,24 @@ impl MarkerIndex {
         };
         let id = self.register(path, copy, part, None);
         Some(format!("{PREFIX}{id}"))
+    }
+
+    /// В готовую страницу попадает только выбранная после измерения ветвь.
+    /// У всех ветвей одна цель в шаблоне, даже если движок сдвинул рисунок.
+    pub(super) fn picture(&mut self, path: &[usize], copy: CopyRole) -> String {
+        let [normal, shifted, outside] = [
+            None,
+            Some(LayoutIssueCode::Overlap),
+            Some(LayoutIssueCode::Outside),
+        ]
+        .map(|issue| {
+            let id = self.register(path, copy, RegionPart::Graphic, None);
+            self.targets[id].issue = issue;
+            format!("context {{/*{PREFIX}{id}*/ item}}")
+        });
+        format!(
+            "(item, shifted, outside) => if outside {{ {outside} }} else if shifted {{ {shifted} }} else {{ {normal} }}"
+        )
     }
 
     /// Сохраняем пару штатных тегов ячейки. Дополнительный тег здесь

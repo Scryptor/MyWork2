@@ -24,6 +24,7 @@ pub(super) struct PrintArea {
     height: f32,
     font_size_pt: f32,
     has_offsets: bool,
+    single_only: bool,
     slot: PrintSlot,
 }
 
@@ -46,6 +47,9 @@ impl PrintArea {
             height,
             font_size_pt: template.font_size_pt,
             has_offsets: false,
+            // При приёме даже одиночный шаблон можно напечатать в двух экземплярах.
+            single_only: template.layout == Layout::OnePerPage
+                && template.kind != super::DocumentKind::IntakeAct,
             slot: PrintSlot::Root,
         }
     }
@@ -298,9 +302,12 @@ fn validate_pictures(
         }
         if placed.iter().any(|(other, other_height, copies)| {
             let filters = [parent, block.copies, *copies];
-            let separate =
-                filters.contains(&CopyFilter::Service) && filters.contains(&CopyFilter::Client);
-            !separate
+            let share_copy = if area.single_only {
+                filters == [CopyFilter::Both; 3]
+            } else {
+                !filters.contains(&CopyFilter::Service) || !filters.contains(&CopyFilter::Client)
+            };
+            share_copy
                 && pos.x_mm + EDGE_TOLERANCE_MM < other.x_mm + other.width_mm
                 && other.x_mm + EDGE_TOLERANCE_MM < pos.x_mm + pos.width_mm
                 && pos.y_mm + EDGE_TOLERANCE_MM < other.y_mm + other_height

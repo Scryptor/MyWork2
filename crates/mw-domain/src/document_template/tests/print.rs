@@ -521,3 +521,28 @@ fn act_picture_overlaps_only_in_shared_copies() {
     ]);
     assert_eq!(touching.validate(), Ok(()));
 }
+
+#[test]
+fn act_band_checks_only_copies_that_can_be_printed() {
+    for filter in [CopyFilter::Client, CopyFilter::Service] {
+        let mut picture = positioned(logo(20.0, 10.0), 0.0, 0.0, 20.0);
+        picture.copies = filter;
+        let mut t = act_band(vec![picture.clone(), picture]);
+        t.layout = Layout::OnePerPage;
+        t.kind = DocumentKind::IssueAct;
+        assert_eq!(t.validate(), Ok(()), "{filter:?}");
+        t.kind = DocumentKind::IntakeAct;
+        // Выбор двух экземпляров при приёме превращает OnePerPage в SheetPerCopy.
+        let errors = t.validate().expect_err("рисунки могут встретиться");
+        assert_eq!(errors[0].code, "overlap");
+        t.kind = DocumentKind::IssueAct;
+        if let BlockBody::Columns { columns, .. } = &mut t.blocks[0].body {
+            for b in &mut columns[1] {
+                b.copies = CopyFilter::Both;
+            }
+        }
+        assert!(t.validate().is_err());
+        t.blocks[0].copies = filter;
+        assert_eq!(t.validate(), Ok(()));
+    }
+}

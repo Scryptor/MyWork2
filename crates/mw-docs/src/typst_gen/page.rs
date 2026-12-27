@@ -2,7 +2,7 @@
 
 use std::fmt::Write;
 
-use crate::model::{Layout, Template};
+use crate::model::{CopyFilter, Layout, Template};
 
 use super::RenderOptions;
 use super::blocks::Generator;
@@ -68,6 +68,22 @@ impl From<CopyRole> for mw_domain::document_regions::PageRole {
 }
 
 impl CopyRole {
+    pub(super) fn single(opts: &RenderOptions) -> Self {
+        if opts.intake_copies == Some(super::IntakeCopies::Client) {
+            Self::Client
+        } else {
+            Self::Single
+        }
+    }
+
+    pub(super) fn shows(self, filter: CopyFilter) -> bool {
+        match filter {
+            CopyFilter::Both => true,
+            CopyFilter::Service => self == Self::Service,
+            CopyFilter::Client => self == Self::Client,
+        }
+    }
+
     /// The value of `copy` in the author's code.
     pub(super) fn name(self) -> &'static str {
         match self {
@@ -91,11 +107,7 @@ pub(super) fn body(
     match generator.opts.layout(template) {
         Layout::OnePerPage => {
             // Сохраняем роль клиента и для блоков с фильтром, и для переменной copy в Typst.
-            let role = if generator.opts.intake_copies == Some(super::IntakeCopies::Client) {
-                CopyRole::Client
-            } else {
-                CopyRole::Single
-            };
+            let role = CopyRole::single(&generator.opts);
             out.push('#');
             out.push_str(&generator.flow(&template.blocks, &[], role, width, code));
             out.push('\n');
@@ -105,7 +117,7 @@ pub(super) fn body(
             out.push_str("#copy-service\n#pagebreak()\n#copy-client\n");
         }
         Layout::TwoAcross => {
-            let half = (width - CUT_GAP_MM) / 2.0;
+            let half = generator.copy_mm.0;
             copies(generator, template, out, code, half, true);
             let _ = writeln!(
                 out,
@@ -129,7 +141,7 @@ pub(super) fn body(
             );
         }
         Layout::TwoPerA4 => {
-            let half = (generator.area_mm.1 - CUT_GAP_MM) / 2.0;
+            let half = generator.copy_mm.1;
             copies(generator, template, out, code, width, false);
             let _ = writeln!(
                 out,

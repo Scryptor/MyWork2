@@ -493,3 +493,62 @@ fn old_code_asking_data_qr_for_a_legacy_name_still_prints() {
     let data = with_value(DocumentKind::IntakeAct, "link.telegram", "");
     assert!(decode_all(&pages(&t, &data, &opts, 300)[0]).is_empty());
 }
+
+#[test]
+fn act_band_reads_only_the_links_of_visible_copies() {
+    use mw_docs::model::{BlockPrint, PicturePosition};
+    let picture = |link: &str, copies| {
+        let mut code = qr(link, 18.0, "Контакты");
+        code.copies = copies;
+        code.print = Some(BlockPrint {
+            picture: Some(PicturePosition {
+                x_mm: 65.0,
+                y_mm: 1.0,
+                width_mm: 22.0,
+            }),
+            ..Default::default()
+        });
+        code
+    };
+    let kind = DocumentKind::IntakeAct;
+    let mut t = small_page(
+        kind,
+        vec![Block {
+            print: Some(BlockPrint {
+                band: true,
+                ..Default::default()
+            }),
+            copies: CopyFilter::Both,
+            body: BlockBody::Columns {
+                columns: vec![
+                    vec![],
+                    vec![
+                        picture("{фирма.телеграм}", CopyFilter::Service),
+                        picture("https://example.org/{заказ.номер}", CopyFilter::Client),
+                    ],
+                ],
+                gap_mm: 2.0,
+            },
+        }],
+    );
+    let data = with_value(kind, "order.number", "42");
+    let opts = RenderOptions::default();
+    t.layout = Layout::SheetPerCopy;
+    let printed = pages(&t, &data, &opts, 203);
+    assert_eq!(printed.len(), 2);
+    assert_eq!(decode_all(&printed[0]), [TELEGRAM]);
+    assert_eq!(decode_all(&printed[1]), ["https://example.org/42"]);
+    let mut off = data;
+    off.values.clear();
+    let empty = pages(&t, &off, &opts, 203);
+    assert!(empty.iter().all(|page| decode_all(page).is_empty()));
+    let image = image::load_from_memory(&printed[0])
+        .expect("PNG")
+        .to_luma_alpha8();
+    let left = (69.5 / 25.4 * 203.0) as u32;
+    assert!(
+        !image
+            .enumerate_pixels()
+            .any(|(x, _, pixel)| x < left && pixel[1] > 0 && pixel[0] < 128)
+    );
+}

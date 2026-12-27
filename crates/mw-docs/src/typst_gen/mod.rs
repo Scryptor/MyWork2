@@ -3,6 +3,7 @@
 //! User data never becomes markup. [`to_typst`] sees only the template and the options; the values are read
 //! inside the document from `data.json`, and template text goes in as escaped Typst string literals.
 
+mod band;
 mod blocks;
 mod code;
 pub(crate) mod markers;
@@ -355,6 +356,9 @@ fn typst_source(template: &Template, generator: &Generator) -> (String, Option<C
     );
     let helpers = helpers();
     out.push_str(&helpers);
+    if !generator.bands.is_empty() {
+        out.push_str(band::HELPERS);
+    }
     let mut code = CodeBlocks::Files(Vec::new());
     body(generator, template, &mut out, &mut code);
     let code = template

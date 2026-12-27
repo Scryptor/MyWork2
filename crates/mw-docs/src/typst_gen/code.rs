@@ -45,14 +45,21 @@ const HELPERS_PATH: &str = "/mw.typ";
 pub fn block_code(template: &Template, path: &[usize]) -> Option<String> {
     let generator = Generator::new(template, &RenderOptions::default(), Shape::UPC_A);
     let (block, width) = generator.find(&template.blocks, path)?;
-    if !convertible(&block.body) {
+    // В редакторе меняется только body, параметры печати остаются. Свободный
+    // рисунок, участок, ячейки и части договора требуют блока своего типа.
+    if generator.bands.contains(path.first()?)
+        || block
+            .print
+            .is_some_and(|p| p.picture.is_some() || p.cell_y_mm.is_some() || p.terms.is_some())
+        || !convertible(&block.body)
+    {
         return None;
     }
-    let [single, service] = [CopyRole::Single, CopyRole::Service]
-        .map(|copy| generator.expr(&block.body, path, copy, width));
+    let [single, service] =
+        [CopyRole::Single, CopyRole::Service].map(|copy| generator.expr(block, path, copy, width));
     // После преобразования в код редактор уже не распознает ключ при переходе к двум
     // экземплярам. Для одиночной раскладки заранее исключаем его из копии клиента.
-    let for_client = |body: &BlockBody| generator.expr(body, path, CopyRole::Client, width);
+    let for_client = |block| generator.expr(block, path, CopyRole::Client, width);
     let client = match (template.layout, &block.body) {
         (Layout::OnePerPage, BlockBody::Pattern { .. }) => String::new(),
         (Layout::OnePerPage, BlockBody::Columns { columns, gap_mm }) => {
@@ -64,12 +71,15 @@ pub fn block_code(template: &Template, path: &[usize]) -> Option<String> {
                     child.copies = CopyFilter::Service;
                 }
             }
-            for_client(&BlockBody::Columns {
-                columns,
-                gap_mm: *gap_mm,
+            for_client(&crate::model::Block {
+                body: BlockBody::Columns {
+                    columns,
+                    gap_mm: *gap_mm,
+                },
+                ..block.clone()
             })
         }
-        _ => for_client(&block.body),
+        _ => for_client(block),
     };
     Some(if single == service && service == client {
         format!("#{{\n{single}\n}}\n")
@@ -90,12 +100,15 @@ fn convertible(body: &BlockBody) -> bool {
         BlockBody::Barcode { .. }
         | BlockBody::CalibrationMarks {}
         | BlockBody::TypstCode { .. } => false,
-        BlockBody::Columns { columns, .. } => {
-            columns.iter().flatten().all(|block| match &block.body {
-                BlockBody::TypstCode { code } => inlines(code),
-                body => convertible(body),
-            })
-        }
+        BlockBody::Columns { columns, .. } => columns.iter().flatten().all(|block| {
+            block
+                .print
+                .is_none_or(|p| p.terms.is_none() && !p.keep_next)
+                && match &block.body {
+                    BlockBody::TypstCode { code } => inlines(code),
+                    body => convertible(body),
+                }
+        }),
         _ => true,
     }
 }

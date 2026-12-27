@@ -1399,4 +1399,5 @@ fn intake_client_copy_keeps_barcode_fill() {
     }
 }
 
+mod act_band;
 mod editor_regions;

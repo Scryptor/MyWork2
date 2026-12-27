@@ -356,3 +356,66 @@ fn qr_block_with_own_link_stays_a_block() {
     );
     assert!(block_code(&with(qr_block("{фирма.телеграм}")), &[0]).is_some());
 }
+
+#[test]
+fn act_band_does_not_convert_positioned_graphics_or_their_parent_to_code() {
+    use mw_docs::model::{BlockPrint, PicturePosition};
+    let mut logo = block(BlockBody::Logo {
+        width_mm: 12.0,
+        height_mm: 10.0,
+        align: Align::Center,
+    });
+    logo.print = Some(BlockPrint {
+        picture: Some(PicturePosition {
+            x_mm: 40.0,
+            y_mm: 3.0,
+            width_mm: 15.0,
+        }),
+        ..Default::default()
+    });
+    let mut band = block(BlockBody::Columns {
+        columns: vec![vec![text("Мастерская")], vec![logo]],
+        gap_mm: 2.0,
+    });
+    band.print = Some(BlockPrint {
+        band: true,
+        ..Default::default()
+    });
+    let t = template(Layout::OnePerPage, vec![band]);
+    assert_eq!(t.validate(), Ok(()));
+    assert!(block_code(&t, &[0]).is_none());
+    assert!(block_code(&t, &[0, 1, 0]).is_none());
+    // От первой строки зависит выбор места рядом с рисунками.
+    assert!(block_code(&t, &[0, 0, 0]).is_none());
+}
+
+#[test]
+fn act_styled_ordinary_columns_keep_margins_and_spacing_after_conversion() {
+    use mw_docs::model::BlockPrint;
+    let mut left = text("Адрес\n{фирма.сведения}");
+    left.print = Some(BlockPrint {
+        before_mm: Some(3.0),
+        left_mm: Some(2.0),
+        leading_em: Some(0.2),
+        gap_mm: Some(0.5),
+        ..Default::default()
+    });
+    let mut columns = block(BlockBody::Columns {
+        columns: vec![vec![left, text("Телефон")], vec![text("Справа")]],
+        gap_mm: 6.0,
+    });
+    columns.print = Some(BlockPrint {
+        before_mm: Some(4.0),
+        right_mm: Some(10.0),
+        ..Default::default()
+    });
+    let t = template(Layout::OnePerPage, vec![text("До"), columns, text("После")]);
+    let data = sample_data(t.kind);
+    let expected = pages(&t, &data);
+    for path in [&[1][..], &[1, 0, 0][..]] {
+        let own = block_code(&t, path).expect("обычная колонка");
+        let converted = converted(&t, path, own);
+        assert_eq!(converted.validate(), Ok(()));
+        assert!(pages(&converted, &data) == expected, "{path:?}");
+    }
+}

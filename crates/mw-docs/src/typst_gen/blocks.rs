@@ -5,13 +5,13 @@ use std::fmt::Write;
 
 use crate::barcode::{Shape, fit_module_mm, stretch_module_mm};
 use crate::model::{
-    Align, Block, BlockBody, CopyFilter, FieldRow, Layout, Template, qr_caption_gap_mm,
+    Align, Block, BlockBody, BlockPrint, FieldRow, Layout, Template, qr_caption_gap_mm,
 };
 
 use super::RenderOptions;
 use super::code::CodeBlocks;
 use super::markers::MarkerIndex;
-use super::page::{CopyRole, Page, decimal, mm, pt};
+use super::page::{CopyRole, Page, decimal, mm, number, pt};
 use super::qr::qr_name;
 use super::text::{Piece, TextMode, literal_expr, numbered_expr, pieces, text_expr, typst_str};
 
@@ -38,6 +38,10 @@ pub(super) struct Generator {
     /// Width and height of the page area inside the margins.
     pub(super) area_mm: (f64, f64),
     pub(super) opts: RenderOptions,
+    /// Размер одного экземпляра с учётом выбранного режима печати.
+    pub(super) copy_mm: (f64, f64),
+    /// Только верхние блоки могут содержать участок со свободной графикой.
+    pub(super) bands: Vec<usize>,
     /// The barcode printed: its width in modules and guard bars.
     shape: Shape,
     /// Высоту листа заполняет только одиночная печать из одиночного шаблона.
@@ -51,13 +55,29 @@ pub(super) struct Generator {
 impl Generator {
     pub(super) fn new(template: &Template, opts: &RenderOptions, shape: Shape) -> Self {
         let page = Page::new(template, opts);
+        let area_mm = (
+            page.width - page.left - page.right,
+            page.height - page.top - page.bottom,
+        );
+        let mut copy_mm = area_mm;
+        match opts.layout(template) {
+            Layout::TwoAcross => {
+                copy_mm.0 = (area_mm.0 - f64::from(crate::model::CUT_GAP_MM)) / 2.0
+            }
+            Layout::TwoPerA4 => copy_mm.1 = (area_mm.1 - f64::from(crate::model::CUT_GAP_MM)) / 2.0,
+            Layout::OnePerPage | Layout::SheetPerCopy => {}
+        }
         let mut generator = Self {
             marks: None,
             page,
-            area_mm: (
-                page.width - page.left - page.right,
-                page.height - page.top - page.bottom,
-            ),
+            area_mm,
+            copy_mm,
+            bands: template
+                .blocks
+                .iter()
+                .enumerate()
+                .filter_map(|(i, b)| b.print.is_some_and(|p| p.band).then_some(i))
+                .collect(),
             opts: *opts,
             shape,
             fill_barcode: template.layout == Layout::OnePerPage
@@ -75,7 +95,19 @@ impl Generator {
     /// for every block: a block with module `m` showing bars `H` high needs `H / m` modules of them.
     fn barcode_svg(&self, template: &Template) -> Option<(f64, f64)> {
         let mut found = Vec::new();
-        self.barcodes(&template.blocks, self.area_mm.0, &mut found);
+        // Авторский код мог напрямую читать общий barcode.svg, даже если
+        // блок самого штрихкода скрыт. Для старых моделей сохраняем его файл.
+        if self.bands.is_empty() && template.has_code() {
+            self.barcodes(&template.blocks, self.copy_mm.0, None, &mut found);
+        } else {
+            let copies: &[_] = match self.opts.layout(template) {
+                Layout::OnePerPage => &[CopyRole::single(&self.opts)],
+                _ => &[CopyRole::Service, CopyRole::Client],
+            };
+            for &copy in copies {
+                self.barcodes(&template.blocks, self.copy_mm.0, Some(copy), &mut found);
+            }
+        }
         let (svg_module, _) = *found.first()?;
         let modules = found
             .iter()
@@ -86,8 +118,18 @@ impl Generator {
 
     /// Appends (module, the longest bars it shows) of every Barcode block in `blocks`, which are
     /// `width_mm` wide. A block that fills the page shows at most the page area.
-    fn barcodes(&self, blocks: &[Block], width_mm: f64, found: &mut Vec<(f64, f64)>) {
+    fn barcodes(
+        &self,
+        blocks: &[Block],
+        width_mm: f64,
+        copy: Option<CopyRole>,
+        found: &mut Vec<(f64, f64)>,
+    ) {
         for block in blocks {
+            if copy.is_some_and(|role| !role.shows(block.copies)) {
+                continue;
+            }
+            let width_mm = content_width(block, width_mm);
             match &block.body {
                 BlockBody::Barcode {
                     height_mm,
@@ -104,9 +146,9 @@ impl Generator {
                     found.push((self.module_mm(width_mm, *stretch), bars));
                 }
                 BlockBody::Columns { columns, gap_mm } => {
-                    let width = column_width(width_mm, columns.len(), *gap_mm);
+                    let width = column_width(block, width_mm, columns.len(), *gap_mm);
                     for column in columns {
-                        self.barcodes(column, width, found);
+                        self.barcodes(column, width, copy, found);
                     }
                 }
                 _ => {}
@@ -136,30 +178,25 @@ impl Generator {
     ) -> String {
         let mut out = String::from("block(width: 100%, {\n");
         for (i, block) in blocks.iter().enumerate() {
-            let shown = match block.copies {
-                CopyFilter::Both => true,
-                CopyFilter::Service => copy == CopyRole::Service,
-                CopyFilter::Client => copy == CopyRole::Client,
-            };
-            if shown {
-                let path = [path, &[i]].concat();
-                let marker = self
-                    .marks
-                    .as_ref()
-                    .and_then(|index| index.borrow_mut().block(&path, copy, &block.body));
-                if marker.is_some() {
-                    out.push_str("{ let item = {");
-                }
-                self.block(&mut out, &block.body, &path, copy, width_mm, code);
-                if let Some(marker) = marker {
-                    // Получаем штатную пару тегов context без добавления label
-                    // или metadata в результаты пользовательских запросов.
-                    let _ = writeln!(
-                        out,
-                        "}}; if item != none {{ context {{/*{marker}*/ item}} }} }}"
-                    );
-                }
+            if !copy.shows(block.copies) {
+                continue;
             }
+            let path = [path, &[i]].concat();
+            let marker = self
+                .marks
+                .as_ref()
+                .and_then(|index| index.borrow_mut().block(&path, copy, &block.body));
+            let (open, close) = wrappers(block.print.unwrap_or_default(), marker.as_deref());
+            out.push_str(&open);
+            self.block(
+                &mut out,
+                block,
+                &path,
+                copy,
+                content_width(block, width_mm),
+                code,
+            );
+            out.push_str(&close);
         }
         out.push_str("})");
         out
@@ -167,16 +204,17 @@ impl Generator {
 
     /// Appends one code expression and a line break (Typst joins the lines of a code block). `path` is
     /// the path of the block in the template.
-    fn block(
+    pub(super) fn block(
         &self,
         out: &mut String,
-        body: &BlockBody,
+        block: &Block,
         path: &[usize],
         copy: CopyRole,
         width_mm: f64,
         code: &mut CodeBlocks,
     ) {
-        match body {
+        let print = block.print.unwrap_or_default();
+        match &block.body {
             BlockBody::Text {
                 text,
                 size_pt,
@@ -225,6 +263,10 @@ impl Generator {
                         align_name(*align),
                     );
                 }
+                if !one_line && matches!(path, [i, 0, _] if self.bands.contains(i)) {
+                    // После отступов и рамки известна ширина самой строки.
+                    body = format!("layout(size => mw-wrap(size.width, {body}))");
+                }
                 if *frame {
                     let _ = write!(
                         out,
@@ -248,11 +290,15 @@ impl Generator {
                 } else {
                     "if data.blank { none } else { (x: none, y: 0.3pt + luma(170)) }".to_owned()
                 };
+                let inset_y = print.cell_y_mm.map_or_else(
+                    || "if data.blank { 2mm } else { 1.2mm }".to_owned(),
+                    |value| mm(value.into()),
+                );
                 let _ = write!(
                     out,
                     "if cells.len() > 0 {{ table(columns: (auto, 1fr), \
                      stroke: {stroke}, \
-                     inset: (x: 1mm, y: if data.blank {{ 2mm }} else {{ 1.2mm }}), ..cells) }}\n}}",
+                     inset: (x: 1mm, y: {inset_y}), ..cells) }}\n}}",
                 );
             }
             BlockBody::Barcode {
@@ -269,13 +315,22 @@ impl Generator {
                     self.shape.size_mm(svg_module, bars).1 * module / svg_module
                 });
                 // A Code 128 value too long for the block prints as text in place of the bars (UPC-A
-                // keeps its bars at the minimum module, as before). The zero-width spaces let a long
-                // value wrap anywhere.
-                if self.shape != Shape::UPC_A && !self.shape.fits(width_mm, self.opts.dpi) {
+                // keeps its bars at the minimum module in old templates). A positioned symbol must
+                // fit its slot even on a low-DPI printer. Zero-width spaces let a long value wrap.
+                if (self.shape != Shape::UPC_A || print.picture.is_some())
+                    && !self.shape.fits(width_mm, self.opts.dpi)
+                {
                     self.barcode_text_only.set(true);
+                    // При замене штрихов на строчные буквы видимый верх
+                    // должен по-прежнему совпадать с Y места для рисунка.
+                    let edge = if print.picture.is_some() {
+                        "top-edge: \"bounds\", "
+                    } else {
+                        ""
+                    };
                     let _ = write!(
                         out,
-                        "if data.barcode != none {{ align({}, text(size: {}, data.barcode.clusters().join(sym.zws))) }}",
+                        "if data.barcode != none {{ align({}, text({edge}size: {}, data.barcode.clusters().join(sym.zws))) }}",
                         align_name(*align),
                         pt(digits_pt(module))
                     );
@@ -399,6 +454,9 @@ impl Generator {
             BlockBody::Spacer { mm: space } => {
                 let _ = write!(out, "vspace({})", mm(f64::from(*space)));
             }
+            BlockBody::Columns { .. } if print.band => {
+                out.push_str(&self.band(block, path, copy, width_mm, code));
+            }
             BlockBody::Columns { columns, gap_mm } => {
                 if !columns.is_empty() {
                     let _ = write!(
@@ -407,7 +465,7 @@ impl Generator {
                         "1fr, ".repeat(columns.len()),
                         mm(f64::from(*gap_mm))
                     );
-                    let width = column_width(width_mm, columns.len(), *gap_mm);
+                    let width = column_width(block, width_mm, columns.len(), *gap_mm);
                     for (c, column) in columns.iter().enumerate() {
                         out.push_str(",\n");
                         out.push_str(&self.flow(column, &[path, &[c]].concat(), copy, width, code));
@@ -459,26 +517,34 @@ impl Generator {
     pub(super) fn find<'a>(&self, blocks: &'a [Block], path: &[usize]) -> Option<(&'a Block, f64)> {
         fn find<'a>(blocks: &'a [Block], path: &[usize], width: f64) -> Option<(&'a Block, f64)> {
             match path {
-                [i] => Some((blocks.get(*i)?, width)),
+                [i] => {
+                    let block = blocks.get(*i)?;
+                    Some((block, content_width(block, width)))
+                }
                 [i, c, rest @ ..] if !rest.is_empty() => match &blocks.get(*i)?.body {
                     BlockBody::Columns { columns, gap_mm } => find(
                         columns.get(*c)?,
                         rest,
-                        column_width(width, columns.len(), *gap_mm),
+                        column_width(
+                            &blocks[*i],
+                            content_width(&blocks[*i], width),
+                            columns.len(),
+                            *gap_mm,
+                        ),
                     ),
                     _ => None,
                 },
                 _ => None,
             }
         }
-        find(blocks, path, self.area_mm.0)
+        find(blocks, path, self.copy_mm.0)
     }
 
     /// The expression [`Self::flow`] puts in place of the block at `path` in `copy`, `width_mm` the
     /// width of its column; code blocks in it are written in place.
     pub(super) fn expr(
         &self,
-        body: &BlockBody,
+        block: &Block,
         path: &[usize],
         copy: CopyRole,
         width_mm: f64,
@@ -486,7 +552,7 @@ impl Generator {
         let mut out = String::new();
         self.block(
             &mut out,
-            body,
+            block,
             path,
             copy,
             width_mm,
@@ -537,10 +603,64 @@ place(center + bottom, dy: -1.5mm, align(center, text(size: 7pt, ({size}, linebr
     }
 }
 
-/// Width of each of `count` equal columns `gap_mm` apart in `width_mm`.
-fn column_width(width_mm: f64, count: usize, gap_mm: f32) -> f64 {
+/// Ширину видимого рисунка знает и расчёт SVG до генерации, и сам генератор.
+fn content_width(block: &Block, width: f64) -> f64 {
+    let print = block.print.unwrap_or_default();
+    if let Some(position) = print.picture {
+        return position.width_mm.into();
+    }
+    width
+        - f64::from(print.left_mm.unwrap_or_default())
+        - f64::from(print.right_mm.unwrap_or_default())
+}
+
+/// Рисунки участка получают собственную ширину. Первая колонка при необходимости
+/// занимается по всей ширине, ниже рисунков.
+fn column_width(block: &Block, width_mm: f64, count: usize, gap_mm: f32) -> f64 {
+    if block.print.is_some_and(|p| p.band) {
+        return width_mm;
+    }
     let count = count.max(1) as f64;
     (width_mm - f64::from(gap_mm) * (count - 1.0)) / count
+}
+
+/// Настройки действуют только внутри одного блока. Скрытый рисунок, таблица
+/// без строк или подпись отсутствующего экземпляра не оставляют отступ.
+pub(super) fn wrappers(print: BlockPrint, marker: Option<&str>) -> (String, String) {
+    let left = print.left_mm.unwrap_or_default();
+    let right = print.right_mm.unwrap_or_default();
+    let before = print.before_mm.unwrap_or_default();
+    let pad = left != 0.0 || right != 0.0 || before != 0.0;
+    let mut open = String::new();
+    if let Some(gap) = print.gap_mm {
+        let gap = mm(gap.into());
+        let _ = write!(
+            open,
+            "set block(spacing: {gap}); set par(spacing: {gap}); set enum(spacing: {gap}); "
+        );
+    }
+    if let Some(em) = print.leading_em {
+        let _ = write!(open, "set par(leading: {}em); ", number(em.into()));
+    }
+    if !pad && marker.is_none() && open.is_empty() {
+        return (open, String::new());
+    }
+    open.insert_str(0, "{ ");
+    open.push_str("let item = {");
+    // У штатного context нет label или metadata, видимых в запросах своего кода.
+    let mut item = marker.map_or_else(
+        || "item".to_owned(),
+        |id| format!("context {{/*{id}*/ item}}"),
+    );
+    if pad {
+        item = format!(
+            "block(width: 100%, inset: (left: {}, right: {}, top: {}), {item})",
+            mm(left.into()),
+            mm(right.into()),
+            mm(before.into())
+        );
+    }
+    (open, format!("}}; if item != none {{ {item} }} }}\n"))
 }
 
 /// Appends a row to the `cells` of a fields table, under the row's `hide_if_empty` condition. In a
