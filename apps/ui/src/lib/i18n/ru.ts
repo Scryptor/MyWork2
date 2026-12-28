@@ -4390,10 +4390,26 @@ export const ru = {
 		sheetChecking: 'Проверяю правку…',
 		sheetBand: 'Первая колонка содержит текст, вторая — рисунки с координатами.',
 		sheetTable: 'Вся таблица',
+		sheetMargins: 'Отступы',
+		sheetRetryPreviousSave: 'Повторить сохранение',
+		sheetPreviousSave: 'Не удалось сохранить предыдущую правку. Отступы остались в черновике.',
+		sheetPageMargins: 'Поля листа, мм',
+		sheetBlockMargins: (title: string, column?: number) =>
+			title + (column === undefined ? '' : ' · колонка ' + column) + ', мм',
+		sheetBefore: 'Перед блоком',
+		sheetX: 'От левого края экземпляра',
+		sheetY: 'От верха участка',
 		sheetStep: 'Перетащите элемент или сдвиньте стрелками на 0,5 мм. С Shift шаг 1 мм.',
 		sheetRowStep: 'Перетащите строку или переместите её стрелками вверх и вниз.',
-		sheetRestored: (reason: string) =>
-			reason + ' Возвращено предыдущее положение. Выберите другое место.',
+		sheetRestored: (reason: string) => reason + ' Возвращено предыдущее положение.',
+		sheetColumnLimit: (element: string, column: number) =>
+			`${element} не помещается в колонке ${column}.`,
+		sheetBeyondEdge: 'Элемент выходит за границы экземпляра.',
+		sheetDown: (n: string) => `Опустите на ${n} мм.`,
+		sheetUp: (n: string) => `Поднимите на ${n} мм.`,
+		sheetRight: (n: string) => `Сдвиньте вправо на ${n} мм.`,
+		sheetLeft: (n: string) => `Сдвиньте влево на ${n} мм.`,
+		sheetCanPlace: 'Можно разместить.',
 		sheetMoveUnsupported: 'Здесь элемент разместить нельзя. Выберите другое место.',
 		sheetPosition: (x: string, y: string) => `От края экземпляра ${x} мм, от верха участка ${y} мм`,
 		sheetArrows: {
@@ -4418,6 +4434,7 @@ export const ru = {
 			'Не удалось сопоставить области с листом. Выберите элемент в списке «Блоки» или повторите загрузку.',
 		sheetRegionLimit: 'На листе слишком много элементов. Выберите нужный в списке «Блоки».',
 		sheetAmbiguous: 'Не все элементы можно точно выделить на листе. Выберите их в списке «Блоки».',
+		sheetQuiet: 'Рисунок заходит в защитное поле QR-кода. Увеличьте расстояние между элементами.',
 		sheetOverlap: 'Элементы перекрывают друг друга. Измените их положение или размер.',
 		sheetOutside: 'Элемент выходит за границы экземпляра. Измените его положение или размер.',
 		sheetRole: {

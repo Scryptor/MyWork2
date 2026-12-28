@@ -60,8 +60,9 @@
 				>{conflict.mode === 'template' ? t.conflictTitle : ru.settings.termsChanged}</span
 			>
 			<Button size="sm" onclick={() => (comparing = true)}>{t.sheetCompare}</Button>
-		{:else if draft.placementError}
-			<span role="alert">{draft.placementError}</span>
+		{:else if draft.awaitingSave && !draft.starting && canEdit}
+			<span role="alert">{t.sheetPreviousSave}</span>
+			<Button size="sm" onclick={() => void draft.retrySave()}>{t.sheetRetryPreviousSave}</Button>
 		{:else if draft.invalid}
 			<span role="alert">{ru.save.checkFields}</span>
 		{:else if draft.error}

@@ -2,6 +2,8 @@ import type { EditorPage } from '$api/EditorPage';
 import type { EditorRegion } from '$api/EditorRegion';
 import type { Template } from '$api/Template';
 import { ru } from '#lib/i18n/ru.js';
+import { sameValue } from '#lib/orders/merge.js';
+import { moveMessage } from './sheet-bounds.js';
 import { blockAt, type BlockPath } from './ops.js';
 import type { SheetDraft } from './sheet-draft.svelte.js';
 import { sameTarget, sheetRegions, type SheetTarget } from './sheet-geometry.js';
@@ -39,12 +41,19 @@ export type OnSheetMove = (
 	removedBand?: boolean
 ) => void;
 
-const t = ru.templates;
-const reasons = {
-	outside: t.sheetOutside,
-	overlap: t.sheetOverlap,
-	unsupported: t.sheetMoveUnsupported
-};
+function warning(p: Proposal, pages?: EditorPage[]) {
+	return p.result.ok
+		? null
+		: moveMessage(
+				p.model,
+				p.page,
+				p.target,
+				p.guide.delta,
+				p.result.reason,
+				pages,
+				p.guide.destination
+			);
+}
 
 /** Пока Typst проверяет новую позицию, допускаем только продолжение того же
  * движения стрелками. Любая другая правка или выход меняет ревизию черновика. */
@@ -61,9 +70,10 @@ export function createSheetMotion(
 		null
 	);
 
-	// Локальный отказ заменяет подсказку и продолжение серии, но не
-	// снимок, с которого отправлена последняя допустимая правка.
+	// Снимок перед последним движением. Серия быстрых стрелок имеет
+	// один исходный снимок до получения новой карты.
 	let checkpoint: {
+		opened: boolean;
 		draft: SheetDraft;
 		revision: number;
 		model: Template;
@@ -104,13 +114,14 @@ export function createSheetMotion(
 		return pending.proposal;
 	});
 	const guide = $derived.by(() => {
-		const { fresh, enabled, pages, template, draft } = read();
+		const { fresh, enabled, pages, template } = read();
 		if (drag && fresh && enabled && pages?.includes(drag.page) && drag.model === template)
 			return drag.guide;
-		if (current && (!fresh || draft?.placementError)) return current.guide;
+		if (current && !fresh) return current.guide;
 		return null;
 	});
 	function select(page: EditorPage, target: EditorRegion) {
+		read().draft?.dismissPosition();
 		last = { target, page };
 		selectPart(target);
 	}
@@ -135,8 +146,10 @@ export function createSheetMotion(
 		if (destination.type === 'picture') {
 			destination.temporaryBand = temporaryBand;
 			destination.origin = draft?.originPath;
+		} else if (destination.type === 'flow' && draft?.shiftOrigin) {
+			destination.shiftOrigin = draft.shiftOrigin;
 		}
-		const result = moveOnSheet(model, target, destination, draft?.originBlock);
+		const result = moveOnSheet(model, target, destination, draft?.originBlock, pages);
 		return {
 			model,
 			page,
@@ -148,7 +161,7 @@ export function createSheetMotion(
 			keyboard
 		};
 	}
-	function apply(draft: SheetDraft, p: Proposal) {
+	function apply(draft: SheetDraft, p: Proposal, opened = false) {
 		if (draft.mode !== 'template' || draft.saving || draft.asking || draft.conflict) return;
 		const {
 			result,
@@ -156,31 +169,47 @@ export function createSheetMotion(
 			model,
 			guide: { destination }
 		} = p;
-		if (!result.ok) draft.rejectPosition(reasons[result.reason]);
-		else {
-			const row = destination.type === 'row' ? destination.index : null;
-			const creates = destination.type === 'picture' && !!destination.create;
-			const removes =
-				destination.type === 'picture' &&
-				p.temporaryBand === target.path[0] &&
-				model.blocks.length + Number(creates) > result.model.blocks.length;
-			const temporary = creates ? result.path[0]! : removes ? null : p.temporaryBand;
-			draft.stage(result.model, result.path, { part: target.part, row }, temporary);
-			checkpoint = {
-				draft,
-				revision: draft.revision,
-				model,
-				target,
-				temporaryBand: p.temporaryBand
-			};
-			if (creates || removes || !sameTarget(target, { ...target, path: result.path }))
-				moved(model, draft.template, target.path, result.path, removes);
-		}
+		if (!result.ok) return;
+		const first =
+			opened ||
+			!!(
+				checkpoint?.opened &&
+				checkpoint.draft === draft &&
+				checkpoint.revision === draft.revision &&
+				checkpoint.model === model
+			);
+		const row = destination.type === 'row' ? destination.index : null;
+		const creates = destination.type === 'picture' && !!destination.create;
+		const removes =
+			destination.type === 'picture' &&
+			p.temporaryBand === target.path[0] &&
+			model.blocks.length + Number(creates) > result.model.blocks.length;
+		const temporary = creates ? result.path[0]! : removes ? null : p.temporaryBand;
+		draft.stage(result.model, result.path, { part: target.part, row }, temporary);
+		checkpoint = {
+			opened: first,
+			draft,
+			revision: draft.revision,
+			model,
+			target,
+			temporaryBand: p.temporaryBand
+		};
+		if (creates || removes || !sameTarget(target, { ...target, path: result.path }))
+			moved(model, draft.template, target.path, result.path, removes);
 		pending = { draft, revision: draft.revision, proposal: p };
 	}
 	function commit(p: Proposal, continuing = false) {
 		const { draft, enabled, fresh, selected } = read();
 		if (!draft || draft.saving || draft.asking || draft.conflict || draft.mode === 'terms') return;
+		if (!p.result.ok) {
+			if (!enabled && !draft.starting) return;
+			if (!draft.active && !draft.starting && fresh) select(p.page, p.target);
+			focusViewport();
+			// Не создаём пустую операцию. Для повторных стрелок сохраняем
+			// ожидающий проверки удачный шаг, включая его исходную позицию.
+			draft.rejectPosition(ru.templates.sheetRestored(warning(p, read().pages)!));
+			return;
+		}
 		if (draft.starting) {
 			if (current) pending = { draft, revision: draft.revision, proposal: p };
 			return;
@@ -200,6 +229,13 @@ export function createSheetMotion(
 		if (!fresh) return;
 		select(p.page, p.target);
 		focusViewport();
+		const { destination } = p.guide;
+		if (
+			sameValue(p.target.path, p.result.path) &&
+			(destination.type !== 'row' || destination.index === p.target.row) &&
+			sameValue(p.model, p.result.model)
+		)
+			return;
 		const starting = draft.begin(p.target.path);
 		const revision = draft.revision;
 		pending = { draft, revision, proposal: p };
@@ -211,21 +247,17 @@ export function createSheetMotion(
 				pending.revision === revision &&
 				draft.revision === revision + 1
 			)
-				apply(draft, pending.proposal);
+				apply(draft, pending.proposal, true);
 		});
 	}
 	// Сервер иногда отклоняет положение до подготовки PNG. Восстанавливаем
 	// только последний жест и запрашиваем карту восстановленной версии заново.
 	function recover(revision: number, message: string) {
-		const { draft, enabled, template } = read();
+		const { draft, template } = read();
 		if (
-			!draft ||
-			!enabled ||
+			!draft?.canRecoverPosition ||
 			checkpoint?.draft !== draft ||
 			checkpoint.revision !== revision ||
-			draft.saving ||
-			draft.conflict ||
-			draft.mode !== 'template' ||
 			draft.revision !== revision ||
 			template !== draft.template
 		)
@@ -236,11 +268,14 @@ export function createSheetMotion(
 			})
 		)
 			return true;
-		const { model, target, temporaryBand } = checkpoint;
+		const { model, target, temporaryBand, opened } = checkpoint;
 		checkpoint = null;
 		pending = null;
-		draft.stage(model, target.path, { part: target.part, row: target.row }, temporaryBand);
-		moved(model, draft.template, target.path, target.path);
+		if (opened) draft.cancel();
+		else {
+			draft.stage(model, target.path, { part: target.part, row: target.row }, temporaryBand);
+			moved(model, draft.template, target.path, target.path);
+		}
 		draft.rejectPosition(message);
 		return true;
 	}
@@ -277,12 +312,13 @@ export function createSheetMotion(
 			return guide;
 		},
 		get warning() {
-			return drag && !drag.result.ok ? reasons[drag.result.reason] : null;
+			return drag ? warning(drag, read().pages) : null;
 		},
 		get moving() {
 			return !!drag;
 		},
 		hold(active: boolean) {
+			if (active) read().draft?.dismissPosition();
 			held = active;
 		},
 		get holding() {
@@ -293,8 +329,10 @@ export function createSheetMotion(
 		},
 		recover,
 		received(revision: number) {
+			// До завершения предыдущего автосохранения приходит карта исходного листа.
+			if (read().draft?.starting) return;
 			if (checkpoint?.revision === revision && checkpoint.draft === read().draft) checkpoint = null;
-			if (pending?.revision === revision && pending.proposal.result.ok) pending = null;
+			if (pending?.revision === revision && pending.draft === read().draft) pending = null;
 		},
 		select,
 		selectTable,

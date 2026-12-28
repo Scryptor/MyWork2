@@ -6,6 +6,7 @@ import type { EditorRegion } from '$api/EditorRegion';
 import type { Template } from '$api/Template';
 import { newBlock } from './defaults.js';
 import { blockAt, flatten } from './ops.js';
+import { sheetBounds, moveMessage } from './sheet-bounds.js';
 import { arrowStep, moveOnSheet, type MoveResult } from './sheet-move.js';
 import { destinationFor, guideFor, tableRegion } from './sheet-placement.js';
 
@@ -550,4 +551,218 @@ it('обратная стрелка восстанавливает пользо�
 			}
 		}
 	}
+});
+
+describe('шапка с обычными колонками', () => {
+	const barcode: Block = {
+		copies: 'both',
+		body: {
+			type: 'barcode',
+			height_mm: 12,
+			digits: true,
+			stretch: false,
+			fill: false,
+			align: 'right'
+		}
+	};
+	const old: Template = {
+		...original,
+		blocks: [
+			{
+				copies: 'both',
+				body: {
+					type: 'columns',
+					columns: [[newBlock('text')], [barcode, newBlock('copy_label')]],
+					gap_mm: 6
+				}
+			}
+		]
+	};
+	const at: EditorRegion = {
+		...code,
+		path: [0, 1, 0],
+		role: 'service',
+		rect_mm: { x: 106, y: 6, width: 38.5, height: 16.2 }
+	};
+	const map = {
+		...page,
+		regions: [at, { ...at, role: 'client' as const, rect_mm: { ...at.rect_mm, x: 252.5 } }]
+	};
+	function shift(dx: number, dy: number) {
+		const dest = destinationFor(old, map, at, { dx, dy }, false);
+		return moveOnSheet(old, at, dest);
+	}
+	it('границы следуют за печатной копией, а не только за названием роли', () => {
+		const bounds = sheetBounds(old, map, at.path);
+		expect(bounds.map((b) => b.rect)).toEqual([
+			{ x: 6, y: 6, width: 138.5, height: 204 },
+			{ x: 152.5, y: 6, width: 138.5, height: 204 }
+		]);
+		expect(bounds[0]?.columns[1]).toEqual({ x: 78.25, y: 6, width: 66.25, height: 16.2 });
+		expect(bounds[1]?.columns[1]?.x).toBe(224.75);
+		const alone = { ...page, regions: [{ ...at, role: 'client' as const }] };
+		expect(sheetBounds(old, alone, at.path).map((b) => b.rect.x)).toEqual([6]);
+		expect(sheetBounds({ ...old, layout: 'sheet_per_copy' }, alone)[0]?.rect.width).toBe(285);
+		expect(
+			sheetBounds(
+				{ ...old, layout: 'two_per_a4', page: { ...old.page, landscape: false } },
+				{
+					...page,
+					width_mm: 210,
+					height_mm: 297,
+					regions: [at, { ...at, role: 'client', rect_mm: { ...at.rect_mm, y: 155.5 } }]
+				}
+			).map((b) => b.rect.y)
+		).toEqual([6, 155.5]);
+	});
+	it('подсказка сообщает точное смещение и номер колонки, включая вторую копию', () => {
+		expect(moveMessage(old, map, at, { dx: 0, dy: -0.8 }, 'outside')).toContain(
+			'Опустите на 0,8 мм'
+		);
+		for (const r of map.regions) {
+			const both = moveMessage(old, map, r, { dx: -50.5, dy: -0.8 }, 'outside');
+			expect(both).toContain('Опустите на 0,8 мм');
+			expect(both).toContain('колонке 2');
+			expect(moveMessage(old, map, r, { dx: -50.5, dy: 0 }, 'column')).toContain(
+				'Штрихкод не помещается в колонке 2'
+			);
+		}
+	});
+	it.each([
+		['text', 'text'],
+		['copy_label', 'block'],
+		['pattern', 'graphic']
+	] as const)('рамка за верхним полем отклоняется, даже когда курсор внутри · %s', (type, part) => {
+		const model = structuredClone(old);
+		const parent = model.blocks[0]!.body;
+		if (parent.type !== 'columns') throw Error();
+		parent.columns[0] = [newBlock(type)];
+		const target: EditorRegion = {
+			...at,
+			part,
+			path: [0, 0, 0],
+			rect_mm: { x: 6, y: 6, width: 50, height: 5 }
+		};
+		const sheet = { ...map, regions: [target, at] };
+		const delta = { dx: 0, dy: -0.8, point: { x: 31, y: 7.7 } };
+		const destination = destinationFor(model, sheet, target, delta, false);
+		expect(moveOnSheet(model, target, destination)).toEqual({ ok: false, reason: 'outside' });
+		expect(moveMessage(model, sheet, target, delta, 'outside')).toContain('Опустите на 0,8 мм');
+	});
+	it('верх первой колонки учитывается и при движении за более низкий текст другой копии', () => {
+		const first: EditorRegion = {
+			...at,
+			part: 'text',
+			path: [0, 0, 0],
+			rect_mm: { x: 6, y: 6, width: 55, height: 5 }
+		};
+		const second: EditorRegion = {
+			...first,
+			role: 'client',
+			rect_mm: { ...first.rect_mm, x: 152.5, y: 13 }
+		};
+		const sheet = { ...map, regions: [first, second] };
+		const delta = { dx: 0, dy: -0.8 };
+		const destination = destinationFor(old, sheet, second, delta, false);
+		expect(moveOnSheet(old, second, destination)).toEqual({ ok: false, reason: 'outside' });
+		expect(moveMessage(old, sheet, second, delta, 'outside')).toContain('Опустите на 0,8 мм');
+	});
+	it('при перестановке текста проверяет место вставки, даже если его рамка выходит выше листа', () => {
+		const model = { ...old, blocks: [newBlock('text'), newBlock('text')] };
+		const first = {
+			...heading,
+			role: 'service' as const,
+			path: [0],
+			rect_mm: { x: 6, y: 6, width: 100, height: 5 }
+		};
+		const second = { ...first, path: [1], rect_mm: { x: 6, y: 11, width: 100, height: 10 } };
+		const sheet = { ...map, regions: [first, second] };
+		const delta = { dx: 0, dy: -8, point: { x: 56, y: 8 } };
+		const destination = destinationFor(model, sheet, second, delta, false);
+		expect(success(moveOnSheet(model, second, destination)).path).toEqual([0]);
+	});
+	it('выход вверх на 0,8 мм в обычной шапке определяет как выход за поле', () => {
+		expect(shift(-50.5, -0.8)).toEqual({ ok: false, reason: 'outside' });
+	});
+	it('при разной высоте шапок проверяет обе копии и округляет как движение при масштабе 125 %', () => {
+		const other = { ...map.regions[1]!, rect_mm: { ...map.regions[1]!.rect_mm, y: 12 } };
+		const different = { ...map, regions: [at, other] };
+		const delta = { dx: -1, dy: -0.8467 };
+		for (const r of different.regions) {
+			expect(moveOnSheet(old, r, destinationFor(old, different, r, delta, false))).toEqual({
+				ok: false,
+				reason: 'outside'
+			});
+			expect(moveMessage(old, different, r, delta, 'outside')).toContain('Опустите на 0,8 мм');
+		}
+		const first = { ...map, regions: [at] },
+			second = { ...map, regions: [other] };
+		expect(
+			moveOnSheet(old, other, destinationFor(old, second, other, delta, false, [], [first, second]))
+		).toEqual({ ok: false, reason: 'outside' });
+	});
+	it('за границей колонки нельзя ставить код, а у самого края можно', () => {
+		expect(shift(-50.5, 0)).toEqual({ ok: false, reason: 'column' });
+		expect(shift(-27.8, 0)).toEqual({ ok: false, reason: 'column' });
+		expect(shift(-27.7, 0).ok).toBe(true);
+		expect(shift(-1, 0).ok).toBe(true);
+		expect(shift(0.5, 0)).toEqual({ ok: false, reason: 'outside' });
+		expect(barcode.print).toBeUndefined();
+	});
+});
+
+it('нижняя копия с единственным видимым рисунком не требует меток верхней копии', () => {
+	const model: Template = {
+		...original,
+		layout: 'two_per_a4',
+		page: { ...original.page, landscape: false },
+		blocks: [band([{ ...qr, copies: 'client' }])]
+	};
+	const target = { ...code, path: [0, 1, 0], rect_mm: { ...code.rect_mm, x: 127.5, y: 155.5 } };
+	const alone = { ...page, width_mm: 210, height_mm: 297, regions: [target] };
+	expect(sheetBounds(model, alone)[0]?.rect.y).toBe(155.5);
+	expect(
+		moveOnSheet(model, target, destinationFor(model, alone, target, { dx: -0.5, dy: 0 }, true)).ok
+	).toBe(true);
+	const split = { ...alone, regions: [{ ...target, rect_mm: { ...target.rect_mm, y: 6 } }] };
+	expect(sheetBounds(model, split)[0]?.rect.y).toBe(6);
+});
+
+it('подсказка и рамка охватывают полное место штрихкода с полями и учитывают ширину участка', () => {
+	const at = { ...code, path: [0, 1, 0], rect_mm: { x: 233, y: 6, width: 36, height: 16 } };
+	const model = { ...original, blocks: [band([bars])] };
+	const map = { ...page, regions: [at] };
+	const delta = { dx: 23, dy: 0 };
+	const destination = destinationFor(model, map, at, delta, false);
+	expect(moveOnSheet(model, at, destination)).toEqual({ ok: false, reason: 'outside' });
+	expect(moveMessage(model, map, at, delta, 'outside')).toContain('влево на 3 мм');
+	expect(
+		guideFor(map, { target: at, delta, destination, invalid: true }, model)[0]?.rect
+	).toMatchObject({ x: 254, width: 40 });
+	model.blocks[0]!.print!.right_mm = 1.5;
+	expect(moveMessage(model, map, at, { dx: 21.02, dy: 0 }, 'outside')).toContain('влево на 2,5 мм');
+});
+
+it('пока мышь движется, охраняет поле видимого QR-кода только на общей копии', () => {
+	const neighbour: EditorRegion = {
+		...code,
+		path: [0, 1, 0],
+		rect_mm: { x: 231, y: 6, width: 38, height: 16.2 }
+	};
+	const place = (x_mm: number, regions: EditorRegion[]) =>
+		moveOnSheet(original, code, { type: 'picture', band: 0, x_mm, y_mm: 0 }, undefined, [
+			{ ...page, regions }
+		]);
+	expect(place(120, [code, neighbour])).toEqual({ ok: false, reason: 'quiet' });
+	expect(place(120.2, [code, neighbour]).ok).toBe(true);
+	expect(place(120, [code, { ...neighbour, role: 'service' }]).ok).toBe(true);
+	expect(place(120, [code]).ok).toBe(true);
+	const fromBars = moveOnSheet(
+		original,
+		neighbour,
+		{ type: 'picture', band: 0, x_mm: 80, y_mm: 0 },
+		undefined,
+		[{ ...page, regions: [code, neighbour] }]
+	);
+	expect(fromBars).toEqual({ ok: false, reason: 'quiet' });
 });

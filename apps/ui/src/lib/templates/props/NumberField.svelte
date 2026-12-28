@@ -10,19 +10,23 @@
 
 	let {
 		label,
+		size = 'md',
 		value,
 		min,
 		max,
 		nullable = false,
 		hint,
+		onstart,
 		onchange
 	}: {
 		label: string;
+		size?: 'sm' | 'md';
 		value: number | null;
 		min: number;
 		max: number;
 		nullable?: boolean;
 		hint?: string;
+		onstart?: () => void;
 		/** A value within the limits, as it is typed. */
 		onchange: (n: number | null) => void;
 	} = $props();
@@ -50,7 +54,14 @@
 		return n >= min && n <= max ? undefined : t.range(min, max);
 	}
 
+	// Сначала читаем ввод. При открытии операции в capture браузер успевает
+	// перерисовать поле с прежним значением до срабатывания bind:value.
 	function input(text: string) {
+		onstart?.();
+		apply(text);
+	}
+
+	function apply(text: string) {
 		draft = text;
 		const wrong = mistake(text);
 		sheet?.()?.invalidField(field, wrong !== undefined);
@@ -61,6 +72,14 @@
 		} else if (error !== undefined) error = wrong;
 	}
 
+	// Изменение полей листа может освободить место для уже введённого
+	// отступа. Перепроверяем его при смене допустимых границ.
+	$effect.pre(() => {
+		if (!onstart || !error || draft === null || mistake(draft) === error) return;
+		const text = draft;
+		untrack(() => apply(text));
+	});
+
 	function leave() {
 		if (draft === null) return;
 		error = mistake(draft);
@@ -70,6 +89,7 @@
 
 <TextInput
 	{label}
+	{size}
 	{hint}
 	inputmode="decimal"
 	autocomplete="off"

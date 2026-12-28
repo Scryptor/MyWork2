@@ -4,7 +4,8 @@ import type { RectMm } from '$api/RectMm';
 import type { Template } from '$api/Template';
 import { blockAt, type BlockPath } from './ops.js';
 import { sameTarget, sheetRegions, type SheetTarget } from './sheet-geometry.js';
-import { copySize, mm, type Delta, type SheetDestination } from './sheet-move.js';
+import { copyRect, verticalExcess } from './sheet-bounds.js';
+import { mm, type Delta, type SheetDestination } from './sheet-move.js';
 
 const end = (r: RectMm) => r.y + r.height;
 const samePath = (a: BlockPath, b: BlockPath) =>
@@ -82,31 +83,27 @@ function pictureDestination(
 	model: Template,
 	page: EditorPage,
 	target: EditorRegion,
-	delta: Delta
+	delta: Delta,
+	pages: EditorPage[]
 ): SheetDestination | null {
 	const { path, rect_mm: rect } = target;
 	const block = blockAt(model, path)!;
 	const pos = block.print?.picture;
 	const { dx, dy } = delta;
-	const { width, height } = copySize(model);
-	const { top, left } = model.page.margins_mm;
-	// В прежних шаблонах при переполнении клиент мог оказаться слева на отдельном листе.
-	const pairedX = model.layout === 'two_across' && rect.x >= left + width + 4;
-	const pairedY =
-		model.layout === 'two_per_a4' &&
-		page.regions.some((r) => r.role === 'service') &&
-		target.role === 'client';
-	const x_mm =
-		pos && !dx ? pos.x_mm : mm((pos?.x_mm ?? rect.x - left - (pairedX ? width + 8 : 0)) + dx);
+	const copy = copyRect(model, page, target);
+	const x_mm = pos && !dx ? pos.x_mm : mm((pos?.x_mm ?? rect.x - copy.x) + dx);
 	const y = rect.y + dy;
-	const start = top + (pairedY ? height + 8 : 0);
 	const same = {
 		type: 'picture' as const,
 		band: path[0]!,
 		x_mm,
 		y_mm: pos && !dy ? pos.y_mm : mm((pos?.y_mm ?? 0) + dy)
 	};
-	if (y < start - 0.05 || y + rect.height > start + height + 0.05) return { ...same, y_mm: -1 };
+	const { above, below } = verticalExcess(model, page, target, dy, pages);
+	if (above > 0.05 || below > 0.05) {
+		if (!pos) return { type: 'flow', index: path.at(-1)!, dx, dy, outside: true };
+		return { ...same, y_mm: -1 };
+	}
 	if (!dy && pos) return same;
 	// Цель выбирает указатель. Область большого блока не должна оказаться
 	// одновременно и верхним отступом перед рисунком, и самой таблицей.
@@ -167,7 +164,7 @@ export function destinationFor(
 	const dx = mm(delta.dx),
 		dy = mm(delta.dy);
 	if (block && target.part === 'graphic' && block.body.type !== 'pattern') {
-		const picture = pictureDestination(model, page, target, { dx, dy, point: delta.point });
+		const picture = pictureDestination(model, page, target, { dx, dy, point: delta.point }, pages);
 		if (picture) return picture;
 	}
 	const track = row !== null ? 'row' : path.length === 1 ? 'block' : 'column';
@@ -177,19 +174,9 @@ export function destinationFor(
 	const rect = list[source]?.rect ?? target.rect_mm;
 	const y = delta.point?.y ?? rect.y + rect.height / 2 + dy;
 	if (!keyboard) {
-		const { width, height } = copySize(model);
-		const { left, top } = model.page.margins_mm;
+		const copy = copyRect(model, page, target);
 		const x = delta.point?.x ?? target.rect_mm.x + target.rect_mm.width / 2 + dx;
-		const startX =
-			left + (model.layout === 'two_across' && rect.x >= left + width + 4 ? width + 8 : 0);
-		const startY =
-			top +
-			(model.layout === 'two_per_a4' &&
-			target.role === 'client' &&
-			page.regions.some((r) => r.role === 'service')
-				? height + 8
-				: 0);
-		if (x < startX || x > startX + width || y < startY || y > startY + height)
+		if (x < copy.x || x > copy.x + copy.width || y < copy.y || y > end(copy))
 			return row === null
 				? { type: 'flow', index, dx, dy, outside: true }
 				: { type: 'row', index, outside: true };
@@ -214,6 +201,10 @@ export function destinationFor(
 		to = hit?.index ?? index;
 	}
 	if (row !== null) return { type: 'row', index: to };
+	// При перестановке важна линия вставки. При сдвиге без перестановки
+	// верх рамки может пересечь поле раньше указателя.
+	if (to === index && dy < 0 && verticalExcess(model, page, target, dy, pages).above > 0.05)
+		return { type: 'flow', index, dx, dy, outside: true };
 	return { type: 'flow', index: to, dx, dy: to === index ? dy : 0 };
 }
 
@@ -234,8 +225,13 @@ export function guideFor(page: EditorPage, guide: SheetGuide, model?: Template) 
 		const siblings = neighbours(page, region, track);
 		const index = row ?? path.at(-1)!;
 		const rect = siblings.find((b) => b.index === index)?.rect ?? region.rect_mm;
-		const moved = { ...rect, x: rect.x + delta.dx, y: rect.y + delta.dy };
+		const moved = { ...rect, x: rect.x + mm(delta.dx), y: rect.y + mm(delta.dy) };
 		if (destination.type === 'picture') {
+			const position = model && blockAt(model, path)?.print?.picture;
+			if (model && position) {
+				moved.x = copyRect(model, page, region).x + destination.x_mm;
+				moved.width = position.width_mm;
+			}
 			if (destination.band === path[0] && !destination.create) return { rect: moved };
 			const blocks = neighbours(page, region, 'block');
 			const next = blocks.find((b) => b.index >= destination.band);

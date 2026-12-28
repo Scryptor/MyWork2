@@ -14,6 +14,7 @@
 	import { previewTemplate } from '#lib/api/document-templates.js';
 	import { documentQuery } from '#lib/api/documents.js';
 	import { ru } from '#lib/i18n/ru.js';
+	import { sameValue } from '#lib/orders/merge.js';
 	import { freeUrls, pageUrls } from '#lib/print/pages.js';
 	import { documentOptions, isLabel } from '#lib/print/print.svelte.js';
 	import { withReadTimeout } from '#lib/support/read-timeout.js';
@@ -30,7 +31,7 @@
 	import { layers } from '#lib/design/layers.svelte.js';
 	import { formatMm } from '#lib/print/settings.svelte.js';
 	import type { SheetDraft } from './sheet-draft.svelte.js';
-	import { blockAt } from './ops.js';
+	import { blockAt, type BlockPath } from './ops.js';
 	import { mm } from './sheet-move.js';
 	import { createSheetMotion, type OnSheetMove } from './sheet-motion.svelte.js';
 	import SheetActions from './SheetActions.svelte';
@@ -52,6 +53,7 @@
 		draft,
 		onmoved,
 		selected,
+		marginTarget,
 		enabled = true,
 		zoomable = false,
 		actions
@@ -68,6 +70,7 @@
 		onedit?: (region: EditorRegion, revision: number, page: number) => void;
 		inline?: InlineEdit | null;
 		selected?: SheetTarget | null;
+		marginTarget?: BlockPath | 'page';
 		draft?: SheetDraft | null;
 		onmoved?: OnSheetMove;
 		enabled?: boolean;
@@ -267,6 +270,37 @@
 			if (!next || next.request !== request) return;
 			cancelLoading = null;
 			ondiagnostics?.([]);
+			// Пересечение может обнаружиться только при вёрстке, например
+			// из-за защитного поля QR. Отказавшую картинку не показываем.
+			if (
+				next.invalid &&
+				next.pages &&
+				view &&
+				view.request.body.order_id === next.request.body.order_id
+			) {
+				// Даем исправлять прежние ошибки по одной. Пока осталась хотя бы
+				// одна, общая проверка по-прежнему запрещает запись.
+				const previous = view.pages;
+				const issue = next.pages.flatMap((page, index) =>
+					page.issues.filter(
+						(i) =>
+							(i.code === 'overlap' || i.code === 'outside') &&
+							!previous?.[index]?.issues.some(
+								(old) => old.code === i.code && sameValue(old.path, i.path)
+							)
+					)
+				)[0];
+				if (
+					issue &&
+					motion.recover(
+						next.request.revision,
+						t.sheetRestored(issue.code === 'overlap' ? t.sheetOverlap : t.sheetOutside)
+					)
+				) {
+					freeUrls(next.urls);
+					return;
+				}
+			}
 			const missing = next.request.body.include_regions && !next.pages;
 			failure = missing ? { lines: [t.sheetMappingFailed], retry: true } : null;
 			// Если это первое открытие, можно разглядеть PNG без кнопок.
@@ -284,7 +318,7 @@
 							page.regions.some((r) => r.role === 'client' && r.rect_mm.x < 148.5)
 						);
 			}
-			motion.received(next.request.revision);
+			if (!missing) motion.received(next.request.revision);
 			onvalidate?.(next.request.revision, !next.invalid && !failure);
 		},
 		onerror(e) {
@@ -323,6 +357,13 @@
 	onDestroy(() => {
 		queue.dispose();
 		if (view) freeUrls(view.urls);
+	});
+
+	$effect(() => {
+		const sheet = draft;
+		if (!sheet?.placementError) return;
+		const timer = setTimeout(() => sheet.dismissPosition(), 6000);
+		return () => clearTimeout(timer);
 	});
 
 	// Масштаб влияет только на размер изображения в CSS. 100 % — длина в CSS-миллиметрах.
@@ -421,8 +462,11 @@
 		{#if motion.moving && motion.guide}
 			{@const delta = motion.guide.delta}
 			<span class="movement" class:wrong={!!motion.warning} role="status">
-				{motion.warning ?? t.sheetDelta(formatMm(mm(delta.dx)), formatMm(mm(delta.dy)))}
+				{motion.warning ??
+					t.sheetCanPlace + ' ' + t.sheetDelta(formatMm(mm(delta.dx)), formatMm(mm(delta.dy)))}
 			</span>
+		{:else if draft?.placementError && !failure}
+			<span class="movement wrong" role="status">{draft.placementError}</span>
 		{/if}
 		<div class="viewport" bind:this={viewport} tabindex="-1">
 			<div class="pages" class:stale={view.request !== request} bind:clientWidth={width}>
@@ -443,6 +487,7 @@
 									{page}
 									{selected}
 									template={frame.request.body.template}
+									{marginTarget}
 									revision={frame.request.revision}
 									enabled={enabled && fresh}
 									onselect={(region) => {
