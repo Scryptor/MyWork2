@@ -26,7 +26,13 @@ export type SheetDestination =
 			x_mm: number;
 			y_mm: number;
 	  }
-	| ({ type: 'flow'; index: number; outside?: boolean; before_mm?: number } & Delta)
+	| ({
+			type: 'flow';
+			index: number;
+			outside?: boolean;
+			before_mm?: number;
+			shiftOrigin?: { left: number; right: number };
+	  } & Delta)
 	| { type: 'row'; index: number; outside?: boolean };
 export type MoveReason = 'outside' | 'overlap' | 'unsupported' | 'column' | 'quiet';
 export type MoveResult =
@@ -298,8 +304,8 @@ function moveFlow(
 		// Разность боковых отступов задаёт сдвиг. При возврате в исходную
 		// позицию берём оба исходных значения, включая авторские нули под
 		// рамкой или сеткой и отступы, которые уменьшились в первом шаге.
-		const homeLeft = origin.print?.left_mm ?? 0;
-		const homeRight = origin.print?.right_mm ?? 0;
+		const homeLeft = at.shiftOrigin?.left ?? origin.print?.left_mm ?? 0;
+		const homeRight = at.shiftOrigin?.right ?? origin.print?.right_mm ?? 0;
 		if (sum(l, -r) === sum(homeLeft, -homeRight)) {
 			l = homeLeft;
 			r = homeRight;

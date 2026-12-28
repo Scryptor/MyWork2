@@ -69,11 +69,18 @@ export function verticalExcess(
 		below = Math.max(below, y + r.rect_mm.height - copy.height);
 	}
 	check(page, target);
-	if (target.part === 'graphic')
+	if (target.part === 'graphic' || (target.row === null && dy < 0)) {
+		// Берём начало блока на другой копии, пропускаем продолжения
+		// многостраничного текста, которые сами начинаются у верхнего поля.
+		const seen = new Set([target.role]);
 		for (const sheet of pages)
 			for (const r of sheet.regions) {
-				if (r !== target && sameTarget(r, target)) check(sheet, r);
+				if (r === target || !sameTarget(r, target)) continue;
+				if (target.part !== 'graphic' && seen.has(r.role)) continue;
+				check(sheet, r);
+				seen.add(r.role);
 			}
+	}
 	return { above, below };
 }
 

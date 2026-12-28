@@ -776,9 +776,14 @@ it('движение за верхнее поле не открывает пус
 	editor.dispose();
 });
 
-it.each(['overlap', 'outside'] as const)(
-	'обнаруженный в PNG отказ %s убирает первый жест и освобождает отклонённое изображение',
-	async (problem) => {
+it.each([
+	['overlap', true],
+	['outside', true],
+	['overlap', false],
+	['outside', false]
+] as const)(
+	'обнаруженный в PNG отказ %s убирает первый жест и освобождает отклонённое изображение · жесты доступны %s',
+	async (problem, enabled) => {
 		const { finish, revokeObjectURL } = pngs();
 		const editor = editorOf(signed);
 		const draft = createSheetDraft(editor);
@@ -802,14 +807,15 @@ it.each(['overlap', 'outside'] as const)(
 		await vi.advanceTimersByTimeAsync(0);
 		expect(draft.active).toBe(true);
 		expect(draft.template).not.toEqual(signed);
-		await rerender(current());
+		await rerender({ ...current(), enabled });
 		await vi.advanceTimersByTimeAsync(400);
 		await finish(1);
 		expect(draft.active).toBe(false);
 		expect(draft.template).toEqual(signed);
+		expect(screen.getByText(/Возвращено предыдущее положение/)).toBeVisible();
 		expect(revokeObjectURL).toHaveBeenCalledWith('blob:act2');
 		expect(screen.getByRole('img')).toHaveAttribute('src', 'blob:act1');
-		await rerender(current());
+		await rerender({ ...current(), enabled: true });
 		await vi.advanceTimersByTimeAsync(400);
 		await finish(2);
 		expect(screen.getByText(/Возвращено предыдущее положение/)).toBeVisible();
@@ -822,7 +828,15 @@ it.each(['overlap', 'outside'] as const)(
 	}
 );
 
-it.each(['без вмешательства', 'выход за край', 'Остаться', 'Отменить правку', 'отмена черновика'])(
+const recoveryScenarios = [
+	'обновление справки',
+	'без вмешательства',
+	'выход за край',
+	'Остаться',
+	'Отменить правку',
+	'отмена черновика'
+] as const;
+it.each(recoveryScenarios)(
 	'ошибка 422 шага восстанавливает только актуальный снимок · %s',
 	async (scenario) => {
 		const { finish } = pngs();
@@ -862,7 +876,7 @@ it.each(['без вмешательства', 'выход за край', 'Ос�
 		button.focus();
 		await fireEvent.keyDown(button, { key: 'ArrowDown' });
 		expect(draft.template).not.toEqual(prior);
-		await rerender(current());
+		await rerender({ ...current(), enabled: scenario !== 'обновление справки' });
 		const sent = current();
 		if (scenario === 'выход за край') {
 			await fireEvent.keyDown(document.activeElement!, { key: 'ArrowDown' });
@@ -895,8 +909,9 @@ it.each(['без вмешательства', 'выход за край', 'Ос�
 		}
 		expect(draft.template).toEqual(prior);
 		expect(draft.placementError).toContain('Уменьшите отступы');
+		expect(screen.getByText(/Возвращено предыдущее положение/)).toBeVisible();
 		expect(draft.canConfirm).toBe(false);
-		await rerender(current());
+		await rerender({ ...current(), enabled: true });
 		expect(screen.queryByRole('button', { name: /Подпись слева/ })).toBeNull();
 		await vi.advanceTimersByTimeAsync(400);
 		await finish(1);

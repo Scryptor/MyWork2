@@ -628,6 +628,59 @@ describe('шапка с обычными колонками', () => {
 			);
 		}
 	});
+	it.each([
+		['text', 'text'],
+		['copy_label', 'block'],
+		['pattern', 'graphic']
+	] as const)('рамка за верхним полем отклоняется, даже когда курсор внутри · %s', (type, part) => {
+		const model = structuredClone(old);
+		const parent = model.blocks[0]!.body;
+		if (parent.type !== 'columns') throw Error();
+		parent.columns[0] = [newBlock(type)];
+		const target: EditorRegion = {
+			...at,
+			part,
+			path: [0, 0, 0],
+			rect_mm: { x: 6, y: 6, width: 50, height: 5 }
+		};
+		const sheet = { ...map, regions: [target, at] };
+		const delta = { dx: 0, dy: -0.8, point: { x: 31, y: 7.7 } };
+		const destination = destinationFor(model, sheet, target, delta, false);
+		expect(moveOnSheet(model, target, destination)).toEqual({ ok: false, reason: 'outside' });
+		expect(moveMessage(model, sheet, target, delta, 'outside')).toContain('Опустите на 0,8 мм');
+	});
+	it('верх первой колонки учитывается и при движении за более низкий текст другой копии', () => {
+		const first: EditorRegion = {
+			...at,
+			part: 'text',
+			path: [0, 0, 0],
+			rect_mm: { x: 6, y: 6, width: 55, height: 5 }
+		};
+		const second: EditorRegion = {
+			...first,
+			role: 'client',
+			rect_mm: { ...first.rect_mm, x: 152.5, y: 13 }
+		};
+		const sheet = { ...map, regions: [first, second] };
+		const delta = { dx: 0, dy: -0.8 };
+		const destination = destinationFor(old, sheet, second, delta, false);
+		expect(moveOnSheet(old, second, destination)).toEqual({ ok: false, reason: 'outside' });
+		expect(moveMessage(old, sheet, second, delta, 'outside')).toContain('Опустите на 0,8 мм');
+	});
+	it('при перестановке текста проверяет место вставки, даже если его рамка выходит выше листа', () => {
+		const model = { ...old, blocks: [newBlock('text'), newBlock('text')] };
+		const first = {
+			...heading,
+			role: 'service' as const,
+			path: [0],
+			rect_mm: { x: 6, y: 6, width: 100, height: 5 }
+		};
+		const second = { ...first, path: [1], rect_mm: { x: 6, y: 11, width: 100, height: 10 } };
+		const sheet = { ...map, regions: [first, second] };
+		const delta = { dx: 0, dy: -8, point: { x: 56, y: 8 } };
+		const destination = destinationFor(model, sheet, second, delta, false);
+		expect(success(moveOnSheet(model, second, destination)).path).toEqual([0]);
+	});
 	it('выход вверх на 0,8 мм в обычной шапке определяет как выход за поле', () => {
 		expect(shift(-50.5, -0.8)).toEqual({ ok: false, reason: 'outside' });
 	});

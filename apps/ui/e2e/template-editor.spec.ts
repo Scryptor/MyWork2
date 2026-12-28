@@ -2140,6 +2140,45 @@ test.describe('перемещение на листе', () => {
 		expect((await position(code)).x).toBeCloseTo(base.x - 2, 1);
 	});
 
+	test('в прежних колонках край текста и ввод отступов учитываются при следующем движении', async ({
+		page,
+		request
+	}) => {
+		const original = await oldHeader(request);
+		const writes = await start(page);
+		const title = shown(page, /Текст · .*сервиса/).first();
+		await drag(page, title, 2, -1.3);
+		await expect(figure(page).getByText('×', { exact: true })).toHaveCount(2);
+		await expect(page.getByText(/Опустите на/)).toBeVisible();
+		await page.mouse.up();
+		await expect(save(page)).toBeHidden();
+		const code = barcode(page);
+		await code.click();
+		await marginToggle(page).click();
+		const group = margins(page).getByRole('group', { name: /Штрихкод.*колонка 2/ });
+		const left = group.getByRole('textbox', { name: 'Слева' });
+		const right = group.getByRole('textbox', { name: 'Справа' });
+		await left.fill('2');
+		await right.fill('3');
+		await expect(save(page)).toBeEnabled();
+		const base = await position(code);
+		await code.click();
+		await page.keyboard.press('Shift+ArrowRight');
+		await expect(save(page)).toBeEnabled();
+		await expect(left).toHaveValue('2');
+		await expect(right).toHaveValue('2');
+		expect((await position(code)).x).toBeCloseTo(base.x + 1, 1);
+		await page.keyboard.press('Shift+ArrowLeft');
+		await expect(save(page)).toBeEnabled();
+		await expect(left).toHaveValue('2');
+		await expect(right).toHaveValue('3');
+		await page.keyboard.press('Escape');
+		await expect(save(page)).toBeHidden();
+		await expect(left).toHaveValue('0');
+		await expect(right).toHaveValue('0');
+		expect(writes).toEqual([]);
+		expect((await fetchTemplate(request, kind)).template).toEqual(original);
+	});
 	test('старая шапка показывает обе колонки и возвращает только отклонённое движение', async ({
 		page,
 		request

@@ -201,6 +201,10 @@ export function destinationFor(
 		to = hit?.index ?? index;
 	}
 	if (row !== null) return { type: 'row', index: to };
+	// При перестановке важна линия вставки. При сдвиге без перестановки
+	// верх рамки может пересечь поле раньше указателя.
+	if (to === index && dy < 0 && verticalExcess(model, page, target, dy, pages).above > 0.05)
+		return { type: 'flow', index, dx, dy, outside: true };
 	return { type: 'flow', index: to, dx, dy: to === index ? dy : 0 };
 }
 

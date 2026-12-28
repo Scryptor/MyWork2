@@ -21,6 +21,7 @@ type Conflict =
 type BlockEdit = {
 	originPath: BlockPath;
 	originBlock: Block;
+	shiftOrigin?: { left: number; right: number };
 	temporaryBand: number | null;
 	path: BlockPath;
 	part: SheetPart | null;
@@ -261,8 +262,18 @@ export function createSheetDraft(editor: TemplateEditor) {
 			return;
 		}
 		if (operation.mode !== 'template') return;
+		// Только ввод боковых отступов меняет начало следующей серии сдвигов.
+		// Перемещение и откат передают путь, даже если индекс остался прежним.
+		let shiftOrigin = operation.shiftOrigin;
+		if (!path) {
+			const from = blockAt(operation.template, operation.path)?.print;
+			const to = blockAt(next, operation.path)?.print;
+			if (from?.left_mm !== to?.left_mm || from?.right_mm !== to?.right_mm)
+				shiftOrigin = { left: to?.left_mm ?? 0, right: to?.right_mm ?? 0 };
+		}
 		operation = {
 			...operation,
+			shiftOrigin,
 			template: freeze(structuredClone(next)),
 			temporaryBand,
 			path: path ? Object.freeze([...path]) : operation.path,
@@ -434,6 +445,14 @@ export function createSheetDraft(editor: TemplateEditor) {
 		get originBlock() {
 			return operation?.originBlock;
 		},
+		get shiftOrigin() {
+			return operation?.mode === 'template' ? operation.shiftOrigin : undefined;
+		},
+		// Справка о договорах нужна для нового жеста. Пока она обновляется,
+		// вёрстка уже может отклонить движение действующей ревизии.
+		get canRecoverPosition() {
+			return current() && editor.canEdit && operation?.mode === 'template' && !saving && !conflict;
+		},
 		get temporaryBand() {
 			return operation?.temporaryBand ?? null;
 		},
@@ -468,7 +487,7 @@ export function createSheetDraft(editor: TemplateEditor) {
 			return error;
 		},
 		get placementError() {
-			return placementError;
+			return current() && editor.canEdit && !saving ? placementError : null;
 		},
 		// Это уведомление об уже отменённом жесте. Оно не меняет ни
 		// ревизию, ни разрешение на сохранение оставшейся правки.

@@ -146,6 +146,8 @@ export function createSheetMotion(
 		if (destination.type === 'picture') {
 			destination.temporaryBand = temporaryBand;
 			destination.origin = draft?.originPath;
+		} else if (destination.type === 'flow' && draft?.shiftOrigin) {
+			destination.shiftOrigin = draft.shiftOrigin;
 		}
 		const result = moveOnSheet(model, target, destination, draft?.originBlock, pages);
 		return {
@@ -251,15 +253,11 @@ export function createSheetMotion(
 	// Сервер иногда отклоняет положение до подготовки PNG. Восстанавливаем
 	// только последний жест и запрашиваем карту восстановленной версии заново.
 	function recover(revision: number, message: string) {
-		const { draft, enabled, template } = read();
+		const { draft, template } = read();
 		if (
-			!draft ||
-			!enabled ||
+			!draft?.canRecoverPosition ||
 			checkpoint?.draft !== draft ||
 			checkpoint.revision !== revision ||
-			draft.saving ||
-			draft.conflict ||
-			draft.mode !== 'template' ||
 			draft.revision !== revision ||
 			template !== draft.template
 		)

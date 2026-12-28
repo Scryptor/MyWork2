@@ -2,6 +2,8 @@ import { fireEvent, render, screen, within } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { expect, it, vi } from 'vitest';
 import type { Block } from '$api/Block';
+import type { EditorRegion } from '$api/EditorRegion';
+import { createSheetMotion } from './sheet-motion.svelte.js';
 import type { Template } from '$api/Template';
 import { editorOf, templateOf } from './editor-fixtures.test-helper.js';
 import { blockAt, type BlockPath } from './ops.js';
@@ -149,6 +151,56 @@ it('старая шапка остаётся в колонках, исходны
 		expect(changed.blocks[0]!.print).toEqual(model.blocks[0]!.print);
 		for (const label of ['Слева', 'Справа', 'Перед блоком']) await input(field(label, group), '0');
 		expect(panel.draft.template).toEqual(model);
+	} finally {
+		panel.close();
+	}
+});
+
+it('стрелки считают сдвиг от введённых отступов, а Esc возвращает исходную шапку', async () => {
+	const model = header(false);
+	const path = [0, 1, 0];
+	const panel = show(model, path);
+	const { draft } = panel;
+	try {
+		const selected: EditorRegion = {
+			path,
+			part: 'graphic',
+			role: 'service',
+			row: null,
+			rect_mm: { x: 166, y: 3, width: 38, height: 16 }
+		};
+		panel.editor.select(path, { part: 'graphic', row: null });
+		const pages = [{ width_mm: 210, height_mm: 297, regions: [selected], issues: [] }];
+		const motion = createSheetMotion(
+			() => ({
+				draft,
+				template: draft.template,
+				pages,
+				selected,
+				fresh: true,
+				enabled: true,
+				failed: false
+			}),
+			vi.fn(),
+			vi.fn(),
+			vi.fn()
+		);
+		const group = /Штрихкод.*колонка 2/;
+		await input(field('Слева', group), '2');
+		await input(field('Справа', group), '3');
+		await vi.waitFor(() => expect(draft.starting).toBe(false));
+		const offsets = () => blockAt(draft.template, path)?.print;
+		expect(offsets()).toMatchObject({ left_mm: 2, right_mm: 3 });
+		expect(motion.step('ArrowRight', true)).toBe(true);
+		expect(offsets()).toMatchObject({ left_mm: 2, right_mm: 2 });
+		motion.received(draft.revision);
+		motion.step('ArrowLeft', true);
+		expect(offsets()).toMatchObject({ left_mm: 2, right_mm: 3 });
+		expect(draft.originBlock).toEqual(barcode);
+		draft.cancel();
+		await tick();
+		expect(draft.template).toEqual(model);
+		expect(panel.write).not.toHaveBeenCalled();
 	} finally {
 		panel.close();
 	}

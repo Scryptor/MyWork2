@@ -465,7 +465,7 @@
 				{motion.warning ??
 					t.sheetCanPlace + ' ' + t.sheetDelta(formatMm(mm(delta.dx)), formatMm(mm(delta.dy)))}
 			</span>
-		{:else if draft?.placementError && !failure && enabled}
+		{:else if draft?.placementError && !failure}
 			<span class="movement wrong" role="status">{draft.placementError}</span>
 		{/if}
 		<div class="viewport" bind:this={viewport} tabindex="-1">
