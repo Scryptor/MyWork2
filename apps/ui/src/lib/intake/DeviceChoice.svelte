@@ -64,6 +64,15 @@
 		return () => ctl.abort();
 	});
 	const card = $derived(history?.device);
+	// Номер из черновика может относиться к другому владельцу. Его принадлежность
+	// подтверждает только актуальная история, запрошенная для выбранного клиента.
+	export function ownOpenOrder(id: number) {
+		return (
+			previousClient === client &&
+			card?.id === draft.device?.device_id &&
+			history?.visits.some((visit) => visit.order_id === id && !visit.other_client)
+		);
+	}
 	const stale = $derived(
 		card && (card.id !== draft.device?.device_id || card.version !== draft.device.device_version)
 	);
@@ -188,7 +197,9 @@
 				<Callout tone="warning"
 					>Карточка изменилась. Сверьте сведения.
 					{#if card?.id === draft.device.device_id}
-						{#if card?.open_order_id}Открыт заказ № {card.open_order_id}.{/if}
+						{#if card?.open_order_id}
+							{ownOpenOrder(card.open_order_id) ? t.open(card.open_order_id) : t.hasOpenOrder}.
+						{/if}
 						<Button size="sm" onclick={refresh}>Обновить привязку</Button>
 					{:else}
 						Снимите привязку и выберите устройство заново.
@@ -202,7 +213,9 @@
 			{/if}
 			{#if draft.openDeviceOrder}
 				<Checkbox
-					label={`Создать ещё один заказ, хотя № ${draft.openDeviceOrder} ещё открыт`}
+					label={ownOpenOrder(draft.openDeviceOrder)
+						? `Создать ещё один заказ, хотя № ${draft.openDeviceOrder} ещё открыт`
+						: 'Создать ещё один заказ, хотя у устройства уже есть открытый заказ'}
 					bind:checked={draft.device.confirm_open}
 				/>
 			{/if}

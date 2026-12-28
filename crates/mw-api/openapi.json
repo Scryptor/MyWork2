@@ -1462,7 +1462,8 @@
             "required": false,
             "schema": {
               "type": "integer",
-              "format": "int64"
+              "format": "int64",
+              "minimum": 0
             }
           },
           {
@@ -1472,7 +1473,8 @@
             "schema": {
               "type": "integer",
               "format": "int64",
-              "minimum": 0
+              "maximum": 500,
+              "minimum": 1
             }
           },
           {
@@ -1482,6 +1484,7 @@
             "schema": {
               "type": "integer",
               "format": "int64",
+              "maximum": 9223372036854775807,
               "minimum": 0
             }
           }

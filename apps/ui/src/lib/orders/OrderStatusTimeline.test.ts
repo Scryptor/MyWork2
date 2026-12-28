@@ -8,6 +8,7 @@ import * as orders from '#lib/api/orders.js';
 import { serverClock } from '#lib/api/server-clock.svelte.js';
 import { order, STATUSES } from '#lib/app/fixtures.test-helper.js';
 import { createOrderEditor } from './editor.svelte.js';
+import { createCardHistory } from './card-history.svelte.js';
 import { statusTimeline } from './history.js';
 import OrderStatusTimeline from './OrderStatusTimeline.svelte';
 
@@ -137,6 +138,64 @@ it('показывает скрытую строку за пределами с�
 	expect(screen.getByText('19:50')).toBeVisible();
 	expect(screen.queryByRole('button', { name: /скрытые/ })).toBeNull();
 	expect(button(hide)).toBeVisible();
+});
+
+it('показывает счётчик за пределами ленты и даёт повторить чтение до восстановления строки', async () => {
+	const old = order(7, {
+		hidden_status_ids: [5],
+		status_dates: [{ audit_id: 5, at: '2026-11-16T19:50:30' }]
+	});
+	const editor = createOrderEditor(old, { api: orders });
+	const update = vi
+		.spyOn(orders, 'updateOrder')
+		.mockResolvedValue({ ...old, version: 2, hidden_status_ids: [] });
+	const page = Array.from({ length: 500 }, (_, i) => entry(505 - i, 'order.updated', 'Правка'));
+	page[0] = entry(505, 'order.status_changed', 'Готов');
+	const hidden = {
+		...entry(5, 'order.status_changed', 'Диагностика'),
+		details: {
+			from: 1,
+			to: 2,
+			intent: 'edit',
+			from_kind: 'open',
+			to_kind: 'diagnostics',
+			from_issued: false,
+			to_issued: false
+		}
+	};
+	const orderHistory = vi
+		.fn()
+		.mockResolvedValueOnce({ items: page, total: 501 })
+		.mockRejectedValueOnce(new Error('offline'))
+		.mockResolvedValue({ items: [hidden], total: 501 });
+	const journal = createCardHistory({ orderHistory }, { timelineMax: 500 });
+	await journal.refresh(7);
+	const items = () => statusTimeline(journal.timeline, editor.order, STATUSES);
+	const timeline = render(
+		OrderStatusTimeline,
+		{
+			journal,
+			editor,
+			editable: true,
+			visibilitySupported: true,
+			items: items()
+		},
+		{ wrapper: Tooltip.Provider }
+	);
+	expect(orderHistory).toHaveBeenCalledOnce();
+	expect(screen.queryByText('19:50')).toBeNull();
+	await userEvent.click(button('Показать скрытые (1)'));
+	expect(await screen.findByRole('alert')).toHaveTextContent(/скрыт/);
+	expect(update).not.toHaveBeenCalled();
+	await userEvent.click(button(/Повторить/));
+	await timeline.rerender({ items: items() });
+	expect(orderHistory.mock.calls.map(([, q]) => q.before_id)).toEqual([undefined, 6, 6]);
+	expect(screen.getByText('19:50')).toBeVisible();
+	await userEvent.click(button(restore));
+	expect(update).toHaveBeenCalledExactlyOnceWith(7, 1, {
+		status_visibility: { audit_id: 5, hidden: false }
+	});
+	editor.dispose();
 });
 
 it.each([{ editable: false }, { supported: false }])(

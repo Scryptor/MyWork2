@@ -21,7 +21,7 @@
 .mw-box.missing:where(:not(.disabled, .invalid, :focus-within)) {
 	border-color: var(--required-border);
 }
-.mw-box:hover:not(.disabled) {
+.mw-box:hover:not(.disabled, .invalid) {
 	border-color: var(--text-3);
 }
 .mw-box:focus-within {

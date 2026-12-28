@@ -26,6 +26,7 @@
 	import IconButton from '#lib/ui/IconButton.svelte';
 	import OrderDateTime from '#lib/ui/OrderDateTime.svelte';
 	import { unsavedText } from './actions.svelte.js';
+	import type { CardHistory } from './card-history.svelte.js';
 	import { saveStatusVisibility, type OrderEditor } from './editor.svelte.js';
 	import type { StatusItem } from './history.js';
 	import { datesBase, saveOrderDates, type DatesBase } from './order-dates.js';
@@ -33,11 +34,13 @@
 	let {
 		items,
 		editor,
+		journal,
 		preview = Infinity,
 		visibilitySupported = false,
 		editable = false
 	}: {
 		items: StatusItem[];
+		journal?: CardHistory;
 		preview?: number;
 		editor: OrderEditor;
 		visibilitySupported?: boolean;
@@ -68,7 +71,11 @@
 	const canChange = $derived(
 		editable && visibilitySupported && Array.isArray(editor.order.hidden_status_ids)
 	);
-	const hiddenCount = $derived(items.filter((item) => item.hidden).length);
+	const hiddenCount = $derived(editor.order.hidden_status_ids?.length ?? 0);
+	const hiddenMissing = $derived(hiddenCount > items.filter((item) => item.hidden).length);
+	function loadHidden() {
+		if (hiddenMissing) void journal?.loadHidden(editor.order.id, editor.order.hidden_status_ids);
+	}
 	const rows = $derived(showHidden ? items : items.filter((item) => !item.hidden));
 	// Новая запись с другой кассы может вытеснить открытую строку за пределы первых трёх.
 	const pinned = $derived(active ? key(active.item) : stale);
@@ -289,10 +296,21 @@
 			variant="ghost"
 			icon={showHidden ? EyeOff : Eye}
 			aria-expanded={showHidden}
-			disabled={busy || !!active}
-			onclick={() => (showHidden = !showHidden)}
+			disabled={busy || !!active || (hiddenMissing && journal?.timelineLoading)}
+			onclick={() => {
+				showHidden = !showHidden;
+				if (showHidden) loadHidden();
+			}}
 		>
 			{showHidden ? ru.card.foldHidden(hiddenCount) : ru.card.showHidden(hiddenCount)}
+		</Button>
+	{/if}
+	{#if showHidden && hiddenMissing && journal && journal.timelineCut !== null}
+		{#if journal.hiddenFailed}
+			<span class="error" role="alert">{ru.card.hiddenFailed}</span>
+		{/if}
+		<Button size="sm" busy={journal.timelineLoading} onclick={loadHidden}>
+			{journal.hiddenFailed ? ru.common.retry : ru.card.moreHidden}
 		</Button>
 	{/if}
 </div>

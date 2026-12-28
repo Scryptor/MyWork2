@@ -515,12 +515,18 @@
 
 	function resolveDispute(f: OrderField, choose?: (field: OrderField) => void) {
 		if (secretField(f)) revealed = false;
+		if ((f === 'serial' || f === 'serial_kind') && choose === ontake) emptyChoice = null;
 		choose?.(f);
 	}
 
 	function asText(f: OrderField, v: unknown): string {
-		if (f === 'serial_kind')
-			return v === 'sn' || v === 'imei' ? ru.devices.serialKinds[v] : ru.devices.autoSerial;
+		if (f === 'serial' && app.serialKindSupported) {
+			if (!order.serial) return ru.devices.noSerial;
+			const kind = order.serial_kind
+				? ru.devices.serialKinds[order.serial_kind]
+				: ru.devices.autoSerial;
+			return `${kind} · ${order.serial}`;
+		}
 		if (f === 'pickup_point_id') return typeof v === 'number' ? pointLabel(v) : t.atIntake;
 		if (f === 'storage_cell' && v) {
 			const at = v as StockCellRef;
@@ -541,15 +547,16 @@
 </script>
 
 {#snippet dispute(f: OrderField)}
-	{@const c = conflicts.get(f)}
+	{@const field = f === 'serial' && !conflicts.has(f) ? 'serial_kind' : f}
+	{@const c = conflicts.get(field)}
 	{#if c}
 		<FieldDispute
 			label={LABELS[f] ?? f}
 			theirs={asText(f, c.theirs)}
 			onkeep={f === 'master_user_id' && masterOptions.disabled
 				? undefined
-				: () => resolveDispute(f, onkeep)}
-			ontake={() => resolveDispute(f, ontake)}
+				: () => resolveDispute(field, onkeep)}
+			ontake={() => resolveDispute(field, ontake)}
 		>
 			{#snippet actions()}
 				{#if secretField(f) && c.theirs}
@@ -1194,7 +1201,6 @@
 											bind:value={() => shown('serial'), editSerial}
 											bind:kind={() => serialKind, chooseKind}
 										/>
-										{@render dispute('serial_kind')}
 									{:else if f === 'device_pattern'}
 										<PatternField
 											id={idOf(f)}

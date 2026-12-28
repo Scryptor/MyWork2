@@ -263,6 +263,38 @@ it.each([true, false])(
 	}
 );
 
+it.each([true, false])(
+	'предупреждение и подтверждение повтора после перезапуска, открытый заказ другого клиента — %s',
+	async (foreign) => {
+		const history = sourceHistory(false);
+		history.device = device({ version: 3, open_order_id: 98 });
+		history.visits.push({
+			...history.visits[0]!,
+			order_id: 98,
+			other_client: foreign,
+			status: 'Принят',
+			issued_at: null,
+			can_reference: false
+		});
+		vi.spyOn(devices, 'deviceHistory').mockResolvedValue(history);
+		await restoreSource(false, { openDeviceOrder: 98 });
+		const refresh = await screen.findByRole('button', { name: 'Обновить привязку' });
+		const choice = screen.getByRole('region', { name: 'Выбранное устройство' });
+		expect(choice).toHaveTextContent(/открыт/i);
+		expect(choice.textContent?.includes('№ 98')).toBe(!foreign);
+		await fireEvent.click(refresh);
+		const check = screen.getByRole('checkbox', { name: /Создать ещё один заказ/ });
+		expect(check).not.toBeChecked();
+		expect(choice.textContent?.includes('№ 98')).toBe(!foreign);
+		await fireEvent.click(screen.getByRole('button', { name: /^Принять/ }));
+		const warning = await screen.findByText(/Подтвердите новый приём/);
+		expect(warning).toHaveTextContent(/открыт/i);
+		expect(warning.textContent?.includes('№ 98')).toBe(!foreign);
+		await fireEvent.click(check);
+		expect(check).toBeChecked();
+	}
+);
+
 it('после потери ответа и перезапуска возвращает уже созданную гарантию с тем же основанием и ключом', async () => {
 	const old = sourceHistory(true);
 	const current = { ...old, device: device({ version: 3, open_order_id: 19 }) };

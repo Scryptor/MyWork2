@@ -120,6 +120,7 @@ export function createOrderEditor(initial: Order, opts: EditorOptions = {}): Ord
 	const ed = createEntityEditor<Order, OrderField>({
 		initial,
 		fields: ORDER_FIELDS,
+		linkedFields: initial.serial_kind === undefined ? [] : ['serial', 'serial_kind'],
 		load: () => api.getOrder(initial.id),
 		save: (patch, version) => api.updateOrder(initial.id, version, patch),
 		emit: opts.emit ?? emitOrderChanged,

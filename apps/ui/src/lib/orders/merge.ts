@@ -22,12 +22,21 @@ export function sameValue(a: unknown, b: unknown): boolean {
 export function mergeRemote<T extends object>(
 	base: T,
 	local: Partial<T>,
-	remote: T
+	remote: T,
+	linked: readonly (keyof T)[] = []
 ): { take: Partial<T>; conflicts: (keyof T)[]; changedByOthers: (keyof T)[] } {
 	const take: Partial<T> = {};
 	const conflicts: (keyof T)[] = [];
 	const changedByOthers: (keyof T)[] = [];
+	// У связанной группы сравниваем два полных варианта, даже если на разных
+	// рабочих местах правили разные её части. Совпавшие значения не отправляем снова.
+	const compareGroup =
+		linked.some((k) => k in local) && linked.some((k) => !sameValue(base[k], remote[k]));
 	for (const key of Object.keys(remote) as (keyof T)[]) {
+		if (compareGroup && linked.includes(key)) {
+			if (!sameValue(key in local ? local[key] : base[key], remote[key])) conflicts.push(key);
+			continue;
+		}
 		if (sameValue(base[key], remote[key])) continue;
 		if (key in local) {
 			if (!sameValue(local[key], remote[key])) conflicts.push(key);

@@ -223,6 +223,7 @@
 								{#key ed}
 									<OrderStatusTimeline
 										editor={ed}
+										{journal}
 										editable={canEditDates}
 										visibilitySupported={app.statusVisibilitySupported}
 										items={timeline}

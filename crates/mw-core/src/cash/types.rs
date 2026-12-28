@@ -45,8 +45,11 @@ pub struct CashFilter {
 pub struct CashOpeningQuery {
     pub day: NaiveDate,
     /// Без фильтра — сеть, 0 — касса без привязки к точке.
+    #[param(minimum = 0)]
     pub point_id: Option<i64>,
+    #[param(minimum = 1, maximum = 500)]
     pub limit: Option<u64>,
+    #[param(maximum = 9_223_372_036_854_775_807i64)]
     pub offset: Option<u64>,
 }
 

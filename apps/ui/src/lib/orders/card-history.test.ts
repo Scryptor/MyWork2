@@ -252,6 +252,62 @@ describe('createCardHistory', () => {
 		expect(h.timeline.some((e) => e.action === 'order.created')).toBe(false);
 	});
 
+	it('по запросу ищет скрытые записи порциями от курсора ленты, не сдвигая историю изменений', async () => {
+		const api = journal(2400);
+		const h = createCardHistory(api, { timelineMax: 500 });
+		await h.refresh(7);
+		expect(api.orderHistory).toHaveBeenCalledOnce();
+		await h.loadHidden(7, [2100, 1300]);
+		expect(h.timelineCut).toBe(1000);
+		expect(api.orderHistory).toHaveBeenCalledTimes(2);
+		await h.loadHidden(7, [2100, 1300]);
+		expect(h.timeline.some((e) => e.id === 1300)).toBe(true);
+		expect(h.timelineCut).toBe(1500);
+		await h.loadHidden(7, [2100, 1300]);
+		expect(api.orderHistory.mock.calls.map(([, p]) => p.before_id)).toEqual([
+			undefined,
+			1901,
+			1401
+		]);
+		await h.more();
+		expect(h.entries).toHaveLength(100);
+		expect(api.orderHistory.mock.lastCall?.[1].before_id).toBe(2351);
+	});
+
+	it('не догружает скрытые статусы при смене заказа и не переносит запоздавший ответ', async () => {
+		const api = journal(610);
+		const h = createCardHistory(api, { timelineMax: 500 });
+		await h.refresh(7);
+		const deferred = Promise.withResolvers<{ items: AuditEntry[]; total: number }>();
+		api.orderHistory.mockReturnValueOnce(deferred.promise);
+		const first = h.loadHidden(7, [50]);
+		expect(h.timelineLoading).toBe(true);
+		await h.loadHidden(7, [50]);
+		expect(api.orderHistory).toHaveBeenCalledTimes(2);
+		api.orderHistory.mockResolvedValueOnce({ items: [{ ...entry(88), order_id: 8 }], total: 1 });
+		await h.refresh(8);
+		deferred.resolve({ items: [entry(50)], total: 610 });
+		await first;
+		await h.loadHidden(7, [50]);
+		expect(h.timeline.map((e) => e.id)).toEqual([88]);
+		expect(h.timelineLoading).toBe(false);
+		expect(api.orderHistory).toHaveBeenCalledTimes(3);
+	});
+
+	it('повтор страницы не запускает бесконечное чтение и сохраняет последний надёжный курсор', async () => {
+		const api = journal(1050);
+		const h = createCardHistory(api, { timelineMax: 1000 });
+		await h.refresh(7);
+		api.orderHistory.mockResolvedValueOnce({ items: h.timeline.slice(-500), total: 1050 });
+		await h.loadHidden(7, [20]);
+		expect(h.hiddenFailed).toBe(true);
+		expect(api.orderHistory).toHaveBeenCalledTimes(3);
+		await h.loadHidden(7, [20]);
+		expect(api.orderHistory.mock.lastCall?.[1].before_id).toBe(51);
+		expect(h.timeline).toHaveLength(1050);
+		expect(h.hiddenFailed).toBe(false);
+	});
+
 	it('another order starts over; a failure with nothing shown says so', async () => {
 		const api = journal(3);
 		const h = createCardHistory(api);

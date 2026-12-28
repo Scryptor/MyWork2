@@ -30,6 +30,8 @@ export interface EntityEditorOptions<T extends Versioned, F extends keyof T> {
 	initial: T;
 	/** The fields edited here; the others are only shown. */
 	fields: readonly F[];
+	/** Поля, для которых при конфликте принимается одно общее решение. */
+	linkedFields?: readonly F[];
 	/** The record as it is on the server now (after a conflict). */
 	load: () => Promise<T>;
 	/** Writes the changes over this version; the answer is the record after it. */
@@ -108,6 +110,8 @@ export function createEntityEditor<T extends Versioned, F extends keyof T>(
 ): EntityEditor<T, F> {
 	type Values = Pick<T, F>;
 	const fields = opts.fields;
+	const linked = opts.linkedFields ?? [];
+	const group = (field: F) => (linked.includes(field) ? linked : [field]);
 	const emit = opts.emit ?? (() => {});
 	const lostText = opts.lostText ?? noRight;
 	const prepare = opts.prepare ?? ((p: Partial<Values>) => p);
@@ -151,7 +155,7 @@ export function createEntityEditor<T extends Versioned, F extends keyof T>(
 			serial(async () => {
 				// A field that became disputed while this save waited is not sent over the other computer.
 				const send = Object.fromEntries(
-					Object.entries(patch).filter(([f]) => !conflicts.has(f as F))
+					Object.entries(patch).filter(([f]) => !group(f as F).some((k) => conflicts.has(k)))
 				) as Partial<Values>;
 				if (Object.keys(send).length === 0) return;
 				apply(await opts.save(prepare(send), record.version));
@@ -164,10 +168,17 @@ export function createEntityEditor<T extends Versioned, F extends keyof T>(
 	});
 
 	/** Own new text in a disputed field decides it: it is own. */
-	function settle(field: F) {
-		if (!conflicts.has(field)) return;
+	function settle(field: F, keepOthers = false) {
+		const keys = group(field);
+		if (!keys.some((k) => conflicts.has(k))) return;
 		const next = new Map(conflicts);
-		next.delete(field);
+		for (const key of keys) {
+			const c = next.get(key);
+			if (!c) continue;
+			// Остальные части своего варианта должны уйти с правкой одним запросом.
+			if (keepOthers && key !== field) inner.edit(key, c.mine as Values[F]);
+			next.delete(key);
+		}
 		conflicts = next;
 	}
 
@@ -176,9 +187,10 @@ export function createEntityEditor<T extends Versioned, F extends keyof T>(
 		foreignRevision++;
 		const mine = Object.fromEntries([...conflicts].map(([f, c]) => [f, c.mine]));
 		const local = prepare({ ...mine, ...inner.pending } as Partial<Values>);
-		const r = mergeRemote(valuesOf(record), local, valuesOf(remote));
+		const r = mergeRemote(valuesOf(record), local, valuesOf(remote), linked);
 		const next = new Map<F, Conflict<T[F]>>();
-		for (const f of r.conflicts) next.set(f, { mine: local[f]!, theirs: remote[f] });
+		for (const f of r.conflicts)
+			next.set(f, { mine: f in local ? local[f]! : record[f], theirs: remote[f] });
 		for (const [f, c] of conflicts) {
 			if (!next.has(f) && !sameValue(c.mine, remote[f])) next.set(f, { ...c, theirs: remote[f] });
 		}
@@ -225,11 +237,11 @@ export function createEntityEditor<T extends Versioned, F extends keyof T>(
 			return inner.pending;
 		},
 		edit(field, value) {
-			settle(field);
+			settle(field, true);
 			inner.edit(field, value);
 		},
 		commit(field, value) {
-			settle(field);
+			settle(field, true);
 			inner.commit(field, value);
 		},
 		flush: () => inner.flush(),
@@ -273,7 +285,7 @@ export function createEntityEditor<T extends Versioned, F extends keyof T>(
 		keep(field) {
 			const c = conflicts.get(field);
 			if (!c) return;
-			settle(field);
+			settle(field, true);
 			inner.commit(field, c.mine as Values[F]);
 		},
 		take(field) {

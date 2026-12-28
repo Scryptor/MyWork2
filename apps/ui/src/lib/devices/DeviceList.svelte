@@ -99,11 +99,19 @@
 								{#if query && d.previous_serials.length}<span>{t.prior(d.previous_serials)}</span
 									>{/if}
 							</button>
-							{#if d.open_order_id}<span class="open">{t.open(d.open_order_id)}</span>{/if}
-							{#each d.active_warranties as term (term.order_id)}
-								<span class="active"
-									>№ {term.order_id} · {ru.intake.warrantyUntil(formatDate(term.until))}</span
+							{#if d.open_order_id}
+								<span class="open"
+									>{!clientId || d.open_order_id === d.anchor_id
+										? t.open(d.open_order_id)
+										: t.hasOpenOrder}</span
 								>
+							{/if}
+							{#each d.active_warranties as term (term.order_id)}
+								<span class="active">
+									{#if !clientId || term.order_id === d.anchor_id}№ {term.order_id} ·
+									{/if}
+									{ru.intake.warrantyUntil(formatDate(term.until))}
+								</span>
 							{/each}
 							{#if onpick}
 								<div>

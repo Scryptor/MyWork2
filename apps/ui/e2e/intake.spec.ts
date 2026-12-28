@@ -171,6 +171,24 @@ test('рамка обязательного поля меняет только �
 	await type.hover();
 	await expect(type).toHaveCSS('border-top-color', danger);
 	await expect(sheetOf(page).getByText('Укажите тип устройства')).toBeVisible();
+	// После заполнения ФИО телефон уже не обязателен, но ошибочный ввод остаётся ошибкой.
+	await phoneOf(page).fill('+37529');
+	await acceptOrderOf(page).click();
+	await expect(phoneOf(page)).toHaveAttribute('aria-invalid', 'true');
+	await typeOf(page).focus();
+	const checkPhoneHover = async () => {
+		await phoneOf(page).hover();
+		await phone.evaluate(async (el) => {
+			await Promise.all(el.getAnimations().map((animation) => animation.finished));
+		});
+		await expect(phone).toHaveCSS('border-top-color', danger);
+	};
+	await expect(phone).not.toHaveClass(/missing/);
+	await checkPhoneHover();
+	await nameOf(page).clear();
+	await typeOf(page).focus();
+	await expect(phone).toHaveClass(/missing/);
+	await checkPhoneHover();
 });
 
 test('N opens intake, a new client order appears in the list', async ({ page, request }) => {

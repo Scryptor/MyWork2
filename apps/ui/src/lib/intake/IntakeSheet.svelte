@@ -830,9 +830,10 @@
 			return;
 		}
 		if (draft.device && draft.openDeviceOrder && !draft.device.confirm_open) {
-			showError(
-				`Подтвердите новый приём. По этому устройству открыт заказ № ${draft.openDeviceOrder}`
-			);
+			const number = deviceChoice?.ownOpenOrder(draft.openDeviceOrder)
+				? ` № ${draft.openDeviceOrder}`
+				: '';
+			showError(`Подтвердите новый приём. По этому устройству открыт заказ${number}`);
 			return;
 		}
 		if (

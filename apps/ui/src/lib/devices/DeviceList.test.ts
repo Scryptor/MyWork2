@@ -49,6 +49,58 @@ it('показывает короткий список с типом номер�
 	expect(screen.getByRole('button', { name: /Все устройства/ })).toBeEnabled();
 });
 
+it('в клиентской выдаче указывает только подтверждённые номера, сохраняя предупреждения без догрузки историй', async () => {
+	const read = vi.spyOn(devices, 'deviceHistory');
+	const first = device({
+		anchor_id: 18,
+		open_order_id: 88,
+		active_warranties: [{ order_id: 18, until: '2027-03-20' }]
+	});
+	const second = device({
+		id: 'second',
+		anchor_id: 19,
+		open_order_id: 19,
+		active_warranties: [{ order_id: 84, until: '2027-06-11' }]
+	});
+	vi.spyOn(devices, 'listDevices').mockResolvedValue({ items: [first, second], total: 2 });
+	show();
+	await vi.advanceTimersByTimeAsync(250);
+	const list = screen.getByRole('list');
+	expect(list).not.toHaveTextContent(/№ (88|84)/);
+	expect(list).toHaveTextContent('Есть открытый заказ');
+	expect(list).toHaveTextContent('Открыт заказ № 19');
+	expect(list).toHaveTextContent('№ 18 · на гарантии до 20.03.2027');
+	expect(list).toHaveTextContent(/гарантии до 11.06.2027/i);
+	expect(read).not.toHaveBeenCalled();
+});
+
+it.each([
+	{ name: 'рост', total: 7, ids: [6, 7] },
+	{ name: 'удаление', total: 5, ids: [] },
+	{ name: 'перестановка', total: 6, ids: [5] }
+])('изменение между страницами по пять устройств — $name', async ({ total, ids }) => {
+	const card = (anchor_id: number) => device({ anchor_id, id: String(anchor_id) });
+	const read = vi
+		.spyOn(devices, 'listDevices')
+		.mockResolvedValueOnce({ items: [1, 2, 3, 4, 5].map(card), total: 6 })
+		.mockResolvedValueOnce({ items: ids.map(card), total })
+		.mockResolvedValue({ items: [card(8)], total: 1 });
+	show();
+	await vi.advanceTimersByTimeAsync(250);
+	await fireEvent.click(screen.getByRole('button', { name: 'Ещё устройства' }));
+	await vi.advanceTimersByTimeAsync(0);
+	expect(screen.queryByRole('alert')).toHaveTextContent('Обновите список');
+	expect(screen.queryByRole('list')).toBeNull();
+	await fireEvent.click(screen.getByRole('button', { name: 'Повторить' }));
+	await vi.advanceTimersByTimeAsync(0);
+	expect(read.mock.calls.map(([q]) => [q.offset, q.limit])).toEqual([
+		[0, 5],
+		[5, 5],
+		[0, 5]
+	]);
+	expect(screen.getByRole('list')).toHaveTextContent('№ 8');
+});
+
 it('не разрешает выбрать старое совпадение, пока ищет изменённый номер', async () => {
 	const next = Promise.withResolvers<DevicePage>();
 	vi.spyOn(devices, 'listDevices').mockResolvedValueOnce(found).mockReturnValue(next.promise);

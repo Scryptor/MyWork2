@@ -102,6 +102,20 @@ fn master_rate_change_specifies_seconds_percent_range_and_defaults() {
     }
 }
 
+#[test]
+fn cash_opening_documents_point_and_page_bounds() {
+    let api = serde_json::to_value(mw_api::openapi()).unwrap();
+    let params = api["paths"]["/api/v1/cash/opening"]["get"]["parameters"]
+        .as_array()
+        .unwrap();
+    let schema = |name: &str| &params.iter().find(|p| p["name"] == name).unwrap()["schema"];
+    assert_eq!(schema("point_id")["minimum"], 0);
+    assert_eq!(schema("limit")["minimum"], 1);
+    assert_eq!(schema("limit")["maximum"], 500);
+    assert_eq!(schema("offset")["minimum"], 0);
+    assert_eq!(schema("offset")["maximum"], i64::MAX);
+}
+
 // Внутренний тег должен входить в ту же схему, что и поля движения. Иначе
 // additionalProperties: false в allOf запретит даже корректную операцию.
 #[test]

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { createOrder, fetchOrder, uniq, uniqPhone } from './support/api';
+import { createOrder, fetchOrder, patchOrder, uniq, uniqPhone } from './support/api';
 import { mod } from './support/ui';
 
 async function intake(page: Page) {
@@ -113,6 +113,47 @@ test('цифровой S/N сохраняет нули в черновике, з
 	await imei.click();
 	await expect.poll(async () => (await fetchOrder(request, id)).serial_kind).toBeNull();
 	expect((await fetchOrder(request, id)).serial).toBe(value);
+});
+
+test('при конфликте один выбор сохраняет номер и тип вместе', async ({ page, request }) => {
+	const original = await createOrder(request, { serial: uniq('SN'), serial_kind: 'sn' });
+	await page.goto(`/orders/${original.id}`);
+	const main = page.getByRole('main');
+	const serial = main.getByRole('textbox', { name: 'IMEI/серийный' });
+	const sn = main.getByRole('button', { name: 'S/N', exact: true });
+	await expect(serial).toHaveValue(original.serial);
+	await serial.focus();
+	const other = await patchOrder(request, original.id, { serial: uniq('SN'), color: 'Синий' });
+	await serial.clear();
+	await serial.press('Tab');
+	const choice = main.getByRole('group', { name: /IMEI\/серийный.+изменили/ });
+	await expect(choice).toContainText(`S/N · ${other.serial}`);
+	await expect(main.getByRole('button', { name: 'Взять новое' })).toHaveCount(1);
+	await choice.getByRole('button', { name: 'Взять новое' }).click();
+	await expect(serial).toHaveValue(other.serial);
+	await expect(sn).toHaveAttribute('aria-pressed', 'true');
+	expect(await fetchOrder(request, original.id)).toMatchObject({
+		version: other.version,
+		serial: other.serial,
+		serial_kind: 'sn'
+	});
+
+	await serial.focus();
+	await patchOrder(request, original.id, { serial_kind: 'imei' });
+	const mine = uniq('SN');
+	await serial.fill(mine);
+	await serial.press('Tab');
+	await expect(choice).toContainText(`IMEI · ${other.serial}`);
+	await expect(main.getByRole('button', { name: 'Оставить моё' })).toHaveCount(1);
+	await choice.getByRole('button', { name: 'Оставить моё' }).click();
+	await expect(choice).toBeHidden();
+	await expect
+		.poll(() => fetchOrder(request, original.id))
+		.toMatchObject({
+			color: 'Синий',
+			serial: mine,
+			serial_kind: 'sn'
+		});
 });
 
 test('Можно продолжать ввод, закрыть подсказку клавишей Escape и перейти в другое поле', async ({

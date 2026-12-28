@@ -32,6 +32,8 @@ export function createCardHistory(
 	let failed = $state(false);
 	let moreFailed = $state(false);
 	let timelineFailed = $state(false);
+	let timelineLoading = $state(false);
+	let hiddenFailed = $state(false);
 	let loadingMore = $state(false);
 	/** Where «Показать ещё» and the timeline go on: after the last page each of them read. */
 	let entriesCursor: HistoryCursor | undefined;
@@ -51,22 +53,38 @@ export function createCardHistory(
 		timelineFailed = false;
 	}
 
-	/** The timeline goes on to older entries after the last page it read, until the journal or the limit ends. */
-	async function extend(id: number, mine: number): Promise<void> {
+	/** При открытии читаем до предела ленты. По запросу ищем скрытые переходы
+	 * от того же курсора, не более одной такой порции за нажатие. */
+	async function extend(id: number, mine: number, hidden?: readonly number[]): Promise<void> {
+		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- локальный список целей одного чтения
+		const missing = hidden && new Set(hidden);
+		if (missing) for (const entry of timeline) missing.delete(entry.id);
+		let remaining = hidden ? timelineMax : timelineMax - timeline.length;
+		timelineLoading = true;
+		hiddenFailed = false;
 		timelineFailed = false;
 		try {
-			while (!timelineDone && timeline.length < timelineMax) {
-				const limit = Math.min(TIMELINE_PAGE, timelineMax - timeline.length);
+			while (!timelineDone && remaining > 0 && missing?.size !== 0) {
+				const limit = Math.min(TIMELINE_PAGE, remaining);
 				const page = await api.orderHistory(id, { limit, ...timelineCursor });
 				if (mine !== seq) return;
-				timelineCursor = historyCursor(page.items) ?? timelineCursor;
+				const cursor = historyCursor(page.items);
+				if (cursor && cursor.before_id === timelineCursor?.before_id)
+					throw new Error('Сервер повторил страницу истории');
+				timelineCursor = cursor ?? timelineCursor;
 				timeline = mergeHistory(timeline, page.items);
 				timelineTotal = page.total;
-				if (page.items.length < limit) timelineDone = true;
+				remaining -= limit;
+				if (missing) for (const entry of page.items) missing.delete(entry.id);
+				if (page.items.length < limit || timeline.length >= timelineTotal) timelineDone = true;
 			}
 		} catch {
 			// What came stays; «Повторить» asks again and goes on after the last page it read.
-			if (mine === seq) timelineFailed = true;
+			if (mine !== seq) return;
+			if (hidden) hiddenFailed = true;
+			else timelineFailed = true;
+		} finally {
+			if (mine === seq) timelineLoading = false;
 		}
 	}
 
@@ -102,6 +120,17 @@ export function createCardHistory(
 		get timelineFailed(): boolean {
 			return timelineFailed;
 		},
+		get timelineLoading(): boolean {
+			return timelineLoading;
+		},
+		get hiddenFailed(): boolean {
+			return hiddenFailed;
+		},
+		async loadHidden(id: number, ids: readonly number[]) {
+			if (id !== orderId || timelineLoading || timelineDone || timelineFailed || !timelineCursor)
+				return;
+			await extend(id, seq, ids);
+		},
 
 		/**
 		 * On opening and after every new version: one request for the newest page of the journal. It
@@ -114,6 +143,7 @@ export function createCardHistory(
 				reset();
 			}
 			const mine = ++seq;
+			timelineLoading = true;
 			try {
 				const latest = await api.orderHistory(id, { limit: TIMELINE_PAGE });
 				if (mine !== seq) return;
@@ -147,7 +177,10 @@ export function createCardHistory(
 				failed = false;
 			} catch {
 				// What was shown stays; with nothing shown the sections say it failed.
-				if (mine === seq) failed = entries.length === 0;
+				if (mine === seq) {
+					failed = entries.length === 0;
+					timelineLoading = false;
+				}
 				return;
 			}
 			await extend(id, mine);
