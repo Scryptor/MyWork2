@@ -689,3 +689,27 @@ it('подсказка и рамка охватывают полное мест�
 	model.blocks[0]!.print!.right_mm = 1.5;
 	expect(moveMessage(model, map, at, { dx: 21.02, dy: 0 }, 'outside')).toContain('влево на 2,5 мм');
 });
+
+it('пока мышь движется, охраняет поле видимого QR-кода только на общей копии', () => {
+	const neighbour: EditorRegion = {
+		...code,
+		path: [0, 1, 0],
+		rect_mm: { x: 231, y: 6, width: 38, height: 16.2 }
+	};
+	const place = (x_mm: number, regions: EditorRegion[]) =>
+		moveOnSheet(original, code, { type: 'picture', band: 0, x_mm, y_mm: 0 }, undefined, [
+			{ ...page, regions }
+		]);
+	expect(place(120, [code, neighbour])).toEqual({ ok: false, reason: 'quiet' });
+	expect(place(120.2, [code, neighbour]).ok).toBe(true);
+	expect(place(120, [code, { ...neighbour, role: 'service' }]).ok).toBe(true);
+	expect(place(120, [code]).ok).toBe(true);
+	const fromBars = moveOnSheet(
+		original,
+		neighbour,
+		{ type: 'picture', band: 0, x_mm: 80, y_mm: 0 },
+		undefined,
+		[{ ...page, regions: [code, neighbour] }]
+	);
+	expect(fromBars).toEqual({ ok: false, reason: 'quiet' });
+});

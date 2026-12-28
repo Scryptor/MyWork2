@@ -1,5 +1,6 @@
 import type { Block } from '$api/Block';
 import type { BlockPrint } from '$api/BlockPrint';
+import type { EditorPage } from '$api/EditorPage';
 import type { EditorRegion } from '$api/EditorRegion';
 import type { Template } from '$api/Template';
 import {
@@ -27,7 +28,7 @@ export type SheetDestination =
 	  }
 	| ({ type: 'flow'; index: number; outside?: boolean; before_mm?: number } & Delta)
 	| { type: 'row'; index: number; outside?: boolean };
-export type MoveReason = 'outside' | 'overlap' | 'unsupported' | 'column';
+export type MoveReason = 'outside' | 'overlap' | 'unsupported' | 'column' | 'quiet';
 export type MoveResult =
 	{ ok: true; model: Template; path: BlockPath } | { ok: false; reason: MoveReason };
 const fail = (reason: MoveReason): MoveResult => ({ ok: false, reason });
@@ -80,11 +81,19 @@ function pictureHeight({ body }: Block, width: number, font: number) {
 	}
 }
 
+// Как в typst_gen/qr.rs, с подписью под кодом дополнительный зазор снизу
+// не нужен. При отсутствии изображения этот отступ не резервируется.
+function quietZone({ body }: Block, width: number) {
+	const border = body.type === 'qr' ? Math.max(1, Math.min(width, body.size_mm) * 0.1) : 0;
+	return { border, after: body.type === 'qr' && body.caption.trim() ? 0 : border };
+}
+
 function movePicture(
 	model: Template,
 	target: EditorRegion,
 	block: Block,
-	at: Extract<SheetDestination, { type: 'picture' }>
+	at: Extract<SheetDestination, { type: 'picture' }>,
+	pages?: EditorPage[]
 ): MoveResult {
 	const from = target.path;
 	const old = block.print?.picture;
@@ -131,6 +140,12 @@ function movePicture(
 		return fail('outside');
 	// Как в PrintArea::for_copy, обычный акт приёма можно разово напечатать в двух экземплярах.
 	const singleOnly = model.layout === 'one_per_page' && model.kind !== 'intake_act';
+	const visible = same
+		? pages?.flatMap((page) =>
+				page.regions.filter((r) => r.part === 'graphic' && r.path[0] === band && r.path[1] === 1)
+			)
+		: undefined;
+	const margin = quietZone(block, width_mm);
 	for (const [i, other] of parent.body.columns[1].entries()) {
 		const pos = other.print?.picture;
 		if (!pos || (same && i === from[2])) continue;
@@ -146,6 +161,25 @@ function movePicture(
 			y_mm + h > pos.y_mm + 0.0001
 		)
 			return fail('overlap');
+		if (!visible?.length || (block.body.type !== 'qr' && other.body.type !== 'qr')) continue;
+		const neighbour = quietZone(other, pos.width_mm);
+		const gap = Math.max(margin.border, neighbour.border);
+		if (
+			x_mm + 0.0005 >= pos.x_mm + pos.width_mm + gap ||
+			x_mm + width_mm + gap <= pos.x_mm + 0.0005
+		)
+			continue;
+		for (const region of visible) {
+			if (region.path[2] !== i) continue;
+			const active = visible.find((r) => r.path[2] === from[2] && r.role === region.role);
+			if (!active) continue;
+			if (
+				y_mm + 0.0005 <
+					pos.y_mm + region.rect_mm.height + Math.max(neighbour.after, margin.border) &&
+				y_mm + active.rect_mm.height + Math.max(margin.after, neighbour.border) > pos.y_mm + 0.0005
+			)
+				return fail('quiet');
+		}
 	}
 	const print = { ...(block.print ?? plain), picture };
 	delete print.before_mm;
@@ -300,7 +334,8 @@ export function moveOnSheet(
 	model: Template,
 	target: EditorRegion,
 	destination: SheetDestination,
-	origin?: Block
+	origin?: Block,
+	pages?: EditorPage[]
 ): MoveResult {
 	const { path, row } = target;
 	const block = blockAt(model, path);
@@ -324,6 +359,6 @@ export function moveOnSheet(
 	}
 	if (row !== null) return fail('unsupported');
 	return destination.type === 'picture'
-		? movePicture(model, target, block, destination)
+		? movePicture(model, target, block, destination, pages)
 		: moveFlow(model, target, block, destination, origin ?? block);
 }

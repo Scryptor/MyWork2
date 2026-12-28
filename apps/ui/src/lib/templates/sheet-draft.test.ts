@@ -717,22 +717,32 @@ it('перемещение значения между идентичными с
 	await ed.flush();
 });
 
-it('неверное положение исключает запись предыдущей проверенной позиции', async () => {
+it('после отброшенного шага предыдущую проверенную правку можно подтвердить явно', async () => {
 	const { api, draft } = open();
 	expect(await draft.begin([0])).toBe(true);
 	draft.stage(moved(3));
 	draft.validate(draft.revision, true);
 	draft.rejectPosition('За краем');
 	expect(draft.placementError).toBe('За краем');
+	expect(draft.canConfirm).toBe(true);
+	expect(api.saveTemplate).not.toHaveBeenCalled();
+	expect(draft.template).toEqual(moved(3));
+	expect(await draft.confirm()).toBe(true);
+	expect(api.saveTemplate).toHaveBeenCalledTimes(1);
+	expect(draft.placementError).toBeNull();
+	expect(ed.template).toEqual(moved(3));
+});
+
+it('уведомление о возврате не разрешает непроверенный черновик', async () => {
+	const { api, draft } = open();
+	expect(await draft.begin([0])).toBe(true);
+	draft.stage(moved(3));
+	draft.rejectPosition('За краем');
 	expect(draft.canConfirm).toBe(false);
 	expect(await draft.confirm()).toBe(false);
 	expect(api.saveTemplate).not.toHaveBeenCalled();
-	expect(draft.template).toEqual(moved(3));
 	draft.stage(moved(2));
 	expect(draft.placementError).toBeNull();
-	expect(draft.canConfirm).toBe(false);
-	draft.validate(draft.revision, true);
-	expect(draft.canConfirm).toBe(true);
 	draft.rejectPosition('Пересечение');
 	draft.cancel();
 	expect(draft.placementError).toBeNull();

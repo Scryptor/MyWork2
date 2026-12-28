@@ -731,6 +731,97 @@ it('стрелка в фокусе соседней кнопки не сдвиг
 	editor.dispose();
 });
 
+it('движение за верхнее поле не открывает пустой черновик и не оставляет красную рамку', async () => {
+	const { finish } = pngs();
+	const selected = {
+		...page.regions[0]!,
+		part: 'graphic' as const,
+		rect_mm: { x: 3, y: 3, width: 16, height: 16 }
+	};
+	const model = templateOf('intake_act', [
+		{ copies: 'both', body: { type: 'logo', width_mm: 16, height_mm: 16, align: 'left' } }
+	]);
+	const editor = editorOf(model);
+	const draft = createSheetDraft(editor);
+	const begin = vi.spyOn(draft, 'begin');
+	editor.select([0], { part: 'graphic', row: null });
+	previewTemplate.mockResolvedValueOnce(response({ ...page, regions: [selected] }));
+	const { container } = render(
+		TemplatePreview,
+		{
+			...interactive(),
+			template: model,
+			revision: draft.revision,
+			selected,
+			draft,
+			onvalidate: draft.validate
+		},
+		{ wrapper: Tooltip.Provider }
+	);
+	await vi.advanceTimersByTimeAsync(400);
+	await finish(0);
+	const button = screen.getByRole('button', { name: /Логотип/ });
+	button.focus();
+	await fireEvent.keyDown(button, { key: 'ArrowUp' });
+	await vi.advanceTimersByTimeAsync(0);
+	expect(draft.active).toBe(false);
+	expect(begin).not.toHaveBeenCalled();
+	expect(container.querySelector('svg.invalid')).toBeNull();
+	expect(screen.getByText(/Опустите на 0,5 мм/)).toBeVisible();
+	expect(previewTemplate).toHaveBeenCalledTimes(1);
+	expect(draft.template).toEqual(model);
+	await vi.advanceTimersByTimeAsync(6000);
+	expect(screen.queryByText(/Опустите на 0,5 мм/)).toBeNull();
+	draft.dispose();
+	editor.dispose();
+});
+
+it.each(['overlap', 'outside'] as const)(
+	'обнаруженный в PNG отказ %s убирает первый жест и освобождает отклонённое изображение',
+	async (problem) => {
+		const { finish, revokeObjectURL } = pngs();
+		const editor = editorOf(signed);
+		const draft = createSheetDraft(editor);
+		const selected = page.regions[0]!;
+		editor.select([0], { part: selected.part, row: selected.row });
+		previewTemplate
+			.mockResolvedValueOnce(response(page))
+			.mockResolvedValueOnce(response({ ...page, issues: [{ code: problem, path: [0] }] }))
+			.mockResolvedValueOnce(response(page));
+		const current = () => ({ revision: draft.revision, template: draft.template });
+		const { rerender } = render(
+			TemplatePreview,
+			{ ...interactive(), ...current(), selected, draft, onvalidate: draft.validate },
+			{ wrapper: Tooltip.Provider }
+		);
+		await vi.advanceTimersByTimeAsync(400);
+		await finish(0);
+		const button = screen.getByRole('button', { name: /Подпись слева/ });
+		button.focus();
+		await fireEvent.keyDown(button, { key: 'ArrowDown' });
+		await vi.advanceTimersByTimeAsync(0);
+		expect(draft.active).toBe(true);
+		expect(draft.template).not.toEqual(signed);
+		await rerender(current());
+		await vi.advanceTimersByTimeAsync(400);
+		await finish(1);
+		expect(draft.active).toBe(false);
+		expect(draft.template).toEqual(signed);
+		expect(revokeObjectURL).toHaveBeenCalledWith('blob:act2');
+		expect(screen.getByRole('img')).toHaveAttribute('src', 'blob:act1');
+		await rerender(current());
+		await vi.advanceTimersByTimeAsync(400);
+		await finish(2);
+		expect(screen.getByText(/Возвращено предыдущее положение/)).toBeVisible();
+		expect(screen.getByRole('button', { name: /Подпись слева/ })).toHaveAttribute(
+			'aria-pressed',
+			'true'
+		);
+		draft.dispose();
+		editor.dispose();
+	}
+);
+
 it.each(['без вмешательства', 'выход за край', 'Остаться', 'Отменить правку', 'отмена черновика'])(
 	'ошибка 422 шага восстанавливает только актуальный снимок · %s',
 	async (scenario) => {
@@ -810,7 +901,7 @@ it.each(['без вмешательства', 'выход за край', 'Ос�
 		await vi.advanceTimersByTimeAsync(400);
 		await finish(1);
 		expect(screen.getByRole('button', { name: /Подпись слева/ })).toBeVisible();
-		expect(draft.canConfirm).toBe(false);
+		expect(draft.canConfirm).toBe(true);
 		draft.dispose();
 		editor.dispose();
 	}
@@ -903,3 +994,101 @@ it.each(['overlap', 'outside', 'карта', 'PNG', 'сеть'] as const)(
 		}
 	}
 );
+
+describe('проверка последнего движения', () => {
+	async function startMove(model = signed, first = page, hold?: Promise<boolean>) {
+		const { finish } = pngs();
+		const editor = editorOf(model);
+		if (hold) vi.spyOn(editor, 'flush').mockImplementationOnce(() => hold);
+		const draft = createSheetDraft(editor);
+		const selected = first.regions[0]!;
+		editor.select([0], { part: selected.part, row: selected.row });
+		previewTemplate.mockResolvedValueOnce(response(first));
+		const current = () => ({ revision: draft.revision, template: draft.template });
+		const view = render(
+			TemplatePreview,
+			{ ...interactive(), ...current(), selected, draft, onvalidate: draft.validate },
+			{ wrapper: Tooltip.Provider }
+		);
+		await vi.advanceTimersByTimeAsync(400);
+		await finish(0);
+		const button = screen.getByRole('button', { name: /Экземпляр сервиса/, pressed: true });
+		button.focus();
+		return {
+			draft,
+			press: async (key: string) => {
+				await fireEvent.keyDown(button, { key });
+				await vi.advanceTimersByTimeAsync(0);
+			},
+			load: async (number: number, doc: DocumentPages) => {
+				previewTemplate.mockResolvedValueOnce(doc);
+				await view.rerender(current());
+				await vi.advanceTimersByTimeAsync(400);
+				await finish(number);
+			},
+			dispose: () => {
+				draft.dispose();
+				editor.dispose();
+			}
+		};
+	}
+	it.each(['блок', 'строка'])('%s уже в начале, не открываем пустую правку', async (part) => {
+		const table: Block = {
+			copies: 'both',
+			body: {
+				type: 'fields',
+				grid: false,
+				rows: [{ label: 'Строка', value: 'Пример', bold: false, hide_if_empty: false }]
+			}
+		};
+		const first = { ...page, regions: [{ ...page.regions[0]!, part: 'label' as const, row: 0 }] };
+		const act =
+			part === 'строка'
+				? await startMove(templateOf('intake_act', [table]), first)
+				: await startMove();
+		await act.press('ArrowUp');
+		expect(act.draft.active).toBe(false);
+		expect(previewTemplate).toHaveBeenCalledTimes(1);
+		act.dispose();
+	});
+	it('медленное автосохранение до движения не даёт прежней карте поглотить шаг', async () => {
+		const pending = Promise.withResolvers<boolean>();
+		const act = await startMove(signed, page, pending.promise);
+		await act.press('ArrowDown');
+		expect(act.draft.starting).toBe(true);
+		await act.load(1, response(page));
+		pending.resolve(true);
+		await vi.advanceTimersByTimeAsync(0);
+		expect(act.draft.template.blocks[0]?.print?.before_mm).toBe(0.5);
+		act.dispose();
+	});
+	it('при повторе после отсутствующей карты по-прежнему можно отменить отвергнутый шаг', async () => {
+		const act = await startMove();
+		await act.press('ArrowDown');
+		const miss = response(page);
+		delete miss.editor_pages;
+		await act.load(1, miss);
+		expect(act.draft.active).toBe(true);
+		expect(act.draft.canConfirm).toBe(false);
+		await fireEvent.click(screen.getByRole('button', { name: 'Повторить' }));
+		await act.load(2, response({ ...page, issues: [{ code: 'outside', path: [0] }] }));
+		expect(act.draft.active).toBe(false);
+		expect(act.draft.template).toEqual(signed);
+		act.dispose();
+	});
+	it('старая ошибка другого блока не откатывает исправление первого, но мешает сохранению', async () => {
+		const other = { code: 'overlap' as const, path: [1] };
+		const model = templateOf('intake_act', [signature, signature]);
+		const act = await startMove(model, {
+			...page,
+			issues: [{ code: 'overlap', path: [0] }, other]
+		});
+		await act.press('ArrowDown');
+		await act.load(1, response({ ...page, issues: [other] }));
+		expect(act.draft.active).toBe(true);
+		expect(act.draft.template.blocks[0]?.print?.before_mm).toBe(0.5);
+		expect(act.draft.canConfirm).toBe(false);
+		expect(act.draft.placementError).toBeNull();
+		act.dispose();
+	});
+});

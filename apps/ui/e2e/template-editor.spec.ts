@@ -1917,6 +1917,82 @@ test.describe('перемещение на листе', () => {
 		expect(writes).toHaveLength(1);
 		expect(writes[0]!.blocks[2]!.print?.before_mm).toBe(1);
 	});
+	async function oldHeader(request: APIRequestContext) {
+		const current = await fetchTemplate(request, kind);
+		const title = allBlocks(current.standard).find((b) => b.body.type === 'text')!;
+		const model: Template = {
+			...current.standard,
+			blocks: [
+				{
+					copies: 'both',
+					body: {
+						type: 'columns',
+						gap_mm: 6,
+						columns: [
+							[{ copies: 'both', body: title.body }],
+							[
+								{
+									copies: 'both',
+									body: {
+										type: 'barcode',
+										height_mm: 12,
+										align: 'right',
+										digits: true,
+										fill: false,
+										stretch: false
+									}
+								},
+								{ copies: 'both', body: { type: 'copy_label', align: 'right' } }
+							]
+						]
+					}
+				}
+			]
+		};
+		const stored = await request.put('/api/v1/document-templates/' + kind, {
+			data: { version: current.version, template: model }
+		});
+		await expect(stored).toBeOK();
+		return model;
+	}
+
+	test('старая шапка показывает обе колонки и возвращает только отклонённое движение', async ({
+		page,
+		request
+	}) => {
+		await oldHeader(request);
+		const writes = await start(page);
+		const code = barcode(page);
+		const original = await position(code);
+		await drag(page, code, -50, -1);
+		await expect(figure(page).getByText('×', { exact: true })).toHaveCount(2);
+		await expect(figure(page).locator('svg .column-boundary')).toHaveCount(4);
+		await expect(page.getByText(/Опустите на .*колонке 2/)).toBeVisible();
+		await page.mouse.up();
+		await expect(page.getByText(/Возвращено предыдущее положение/)).toBeVisible();
+		await expect(figure(page).getByText('×', { exact: true })).toHaveCount(0);
+		await expect(save(page)).toBeHidden();
+		expect(await position(code)).toEqual(original);
+		await drag(page, code, -3, 1);
+		await expect(figure(page).getByText('✓', { exact: true })).toHaveCount(2);
+		await page.mouse.up();
+		await expect(save(page)).toBeEnabled();
+		const last = await position(code);
+		expect(last.x).toBeLessThan(original.x - 2);
+		await drag(page, code, -50, 0);
+		await expect(page.getByText(/Штрихкод не помещается в колонке 2/)).toBeVisible();
+		await page.mouse.up();
+		await expect(figure(page).getByText('×', { exact: true })).toHaveCount(0);
+		await expect(save(page)).toBeEnabled();
+		expect(await position(code)).toEqual(last);
+		expect(writes).toEqual([]);
+		await save(page).click();
+		await expect(save(page)).toBeHidden();
+		expect(writes).toHaveLength(1);
+		expect(writes[0]!.blocks[0]!.print?.band).toBeFalsy();
+		await page.reload();
+		expect(await position(code)).toEqual(last);
+	});
 	test('за границей, в защитном поле QR и после прерывания жеста', async ({ page, request }) => {
 		const { firm_links: links } = (await (await request.get('/api/v1/settings')).json()) as {
 			firm_links: { id: string; name: string; url: string; enabled: boolean }[];
@@ -1936,8 +2012,7 @@ test.describe('перемещение на листе', () => {
 			await qr.click();
 			await page.keyboard.press('ArrowRight');
 			await expect(page.getByText(/выходит за границы экземпляра/)).toBeVisible();
-			await expect(save(page)).toBeDisabled();
-			await page.keyboard.press('Escape');
+			await expect(save(page)).toBeHidden();
 			await expect(qr).toBeVisible();
 			await qr.click();
 			await page.keyboard.press('Shift+ArrowLeft');
@@ -1950,12 +2025,13 @@ test.describe('перемещение на листе', () => {
 			expect((await position(qr)).x).toBeCloseTo(before.x, 1);
 			await qr.click();
 			await page.keyboard.press('ArrowLeft');
-			await expect(page.getByText(/перекрывают друг друга/)).toBeVisible();
-			await expect(save(page)).toBeDisabled();
+			await expect(page.getByText(/защитное поле QR-кода/)).toBeVisible();
+			await expect(save(page)).toBeEnabled();
 			await expect(page.getByText('Проверяю правку…')).toBeHidden();
+			expect(await position(qr)).toEqual(before);
 			await page.keyboard.press('ArrowRight');
 			await expect(save(page)).toBeEnabled();
-			expect((await position(qr)).x).toBeCloseTo(before.x, 1);
+			expect((await position(qr)).x).toBeCloseTo(before.x + 0.5, 1);
 			expect(writes).toHaveLength(0);
 			await page.keyboard.press('Escape');
 		} finally {
@@ -2240,7 +2316,7 @@ test.describe('перемещение на листе', () => {
 		await move(-4, 13);
 		await page.mouse.up();
 		await expect(page.getByText(/перекрывают друг друга/).first()).toBeVisible();
-		await expect(save(page)).toBeDisabled();
+		await expect(save(page)).toBeEnabled();
 		await expect(qr).toBeVisible();
 		for (let i = 0; i < 8; i++) await page.keyboard.press('Shift+ArrowDown');
 		await expect(save(page)).toBeEnabled();
@@ -2284,7 +2360,7 @@ test.describe('перемещение на листе', () => {
 		await expect.poll(() => statuses).toEqual([422, 200]);
 		await expect(qr).toHaveAttribute('aria-pressed', 'true');
 		expect(await position(qr)).toEqual(prior);
-		await expect(save(page)).toBeDisabled();
+		await expect(save(page)).toBeEnabled();
 		await page.keyboard.press('ArrowDown');
 		await expect(save(page)).toBeEnabled();
 		expect(writes).toEqual([]);
@@ -2424,7 +2500,7 @@ test.describe('перемещение на листе', () => {
 				} else {
 					await expect(qr).toHaveAttribute('aria-pressed', 'true');
 					expect(await position(qr)).toEqual(previous);
-					await expect(save(page)).toBeDisabled();
+					await expect(save(page)).toBeEnabled();
 					await page.getByRole('button', { name: 'Сдвинуть вниз', exact: true }).click();
 				}
 				await expect(save(page)).toBeEnabled();

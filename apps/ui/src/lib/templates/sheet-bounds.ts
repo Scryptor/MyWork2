@@ -150,6 +150,7 @@ export function moveMessage(
 	destination?: SheetDestination
 ): string {
 	const t = ru.templates;
+	if (reason === 'quiet') return t.sheetQuiet;
 	if (reason === 'overlap') return t.sheetOverlap;
 	if (reason === 'unsupported') return t.sheetMoveUnsupported;
 	const block = blockAt(model, target.path);

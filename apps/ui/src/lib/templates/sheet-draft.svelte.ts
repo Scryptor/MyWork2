@@ -239,7 +239,6 @@ export function createSheetDraft(editor: TemplateEditor) {
 		!saving &&
 		!conflict &&
 		!invalid.size &&
-		!placementError &&
 		validatedRevision === revision &&
 		operation.version === editor.version;
 
@@ -407,10 +406,13 @@ export function createSheetDraft(editor: TemplateEditor) {
 		get placementError() {
 			return placementError;
 		},
-		// Последний допустимый снимок остаётся доступен для исправления, но
-		// после неудачного перемещения галочка не должна сохранить его молча.
+		// Это уведомление об уже отменённом жесте. Оно не меняет ни
+		// ревизию, ни разрешение на сохранение оставшейся правки.
 		rejectPosition(message: string) {
-			if (operation?.mode === 'template' && editable()) placementError = message;
+			if ((!operation || operation.mode === 'template') && editable()) placementError = message;
+		},
+		dismissPosition() {
+			placementError = null;
 		},
 		get conflict() {
 			return conflict;

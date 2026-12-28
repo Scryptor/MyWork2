@@ -35,10 +35,10 @@
 
 Файлы `sheet-motion.svelte.ts`, `sheet-draft.svelte.ts`, `SheetConfirmation.svelte`, `TemplatePreview.svelte`, `../i18n/ru.ts`. Интерфейс — существующие `motion.pointer`, `step`, `recover(revision: number, message: string): boolean` и `received`. Предупреждение о возврате не участвует в разрешении записи.
 
-- [ ] В `TemplatePreview.test.ts`, `sheet-draft.test.ts`, `e2e/template-editor.spec.ts` задать отказ до открытия черновика, после удачного шага и в ответе проверки. Проверить `expect(draft.active).toBe(false)` для чистого листа, `expect(draft.template).toEqual(prior)` для прежней правки и `expect(draft.canConfirm).toBe(true)` после её проверки. Поздний ответ, сеть и Esc не отменяют чужое изменение.
-- [ ] Подтвердить прежнюю блокировку командой `npm test -- TemplatePreview.test.ts sheet-draft.test.ts`.
-- [ ] Отделить предупреждение от несохранённых данных. Отбрасывать неверный жест до начала записи, при отказе вёрстки восстанавливать проверяемый снимок только своей ревизии. Не принимать сбой связи за пересечение.
-- [ ] Повторить модульные тесты и сценарии перемещения в Chromium и WebKit. Передать этап отдельному агенту и устранить замечания.
+- [x] В `TemplatePreview.test.ts`, `sheet-draft.test.ts`, `e2e/template-editor.spec.ts` задать отказ до открытия черновика, после удачного шага и в ответе проверки. Проверить `expect(draft.active).toBe(false)` для чистого листа, `expect(draft.template).toEqual(prior)` для прежней правки и `expect(draft.canConfirm).toBe(true)` после её проверки. Поздний ответ, сеть и Esc не отменяют чужое изменение.
+- [x] Подтвердить прежнюю блокировку командой `npm test -- TemplatePreview.test.ts sheet-draft.test.ts`.
+- [x] Отделить предупреждение от несохранённых данных. Отбрасывать неверный жест до начала записи, при отказе вёрстки восстанавливать проверяемый снимок только своей ревизии. Не принимать сбой связи за пересечение.
+- [x] Повторить модульные тесты и сценарии перемещения в Chromium и WebKit. Передать этап отдельному агенту и устранить замечания.
 
 ## Task 3. Одна панель для страницы и выделения
 
