@@ -4,6 +4,7 @@ import { readStorage, writeStorage } from './storage.js';
 import {
 	applyDisplay,
 	computeDisplay,
+	REQUIRED_BORDERS,
 	UI_SCALES,
 	type Density,
 	type Display,
@@ -18,7 +19,12 @@ export type { ScalePref, UiScale } from './display.js';
 export const PREFS_KEY = 'mw.prefs';
 /** Without `v: 2` the stored `scale` is ignored: before 5.3 nearly everyone saved `1` with the theme. */
 export const PREFS_VERSION = 2;
-export const DEFAULT_PREFS: Prefs = { theme: 'system', scale: 'auto', density: 'comfortable' };
+export const DEFAULT_PREFS: Prefs = {
+	theme: 'system',
+	scale: 'auto',
+	density: 'comfortable',
+	requiredBorder: 'amber'
+};
 
 const THEMES: readonly ThemePref[] = ['system', 'light', 'dark'];
 const DENSITIES: readonly Density[] = ['compact', 'comfortable'];
@@ -41,7 +47,9 @@ export function parsePrefs(raw: string | null): Prefs {
 	return {
 		theme: THEMES.find((t) => t === o.theme) ?? DEFAULT_PREFS.theme,
 		scale,
-		density: DENSITIES.find((d) => d === o.density) ?? DEFAULT_PREFS.density
+		density: DENSITIES.find((d) => d === o.density) ?? DEFAULT_PREFS.density,
+		requiredBorder:
+			REQUIRED_BORDERS.find((color) => color === o.requiredBorder) ?? DEFAULT_PREFS.requiredBorder
 	};
 }
 

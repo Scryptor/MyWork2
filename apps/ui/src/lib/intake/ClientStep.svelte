@@ -41,6 +41,7 @@
 
 	let {
 		draft = $bindable(),
+		missingContact,
 		defaultCountry,
 		onaddphone,
 		phoneError,
@@ -49,6 +50,7 @@
 		onchosen
 	}: {
 		draft: IntakeDraft;
+		missingContact: boolean;
 		defaultCountry?: string;
 		onaddphone?: () => void;
 		phoneError?: { index: number; message: string };
@@ -336,6 +338,7 @@
 			<LookupInput
 				id={PHONE_ID}
 				label={t.phone}
+				missing={missingContact}
 				listLabel={t.found}
 				help={ru.help.intake.phone}
 				error={phoneError?.index === 0 ? phoneError.message : (errors.contact ?? errors.phones)}
@@ -396,6 +399,7 @@
 				<LookupInput
 					id={NAME_ID}
 					label={t.fullName}
+					missing={missingContact}
 					listLabel={t.found}
 					bind:value={() => shownName, editName}
 					error={errors.contact}

@@ -409,6 +409,36 @@ describe('toNewOrder', () => {
 });
 
 describe('missingRequired', () => {
+	it.each([
+		{
+			reason: 'международный номер не дописан',
+			phone: phoneDraft({ selected: 'RU', text: '+37529' }, '')
+		},
+		{
+			reason: 'отклонена вставка',
+			phone: { phone: '21234', note: '', rejectedPaste: true as const }
+		},
+		{
+			reason: 'введённый и сохранённый номера различаются',
+			phone: { ...phoneDraft({ selected: 'RU', text: '21234' }, ''), phone: '21235' }
+		}
+	])('не засчитывает ошибочный контакт, если $reason', ({ phone }) => {
+		const draft = filled({ phones: [phone] });
+		expect(phoneIssue(draft, 'RU')?.index).toBe(0);
+		expect(missingRequired(draft)).toEqual(['contact']);
+		expect(missingRequired({ ...draft, fullName: 'Анна' })).toEqual([]);
+		expect(missingRequired({ ...draft, clientId: 7 })).toEqual([]);
+		const local = phoneDraft({ selected: 'RU', text: '21234' }, '');
+		for (const phones of [
+			[phone, local],
+			[local, phone]
+		]) {
+			const other = { ...draft, phones };
+			expect(missingRequired(other)).toEqual([]);
+			expect(phoneIssue(other, 'RU')?.index).toBe(phones.indexOf(phone));
+		}
+	});
+
 	it('requires a phone or a name, a device type and a malfunction', () => {
 		expect(missingRequired(empty()).map((k) => REQUIRED_LABELS[k])).toEqual([
 			'Телефон или ФИО',

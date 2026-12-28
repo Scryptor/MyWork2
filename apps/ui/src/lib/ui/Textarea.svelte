@@ -16,6 +16,7 @@
 		hint,
 		help,
 		error,
+		missing = false,
 		required = false,
 		readonly = false,
 		disabled = false,
@@ -35,6 +36,7 @@
 		/** «Что это?»: an icon right of the label with an explanation. */
 		help?: string | readonly string[];
 		error?: string;
+		missing?: boolean;
 		required?: boolean;
 		readonly?: boolean;
 		disabled?: boolean;
@@ -105,7 +107,7 @@
 	id={fid}
 >
 	{#snippet children(f)}
-		<div class="mw-box multiline" class:invalid={f.invalid} class:disabled>
+		<div class="mw-box multiline" class:missing class:invalid={f.invalid} class:disabled>
 			<textarea
 				class="mw-input"
 				id={f.id}

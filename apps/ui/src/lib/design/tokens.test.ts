@@ -82,6 +82,27 @@ describe('tokens: contrast pairs of spec 3.1', () => {
 				contrastRatio(get(map, '--border-strong'), get(map, '--surface'))
 			).toBeGreaterThanOrEqual(1.5);
 		});
+		it(`рамка обязательного поля заметнее обычной и спокойнее ошибки и фокуса (${name})`, () => {
+			const weight = get(map, '--required-mix');
+			expect(weight).toBe(name === 'dark' ? '32%' : '50%');
+			const share = parseFloat(weight) / 100;
+			const channels = (key: string) =>
+				get(map, key)
+					.slice(1)
+					.match(/../g)!
+					.map((pair) => parseInt(pair, 16));
+			const border = channels('--border-strong');
+			const ratio = (value: string) => contrastRatio(value, get(map, '--surface'));
+			for (const hue of ['amber', 'blue', 'violet']) {
+				const mixed = channels(`--st-${hue}-fg`).map((v, i) =>
+					Math.round(share * v + (1 - share) * border[i]!)
+				);
+				const contrast = ratio(`rgb(${mixed.join(', ')})`);
+				expect(contrast).toBeGreaterThan(ratio(get(map, '--border-strong')));
+				expect(contrast).toBeLessThan(ratio(get(map, '--danger')));
+				expect(contrast).toBeLessThan(ratio(get(map, '--focus')));
+			}
+		});
 		it(`every status hue has bg/fg/dot, fg on bg >= 4.5 (${name})`, () => {
 			for (const h of STATUS_HUES) {
 				const bg = get(map, `--st-${h}-bg`);
@@ -100,6 +121,17 @@ describe('tokens: contrast pairs of spec 3.1', () => {
 });
 
 describe('tokens: values match the spec', () => {
+	it('подмешивает оттенок рамки только при поддержке color-mix', () => {
+		const fallback = parseVars(blockBody(css, ':root'));
+		expect(get(fallback, '--required-border')).toBe('var(--border-strong)');
+		const supported = parseVars(
+			blockBody(css, '@supports (color: color-mix(in srgb, currentColor, transparent))')
+		);
+		const mix = get(supported, '--required-border');
+		expect(mix).toMatch(/^color-mix\(\s*in srgb,/);
+		expect(mix).toContain('var(--required-hue) var(--required-mix)');
+		expect(mix).toContain('var(--border-strong)');
+	});
 	it('has spec values', () => {
 		expect(get(light, '--accent')).toBe('#0b7a6d');
 		expect(get(dark, '--accent')).toBe('#2bb3a0');

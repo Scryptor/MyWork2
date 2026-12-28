@@ -156,9 +156,7 @@
 <div class="serial" bind:this={anchor} onkeydowncapture={stopRepeatedEnter}>
 	<SerialField
 		label={ru.intake.serial}
-		help={app.serialKindSupported
-			? [ru.help.intake.serialKind, ...ru.help.intake.serial]
-			: ru.help.intake.serial}
+		help={ru.help.intake.serial(app.serialKindSupported)}
 		bind:value
 		bind:kind
 		bind:ref={input}

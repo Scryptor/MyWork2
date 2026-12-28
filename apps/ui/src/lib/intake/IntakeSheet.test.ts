@@ -35,7 +35,13 @@ async function openIntake(
 	showPartner = true,
 	partnerOrderNumber?: string,
 	fields: Record<string, unknown> = {},
-	{ serialKind = false, defaultMaster = null as number | null, assignMaster = false } = {}
+	{
+		serialKind = false,
+		defaultMaster = null as number | null,
+		assignMaster = false,
+		strict = false,
+		phoneCountry = undefined as string | undefined
+	} = {}
 ) {
 	serverClock.sync('2026-12-15T09:23:00', 'Europe/Moscow');
 	app.set({
@@ -54,11 +60,14 @@ async function openIntake(
 		settings: {
 			timezone: 'Europe/Moscow',
 			default_warranty: '',
+			intake_required_fields: strict,
+			phone_country: phoneCountry,
 			show_partner_order_number: showPartner,
 			default_master_user_id: defaultMaster
 		} as AppSettings
 	});
 	vi.stubGlobal('fetch', async (url: string) => {
+		if (url === '/api/v1/settings') return Response.json({ phone_country: phoneCountry });
 		if (url === '/api/v1/masters' && defaultMaster)
 			return Response.json([
 				{ id: 1, display_name: 'Антон', active: true },
@@ -93,6 +102,54 @@ const partner = { name: 'Номер заказа партнёра' };
 const serialInput = () => screen.getByRole('textbox', { name: 'IMEI или серийный номер' });
 const imeiInfo = { name: 'Сведения по IMEI' };
 const tacEndpoint = '/api/v1/devices/tac-lookup';
+
+it('недописанный международный номер сохраняет подсказку контакта в полях и сводке', async () => {
+	await openIntake(true, false, true, undefined, {}, { phoneCountry: 'RU' });
+	const phone = screen.getByRole('combobox', { name: 'Телефон' });
+	const name = screen.getByRole('combobox', { name: 'ФИО' });
+	const summary = screen.getByRole('complementary', { name: 'Сводка' });
+	await fireEvent.input(phone, { target: { value: '+37529' } });
+	expect(phone.closest('.mw-box')).toHaveClass('missing');
+	expect(name.closest('.mw-box')).toHaveClass('missing');
+	expect(summary).toHaveTextContent('Телефон или ФИО');
+	await fireEvent.input(name, { target: { value: 'Анна' } });
+	expect(name.closest('.mw-box')).not.toHaveClass('missing');
+	expect(summary).not.toHaveTextContent('Телефон или ФИО');
+	expect(summary).toHaveTextContent('Проверьте номер телефона');
+	await fireEvent.input(name, { target: { value: '' } });
+	await fireEvent.input(phone, { target: { value: '+375290000000' } });
+	expect(phone.closest('.mw-box')).not.toHaveClass('missing');
+	expect(name.closest('.mw-box')).not.toHaveClass('missing');
+	expect(summary).not.toHaveTextContent('Телефон или ФИО');
+	expect(summary).not.toHaveTextContent('Проверьте номер телефона');
+});
+
+it.each([true, false])(
+	'рамки при открытии и вводе следуют сводке, обязательность бренда и модели — %s',
+	async (strict) => {
+		await openIntake(true, false, true, undefined, {}, { strict });
+		const type = screen.getByRole('combobox', { name: /^Тип устройства/ });
+		const brand = screen.getByRole('combobox', { name: /^Бренд/ });
+		const model = screen.getByRole('combobox', { name: /^Модель/ });
+		const fault = screen.getByRole('textbox', { name: /^Неисправность/ });
+		const name = screen.getByRole('combobox', { name: 'ФИО' });
+		for (const input of [name, type, fault, brand, model, serialInput()]) {
+			const required =
+				[name, type, fault].includes(input) || (strict && [brand, model].includes(input));
+			expect(input.closest('.mw-box')?.classList.contains('missing')).toBe(required);
+			expect(input).not.toHaveAttribute('aria-invalid');
+		}
+		for (const input of [name, type, brand, model, fault]) {
+			await fireEvent.input(input, { target: { value: 'Тест' } });
+			expect(input.closest('.mw-box')).not.toHaveClass('missing');
+		}
+		await fireEvent.input(fault, { target: { value: '  ' } });
+		expect(fault.closest('.mw-box')).toHaveClass('missing');
+		await fireEvent.click(screen.getByRole('button', { name: /^Принять/ }));
+		expect(fault).toHaveAttribute('aria-invalid', 'true');
+		expect(screen.getByText('Опишите неисправность')).toBeVisible();
+	}
+);
 
 function sourceHistory(other_client: boolean): DeviceHistory {
 	return {
@@ -266,6 +323,27 @@ function lookupResponse(lookup: (init: RequestInit) => Response | Promise<Respon
 		return Response.json([]);
 	});
 }
+
+it.each([true, false])(
+	'справка называет блоки поиска и объясняет доступные режимы номера, поддержка S/N — %s',
+	async (serialKind) => {
+		await openIntake(true, false, true, undefined, {}, { serialKind });
+		await fireEvent.click(
+			screen.getByRole('button', { name: 'Что такое «IMEI или серийный номер»' })
+		);
+		const help = await screen.findByRole('dialog', { name: 'IMEI или серийный номер' });
+		expect(help).toHaveTextContent('Этот IMEI уже был');
+		expect(help).toHaveTextContent('По первым восьми цифрам IMEI');
+		expect(help).toHaveTextContent('С пятого знака');
+		if (serialKind) {
+			expect(help).toHaveTextContent('Для S/N программа не предлагает модель');
+			expect(help).toHaveTextContent('Этот серийный номер уже был');
+		} else {
+			expect(help).not.toHaveTextContent('S/N');
+			expect(help).not.toHaveTextContent('Этот серийный номер уже был');
+		}
+	}
+);
 
 it('S/N отменяет запрос по TAC и не даёт опоздавшей подсказке изменить форму', async () => {
 	await openIntake(true, false, true, undefined, {}, { serialKind: true });

@@ -1074,6 +1074,7 @@
 				><div class="client-step">
 					<ClientStep
 						bind:draft
+						missingContact={missing.includes('contact')}
 						defaultCountry={phoneDefault.country}
 						onaddphone={() => void phoneDefault.refresh()}
 						phoneError={attempted || !phoneDefault.country ? badPhone : undefined}
@@ -1151,6 +1152,7 @@
 							id={FIELDS.deviceType}
 							label={t.deviceType}
 							required
+							missing={missing.includes('deviceType')}
 							items={typeItems}
 							bind:value={() => draft.deviceType, (v) => editDevice('deviceType', v)}
 							onblur={rememberDevice}
@@ -1161,6 +1163,7 @@
 							id={FIELDS.brand}
 							label={t.brand}
 							required={strict}
+							missing={missing.includes('brand')}
 							items={brandItems}
 							bind:value={() => draft.brand, (v) => editDevice('brand', v)}
 							onblur={rememberDevice}
@@ -1171,6 +1174,7 @@
 							id={FIELDS.model}
 							label={t.model}
 							required={strict}
+							missing={missing.includes('model')}
 							items={modelItems}
 							bind:value={() => draft.model, (v) => editDevice('model', v)}
 							onblur={rememberDevice}
@@ -1277,6 +1281,7 @@
 							label={t.malfunction}
 							focusShortcut={workspaceKeys.value.malfunction}
 							required
+							missing={missing.includes('malfunction')}
 							bind:value={() => draft.malfunction, editMalfunction}
 							error={errors.malfunction}
 						/>

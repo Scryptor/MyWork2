@@ -18,6 +18,9 @@
 	height: var(--control-sm);
 	padding: 0 var(--space-2);
 }
+.mw-box.missing:where(:not(.disabled, .invalid, :focus-within)) {
+	border-color: var(--required-border);
+}
 .mw-box:hover:not(.disabled) {
 	border-color: var(--text-3);
 }
@@ -26,7 +29,8 @@
 	outline-offset: 1px;
 	box-shadow: var(--shadow-sm);
 }
-.mw-box.invalid {
+.mw-box.invalid,
+.mw-box.missing.invalid {
 	border-color: var(--danger);
 }
 .mw-box.disabled {

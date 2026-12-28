@@ -123,6 +123,56 @@ test.beforeEach(async ({ page }) => {
 	await openOrders(page);
 });
 
+test('рамка обязательного поля меняет только границу и уступает фокусу и ошибке', async ({
+	page
+}) => {
+	await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'light' });
+	await openIntake(page);
+	const box = (name: RegExp) =>
+		sheetOf(page)
+			.locator('.mw-box')
+			.filter({
+				has: page.getByRole('combobox', { name })
+			});
+	const phone = box(/^Телефон$/);
+	const name = box(/^ФИО$/);
+	const type = box(/^Тип устройства/);
+	const optional = box(/^Откуда узнали$/);
+	const normal = await optional.evaluate((el) => getComputedStyle(el).borderTopColor);
+	const hint = await name.evaluate((el) => getComputedStyle(el).borderTopColor);
+	expect(hint).not.toBe(normal);
+	await expect(type).toHaveCSS('border-top-color', hint);
+	await expect(phone).toHaveCSS('outline-style', 'solid');
+	await expect(phone).toHaveCSS('border-top-color', normal);
+	await expect(nameOf(page)).not.toHaveAttribute('aria-invalid');
+	const surface = () =>
+		name.evaluate((el) => {
+			const s = getComputedStyle(el);
+			return [s.backgroundColor, s.width, s.height, s.borderTopWidth];
+		});
+	const before = await surface();
+	await nameOf(page).focus();
+	await expect(phone).toHaveCSS('border-top-color', hint);
+	await nameOf(page).fill('Анна');
+	await phoneOf(page).focus();
+	await expect(name).toHaveCSS('border-top-color', normal);
+	expect(await surface()).toEqual(before);
+	await acceptOrderOf(page).click();
+	await expect(typeOf(page)).toHaveAttribute('aria-invalid', 'true');
+	await expect(type).toHaveCSS('outline-style', 'solid');
+	const danger = await type.evaluate((el) => {
+		const probe = document.createElement('span');
+		probe.style.color = getComputedStyle(el).getPropertyValue('--danger');
+		return probe.style.color;
+	});
+	expect(danger).not.toBe('');
+	expect(danger).not.toBe(hint);
+	await expect(type).toHaveCSS('border-top-color', danger);
+	await type.hover();
+	await expect(type).toHaveCSS('border-top-color', danger);
+	await expect(sheetOf(page).getByText('Укажите тип устройства')).toBeVisible();
+});
+
 test('N opens intake, a new client order appears in the list', async ({ page, request }) => {
 	const name = `Тестов ${uniq('П')}`;
 	const phone = uniqPhone();

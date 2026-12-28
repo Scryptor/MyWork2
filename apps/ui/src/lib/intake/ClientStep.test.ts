@@ -47,6 +47,46 @@ const payload = () => JSON.parse(screen.getByTestId('client').textContent!);
 
 const editClient = { name: /Изменить данные клиента/ };
 
+it('рамки телефона и ФИО исчезают вместе при вводе имени или подходящего номера', async () => {
+	server('phone', 'нет совпадений');
+	render(Harness);
+	const phone = field('Телефон');
+	const name = field('ФИО');
+	const contact = (missing: boolean) => {
+		for (const input of [phone, name]) {
+			expect(input.closest('.mw-box')?.classList.contains('missing')).toBe(missing);
+			expect(input).not.toHaveAttribute('aria-invalid');
+			expect(input).not.toHaveAttribute('aria-required');
+		}
+	};
+	contact(true);
+	await userEvent.type(name, '  ');
+	contact(true);
+	await userEvent.type(name, 'Анна');
+	contact(false);
+	await userEvent.clear(name);
+	contact(true);
+	await userEvent.type(phone, '2123');
+	contact(true);
+	await userEvent.type(phone, '4');
+	contact(false);
+	await userEvent.clear(phone);
+	contact(true);
+	await userEvent.click(screen.getByRole('button', { name: '＋ номер' }));
+	await userEvent.type(screen.getByRole('textbox', { name: 'Номер 2' }), '21234');
+	contact(false);
+});
+
+it('для выбранного клиента не просит контакт до перехода к другому', async () => {
+	vi.stubGlobal('fetch', async () => Response.json(saved));
+	const { container } = render(Harness, { clientId: saved.id });
+	expect(await screen.findByText('Петров Семён')).toBeVisible();
+	expect(container.querySelector('.mw-box.missing')).toBeNull();
+	await userEvent.click(screen.getByRole('button', { name: 'Другой клиент' }));
+	expect(field('Телефон').closest('.mw-box')).toHaveClass('missing');
+	expect(field('ФИО').closest('.mw-box')).toHaveClass('missing');
+});
+
 it('только с правом приёма показывает контакты без редактирования', async () => {
 	vi.mocked(app.can).mockImplementation((p) => p === 'orders_create');
 	vi.stubGlobal('fetch', async () => Response.json(saved));

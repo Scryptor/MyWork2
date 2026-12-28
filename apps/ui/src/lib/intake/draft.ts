@@ -758,20 +758,28 @@ export const REQUIRED_LABELS: Record<RequiredKey, string> = {
 /** A phone counts from five digits: a small town number «2-12-34» is one too. */
 const MIN_PHONE_DIGITS = 5;
 
+function phoneError(row: PhoneDraft, supportsCountries = true): string | undefined {
+	if (row.rejectedPaste) return ru.phoneCountry.errors.multiple;
+	if (!supportsCountries && (row.country || row.entry?.text)) return ru.phoneCountry.errors.server;
+	if (!row.entry) return;
+	const result = analysePhone(row.entry);
+	if (result.error) return ru.phoneCountry.errors[result.error];
+	if (result.phone !== row.phone || (row.phone && result.country !== row.country)) {
+		return ru.phoneCountry.errors.code;
+	}
+}
+
+// Достаточно одного пригодного номера. Ошибки остальных проверяем отдельно перед отправкой.
+function isContactPhone(row: PhoneDraft): boolean {
+	return phoneDigits(row.phone).length >= MIN_PHONE_DIGITS && !phoneError(row);
+}
+
 /** Неполный номер нельзя отправить как местный даже при заполненном ФИО. */
 export function phoneIssue(d: IntakeDraft, defaultCountry: string | undefined) {
 	if (d.clientId !== null) return;
 	for (const [index, row] of d.phones.entries()) {
-		if (row.rejectedPaste) return { index, message: ru.phoneCountry.errors.multiple };
-		if (!defaultCountry && (row.country || row.entry?.text)) {
-			return { index, message: ru.phoneCountry.errors.server };
-		}
-		if (!row.entry) continue;
-		const result = analysePhone(row.entry);
-		if (result.error) return { index, message: ru.phoneCountry.errors[result.error] };
-		if (result.phone !== row.phone || (row.phone && result.country !== row.country)) {
-			return { index, message: ru.phoneCountry.errors.code };
-		}
+		const message = phoneError(row, !!defaultCountry);
+		if (message) return { index, message };
 	}
 }
 
@@ -783,8 +791,8 @@ export function phoneIssue(d: IntakeDraft, defaultCountry: string | undefined) {
 export function missingRequired(d: IntakeDraft, strict = false): RequiredKey[] {
 	const missing: RequiredKey[] = [];
 	const blank = (v: string) => v.trim() === '';
-	const phone = d.phones.some((p) => phoneDigits(p.phone).length >= MIN_PHONE_DIGITS);
-	if (d.clientId === null && !phone && blank(d.fullName)) missing.push('contact');
+	if (d.clientId === null && blank(d.fullName) && !d.phones.some(isContactPhone))
+		missing.push('contact');
 	if (blank(d.deviceType)) missing.push('deviceType');
 	if (strict && blank(d.brand)) missing.push('brand');
 	if (strict && blank(d.model)) missing.push('model');
