@@ -409,6 +409,26 @@ describe('toNewOrder', () => {
 });
 
 describe('missingRequired', () => {
+	it('на сервере без поддержки стран отличает номер с выбором страны от местного без него', () => {
+		const restored = phoneDraft({ selected: 'RU', text: '21234' }, '');
+		const draft = filled({ phones: [restored] });
+		expect(phoneIssue(draft, undefined)?.message).toContain('обновите сервер');
+		expect(missingRequired(draft, false, undefined)).toEqual(['contact']);
+		expect(phoneIssue(draft, 'RU')).toBeUndefined();
+		expect(missingRequired(draft, false, 'RU')).toEqual([]);
+
+		const local = { phone: '21234', note: '' };
+		const legacy = filled({ phones: [local] });
+		expect(phoneIssue(legacy, undefined)).toBeUndefined();
+		expect(missingRequired(legacy, false, undefined)).toEqual([]);
+		const both = filled({ phones: [restored, local] });
+		expect(missingRequired(both, false, undefined)).toEqual([]);
+		expect(phoneIssue(both, undefined)?.index).toBe(0);
+		const chosen = { ...draft, clientId: 7 };
+		expect(missingRequired(chosen, false, undefined)).toEqual([]);
+		expect(phoneIssue(chosen, undefined)).toBeUndefined();
+	});
+
 	it.each([
 		{
 			reason: 'международный номер не дописан',
@@ -425,16 +445,16 @@ describe('missingRequired', () => {
 	])('не засчитывает ошибочный контакт, если $reason', ({ phone }) => {
 		const draft = filled({ phones: [phone] });
 		expect(phoneIssue(draft, 'RU')?.index).toBe(0);
-		expect(missingRequired(draft)).toEqual(['contact']);
-		expect(missingRequired({ ...draft, fullName: 'Анна' })).toEqual([]);
-		expect(missingRequired({ ...draft, clientId: 7 })).toEqual([]);
+		expect(missingRequired(draft, false, 'RU')).toEqual(['contact']);
+		expect(missingRequired({ ...draft, fullName: 'Анна' }, false, 'RU')).toEqual([]);
+		expect(missingRequired({ ...draft, clientId: 7 }, false, 'RU')).toEqual([]);
 		const local = phoneDraft({ selected: 'RU', text: '21234' }, '');
 		for (const phones of [
 			[phone, local],
 			[local, phone]
 		]) {
 			const other = { ...draft, phones };
-			expect(missingRequired(other)).toEqual([]);
+			expect(missingRequired(other, false, 'RU')).toEqual([]);
 			expect(phoneIssue(other, 'RU')?.index).toBe(phones.indexOf(phone));
 		}
 	});

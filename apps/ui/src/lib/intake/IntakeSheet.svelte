@@ -778,7 +778,7 @@
 
 	/** «intake_required_fields»: the server also wants the brand and the model. */
 	const strict = $derived(app.settings.intake_required_fields);
-	const missing = $derived(missingRequired(draft, strict));
+	const missing = $derived(missingRequired(draft, strict, phoneDefault.country));
 	const badPhone = $derived(phoneIssue(draft, phoneDefault.country));
 	const wrong = $derived(MONEY_KEYS.filter((k) => wrongMoney[k]));
 	const unadded = $derived(LIST_KEYS.filter((k) => pending[k].trim() !== ''));

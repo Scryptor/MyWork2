@@ -13,6 +13,7 @@ import { setToken, clearToken } from '#lib/api/session.js';
 import { app } from '#lib/app/context.svelte.js';
 import { client, device, order, STATUSES, user } from '#lib/app/fixtures.test-helper.js';
 import { isMac } from '#lib/design/hotkeys.svelte.js';
+import { phoneDraft } from '#lib/format/phone-entry.js';
 import { printSettings, DEFAULT_PRINT_SETTINGS } from '#lib/print/settings.svelte.js';
 import { INTAKE_DRAFT_KEY, newDraftKey } from './draft.js';
 import { intake } from './intake.svelte.js';
@@ -102,6 +103,23 @@ const partner = { name: 'Номер заказа партнёра' };
 const serialInput = () => screen.getByRole('textbox', { name: 'IMEI или серийный номер' });
 const imeiInfo = { name: 'Сведения по IMEI' };
 const tacEndpoint = '/api/v1/devices/tac-lookup';
+
+it('на сервере без поддержки стран номер из черновика оставляет подсказку контакта и ошибку', async () => {
+	const phoneRow = phoneDraft({ selected: 'RU', text: '21234' }, '');
+	await openIntake(true, false, true, undefined, { phones: [phoneRow] });
+	const phone = screen.getByRole('combobox', { name: 'Телефон' });
+	const name = screen.getByRole('combobox', { name: 'ФИО' });
+	const summary = screen.getByRole('complementary', { name: 'Сводка' });
+	expect(phone).toHaveAttribute('aria-invalid', 'true');
+	expect(screen.getByText(/обновите сервер/)).toBeVisible();
+	expect(name.closest('.mw-box')).toHaveClass('missing');
+	expect(summary).toHaveTextContent('Телефон или ФИО');
+	await fireEvent.input(name, { target: { value: 'Анна' } });
+	expect(name.closest('.mw-box')).not.toHaveClass('missing');
+	expect(summary).not.toHaveTextContent('Телефон или ФИО');
+	expect(summary).toHaveTextContent('Проверьте номер телефона');
+	expect(phone).toHaveAttribute('aria-invalid', 'true');
+});
 
 it('недописанный международный номер сохраняет подсказку контакта в полях и сводке', async () => {
 	await openIntake(true, false, true, undefined, {}, { phoneCountry: 'RU' });

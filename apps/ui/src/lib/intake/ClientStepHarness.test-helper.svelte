@@ -54,7 +54,7 @@
 	<ClientStep
 		{defaultCountry}
 		bind:draft
-		missingContact={missingRequired(draft).includes('contact')}
+		missingContact={missingRequired(draft, false, defaultCountry).includes('contact')}
 		sources={[]}
 		errors={{}}
 	/>

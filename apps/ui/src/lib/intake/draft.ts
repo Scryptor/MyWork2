@@ -758,9 +758,9 @@ export const REQUIRED_LABELS: Record<RequiredKey, string> = {
 /** A phone counts from five digits: a small town number «2-12-34» is one too. */
 const MIN_PHONE_DIGITS = 5;
 
-function phoneError(row: PhoneDraft, supportsCountries = true): string | undefined {
+function phoneError(row: PhoneDraft, defaultCountry: string | undefined): string | undefined {
 	if (row.rejectedPaste) return ru.phoneCountry.errors.multiple;
-	if (!supportsCountries && (row.country || row.entry?.text)) return ru.phoneCountry.errors.server;
+	if (!defaultCountry && (row.country || row.entry?.text)) return ru.phoneCountry.errors.server;
 	if (!row.entry) return;
 	const result = analysePhone(row.entry);
 	if (result.error) return ru.phoneCountry.errors[result.error];
@@ -770,15 +770,15 @@ function phoneError(row: PhoneDraft, supportsCountries = true): string | undefin
 }
 
 // Достаточно одного пригодного номера. Ошибки остальных проверяем отдельно перед отправкой.
-function isContactPhone(row: PhoneDraft): boolean {
-	return phoneDigits(row.phone).length >= MIN_PHONE_DIGITS && !phoneError(row);
+function isContactPhone(row: PhoneDraft, defaultCountry: string | undefined): boolean {
+	return phoneDigits(row.phone).length >= MIN_PHONE_DIGITS && !phoneError(row, defaultCountry);
 }
 
 /** Неполный номер нельзя отправить как местный даже при заполненном ФИО. */
 export function phoneIssue(d: IntakeDraft, defaultCountry: string | undefined) {
 	if (d.clientId !== null) return;
 	for (const [index, row] of d.phones.entries()) {
-		const message = phoneError(row, !!defaultCountry);
+		const message = phoneError(row, defaultCountry);
 		if (message) return { index, message };
 	}
 }
@@ -788,10 +788,18 @@ export function phoneIssue(d: IntakeDraft, defaultCountry: string | undefined) {
  * `strict` is the setting «intake_required_fields»: then the server also wants the brand and the model.
  * In the order of the form.
  */
-export function missingRequired(d: IntakeDraft, strict = false): RequiredKey[] {
+export function missingRequired(
+	d: IntakeDraft,
+	strict = false,
+	defaultCountry?: string
+): RequiredKey[] {
 	const missing: RequiredKey[] = [];
 	const blank = (v: string) => v.trim() === '';
-	if (d.clientId === null && blank(d.fullName) && !d.phones.some(isContactPhone))
+	if (
+		d.clientId === null &&
+		blank(d.fullName) &&
+		!d.phones.some((row) => isContactPhone(row, defaultCountry))
+	)
 		missing.push('contact');
 	if (blank(d.deviceType)) missing.push('deviceType');
 	if (strict && blank(d.brand)) missing.push('brand');
