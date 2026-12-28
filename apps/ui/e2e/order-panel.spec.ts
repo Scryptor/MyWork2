@@ -17,6 +17,8 @@ import { mod, orderPanel as panelOf } from './support/ui';
 // with a unique model and opens them from the list narrowed to that model.
 
 const gridOf = (page: Page) => page.getByRole('grid', { name: 'Заказы' });
+// Each filtered list here has at most two rows. The left edge stays clear of the panel.
+const belowRows = { x: 40, y: 200 };
 const rowOf = (page: Page, id: number) =>
 	gridOf(page)
 		.getByRole('row')
@@ -560,11 +562,21 @@ test('offline save shows retry and retry saves', async ({ page, request }) => {
 	await expect(panel.getByText('Не сохранено')).toBeVisible();
 	await expect(field).toHaveValue('Замена разъёма');
 
-	// Closing tries once more; it fails, so the panel stays with the text.
-	await page.keyboard.press('Escape');
-	await expect(panel.getByText('Не сохранено')).toBeVisible();
-	await expect(panel).toBeVisible();
-	await expect(field).toHaveValue('Замена разъёма');
+	// Each attempt to close tries saving again. Wait for that attempt, not the previous error.
+	for (const close of [
+		() => page.keyboard.press('Escape'),
+		() => gridOf(page).click({ position: belowRows })
+	]) {
+		const retry = page.waitForEvent(
+			'requestfailed',
+			(req) => req.method() === 'PATCH' && patches(new URL(req.url()))
+		);
+		await close();
+		await retry;
+		await expect(panel.getByText('Не сохранено')).toBeVisible();
+		await expect(field).toHaveValue('Замена разъёма');
+	}
+	expect((await fetchOrder(request, o.id)).work_done).toBe(o.work_done);
 
 	await page.unroute(patches);
 	await panel.getByRole('button', { name: 'Повторить' }).click();
@@ -766,6 +778,62 @@ test('status picker: arrows move focus, Space changes the status', async ({ page
 	await expect(next).toBeChecked();
 	await expect(toastsOf(page)).toContainText(`№ ${o.id} → Согласование с клиентом`);
 	await expect(rowOf(page, o.id)).toContainText('Согласование с клиентом');
+});
+
+test('клик на пустом месте под заказами сначала убирает меню, затем сохраняет и закрывает заказ', async ({
+	page,
+	request
+}) => {
+	const order = await createOrder(request, { model: uniq('Фон') });
+	await openPanel(page, order.model, order.id);
+	const panel = panelOf(page, order.id);
+	const grid = gridOf(page);
+	const box = (await grid.boundingBox())!;
+	const x = box.x + belowRows.x;
+	const y = box.y + belowRows.y;
+	for (const returnToStart of [false, true]) {
+		await page.mouse.move(x, y);
+		await page.mouse.down();
+		await page.mouse.move(x, y + 60);
+		if (returnToStart) await page.mouse.move(x, y);
+		await page.mouse.up();
+		await expect(panel).toBeVisible();
+	}
+
+	await panel.getByRole('button', { name: 'Разделы' }).click();
+	const menu = page.getByRole('menu');
+	await expect(menu).toBeVisible();
+	// While the menu is open it owns pointer events, even over the list.
+	await page.mouse.click(x, y);
+	await expect(menu).toBeHidden();
+	await expect(panel).toBeVisible();
+
+	await panel.getByRole('textbox', { name: 'Выполненные работы' }).fill('Замена кнопки');
+	await grid.click({ position: belowRows });
+	await expect(panel).toBeHidden();
+	expect((await fetchOrder(request, order.id)).work_done).toBe('Замена кнопки');
+});
+
+test('клик на пустом месте бокового меню закрывает заказ, фильтр и строки остаются доступны', async ({
+	page,
+	request
+}) => {
+	const model = uniq('Фон');
+	const first = await createOrder(request, { model });
+	const second = await createOrder(request, { model });
+	await openPanel(page, model, first.id);
+	await page
+		.getByRole('searchbox', { name: 'Фильтр списка' })
+		.click({ position: { x: 20, y: 10 } });
+	await gridOf(page).click({ position: belowRows, modifiers: ['Shift'] });
+	await expect(panelOf(page, first.id)).toBeVisible();
+	await rowOf(page, second.id).getByRole('gridcell').nth(1).click();
+	const panel = panelOf(page, second.id);
+	await expect(panel.getByRole('textbox', { name: 'Неисправность' })).toBeVisible();
+
+	const sidebar = page.getByRole('navigation', { name: 'Разделы', exact: true });
+	await sidebar.click({ position: { x: 20, y: 480 } });
+	await expect(panel).toBeHidden();
 });
 
 test('Esc closes the panel and focus returns to the list, the row stays marked', async ({

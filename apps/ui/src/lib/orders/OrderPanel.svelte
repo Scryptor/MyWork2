@@ -3,6 +3,7 @@
      screen, the status is a button and the bottom bar calls the client. -->
 <script lang="ts">
 	import { hasCommentDrafts } from './comment-drafts.svelte.js';
+	import { layers } from '#lib/design/layers.svelte.js';
 	import { display } from '#lib/design/prefs.svelte.js';
 	import Camera from '@lucide/svelte/icons/camera';
 	import Ellipsis from '@lucide/svelte/icons/ellipsis';
@@ -10,6 +11,7 @@
 	import MapPin from '@lucide/svelte/icons/map-pin';
 	import Phone from '@lucide/svelte/icons/phone';
 	import { tick, untrack } from 'svelte';
+	import { on } from 'svelte/events';
 	import { beforeNavigate, goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { app } from '#lib/app/context.svelte.js';
@@ -147,6 +149,42 @@
 			return ok;
 		})
 	);
+
+	// Keep the list live. Only a click on the background itself can dismiss the top panel.
+	$effect(() => {
+		if (!body || orderPanel.id === null || expanded || display.phone) return;
+		if (layers.topKind !== 'panel' || !layers.takesInput(body)) return;
+
+		// A popup can disappear between pointerdown and click. Both must belong to this panel.
+		let press: PointerEvent | null = null;
+		function startPress(e: PointerEvent) {
+			press = null;
+			const target = e.target;
+			if (!e.isPrimary || !plainClick(e) || !(target instanceof HTMLElement)) return;
+			if (target.closest('[role="dialog"]')) return;
+			if (target.matches('main, main > div:not([role]), main [role="grid"], nav')) press = e;
+		}
+		// Once a drag begins, returning to the starting point cannot turn it back into a click.
+		function cancelDrag(e: MouseEvent) {
+			if (press && Math.hypot(e.clientX - press.clientX, e.clientY - press.clientY) > 5) {
+				press = null;
+			}
+		}
+		const offPress = on(window, 'pointerdown', startPress, { capture: true });
+		const offMove = on(window, 'pointermove', cancelDrag, { capture: true });
+		const offClick = on(window, 'click', (e) => {
+			cancelDrag(e);
+			const start = press;
+			press = null;
+			if (!start || e.defaultPrevented || !plainClick(e) || start.target !== e.target) return;
+			void orderPanel.close();
+		});
+		return () => {
+			offPress();
+			offMove();
+			offClick();
+		};
+	});
 
 	// Closing or reloading the tab while edits wait or failed gets the browser's own question.
 	beforeNavigate((nav) => {
