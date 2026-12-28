@@ -286,28 +286,33 @@ describe('BlockList: «Свой Typst-код»', () => {
 		}
 	);
 
-	it('choosing it makes the block a code block of the code the server gave; one undo brings it back', async () => {
-		blockCode.mockResolvedValue({ code: '#{ "x" }' });
-		const footer: Block = { ...text('Подвал'), copies: 'client' };
-		const editor = editorOf([text('Шапка'), footer]);
-		editor.select([1]);
-		const before = editor.template;
-		render(BlockList, { editor });
-		await choose(await openMenu('Текст · Подвал'), 'Свой Typst-код');
-		await waitFor(() =>
-			expect(editor.template.blocks[1]).toEqual({
-				copies: 'client',
-				body: { type: 'typst_code', code: '#{ "x" }' }
-			})
-		);
-		expect(blockCode).toHaveBeenCalledWith('warranty_intake_act', before, [1]);
-		expect(editor.template.blocks[0]).toEqual(text('Шапка'));
-		expect(editor.selected).toEqual([1]);
-		editor.undo();
-		expect(editor.template.blocks[1]).toEqual(footer);
-		expect(editor.canUndo).toBe(false);
-		editor.dispose();
-	});
+	it.each(['Страница', 'Текст'])(
+		'отмена преобразования в Typst-код возвращает исходный блок и выбор «%s»',
+		async (selected) => {
+			blockCode.mockResolvedValue({ code: '#{ "x" }' });
+			const footer: Block = { ...text('Подвал'), copies: 'client' };
+			const editor = editorOf([text('Шапка'), footer]);
+			if (selected === 'Текст') editor.select([1]);
+			const initial = editor.selected;
+			const before = editor.template;
+			render(BlockList, { editor });
+			await choose(await openMenu('Текст · Подвал'), 'Свой Typst-код');
+			await waitFor(() =>
+				expect(editor.template.blocks[1]).toEqual({
+					copies: 'client',
+					body: { type: 'typst_code', code: '#{ "x" }' }
+				})
+			);
+			expect(blockCode).toHaveBeenCalledWith('warranty_intake_act', before, [1]);
+			expect(editor.template.blocks[0]).toEqual(text('Шапка'));
+			expect(editor.selected).toEqual([1]);
+			editor.undo();
+			expect(editor.template.blocks[1]).toEqual(footer);
+			expect(editor.selected).toEqual(initial);
+			expect(editor.canUndo).toBe(false);
+			editor.dispose();
+		}
+	);
 
 	it('a block changed while the code was on its way is not replaced by the code of what it was', async () => {
 		let answer: (v: { code: string }) => void = () => {};

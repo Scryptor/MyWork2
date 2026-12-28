@@ -4,29 +4,16 @@ import { mod } from './support/ui';
 test.describe('navigation', () => {
 	test.beforeEach(async ({ page }) => {
 		await page.goto('/design');
-		// Hotkeys exist only after hydration: the demo's own button reacts once it has happened.
-		await page
-			.locator('#navigation')
-			.getByRole('tab', { name: /^История/ })
-			.click();
-		await expect(page.getByText('Содержимое: history')).toBeVisible();
-		await page
-			.locator('#navigation')
-			.getByRole('tab', { name: /^Сведения/ })
-			.click();
+		// SSR выключен. Появление панели означает, что галерея уже смонтирована.
+		await expect(page.locator('#navigation').getByText('Содержимое: info')).toBeVisible();
 	});
 
-	test('1440: sidebar shows labels', async ({ page }) => {
+	test('1440: подписи боковой панели и удаление одного сохранённого вида', async ({ page }) => {
 		await page.setViewportSize({ width: 1440, height: 900 });
 		const nav = page.locator('#navigation').getByRole('navigation', { name: 'Разделы' });
 		await expect(nav.getByText('Клиенты')).toBeVisible();
 		await expect(nav.getByText('Требуют внимания')).toBeVisible();
 		await expect.poll(async () => (await nav.boundingBox())?.width).toBe(208);
-	});
-
-	test('1440: a saved view has «✕» that removes it', async ({ page }) => {
-		await page.setViewportSize({ width: 1440, height: 900 });
-		const nav = page.locator('#navigation').getByRole('navigation', { name: 'Разделы' });
 		await expect(nav.getByText('Мои виды')).toBeVisible();
 		await expect(nav.getByRole('link', { name: 'Готовые Samsung' })).toBeVisible();
 		await nav.getByRole('button', { name: 'Удалить вид' }).first().click();
@@ -54,30 +41,19 @@ test.describe('navigation', () => {
 		await expect(bottom.getByRole('link', { name: 'Заказы' })).toBeVisible();
 	});
 
-	test('FilterChips: click selects one, Mod+click adds', async ({ page }) => {
-		const chips = page.locator('#navigation').getByRole('group', { name: 'Быстрые фильтры' });
-		await expect(chips.getByRole('button', { name: /^Текущие/ })).toHaveAttribute(
-			'aria-pressed',
-			'true'
-		);
-		const ready = chips.getByRole('button', { name: /^Готов/ });
-		const diag = chips.getByRole('button', { name: /^Диагностика/ });
-		await ready.click();
-		await expect(ready).toHaveAttribute('aria-pressed', 'true');
-		await expect(diag).toHaveAttribute('aria-pressed', 'false');
-		await diag.click({ modifiers: [await mod(page)] });
-		await expect(diag).toHaveAttribute('aria-pressed', 'true');
-		await expect(ready).toHaveAttribute('aria-pressed', 'true');
-	});
-
 	test('Tabs switch content', async ({ page }) => {
 		const section = page.locator('#navigation');
 		await section.getByRole('tab', { name: /^История/ }).click();
 		await expect(section.getByText('Содержимое: history')).toBeVisible();
+		await section.getByRole('tab', { name: /^Сведения/ }).click();
+		await expect(section.getByText('Содержимое: info')).toBeVisible();
 	});
 
-	test('CommandPalette: Mod+F, filter, Enter selects, Esc closes', async ({ page }) => {
-		await page.keyboard.press(`${await mod(page)}+KeyF`);
+	test('палитра фильтрует команды, Enter и Mod+Enter выбирают действие, Esc закрывает', async ({
+		page
+	}) => {
+		const m = await mod(page);
+		await page.keyboard.press(`${m}+KeyF`);
 		const dialog = page.getByRole('dialog', { name: 'Найти или выполнить' });
 		await expect(dialog).toBeVisible();
 		const input = dialog.getByRole('combobox');
@@ -89,17 +65,13 @@ test.describe('navigation', () => {
 		await expect(dialog).toBeHidden();
 		await expect(page.getByText('Выбрано: Принять устройство')).toBeVisible();
 
-		await page.keyboard.press(`${await mod(page)}+KeyF`);
+		await page.keyboard.press(`${m}+KeyF`);
 		await expect(dialog).toBeVisible();
 		await page.keyboard.press('Escape');
 		await expect(dialog).toBeHidden();
-	});
 
-	test('CommandPalette: Mod+Enter passes alt', async ({ page }) => {
-		const m = await mod(page);
 		await page.keyboard.press(`${m}+KeyF`);
-		const dialog = page.getByRole('dialog', { name: 'Найти или выполнить' });
-		await dialog.getByRole('combobox').fill('прин');
+		await input.fill('прин');
 		await page.keyboard.press(`${m}+Enter`);
 		await expect(page.getByText('Выбрано: Принять устройство (полная)')).toBeVisible();
 	});
@@ -127,18 +99,6 @@ test.describe('navigation', () => {
 	});
 });
 
-test('390: «Склад» is in «Ещё» of the bottom navigation', async ({ page }) => {
-	await page.setViewportSize({ width: 390, height: 800 });
-	await page.goto('/orders');
-	await page
-		.getByRole('navigation', { name: 'Основная навигация' })
-		.getByRole('button', { name: 'Ещё' })
-		.click();
-	await page.getByRole('dialog', { name: 'Ещё' }).getByRole('link', { name: 'Склад' }).click();
-	await expect(page).toHaveURL(/\/stock/);
-	await expect(page.getByRole('searchbox', { name: 'Фильтр списка' })).toBeVisible();
-});
-
 async function openMore(page: Page) {
 	await page
 		.getByRole('navigation', { name: 'Основная навигация' })
@@ -147,10 +107,16 @@ async function openMore(page: Page) {
 	return page.getByRole('dialog', { name: 'Ещё' });
 }
 
-test('390: «Отчёты» открываются из «Ещё»', async ({ page }) => {
+test('390: «Склад» и «Отчёты» открываются из «Ещё»', async ({ page }) => {
 	await page.setViewportSize({ width: 390, height: 800 });
 	await page.goto('/orders');
 	const more = await openMore(page);
+	await more.getByRole('link', { name: 'Склад' }).click();
+	await expect(page).toHaveURL(/\/stock/);
+	await expect(page.getByRole('searchbox', { name: 'Фильтр списка' })).toBeVisible();
+	await expect(more).toBeHidden();
+
+	await openMore(page);
 	await more.getByRole('link', { name: 'Отчёты' }).click();
 	await expect(page).toHaveURL(/\/reports/);
 	await expect(more).toBeHidden();

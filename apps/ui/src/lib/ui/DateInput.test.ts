@@ -118,6 +118,12 @@ async function openCalendar() {
 }
 
 describe('календарь поля даты', () => {
+	it('клик по дню меняет дату и сохраняет формат дд.мм.гггг', async () => {
+		render(DateInput, { value: '2026-11-29', label: 'Дата' });
+		const popup = await openCalendar();
+		await userEvent.click(within(popup).getByRole('button', { name: '15 ноября 2026 г.' }));
+		expect(screen.getByRole('textbox', { name: 'Дата' })).toHaveValue('15.11.2026');
+	});
 	it('показывает один месяц, выделяет одно значение и возвращает фокус после выбора', async () => {
 		render(DateInput, { value: '2026-11-29', label: 'Дата', today: '2026-11-16' });
 		const popup = await openCalendar();

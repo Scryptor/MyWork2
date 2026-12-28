@@ -15,6 +15,28 @@ afterEach(() => {
 	vi.resetAllMocks();
 });
 
+it('ссылки на загрузку, связь с автором и поддержку доступны без права настройки', () => {
+	can.mockReturnValue(false);
+	render(Page);
+	const links = [
+		['Репозиторий', 'https://github.com/Scryptor/MyWork2'],
+		['Скачать программу', 'https://github.com/Scryptor/MyWork2/releases'],
+		['Группа ВКонтакте', 'https://vk.ru/clubremontuchet'],
+		['Группа в Telegram', 'https://t.me/mywork2'],
+		['Создатель ВКонтакте', 'https://vk.com/scrypto'],
+		['Создатель в Telegram', 'https://t.me/scrpto89']
+	] as const;
+	for (const [name, url] of links) {
+		const link = screen.getByRole('link', { name });
+		expect(link).toBeVisible();
+		expect(link).toHaveAttribute('href', url);
+	}
+	expect(screen.getByRole('heading', { name: 'Поддержать проект' })).toBeVisible();
+	expect(screen.getByText('Перевод на карту')).toBeVisible();
+	expect(screen.getByText(/^\d{4}( \d{4}){3}$/)).toBeVisible();
+	expect(screen.getByText('Игорь А.')).toBeVisible();
+});
+
 it('после ошибки чтения повторно загружает сведения о программе', async () => {
 	can.mockReturnValue(true);
 	getAbout.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({

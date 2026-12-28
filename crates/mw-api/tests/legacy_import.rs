@@ -229,7 +229,7 @@ async fn import_runs_in_the_background_and_its_report_is_listed() {
 }
 
 #[tokio::test]
-async fn second_start_while_running_is_refused() {
+async fn running_import_blocks_both_another_import_and_stock_migration() {
     for t in apis(Listen::Loopback).await {
         let src = fixture(0).await;
         let held = hold(src.path(), ImportStage::Copying);
@@ -237,14 +237,22 @@ async fn second_start_while_running_is_refused() {
         let first = t.send(Method::POST, START, None, Some(body.clone())).await;
         assert_eq!(first.status, 202, "{}: {}", t.label, first.body);
         held.reached.await.unwrap();
-        let second = t.send(Method::POST, START, None, Some(body)).await;
-        assert_eq!(second.status, 409, "{}: {}", t.label, second.body);
-        assert_eq!(
-            (&second.body["code"], &second.body["message"]),
-            (&json!("conflict"), &json!("Импорт уже идёт"))
-        );
-        // Второй видит тот же ход.
-        assert_eq!(t.get(CURRENT, None).await.body["stage"], "copying");
+        for (path, payload) in [(START, Some(body)), (STOCK, None)] {
+            let refused = t.send(Method::POST, path, None, payload).await;
+            assert_eq!(refused.status, 409, "{} {path}: {}", t.label, refused.body);
+            assert_eq!(
+                (&refused.body["code"], &refused.body["message"]),
+                (&json!("conflict"), &json!("Импорт уже идёт")),
+                "{} {path}",
+                t.label
+            );
+            // После каждого отказа исходный импорт всё ещё занят копированием.
+            assert_eq!(
+                t.get(CURRENT, None).await.body["stage"],
+                "copying",
+                "{path}"
+            );
+        }
         held.release.send(()).unwrap();
         let job = wait_finished(&t, &mut None).await;
         assert!(job["error"].is_null(), "{}: {job}", t.label);
@@ -728,28 +736,6 @@ async fn stock_of_a_past_import_is_migrated_once() {
             "{}",
             again.body
         );
-    }
-}
-
-/// Пока идёт импорт папки, склад из прошлого импорта не переносится — как второй импорт.
-#[tokio::test]
-async fn stock_migration_while_an_import_runs_is_refused() {
-    for t in apis(Listen::Loopback).await {
-        let src = fixture(0).await;
-        let held = hold(src.path(), ImportStage::Copying);
-        let body = json!({ "path": path_of(&src), "replace": false });
-        let first = t.send(Method::POST, START, None, Some(body)).await;
-        assert_eq!(first.status, 202, "{}: {}", t.label, first.body);
-        held.reached.await.unwrap();
-        let r = t.send(Method::POST, STOCK, None, None).await;
-        assert_eq!(r.status, 409, "{}: {}", t.label, r.body);
-        assert_eq!(
-            (&r.body["code"], &r.body["message"]),
-            (&json!("conflict"), &json!("Импорт уже идёт"))
-        );
-        held.release.send(()).unwrap();
-        let job = wait_finished(&t, &mut None).await;
-        assert!(job["error"].is_null(), "{}: {job}", t.label);
     }
 }
 

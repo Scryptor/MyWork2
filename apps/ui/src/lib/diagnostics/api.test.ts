@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, it, vi } from 'vitest';
 import * as client from '#lib/api/client.js';
 import * as api from '#lib/api/diagnostics.js';

@@ -1,4 +1,5 @@
-import { test, expect } from '@playwright/test';
+import { expect } from '@playwright/test';
+import { test } from './support/intake';
 import { createOrder, patchOrder, uniq, issueOnCredit, warrantyIntake } from './support/api';
 
 for (const quick of [false, true]) {

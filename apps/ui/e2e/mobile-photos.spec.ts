@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
-import { expect, test as base, type BrowserContext, type Page } from '@playwright/test';
+import { expect, type BrowserContext, type Page } from '@playwright/test';
+import { test as base } from './support/intake';
 import type { Order } from '$api/Order';
 import { sessionToken, tinyPng, uniq, uniqPhone } from './support/api';
 import { adminOrigin } from './support/fresh';

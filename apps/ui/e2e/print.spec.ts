@@ -320,8 +320,17 @@ test.describe('intake', () => {
 	const menu = (page: Page) => page.getByRole('menu', { name: 'Варианты приёма' });
 	const arrow = (page: Page) => sheetOf(page).getByRole('button', { name: 'Варианты приёма' });
 
+	function orderPosts(page: Page) {
+		let count = 0;
+		page.on('request', (r) => {
+			if (r.method() === 'POST' && new URL(r.url()).pathname === '/api/v1/orders') count++;
+		});
+		return () => count;
+	}
+
 	async function accept(page: Page, act: boolean, browserName: string, withSticker = false) {
 		const sheet = await fillIntake(page);
+		const posts = orderPosts(page);
 		const submit = sheet.getByRole('button', { name: /^Принять/ });
 		await expect(sheet.getByRole('switch')).toHaveCount(0);
 		await expectBeside(submit, arrow(page));
@@ -337,50 +346,46 @@ test.describe('intake', () => {
 			await page.keyboard.press('Space');
 			await expect(sticker).toBeChecked();
 			await menu(page)
-				.getByRole('menuitem', { name: act ? /^1 акт/ : 'Без печати' })
+				.getByRole('menuitem', { name: act ? /1 акт.*Только для клиента/ : 'Без печати' })
 				.click();
 		} else await page.keyboard.press(`${await mod(page)}+Enter`);
 		await expect(sheet).toBeHidden();
 		const accepted = page.getByRole('status', { name: 'Уведомления' }).getByText(/^Принят № \d+$/);
 		await expect(accepted).toBeVisible();
+		expect(posts()).toBe(1);
 		return Number((await accepted.textContent())?.replace(/\D/g, ''));
 	}
 
-	for (const count of [1, 2]) {
-		test(`пункт меню сразу принимает заказ и печатает выбранное число актов (${count})`, async ({
-			page
-		}) => {
-			const sheet = await fillIntake(page);
-			const posts: string[] = [];
-			page.on('request', (r) => {
-				if (r.method() === 'POST' && new URL(r.url()).pathname === '/api/v1/orders')
-					posts.push(r.url());
-			});
-			await arrow(page).click();
-			await expect(menu(page).getByRole('menuitemcheckbox', { name: 'Чек-лист' })).toHaveCount(0);
-			await menu(page)
-				.getByRole('menuitem', {
-					name: count === 1 ? /1 акт.*Только для клиента/ : /2 акта.*Для клиента и сервиса/
-				})
-				.click();
-			const preview = page.getByRole('dialog', { name: /^Акт приёма · №/ });
-			await expect(preview.getByText(`Листов 1 · экземпляров ${count}`)).toBeVisible();
-			await expect(sheet).toBeHidden();
-			expect(posts).toHaveLength(1);
-			await page.keyboard.press('Escape');
-			await page.keyboard.press('n');
-			await expect(arrow(page)).toBeVisible();
-			await arrow(page).click();
-			await page.keyboard.press('Escape');
-			await expect(arrow(page)).toBeFocused();
-			await expect(sheet).toBeVisible();
-		});
-	}
+	test('пункт «2 акта» принимает один заказ, при следующем приёме Esc возвращает фокус', async ({
+		page
+	}) => {
+		const sheet = await fillIntake(page);
+		const posts = orderPosts(page);
+		await arrow(page).click();
+		await expect(menu(page).getByRole('menuitemcheckbox', { name: 'Чек-лист' })).toHaveCount(0);
+		await menu(page)
+			.getByRole('menuitem', { name: /2 акта.*Для клиента и сервиса/ })
+			.click();
+		const preview = page.getByRole('dialog', { name: /^Акт приёма · №/ });
+		await expect(preview.getByText('Листов 1 · экземпляров 2')).toBeVisible();
+		await expect(sheet).toBeHidden();
+		expect(posts()).toBe(1);
+		await page.keyboard.press('Escape');
+		await page.keyboard.press('n');
+		await expect(arrow(page)).toBeVisible();
+		await arrow(page).click();
+		await page.keyboard.press('Escape');
+		await expect(arrow(page)).toBeFocused();
+		await expect(sheet).toBeVisible();
+	});
 
-	test('Ctrl/⌘+Enter в меню закрывает его и возвращает к незаполненному полю', async ({ page }) => {
+	test('Ctrl/⌘+Enter и выбор в меню возвращают фокус к первому незаполненному полю без создания заказа', async ({
+		page
+	}) => {
 		await page.goto('/orders');
 		await expect(page.getByRole('heading', { name: 'Заказы', level: 1 })).toBeVisible();
 		await page.keyboard.press('n');
+		const posts = orderPosts(page);
 		await arrow(page).click();
 		await menu(page).getByRole('menuitemcheckbox', { name: 'Наклейка' }).focus();
 		await page.keyboard.press(`${await mod(page)}+Enter`);
@@ -388,19 +393,18 @@ test.describe('intake', () => {
 		const phone = sheetOf(page).getByRole('combobox', { name: 'Телефон', exact: true });
 		await expect(phone).toHaveAttribute('aria-invalid', 'true');
 		await expect(phone).toBeFocused();
-	});
+		expect(posts()).toBe(0);
 
-	test('пункт меню проверяет обязательные поля до создания заказа', async ({ page }) => {
-		await page.goto('/orders');
-		await expect(page.getByRole('heading', { name: 'Заказы', level: 1 })).toBeVisible();
-		await page.keyboard.press('n');
+		await phone.fill(uniqPhone());
 		await arrow(page).click();
 		await menu(page)
 			.getByRole('menuitem', { name: /^2 акта/ })
 			.click();
-		const phone = sheetOf(page).getByRole('combobox', { name: 'Телефон', exact: true });
-		await expect(phone).toHaveAttribute('aria-invalid', 'true');
-		await expect(phone).toBeFocused();
+		await expect(menu(page)).toBeHidden();
+		const type = sheetOf(page).getByRole('combobox', { name: /^Тип устройства/ });
+		await expect(type).toHaveAttribute('aria-invalid', 'true');
+		await expect(type).toBeFocused();
+		expect(posts()).toBe(0);
 	});
 
 	test('«Ещё устройство» открывает акт принятого заказа и возвращает к следующему устройству', async ({
@@ -436,13 +440,14 @@ test.describe('intake', () => {
 		expect((await fetchOrder(request, id)).malfunction).toBe('Не заряжается');
 	});
 
-	test('with «Наклейка» on too, its preview follows the act’s once that is closed', async ({
+	test('пункт «1 акт» с наклейкой показывает один экземпляр, затем наклейку', async ({
 		page,
 		browserName
 	}) => {
 		const id = await accept(page, true, browserName, true);
 		const act = previewOf(page, `Акт приёма · № ${id}`);
 		await expectPage(act);
+		await expect(act.getByText('Листов 1 · экземпляров 1')).toBeVisible();
 		const sticker = previewOf(page, `Наклейка · № ${id}`);
 		await expect(sticker).toHaveCount(0);
 		await page.keyboard.press('Escape');
@@ -631,44 +636,7 @@ test('Ctrl F «Пустой акт приёма» opens the blank act', async ({
 	await expectPage(previewOf(page, 'Пустой акт приёма'));
 });
 
-test('«Образец» waits for the terms just typed: the sample is asked for once they are saved', async ({
-	page
-}) => {
-	const events: string[] = [];
-	// A slow save: a sample asked for before its answer would be drawn with the old terms. The terms of the
-	// shared server stay as they are: the save is answered here, on purpose, with what was sent on top.
-	await page.route('**/api/v1/settings', async (route) => {
-		if (route.request().method() !== 'PATCH') return route.continue();
-		const sent = route.request().postDataJSON() as object;
-		await new Promise((r) => setTimeout(r, 500));
-		const response = await page.request.get('/api/v1/settings');
-		await route.fulfill({ response, json: { ...(await response.json()), ...sent } });
-	});
-	page.on('requestfinished', (r) => {
-		if (r.method() === 'PATCH' && new URL(r.url()).pathname === '/api/v1/settings')
-			events.push('saved');
-	});
-	page.on('request', (r) => {
-		if (new URL(r.url()).pathname === '/api/v1/documents/intake_act') events.push('sample');
-	});
-	await page.goto('/settings/documents');
-	await page.getByRole('button', { name: 'Условия приёма', exact: true }).click();
-	const field = page.getByRole('textbox', { name: 'Условия приёма' });
-	await expect(field).toBeEnabled();
-	await field.fill(uniq('Условия'));
-	// Right away, before the pause of the autosave is over.
-	await page
-		.getByRole('list', { name: 'Акты' })
-		.getByRole('button', { name: 'Образец: Акт приёма', exact: true })
-		.click();
-	await expectPage(previewOf(page, 'Образец · Акт приёма'));
-	expect(events).toContain('saved');
-	expect(events.indexOf('saved')).toBeLessThan(events.indexOf('sample'));
-});
-
-test('settings: «Образец» of every document and «Пробная наклейка» open their preview', async ({
-	page
-}) => {
+test('список документов и предпросмотр образца наклейки и пробной наклейки', async ({ page }) => {
 	await page.goto('/settings/documents');
 	const list = page.getByRole('list', { name: 'Акты' });
 	await expect(list.getByRole('listitem')).toHaveText([

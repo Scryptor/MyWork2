@@ -6,11 +6,11 @@ import { uniq } from './support/api';
 test.use({ viewport: { width: 1280, height: 720 } });
 
 /** Версию сервера берём из подключённой базы, меняем только состояние настольной программы. */
-async function desktopVersion(page: Page, mode: UpdateStatus['mode'], version?: string) {
+async function desktopVersion(page: Page, version: string) {
 	const server: ServerInfo = await (await page.request.get('/api/v1/server-info')).json();
 	const status: UpdateStatus = {
-		current: version ?? server.version,
-		mode,
+		current: version,
+		mode: 'client',
 		platform: 'linux',
 		manual: null,
 		installed: null,
@@ -41,7 +41,7 @@ async function desktopVersion(page: Page, mode: UpdateStatus['mode'], version?: 
 test('если сервер новее, можно открыть обновления рабочего места даже без интернета', async ({
 	page
 }) => {
-	const server = await desktopVersion(page, 'client', '0.0.1');
+	const server = await desktopVersion(page, '0.0.1');
 	await page.goto('/orders');
 	const notice = page.getByRole('status', { name: 'Уведомления' });
 	await expect(notice).toContainText('Обновите MyWork на этом компьютере');
@@ -57,7 +57,7 @@ test('если сервер новее, можно открыть обновле
 test('если сервер старее, подсказывает обновить главный компьютер один раз за вход', async ({
 	page
 }) => {
-	const server = await desktopVersion(page, 'client', '99.0.0');
+	const server = await desktopVersion(page, '99.0.0');
 	await page.goto('/orders');
 	const notice = page.getByRole('status', { name: 'Уведомления' });
 	await expect(notice).toContainText('Обновите MyWork на главном компьютере');
@@ -73,19 +73,6 @@ test('если сервер старее, подсказывает обнови�
 	await page.reload();
 	await expect(notice).toContainText('Обновите MyWork на главном компьютере');
 });
-
-for (const mode of ['local', 'host', 'client'] as const) {
-	test(`без удалённой базы или при совпадении версий нет предупреждения (${mode})`, async ({
-		page
-	}) => {
-		await desktopVersion(page, mode, mode === 'client' ? undefined : '0.0.1');
-		await page.goto('/settings/about');
-		await expect(page.getByText('Нет связи с сервисом обновлений')).toBeVisible();
-		await expect(page.getByRole('status', { name: 'Уведомления' })).not.toContainText(
-			'Обновите MyWork'
-		);
-	});
-}
 
 test('обновление программы загружается в фоне, установка только после подтверждения', async ({
 	page

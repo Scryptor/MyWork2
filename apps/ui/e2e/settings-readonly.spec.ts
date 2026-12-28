@@ -150,9 +150,11 @@ test('without «settings_manage» every section opens read-only, without failure
 
 	// «Печать» is this computer's, not the server's: no right is needed to set it up.
 	await page.goto('/settings/print');
-	await expect(page.getByText('Печать из браузера — через PDF')).toBeVisible();
+	const label = page.getByRole('radio', { name: '40 × 30 мм' });
+	await expect(label).not.toBeChecked();
+	await label.click();
+	await expect(label).toBeChecked();
 	await expect(callout(page)).toHaveCount(0);
-	await expect(page.getByRole('radio', { name: '40 × 30 мм' })).toBeEnabled();
 	await quiet();
 
 	await page.goto('/settings/dictionaries?kind=brand');

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, it, vi } from 'vitest';
 import type { Permission } from '$api/Permission';
 import { programSections } from './sections.js';

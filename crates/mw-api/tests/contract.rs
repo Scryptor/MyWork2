@@ -5,6 +5,14 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
+
+// Строим маршруты один раз. Все проверки читают тот же документ из рабочего кода,
+// который сравнивается с openapi.json или записывается при MW_UPDATE_CONTRACT=1.
+static OPENAPI_JSON: LazyLock<String> =
+    LazyLock::new(|| mw_api::openapi().to_pretty_json().unwrap() + "\n");
+static OPENAPI: LazyLock<serde_json::Value> =
+    LazyLock::new(|| serde_json::from_str(&OPENAPI_JSON).unwrap());
 
 const STALE: &str = "контракт API устарел: выполните `MW_UPDATE_CONTRACT=1 cargo test -p mw-api --test contract` и закоммитьте openapi.json и bindings/";
 
@@ -27,7 +35,7 @@ fn temp_dir(tag: &str) -> PathBuf {
     dir
 }
 
-fn check_or_update_file(path: &Path, expected: String) {
+fn check_or_update_file(path: &Path, expected: &str) {
     if updating() {
         fs::write(path, expected).unwrap();
         return;
@@ -89,9 +97,7 @@ fn check_or_update_tree(committed: &Path, fresh: &Path) {
 
 #[test]
 fn master_rate_change_specifies_seconds_percent_range_and_defaults() {
-    let api: serde_json::Value =
-        serde_json::from_str(&mw_api::openapi().to_json().unwrap()).unwrap();
-    let fields = &api["components"]["schemas"]["MasterRateChange"]["properties"];
+    let fields = &OPENAPI["components"]["schemas"]["MasterRateChange"]["properties"];
     assert_eq!(fields["percent"]["maximum"], 100);
     assert_eq!(
         fields["effective_at"]["pattern"],
@@ -104,8 +110,7 @@ fn master_rate_change_specifies_seconds_percent_range_and_defaults() {
 
 #[test]
 fn cash_opening_documents_point_and_page_bounds() {
-    let api = serde_json::to_value(mw_api::openapi()).unwrap();
-    let params = api["paths"]["/api/v1/cash/opening"]["get"]["parameters"]
+    let params = OPENAPI["paths"]["/api/v1/cash/opening"]["get"]["parameters"]
         .as_array()
         .unwrap();
     let schema = |name: &str| &params.iter().find(|p| p["name"] == name).unwrap()["schema"];
@@ -120,8 +125,7 @@ fn cash_opening_documents_point_and_page_bounds() {
 // additionalProperties: false в allOf запретит даже корректную операцию.
 #[test]
 fn cash_operation_tag_is_allowed_with_its_fields() {
-    let api = serde_json::to_value(mw_api::openapi()).unwrap();
-    let operations = api["components"]["schemas"]["CashOperation"]["oneOf"]
+    let operations = OPENAPI["components"]["schemas"]["CashOperation"]["oneOf"]
         .as_array()
         .unwrap();
     for kind in ["expense", "income"] {
@@ -139,8 +143,7 @@ fn cash_operation_tag_is_allowed_with_its_fields() {
 
 #[test]
 fn stock_operations_expose_only_inputs_for_the_chosen_action() {
-    let doc = serde_json::to_value(mw_api::openapi()).unwrap();
-    let variants = doc["components"]["schemas"]["StockOperation"]["oneOf"]
+    let variants = OPENAPI["components"]["schemas"]["StockOperation"]["oneOf"]
         .as_array()
         .unwrap();
     assert_eq!(variants.len(), 9);
@@ -161,10 +164,8 @@ fn stock_operations_expose_only_inputs_for_the_chosen_action() {
 
 #[test]
 fn operation_ids_are_unique() {
-    let api: serde_json::Value =
-        serde_json::from_str(&mw_api::openapi().to_json().unwrap()).unwrap();
     let mut ids = BTreeMap::new();
-    for (path, item) in api["paths"].as_object().unwrap() {
+    for (path, item) in OPENAPI["paths"].as_object().unwrap() {
         for operation in item.as_object().unwrap().values() {
             if let Some(id) = operation["operationId"].as_str() {
                 assert!(
@@ -178,10 +179,7 @@ fn operation_ids_are_unique() {
 
 #[test]
 fn openapi_json_is_up_to_date() {
-    check_or_update_file(
-        &manifest_dir().join("openapi.json"),
-        mw_api::openapi().to_pretty_json().unwrap() + "\n",
-    );
+    check_or_update_file(&manifest_dir().join("openapi.json"), &OPENAPI_JSON);
 }
 
 #[test]
@@ -195,7 +193,7 @@ fn typescript_bindings_are_up_to_date() {
 #[test]
 fn every_openapi_schema_has_a_typescript_type() {
     let bindings = manifest_dir().join("bindings");
-    for name in mw_api::openapi().components.unwrap().schemas.keys() {
+    for name in OPENAPI["components"]["schemas"].as_object().unwrap().keys() {
         assert!(
             bindings.join(format!("{name}.ts")).exists(),
             "нет TS-типа для схемы {name}"
@@ -207,11 +205,9 @@ fn every_openapi_schema_has_a_typescript_type() {
 fn every_schema_reference_resolves() {
     // utoipa-axum собирает схемы из тел и ответов, но не из параметров пути и запроса:
     // такие схемы (DictionaryKind, IssuedFilter, OrderSortField, OrderValueField) регистрируются в #[openapi(components(schemas(…)))].
-    let text = mw_api::openapi().to_json().unwrap();
-    let api: serde_json::Value = serde_json::from_str(&text).unwrap();
-    let schemas = api["components"]["schemas"].as_object().unwrap();
-    for (i, m) in text.match_indices("#/components/schemas/") {
-        let name = text[i + m.len()..].split('"').next().unwrap();
+    let schemas = OPENAPI["components"]["schemas"].as_object().unwrap();
+    for (i, m) in OPENAPI_JSON.match_indices("#/components/schemas/") {
+        let name = OPENAPI_JSON[i + m.len()..].split('"').next().unwrap();
         assert!(
             schemas.contains_key(name),
             "ссылка на несуществующую схему {name}"
@@ -224,9 +220,7 @@ fn parameters_match_their_paths() {
     const REQUIRED_QUERY: [&str; 8] = [
         "ticket", "version", "phone", "code", "field", "name", "format", "q",
     ];
-    let api: serde_json::Value =
-        serde_json::from_str(&mw_api::openapi().to_json().unwrap()).unwrap();
-    for (path, item) in api["paths"].as_object().unwrap() {
+    for (path, item) in OPENAPI["paths"].as_object().unwrap() {
         let placeholders: Vec<&str> = path
             .split('/')
             .filter_map(|s| s.strip_prefix('{').and_then(|s| s.strip_suffix('}')))
@@ -290,9 +284,8 @@ fn parameters_match_their_paths() {
 /// Каждая строка «Карты API» описана в документе OpenAPI.
 #[test]
 fn documented_operations_match_the_api_map() {
-    let api = serde_json::to_value(mw_api::openapi()).unwrap();
     let mut ops: Vec<String> = Vec::new();
-    for (path, item) in api["paths"].as_object().unwrap() {
+    for (path, item) in OPENAPI["paths"].as_object().unwrap() {
         for method in ["get", "post", "put", "patch", "delete"] {
             if item.get(method).is_some() {
                 ops.push(format!("{} {path}", method.to_uppercase()));
@@ -490,8 +483,7 @@ fn documented_operations_match_the_api_map() {
 
 #[test]
 fn editor_preview_keeps_the_ordinary_request_and_response_compatible() {
-    let doc = serde_json::to_value(mw_api::openapi()).unwrap();
-    let schemas = &doc["components"]["schemas"];
+    let schemas = &OPENAPI["components"]["schemas"];
     let preview = &schemas["TemplatePreview"];
     assert_eq!(preview["required"], serde_json::json!(["template"]));
     assert_eq!(preview["properties"]["include_regions"]["default"], false);
@@ -509,10 +501,8 @@ fn response_schemas_require_every_property() {
     // В обычных ответах пустое значение — null. Списки пропусков в разреженном
     // предпросмотре фиксируем отдельно, чтобы не увеличивать ответ на 50 000 строк.
     // У запросов (additionalProperties: false) обязательность задаётся по смыслу поля.
-    let text = mw_api::openapi().to_json().unwrap();
-    let api: serde_json::Value = serde_json::from_str(&text).unwrap();
     let mut problems = Vec::new();
-    for (name, schema) in api["components"]["schemas"].as_object().unwrap() {
+    for (name, schema) in OPENAPI["components"]["schemas"].as_object().unwrap() {
         let Some(properties) = schema["properties"].as_object() else {
             continue;
         };
@@ -571,8 +561,7 @@ fn response_schemas_require_every_property() {
 
 #[test]
 fn files_are_bytes_and_local_dates_have_no_utc_offset() {
-    let api = serde_json::to_value(mw_api::openapi()).unwrap();
-    let paths = api["paths"].as_object().unwrap();
+    let paths = OPENAPI["paths"].as_object().unwrap();
     let mut files = 0;
     for (path, item) in paths {
         for op in item.as_object().unwrap().values() {
@@ -591,16 +580,15 @@ fn files_are_bytes_and_local_dates_have_no_utc_offset() {
         }
     }
     assert!(files >= 10);
-    let at = &api["components"]["schemas"]["Order"]["properties"]["received_at"];
+    let at = &OPENAPI["components"]["schemas"]["Order"]["properties"]["received_at"];
     assert_eq!(at["format"], "local-date-time");
     assert!(at["pattern"].as_str().unwrap().ends_with('$'));
-    assert!(!api.to_string().contains(r#""format":"date-time""#));
+    assert!(!OPENAPI.to_string().contains(r#""format":"date-time""#));
 }
 
 #[test]
 fn stock_load_has_strict_inputs_and_only_binary_read() {
-    let doc = serde_json::to_value(mw_api::openapi()).unwrap();
-    let read = &doc["paths"]["/api/v1/stock/load/read"]["post"];
+    let read = &OPENAPI["paths"]["/api/v1/stock/load/read"]["post"];
     let content = read["requestBody"]["content"].as_object().unwrap();
     assert_eq!(content.len(), 1, "{content:?}");
     assert_eq!(
@@ -617,7 +605,7 @@ fn stock_load_has_strict_inputs_and_only_binary_read() {
         names,
         ["format", "sheet", "sheets_only", "encoding", "delimiter"]
     );
-    let types = &doc["components"]["schemas"];
+    let types = &OPENAPI["components"]["schemas"];
     for name in [
         "StockOfferQuery",
         "StockOfferPatch",
@@ -659,8 +647,7 @@ fn stock_load_has_strict_inputs_and_only_binary_read() {
 
 #[test]
 fn diagnostic_upload_and_download_are_binary_and_decisions_are_strict() {
-    let doc = serde_json::to_value(mw_api::openapi()).unwrap();
-    let paths = &doc["paths"];
+    let paths = &OPENAPI["paths"];
     let import = &paths["/api/v1/diagnostics/import"]["post"]["requestBody"]["content"];
     let original =
         &paths["/api/v1/diagnostics/{id}/original"]["get"]["responses"]["200"]["content"];
@@ -672,7 +659,7 @@ fn diagnostic_upload_and_download_are_binary_and_decisions_are_strict() {
         assert_eq!(media.as_object().unwrap().len(), 1);
     }
     for name in ["DiagnosticDecision", "DiagnosticOrder"] {
-        for choice in doc["components"]["schemas"][name]["oneOf"]
+        for choice in OPENAPI["components"]["schemas"][name]["oneOf"]
             .as_array()
             .unwrap()
         {
@@ -693,10 +680,9 @@ fn diagnostic_upload_and_download_are_binary_and_decisions_are_strict() {
 
 #[test]
 fn warranty_refund_has_preview_and_cash_operation() {
-    let doc = serde_json::to_value(mw_api::openapi()).unwrap();
-    assert!(doc["paths"]["/api/v1/cash/warranty-refund/{id}"]["get"].is_object());
+    assert!(OPENAPI["paths"]["/api/v1/cash/warranty-refund/{id}"]["get"].is_object());
     assert!(
-        doc["components"]["schemas"]["CashOperation"]["oneOf"]
+        OPENAPI["components"]["schemas"]["CashOperation"]["oneOf"]
             .as_array()
             .unwrap()
             .iter()

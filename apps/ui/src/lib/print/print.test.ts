@@ -507,6 +507,19 @@ describe('смена сеанса во время печати', () => {
 		}
 	);
 
+	it('отказ при скачивании пачки виден только в исходном сеансе', async () => {
+		const pending = Promise.withResolvers<never>();
+		const error = new ApiError(404, 'not_found', 'Заказ не найден', null);
+		documents.documentBatchPdf.mockReturnValueOnce(pending.promise).mockRejectedValueOnce(error);
+		const saving = savePdfBatch('intake_act', [42, 43]);
+		expect(documents.documentBatchPdf).toHaveBeenCalledOnce();
+		resetSession();
+		pending.reject(error);
+		await expect(saving).resolves.toBeUndefined();
+		expect(toasts()).toEqual([]);
+		await expect(savePdfBatch('intake_act', [42, 43])).rejects.toBe(error);
+	});
+
 	it('до события storage уже не отдаёт акт другому сотруднику', async () => {
 		setToken('сессия-1', true, 1);
 		try {

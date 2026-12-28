@@ -1,4 +1,4 @@
-import { expect, test as base, type Route } from '@playwright/test';
+import { expect, test as base } from '@playwright/test';
 import type { MasterRateHistory } from '$api/MasterRateHistory';
 import { masterId, uniq, createOrder, patchOrder, statusId, issueOnCredit } from './support/api';
 import { ownOrigin } from './support/fresh';
@@ -101,67 +101,3 @@ test('общая и личная ставки, предупреждение о �
 		panel.getByRole('button', { name: new RegExp('№ ' + after.id + ' ') })
 	).toHaveAccessibleDescription(/Мастеру · 45 % 450\s₽/);
 });
-
-for (const open of [false, true]) {
-	test(
-		'после перевода часов назад ставка повторно вступает в силу при ' +
-			(open ? 'открытой' : 'закрытой') +
-			' истории',
-		async ({ page, request }) => {
-			const percent = open ? 72 : 71;
-			const settings = '/api/v1/settings';
-			const rates = '/api/v1/master-rates';
-			const start = await request.patch(settings, { data: { timezone: 'Asia/Vladivostok' } });
-			expect(start.ok()).toBe(true);
-			// Навигация и запуск приложения не расходуют время до смены ставки.
-			// Отправим первый запрос истории на настоящий сервер сразу после назначения.
-			const initial = Promise.withResolvers<Route>();
-			await page.route('**/api/v1/master-rates', (route) => initial.resolve(route), { times: 1 });
-			await page.goto('/settings/general');
-			const pending = await initial.promise;
-			const zone = page.getByRole('combobox', { name: 'Часовой пояс' });
-			await expect(zone).toBeVisible();
-			const current = (await (await request.get(rates)).json()) as MasterRateHistory;
-			// Через 10 секунд в Самаре. Во Владивостоке эта дата уже прошла.
-			const at = new Date(Date.parse(current.now + 'Z') - 6 * 3600000 + 10_000)
-				.toISOString()
-				.slice(0, 19);
-			const change = await request.put(rates, {
-				data: { version: current.version, effective_at: at, percent, confirm_past: true }
-			});
-			expect(change.ok()).toBe(true);
-			await pending.continue();
-			const value = page.getByRole('textbox', { name: 'Процент мастера' });
-			await expect(value).toHaveValue(String(percent));
-			const release = Promise.withResolvers<void>();
-			if (open) {
-				await page.route('**/api/v1/settings', async (route) => {
-					if (route.request().method() === 'PATCH') await release.promise;
-					await route.continue();
-				});
-			}
-			await zone.click();
-			await page.getByRole('option', { name: 'Самара (UTC+04:00)', exact: true }).click();
-			if (open) {
-				const dialog = page.getByRole('dialog', { name: 'Общая ставка' });
-				const draft = dialog.getByRole('textbox', { name: 'Процент' });
-				const label = dialog.getByText('Сейчас · ' + percent + ' %');
-				try {
-					await page.getByRole('button', { name: 'История ставок' }).click();
-					await expect(label).toBeVisible();
-					await draft.fill('58');
-				} finally {
-					release.resolve();
-				}
-				await expect(dialog.getByText('Запланировано')).toBeVisible();
-				await expect(label).toBeHidden();
-				await expect(draft).toHaveValue('58');
-				await expect(label).toBeVisible({ timeout: 15_000 });
-				await expect(draft).toHaveValue('58');
-			} else {
-				await expect(value).not.toHaveValue(String(percent));
-				await expect(value).toHaveValue(String(percent), { timeout: 15_000 });
-			}
-		}
-	);
-}

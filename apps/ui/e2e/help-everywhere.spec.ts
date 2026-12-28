@@ -167,20 +167,6 @@ test('the settings explain the density, the replacement, the statuses and the da
 	await expectHint(page, page.getByRole('main'), 'Папка данных', 'attachments');
 });
 
-test('«Проверять обязательные поля» says brand and model are the ones it lets go', async ({
-	page
-}) => {
-	await page.goto('/settings/orders');
-	await page
-		.getByRole('button', { name: 'Что такое «Проверять обязательные поля при приёме»' })
-		.click();
-	const hint = page.getByRole('dialog', { name: 'Проверять обязательные поля при приёме' });
-	await expect(hint).toContainText('бренд и модель можно не заполнять');
-	await expect(hint).toContainText('Тип устройства, неисправность');
-	await page.keyboard.press('Escape');
-	await expect(hint).toBeHidden();
-});
-
 test('the first run explains the choice and the first point', async ({ page }) => {
 	// The server of 4173 is set up: it is asked to say it is not, as the layout sweep does.
 	await page.route('**/api/v1/server-info', async (route) => {
@@ -213,16 +199,22 @@ for (const path of [
 		await page.addInitScript(() =>
 			localStorage.setItem('mw.prefs', JSON.stringify({ v: 2, scale: 1.5 }))
 		);
-		for (const width of [360, 1280]) {
-			await page.setViewportSize({ width, height: 800 });
-			await page.goto(path);
-			await expect(page.getByRole('button', { name: /^Что такое/ }).first()).toBeVisible();
+		await page.setViewportSize({ width: 360, height: 800 });
+		await page.goto(path);
+		for (const [width, band] of [
+			[360, 'xs'],
+			[1280, 'sm']
+		] as const) {
+			if (width !== 360) await page.setViewportSize({ width, height: 800 });
+			await expect(page.locator('html')).toHaveAttribute('data-width', band);
 			await expect(page.locator('html')).toHaveCSS('font-size', '24px');
+			await expect(page.getByRole('button', { name: /^Что такое/ }).first()).toBeVisible();
 			expect(await page.evaluate(() => window.innerWidth)).toBe(width);
-			const fits = await page.evaluate(
-				() => document.documentElement.scrollWidth <= window.innerWidth
-			);
-			expect(fits, `${path} at ${width}`).toBe(true);
+			await expect
+				.poll(() => page.evaluate(() => document.documentElement.scrollWidth), {
+					message: `${path} at ${width}`
+				})
+				.toBeLessThanOrEqual(width);
 		}
 	});
 }

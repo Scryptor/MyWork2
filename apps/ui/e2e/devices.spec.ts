@@ -1,4 +1,5 @@
-import { test, expect, type Page } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
+import { test } from './support/intake';
 import type { Order } from '$api/Order';
 import { createOrder, fetchOrder, patchOrder, uniq, issueOnCredit } from './support/api';
 import { mod } from './support/ui';

@@ -23,7 +23,7 @@ const firmware: Attachment = {
 	name: 'прошивка.bin',
 	caption: 'Версия 2',
 	content_type: 'application/octet-stream',
-	size: 256,
+	size: 1_234_567,
 	width: null,
 	height: null,
 	legacy: false,
@@ -42,6 +42,10 @@ it('с правом просмотра можно скачать оригина�
 	render(ClientFiles, { clientId: 7 }, { wrapper: Tooltip.Provider });
 	const files = within(await screen.findByRole('region', { name: 'Прежние файлы клиента' }));
 	const button = await files.findByRole('button', { name: 'Скачать: прошивка.bin' });
+	const row = within(files.getByText('прошивка.bin').closest('li')!);
+	expect(row.getByText('1,2 МБ')).toBeVisible();
+	expect(row.getByText('10.12.2026')).toBeVisible();
+	expect(row.queryByText('Файл не найден')).toBeNull();
 	expect(listClientAttachments).toHaveBeenCalledWith(7);
 	expect(files.getAllByRole('button', { name: /^Скачать/ })).toHaveLength(1);
 	expect(files.getByText('Файл не найден')).toBeVisible();

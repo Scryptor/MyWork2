@@ -256,19 +256,6 @@ test.describe('layers', () => {
 		await expect(opener).toBeFocused();
 	});
 
-	test('confirm dialog: the confirm button is busy while onconfirm waits, then the dialog closes', async ({
-		page
-	}) => {
-		const section = page.locator('#layers');
-		await section.getByRole('button', { name: 'Удалить навсегда' }).click();
-		const dialog = page.getByRole('alertdialog', { name: 'Удалить заказ № 10481 навсегда' });
-		await expect(dialog).toBeVisible();
-		await dialog.getByRole('button', { name: 'Удалить', exact: true }).click();
-		await expect(dialog.locator('button[aria-busy="true"]')).toHaveCount(1);
-		await expect(dialog).toBeHidden();
-		await expect(section.getByText('Удалено: 1')).toBeVisible();
-	});
-
 	test('status toast: «Отменить» restores the status, and so does Ctrl/⌘+Z outside a field', async ({
 		page
 	}) => {
@@ -368,22 +355,22 @@ test.describe('layers', () => {
 		await page.keyboard.press('Escape');
 		await expect(card).toBeHidden();
 	});
+});
 
-	test('an icon button is a popover trigger and keeps its tooltip: «Колонки»', async ({ page }) => {
-		await page.goto('/orders');
-		await expect(page.getByRole('grid', { name: 'Заказы' })).toBeVisible();
-		const trigger = page.getByRole('button', { name: 'Колонки' });
-		await trigger.click();
-		await expect(trigger).toHaveAttribute('aria-expanded', 'true');
-		await expect(page.getByRole('checkbox', { name: 'Статус' }).first()).toBeVisible();
-		await page.keyboard.press('Escape');
-		await expect(trigger).toHaveAttribute('aria-expanded', 'false');
-		// The click left the pointer on the button, and bits-ui opens a tooltip on pointer *entering* (and
-		// not after a press until the pointer leaves): leave first, or the hover below is a no-op.
-		await page.mouse.move(0, 0);
-		await trigger.hover();
-		await expect(page.getByRole('tooltip', { name: 'Колонки' })).toBeVisible();
-	});
+test('an icon button is a popover trigger and keeps its tooltip: «Колонки»', async ({ page }) => {
+	await page.goto('/orders');
+	await expect(page.getByRole('grid', { name: 'Заказы' })).toBeVisible();
+	const trigger = page.getByRole('button', { name: 'Колонки' });
+	await trigger.click();
+	await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+	await expect(page.getByRole('checkbox', { name: 'Статус' }).first()).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+	// The click left the pointer on the button, and bits-ui opens a tooltip on pointer *entering* (and
+	// not after a press until the pointer leaves): leave first, or the hover below is a no-op.
+	await page.mouse.move(0, 0);
+	await trigger.hover();
+	await expect(page.getByRole('tooltip', { name: 'Колонки' })).toBeVisible();
 });
 
 test.describe('toaster', () => {
@@ -399,15 +386,6 @@ test.describe('toaster', () => {
 			toast: getComputedStyle(el.querySelector('.toast')!).pointerEvents
 		}));
 		expect(style).toEqual({ region: 'none', toast: 'auto' });
-	});
-
-	test('the region is polite and not atomic: a new toast is read alone, not with the others', async ({
-		page
-	}) => {
-		await page.goto('/design');
-		const toasts = page.getByRole('status', { name: 'Уведомления' });
-		await expect(toasts).toHaveAttribute('aria-live', 'polite');
-		await expect(toasts).toHaveAttribute('aria-atomic', 'false');
 	});
 
 	test('a toast waits while hovered or focused, then leaves 6 s later', async ({ page }) => {

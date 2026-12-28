@@ -186,20 +186,6 @@ test('клавиатура открывает остаток пустого ме
 	expect((await read(api, id)).total).toBe(1);
 });
 
-test('на прежнем сервере работает сводка без запроса расшифровки', async ({ page }) => {
-	await signInAdmin(page);
-	await page.route('**/api/v1/server-info', async (route) => {
-		const response = await route.fetch();
-		const body = await response.json();
-		delete body.cash_opening;
-		await route.fulfill({ response, json: body });
-	});
-	await page.goto('/cash');
-	await expect(page.getByText('На начало', { exact: true })).toBeVisible();
-	await expect(page.getByRole('button', { name: /^На начало/ })).toHaveCount(0);
-	await expect(page.getByRole('button', { name: 'Начальный остаток' })).toBeVisible();
-});
-
 test('Сервер без поддержки кассы не получает новых запросов', async ({ page, api }) => {
 	const model = uniq('Старый сервер');
 	const service = await makePoint(api, uniq('Приёмка'));

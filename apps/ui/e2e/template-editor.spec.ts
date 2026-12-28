@@ -1,6 +1,5 @@
 import {
 	expect,
-	test as base,
 	type APIRequestContext,
 	type Locator,
 	type Page,
@@ -9,31 +8,31 @@ import {
 } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import type { TemplateFile } from '$api/TemplateFile';
-import type { AppSettings } from '$api/AppSettings';
 import type { Block } from '$api/Block';
 import type { DocumentKind } from '$api/DocumentKind';
 import type { DocumentTemplate } from '$api/DocumentTemplate';
 import type { LoginResponse } from '$api/LoginResponse';
 import type { Role } from '$api/Role';
-import type { TermsDraft } from '$api/TermsDraft';
 import type { Template } from '$api/Template';
 import type { User } from '$api/User';
-import { ownOrigin } from './support/fresh';
 import { E2E_ADMIN_LOGIN, E2E_ADMIN_PASSWORD, createOrder, uniq } from './support/api';
-import { mod, orderPanel, signIn } from './support/ui';
+import { signIn } from './support/ui';
+import {
+	addBlock,
+	allBlocks,
+	blocks,
+	fetchTemplate,
+	fileMenu,
+	openPanels,
+	pickFile,
+	previewTimeout,
+	props,
+	restoreStandard,
+	templateTest,
+	textsOf
+} from './support/templates';
 
-// The template editor (plan 7.1): opened from «Документы и реквизиты», blocks added and typed into are
-// saved by themselves, Ctrl/⌘Z outside the fields undoes the template's edit, «Сбросить к стандартному»
-// makes it standard again. Templates are the server's, shared by every test on it: each browser edits its
-// own document (the projects may run at once), and the standard one is put back after every test.
-// The templates are one per base, and the printing specs (print, bulk-print) render the acts and stickers of
-// the server of 4173: so the editor has a server of its own per engine, and no spec of printing sees a
-// template made here (or the editor one made there).
-const test = base.extend({
-	baseURL: async ({ browserName }, use) => use(ownOrigin('templates', browserName))
-});
-
-test.use({ screen: { width: 1280, height: 720 }, viewport: { width: 1280, height: 720 } });
+const test = templateTest('templates');
 
 const KINDS: Record<string, { kind: DocumentKind; name: string }> = {
 	chromium: { kind: 'warranty_intake_act', name: 'Акт приёма по гарантии' },
@@ -41,59 +40,9 @@ const KINDS: Record<string, { kind: DocumentKind; name: string }> = {
 };
 const documentOf = (info: TestInfo) => KINDS[info.project.name] ?? KINDS.chromium!;
 
-async function fileMenu(page: Page, action: 'Сохранить в файл…' | 'Загрузить из файла…') {
-	await page.getByRole('button', { name: 'Файл', exact: true }).click();
-	await page.getByRole('menuitem', { name: action }).click();
-}
-
-async function pickFile(page: Page, file: string | Buffer) {
-	const pending = page.waitForEvent('filechooser');
-	await fileMenu(page, 'Загрузить из файла…');
-	await (
-		await pending
-	).setFiles(
-		typeof file === 'string'
-			? file
-			: {
-					name: 'акт.mwtemplate',
-					mimeType: 'application/json',
-					buffer: file
-				}
-	);
-}
-
-async function fetchTemplate(request: APIRequestContext, kind: DocumentKind) {
-	const response = await request.get(`/api/v1/document-templates/${kind}`);
-	expect(response.ok()).toBe(true);
-	return (await response.json()) as DocumentTemplate;
-}
-
-const textsOf = (t: Template): string[] =>
-	t.blocks.flatMap((b) => {
-		if (b.body.type === 'text') return [b.body.text];
-		if (b.body.type === 'columns')
-			return b.body.columns.flat().flatMap((i) => (i.body.type === 'text' ? [i.body.text] : []));
-		return [];
-	});
-
-// До появления первого листа браузер загружает редактор, ждёт рендер и декодирует PNG.
-// После правки в очереди может ещё строиться предыдущая версия.
-const previewTimeout = 15_000;
-
-const props = (page: Page) => page.getByRole('region', { name: 'Свойства' });
-/** The blocks of the template of a kind, flattened, in reading order. */
-const allBlocks = (t: Template): Block[] =>
-	t.blocks.flatMap((b) => (b.body.type === 'columns' ? [b, ...b.body.columns.flat()] : [b]));
-
-const blocks = (page: Page) => page.getByRole('region', { name: 'Блоки' });
 /** A row of the list of blocks: its button is named as the row reads, «Текст · …». */
 const item = (page: Page, label: string) =>
 	blocks(page).getByRole('button', { name: label, exact: true });
-
-async function openPanels(page: Page) {
-	await page.getByRole('button', { name: 'Блоки', exact: true }).click();
-	await page.getByRole('button', { name: 'Свойства', exact: true }).click();
-}
 
 async function openEditor(page: Page, info: TestInfo) {
 	const { kind } = documentOf(info);
@@ -108,40 +57,14 @@ async function choose(radio: Locator) {
 	await expect(radio).toBeChecked();
 }
 
-/** «Добавить блок» → the type; the new block is chosen. */
-async function addBlock(page: Page, type: string) {
-	const trigger = blocks(page).getByRole('button', { name: 'Добавить блок' });
-	await trigger.click();
-	await page.getByRole('menuitem', { name: type, exact: true }).click();
-	// Меню возвращает фокус на кнопку уже после появления свойств блока.
-	// Если начать ввод раньше, WebKit может оставить исходное значение.
-	await expect(trigger).toBeFocused();
-	await expect(props(page).getByRole('heading', { name: type, exact: true })).toBeVisible();
-}
-
 /** «Добавить блок» → «Текст», with `text` typed into it. */
 async function addText(page: Page, text: string) {
 	await addBlock(page, 'Текст');
 	const field = page
 		.getByRole('region', { name: 'Свойства' })
 		.getByRole('textbox', { name: 'Текст', exact: true });
-	await expect(field).toHaveValue('Текст');
+	await expect(field).toBeEditable();
 	await field.fill(text);
-}
-
-/**
- * The standard template of this browser's document, put back after every test.
- * Retried: the page's autosave may commit between the read and the write (409); a late
- * autosave after the restore gets a 409 itself and changes nothing.
- */
-async function restoreStandard(request: APIRequestContext, kind: DocumentKind) {
-	await expect(async () => {
-		const current = await fetchTemplate(request, kind);
-		const response = await request.put(`/api/v1/document-templates/${kind}`, {
-			data: { template: current.standard, version: current.version }
-		});
-		expect(response.status(), await response.text()).toBe(200);
-	}).toPass({ timeout: 15_000 });
 }
 
 test('предупреждение на наклейке исчезает при увеличении QR-кода до рекомендованного размера', async ({
@@ -400,6 +323,9 @@ test.describe('the editor', () => {
 		await page.goto('/settings/documents');
 		await page.getByRole('link', { name: `Изменить шаблон: ${name}`, exact: true }).click();
 		await expect(page).toHaveURL(new RegExp(`/templates/${kind}$`));
+		await expect(
+			page.getByRole('navigation').getByRole('link', { name: 'Настройки' })
+		).toHaveAttribute('aria-current', 'page');
 		await expect(blocks(page)).toBeHidden();
 		await openPanels(page);
 		await expect(blocks(page).getByRole('button', { name: 'Страница', exact: true })).toBeVisible();
@@ -709,6 +635,21 @@ test.describe('the editor', () => {
 		await height.press('Escape');
 		await expect(props(page).getByRole('button', { name: 'Править на листе' })).toBeVisible();
 		expect((await fetchTemplate(request, kind)).version).toBe(before.version);
+
+		// После отмены черновика выбор найденного заказа уже меняет образец.
+		const rendered = page.waitForResponse(
+			(r) => r.url().endsWith('/preview') && r.request().postDataJSON().order_id === order.id
+		);
+		const selected = new RegExp('№ ' + order.id + '\\b');
+		await field.fill(client);
+		await page.getByRole('option', { name: selected }).click();
+		expect((await rendered).ok()).toBe(true);
+		await expect(field).toHaveValue(selected);
+		const preview = page.getByRole('region', { name: 'Превью' });
+		await expect(preview.getByRole('img', { name: /^Страница 1 из \d+$/ })).toBeVisible();
+		await field.fill('Пр');
+		await page.getByRole('option', { name: 'Пример' }).click();
+		await expect(field).toHaveValue('Пример');
 	});
 
 	test('старый сервер оставляет редактор блоков и просмотр без новых параметров', async ({
@@ -733,7 +674,10 @@ test.describe('the editor', () => {
 		expect(body).not.toHaveProperty('terms_draft');
 	});
 
-	test('adds_text_block_and_saves', async ({ page, request }, info) => {
+	test('добавленный текст сохраняется после перезагрузки и сбрасывается вместе с шаблоном', async ({
+		page,
+		request
+	}, info) => {
 		const { kind } = documentOf(info);
 		const mark = uniq('Строка');
 		await openEditor(page, info);
@@ -745,20 +689,40 @@ test.describe('the editor', () => {
 
 		await page.reload();
 		await openPanels(page);
-		await expect(item(page, `Текст · ${mark}`)).toBeVisible();
+		const added = item(page, `Текст · ${mark}`);
+		await expect(added).toBeVisible();
+		const reset = page.getByRole('button', { name: 'Сбросить к стандартному' });
+		await expect(reset).toBeEnabled();
+		await reset.click();
+		await expect(reset).toBeDisabled();
+		await expect(added).toHaveCount(0);
+		await expect.poll(async () => (await fetchTemplate(request, kind)).custom).toBe(false);
 	});
 
 	test('leaving_right_after_typing_saves_the_template_first', async ({ page, request }, info) => {
 		const { kind } = documentOf(info);
 		const mark = uniq('Строка');
 		await openEditor(page, info);
-		// A slow server: leaving must wait for the answer.
+		// Переход ждёт именно ответа на запись введённой строки.
+		const saving = Promise.withResolvers<void>();
+		const release = Promise.withResolvers<void>();
 		await page.route(`**/api/v1/document-templates/${kind}`, async (route) => {
-			if (route.request().method() === 'PUT') await new Promise((r) => setTimeout(r, 700));
+			const req = route.request();
+			if (req.method() === 'PUT' && textsOf(req.postDataJSON().template).includes(mark)) {
+				saving.resolve();
+				await release.promise;
+			}
 			await route.continue();
 		});
-		await addText(page, mark);
-		await page.getByRole('link', { name: 'Документы и реквизиты' }).first().click();
+		try {
+			await addText(page, mark);
+			await page.getByRole('link', { name: 'Документы и реквизиты' }).first().click();
+			await saving.promise;
+			await expect(page).toHaveURL(new RegExp(`/templates/${kind}$`));
+			expect(textsOf((await fetchTemplate(request, kind)).template)).not.toContain(mark);
+		} finally {
+			release.resolve();
+		}
 		await expect(page).toHaveURL(/\/settings\/documents$/);
 		expect(textsOf((await fetchTemplate(request, kind)).template)).toContain(mark);
 		// В отличие от обычного поля, ввод с листа сохраняется только по явному выбору.
@@ -798,7 +762,9 @@ test.describe('the editor', () => {
 		const { kind } = documentOf(info);
 		const mark = uniq('Строка');
 		await openEditor(page, info);
-		await addText(page, mark);
+		await addBlock(page, 'Текст');
+		const original = await blocks(page).getByRole('button', { pressed: true }).innerText();
+		await props(page).getByRole('textbox', { name: 'Текст', exact: true }).fill(mark);
 		await expect
 			.poll(async () => textsOf((await fetchTemplate(request, kind)).template))
 			.toContain(mark);
@@ -817,7 +783,7 @@ test.describe('the editor', () => {
 		await openPanels(page);
 		await expect(blocks(page).getByRole('button', { name: 'Страница', exact: true })).toBeVisible();
 		// The block itself stays: only the text typed into it is undone.
-		await expect(item(page, 'Текст · Текст')).toBeVisible();
+		await expect(item(page, original)).toBeVisible();
 		await expect(added).toHaveCount(0);
 	});
 
@@ -887,6 +853,11 @@ test.describe('the editor', () => {
 		const number = (name: string) => p.getByRole('textbox', { name, exact: true });
 
 		await addBlock(page, 'Поля');
+		const label = uniq('Заголовок');
+		await p
+			.getByRole('group', { name: 'Строка 1', exact: true })
+			.getByRole('textbox', { name: 'Название', exact: true })
+			.fill(label);
 		await p.getByRole('button', { name: 'Добавить строку' }).click();
 		await p
 			.getByRole('group', { name: 'Строка 2' })
@@ -898,7 +869,7 @@ test.describe('the editor', () => {
 			p.getByRole('button', { name: `Вставить поле: ${row}`, exact: true })
 		).toBeVisible();
 		await expect(
-			p.getByRole('button', { name: 'Вставить поле: Название', exact: true })
+			p.getByRole('button', { name: `Вставить поле: ${label}`, exact: true })
 		).toBeVisible();
 		await expect(second.getByRole('switch', { name: 'Жирная' })).toBeVisible();
 		await addBlock(page, 'Штрихкод');
@@ -925,7 +896,11 @@ test.describe('the editor', () => {
 					.map((b) => b.body)
 					.filter((b): b is Extract<Block['body'], { type: T }> => b.type === type);
 			// The standard act has some of these blocks too: the ones added are the last of their kind.
-			expect(of('fields').at(-1)?.rows[1]?.label).toBe(row);
+			expect(
+				of('fields')
+					.at(-1)
+					?.rows.map((field) => field.label)
+			).toEqual([label, row]);
 			expect(of('barcode').at(-1)?.height_mm).toBe(20);
 			expect(of('signatures').at(-1)?.right).toBe(sign);
 			expect(of('spacer').at(-1)?.mm).toBe(8);
@@ -1082,39 +1057,6 @@ test.describe('the editor', () => {
 		expect(await fetchTemplate(request, kind)).toEqual(initial);
 	});
 
-	test('bad_file_leaves_editor_unchanged', async ({ page, request }, info) => {
-		const { kind } = documentOf(info);
-		const original = await fetchTemplate(request, kind);
-		const file = { format: 'mwtemplate', format_version: 7, template: original.template };
-		const content = Buffer.from(JSON.stringify(file));
-		const padded = (bytes: number) =>
-			Buffer.concat([content, Buffer.alloc(bytes - content.length, 32)]);
-		const posts: string[] = [];
-		page.on('request', (req) => {
-			if (req.method() === 'POST' && req.url().endsWith('/file')) posts.push(req.url());
-		});
-		await openEditor(page, info);
-		const handles = blocks(page).getByRole('button', { name: /^Переместить / });
-		const count = await handles.count();
-		await pickFile(page, Buffer.from('{"format":"x"}'));
-		await expect(page.getByText('Это не файл шаблона MyWork')).toBeVisible();
-		await pickFile(page, Buffer.from(JSON.stringify({ ...file, format_version: 8 })));
-		await expect(page.getByText('Файл сделан в более новой версии программы')).toBeVisible();
-		await pickFile(page, padded(1_048_577));
-		await expect(page.getByText(/превышает 1 МиБ/)).toBeVisible();
-		expect(posts).toHaveLength(2);
-		await expect(handles).toHaveCount(count);
-		const save = page.getByRole('button', { name: 'Сохранить', exact: true });
-		await expect(save).toBeHidden();
-		await pickFile(page, padded(1_048_576));
-		await expect(save).toBeEnabled();
-		expect(posts).toHaveLength(3);
-		await page.keyboard.press('Escape');
-		await expect(save).toBeHidden();
-		await expect(page.getByRole('button', { name: 'Отменить', exact: true })).toBeDisabled();
-		expect(await fetchTemplate(request, kind)).toEqual(original);
-	});
-
 	test('block_menu_actions', async ({ page, request }, info) => {
 		const { kind } = documentOf(info);
 		const a = uniq('Один');
@@ -1171,64 +1113,15 @@ test.describe('the editor', () => {
 		await expect.poll(async () => (await texts()).includes(a)).toBe(false);
 		expect(await texts()).toContain(b);
 	});
-
-	test('sample_order_search', async ({ page, request }, info) => {
-		const client = uniq('Образцов');
-		const order = await createOrder(request, { clientName: client });
-		await openEditor(page, info);
-		const preview = page.getByRole('region', { name: 'Превью' });
-		await expect(preview.getByRole('img', { name: /^Страница 1 из \d+$/ })).toBeVisible();
-		const field = page.getByRole('combobox', { name: 'Заказ для примера' });
-		const rendered = page.waitForRequest(
-			(r) => r.url().includes('/preview') && (r.postData() ?? '').includes(`"order_id":${order.id}`)
-		);
-		await field.fill(client);
-		await page.getByRole('option', { name: new RegExp(`№ ${order.id}\\b`) }).click();
-		await rendered;
-		await expect(field).toHaveValue(new RegExp(`№ ${order.id}\\b`));
-		await expect(preview.getByRole('img', { name: /^Страница 1 из \d+$/ })).toBeVisible();
-
-		// «Пример» again: the sample order, the orders found are not offered any more.
-		await field.fill('Пр');
-		await page.getByRole('option', { name: 'Пример' }).click();
-		await expect(field).toHaveValue('Пример');
-	});
-
-	test('sidebar_keeps_settings_current', async ({ page }, info) => {
-		await openEditor(page, info);
-		await expect(
-			page.getByRole('navigation').getByRole('link', { name: 'Настройки' })
-		).toHaveAttribute('aria-current', 'page');
-	});
-
-	test('reset_to_standard', async ({ page, request }, info) => {
-		const { kind } = documentOf(info);
-		const mark = uniq('Строка');
-		await openEditor(page, info);
-		const reset = page.getByRole('button', { name: 'Сбросить к стандартному' });
-		await addText(page, mark);
-		await expect(reset).toBeEnabled();
-		await expect.poll(async () => (await fetchTemplate(request, kind)).custom).toBe(true);
-
-		await reset.click();
-		await expect(reset).toBeDisabled();
-		await expect(item(page, `Текст · ${mark}`)).toHaveCount(0);
-		await expect.poll(async () => (await fetchTemplate(request, kind)).custom).toBe(false);
-	});
 });
 
-// Own Typst code (plan 7.3): the «Typst-код» block is built by the render process of the server; its
-// errors are shown at their lines over the preview and under the code, and code that runs too long is
-// stopped in five seconds.
+// Защиту процесса от долгого рендера проверяет mw-server/tests/render_worker.rs.
 test.describe('own Typst code', () => {
 	test.afterEach(({ request }, info) => restoreStandard(request, documentOf(info).kind));
 
 	/** The code of a new «Typst-код» block. */
 	const DEFAULT_CODE =
 		'// Свой Typst-код: v("ключ") — значение поля, copy — экземпляр\n#v("order.number")\n';
-	/** Code that never ends in time (the one of the render process's own tests). */
-	const ENDLESS = '#for i in range(100000) { for j in range(100000) {} }';
-
 	const preview = (page: Page) => page.getByRole('region', { name: 'Превью' });
 	const failure = (page: Page) => preview(page).getByRole('alert');
 	const pageImage = (page: Page) => preview(page).getByRole('img', { name: /^Страница 1 из \d+$/ });
@@ -1267,7 +1160,10 @@ test.describe('own Typst code', () => {
 		await expect(figure.getByRole('button').first()).toBeVisible();
 		await expect(image).not.toHaveAttribute('src', original!);
 	});
-	test('a Typst code block previews and shows its error at the line', async ({ page }, info) => {
+	test('ошибка Typst отмечается у строки, исправленный код сохраняется в шаблоне', async ({
+		page,
+		request
+	}, info) => {
 		await openEditor(page, info);
 		const drawn = codePreview(page);
 		await addBlock(page, 'Typst-код');
@@ -1282,41 +1178,45 @@ test.describe('own Typst code', () => {
 		await expect(props(page).getByText(/^Строка 2, знак 2: /)).toBeVisible();
 		await expect(code(page)).toHaveAttribute('aria-invalid', 'true');
 
-		await code(page).fill('#v("order.number")');
+		const mark = uniq('Код');
+		const typed = `// Своя строка\n#text[${mark}]\n`;
+		await code(page).fill(typed);
 		await expect(failure(page)).toHaveCount(0);
 		await expect(props(page).getByText(/^Строка \d+, знак \d+: /)).toHaveCount(0);
 		await expect(code(page)).not.toHaveAttribute('aria-invalid', 'true');
 		await expect(pageImage(page)).toBeVisible();
+		await expect
+			.poll(async () => allBlocks((await fetchTemplate(request, documentOf(info).kind)).template))
+			.toContainEqual(expect.objectContaining({ body: { type: 'typst_code', code: typed } }));
+		await page.reload();
+		await openPanels(page);
+		await item(page, `Typst-код · #text[${mark}]`).click();
+		await expect(code(page)).toHaveValue(typed);
 	});
 
-	for (const selected of ['Страница', 'Текст']) {
-		test(`отмена преобразования в Typst-код возвращает выбор «${selected}»`, async ({
-			page
-		}, info) => {
-			await openEditor(page, info);
-			const menu = blocks(page).getByRole('button', {
-				name: /^Действия: Текст · Акт /
-			});
-			const label = (await menu.getAttribute('aria-label'))!.replace(/^Действия: /, '');
-			if (selected === 'Текст') await item(page, label).click();
-			const previous = item(page, selected === 'Текст' ? label : selected);
-			await expect(previous).toHaveAttribute('aria-pressed', 'true');
-			await menu.click();
-			await page.getByRole('menuitem', { name: 'Свой Typst-код', exact: true }).click();
-			await expect(
-				props(page).getByRole('heading', { name: 'Typst-код', exact: true })
-			).toBeVisible();
-			await expect(code(page)).toHaveValue(/v\("/);
-			await expect(item(page, label)).toHaveCount(0);
-
-			// Out of the field: the key is the editor's, not the field's own undo.
-			await page.getByRole('heading', { name: 'Редактор шаблонов' }).click();
-			await page.keyboard.press('ControlOrMeta+z');
-			await expect(props(page).getByRole('heading', { name: selected, exact: true })).toBeVisible();
-			await expect(item(page, label)).toBeVisible();
-			await expect(previous).toHaveAttribute('aria-pressed', 'true');
+	test('отмена преобразования в Typst-код возвращает выбор страницы', async ({ page }, info) => {
+		await openEditor(page, info);
+		const menu = blocks(page).getByRole('button', {
+			name: /^Действия: Текст · Акт /
 		});
-	}
+		const label = (await menu.getAttribute('aria-label'))!.replace(/^Действия: /, '');
+		const previous = item(page, 'Страница');
+		await expect(previous).toHaveAttribute('aria-pressed', 'true');
+		await menu.click();
+		await page.getByRole('menuitem', { name: 'Свой Typst-код', exact: true }).click();
+		await expect(
+			props(page).getByRole('heading', { name: 'Typst-код', exact: true })
+		).toBeVisible();
+		await expect(code(page)).toHaveValue(/v\("/);
+		await expect(item(page, label)).toHaveCount(0);
+
+		// Out of the field: the key is the editor's, not the field's own undo.
+		await page.getByRole('heading', { name: 'Редактор шаблонов' }).click();
+		await page.keyboard.press('ControlOrMeta+z');
+		await expect(props(page).getByRole('heading', { name: 'Страница', exact: true })).toBeVisible();
+		await expect(item(page, label)).toBeVisible();
+		await expect(previous).toHaveAttribute('aria-pressed', 'true');
+	});
 
 	test('badges insert code at the caret', async ({ page }, info) => {
 		await openEditor(page, info);
@@ -1334,19 +1234,6 @@ test.describe('own Typst code', () => {
 			await chip.hover();
 			await expect(page.getByRole('tooltip')).toHaveText('#v("order.number")', { timeout: 1500 });
 		}).toPass();
-	});
-
-	test('endless code stops in five seconds', async ({ page }, info) => {
-		test.setTimeout(60_000);
-		await openEditor(page, info);
-		await addBlock(page, 'Typst-код');
-		await code(page).fill(ENDLESS);
-		await expect(failure(page)).toContainText('дольше 5 секунд', { timeout: 20_000 });
-
-		// The stopped process is replaced: the next code is built.
-		await code(page).fill('#v("order.number")');
-		await expect(failure(page)).toHaveCount(0, { timeout: 20_000 });
-		await expect(pageImage(page)).toBeVisible();
 	});
 
 	test('saved code failure warns about the standard template in the editor', async ({
@@ -1369,23 +1256,6 @@ test.describe('own Typst code', () => {
 		await expect(code(page)).toHaveValue('#nope');
 		await code(page).fill('Исправлено');
 		await expect(page.getByText(/При печати использован стандартный шаблон/)).toHaveCount(0);
-	});
-
-	test('the code block is saved', async ({ page, request }, info) => {
-		const { kind } = documentOf(info);
-		const mark = uniq('Код');
-		const typed = `// Своя строка\n#text[${mark}]\n`;
-		await openEditor(page, info);
-		await addBlock(page, 'Typst-код');
-		await code(page).fill(typed);
-		await expect
-			.poll(async () => allBlocks((await fetchTemplate(request, kind)).template))
-			.toContainEqual(expect.objectContaining({ body: { type: 'typst_code', code: typed } }));
-
-		await page.reload();
-		await openPanels(page);
-		await item(page, `Typst-код · #text[${mark}]`).click();
-		await expect(code(page)).toHaveValue(typed);
 	});
 });
 
@@ -1532,7 +1402,7 @@ test('масштаб листа и выбор обеих копий сохран
 	await expect(props(page)).toBeHidden();
 	await expect(blocks(page)).toBeHidden();
 	await expect(image).toHaveAttribute('src', source!);
-	await page.waitForTimeout(500);
+	await expect(preview.locator('[aria-busy="true"]')).toHaveCount(0);
 	expect(previews).toBe(1);
 	expect(writes).toBe(0);
 });
@@ -1698,1928 +1568,6 @@ test.describe('сенсорный экран редактора', () => {
 		await expect(save).toBeHidden();
 		await expect(barcode).toHaveAttribute('aria-pressed', 'true');
 		expect(writes).toEqual([]);
-	});
-});
-
-test.describe('перемещение на листе', () => {
-	const kind = 'issue_act';
-	const figure = (page: Page) => page.getByRole('region', { name: 'Превью' }).getByRole('figure');
-	const save = (page: Page) => page.getByRole('button', { name: 'Сохранить', exact: true });
-	const shown = (page: Page, name: RegExp) => figure(page).getByRole('button', { name });
-	const shifted = (page: Page) => figure(page).getByRole('button', { pressed: true });
-	const barcode = (page: Page) => shown(page, /Штрихкод.*клиента/);
-	async function start(page: Page) {
-		const writes: Template[] = [];
-		page.on('request', (req) => {
-			if (req.method() === 'PUT' && req.url().endsWith('/document-templates/' + kind)) {
-				writes.push((req.postDataJSON() as { template: Template }).template);
-			}
-		});
-		await page.goto('/templates/' + kind);
-		await expect(barcode(page)).toBeVisible({ timeout: previewTimeout });
-		return writes;
-	}
-	async function position(target: Locator) {
-		await expect(target).toBeVisible();
-		return target.evaluate((button) => {
-			const rect = button.getBoundingClientRect();
-			const png = button.closest('figure')!.querySelector('img')!.getBoundingClientRect();
-			return {
-				x: ((rect.left - png.left) * 297) / png.width,
-				y: ((rect.top - png.top) * 210) / png.height
-			};
-		});
-	}
-	async function drag(page: Page, from: Locator, dx: number, dy: number) {
-		await from.scrollIntoViewIfNeeded();
-		const box = (await from.boundingBox())!;
-		const image = (await figure(page).first().getByRole('img').boundingBox())!;
-		const x = box.x + box.width / 2,
-			y = box.y + box.height / 2;
-		await page.mouse.move(x, y);
-		await page.mouse.down();
-		await page.mouse.move(x + (dx * image.width) / 297, y + (dy * image.height) / 210, {
-			steps: 5
-		});
-	}
-	test.afterEach(({ request }) => restoreStandard(request, kind));
-	test('отмена перемещения не меняет печать', async ({ page, request }) => {
-		const writes = await start(page);
-		const code = barcode(page);
-		const saveButton = save(page);
-		await code.click();
-		await page.keyboard.press('Shift+ArrowLeft');
-		await expect(saveButton).toBeEnabled();
-		await saveButton.click();
-		await expect(saveButton).toBeHidden();
-		const confirmed = await fetchTemplate(request, kind);
-		const saved = await position(code);
-		const render = async (format: 'png' | 'pdf') => {
-			const response = await request.get('/api/v1/documents/' + kind + '?format=' + format);
-			await expect(response).toBeOK();
-			return response.body();
-		};
-		const before = await render('png');
-		const pdf = await render('pdf');
-		await code.click();
-		await page.keyboard.press('Shift+ArrowLeft');
-		await expect(saveButton).toBeEnabled();
-		expect((await position(code)).x).toBeCloseTo(saved.x - 1, 1);
-		expect((await render('png')).equals(before)).toBe(true);
-		await page.keyboard.press('Escape');
-		await expect(saveButton).toBeHidden();
-		expect(await position(code)).toEqual(saved);
-		expect(await fetchTemplate(request, kind)).toEqual(confirmed);
-		expect(writes).toEqual([confirmed.template]);
-		expect((await render('png')).equals(before)).toBe(true);
-		expect((await render('pdf')).equals(pdf)).toBe(true);
-		const download = page.waitForEvent('download');
-		await fileMenu(page, 'Сохранить в файл…');
-		const savedFile = JSON.parse(
-			await readFile(await (await download).path(), 'utf8')
-		) as TemplateFile;
-		expect(savedFile.template).toEqual(confirmed.template);
-	});
-
-	test('act_file_preserves_layout', async ({ page, request }) => {
-		const logoPath = '/api/v1/settings/logo';
-		const png = Buffer.from(
-			'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
-			'base64'
-		);
-		expect((await request.put(logoPath, { data: png })).ok()).toBe(true);
-		try {
-			const client = uniq('Заказчик');
-			const order = await createOrder(request, { clientName: client });
-			const writes = await start(page);
-			const combo = page.getByRole('combobox', { name: 'Заказ для примера' });
-			const rendered = page.waitForRequest(
-				(r) => r.url().endsWith('/preview') && r.postDataJSON().order_id === order.id
-			);
-			await combo.fill(client);
-			await page.getByRole('option', { name: new RegExp('№ ' + order.id + '\\b') }).click();
-			await rendered;
-			const logo = shown(page, /Логотип.*клиента/);
-			const startY = (await position(logo)).y;
-			await logo.click();
-			await page.keyboard.press('Shift+ArrowDown');
-			await save(page).click();
-			await expect(save(page)).toBeHidden();
-			const confirmed = (await fetchTemplate(request, kind)).template;
-			expect((await position(logo)).y).toBeCloseTo(startY + 1, 1);
-			await logo.click();
-			await page.keyboard.press('ArrowDown');
-			await expect(save(page)).toBeEnabled();
-			expect((await position(logo)).y).toBeCloseTo(startY + 1.5, 1);
-			await fileMenu(page, 'Сохранить в файл…');
-			const question = page.getByRole('dialog', { name: 'Сохранить правку листа?' });
-			await expect(question).toBeVisible();
-			const download = page.waitForEvent('download');
-			await question.getByRole('button', { name: 'Отменить правку' }).click();
-			const path = await (await download).path();
-			const exported = JSON.parse(await readFile(path, 'utf8')) as TemplateFile;
-			expect(exported.format_version).toBe(7);
-			expect(exported.template).toEqual(confirmed);
-			expect(JSON.stringify(exported)).not.toContain(client);
-			expect(writes).toEqual([confirmed]);
-			const reset = page.getByRole('button', { name: 'Сбросить к стандартному' });
-			await reset.click();
-			await expect(reset).toBeDisabled();
-			await expect.poll(async () => (await fetchTemplate(request, kind)).custom).toBe(false);
-			const standard = await fetchTemplate(request, kind);
-			expect((await position(logo)).y).toBeCloseTo(startY, 1);
-			await pickFile(page, path);
-			await expect(save(page)).toBeEnabled();
-			expect((await position(logo)).y).toBeCloseTo(startY + 1, 1);
-			expect(await fetchTemplate(request, kind)).toEqual(standard);
-			await page.keyboard.press('Escape');
-			await expect(save(page)).toBeHidden();
-			expect((await position(logo)).y).toBeCloseTo(startY, 1);
-			await pickFile(page, path);
-			await expect(save(page)).toBeEnabled();
-			expect(writes).toEqual([confirmed, standard.template]);
-			await save(page).click();
-			await expect(save(page)).toBeHidden();
-			await page.reload();
-			expect((await position(logo)).y).toBeCloseTo(startY + 1, 1);
-			expect((await fetchTemplate(request, kind)).template).toEqual(confirmed);
-			expect(writes).toEqual([confirmed, standard.template, confirmed]);
-		} finally {
-			expect(
-				(
-					await request.delete(logoPath, { headers: { 'Content-Type': 'application/json' } })
-				).status()
-			).toBe(204);
-		}
-	});
-	test('мышь, быстрые стрелки, Shift, Esc и одна запись для обеих копий', async ({
-		page,
-		request
-	}) => {
-		const writes = await start(page);
-		const client = barcode(page);
-		const service = shown(page, /Штрихкод.*сервиса/);
-		const c = await position(client),
-			s = await position(service);
-		await client.click();
-		await page.keyboard.press('Shift+ArrowLeft');
-		await page.keyboard.press('ArrowLeft');
-		await page.keyboard.press('ArrowLeft');
-		await expect(save(page)).toBeEnabled();
-		expect((await position(client)).x).toBeCloseTo(c.x - 2, 1);
-		expect((await position(service)).x).toBeCloseTo(s.x - 2, 1);
-		await page.keyboard.press('ArrowRight');
-		await expect(save(page)).toBeEnabled();
-		expect((await position(client)).x).toBeCloseTo(c.x - 1.5, 1);
-		await page.keyboard.press('Escape');
-		await expect(save(page)).toBeHidden();
-		expect((await position(client)).x).toBeCloseTo(c.x, 1);
-		await drag(page, client, -5, 2);
-		await expect(figure(page).locator('svg rect')).toHaveCount(2);
-		await page.mouse.up();
-		await expect(save(page)).toBeEnabled();
-		const result = await position(client);
-		expect(Math.abs(result.x - c.x + 5)).toBeLessThan(0.35);
-		expect(Math.abs(result.y - c.y - 2)).toBeLessThan(0.35);
-		expect((await position(service)).x - s.x).toBeCloseTo(result.x - c.x, 1);
-		expect(writes).toHaveLength(0);
-		await save(page).click();
-		await expect(save(page)).toBeHidden();
-		await expect(shifted(page)).toHaveCount(2);
-		expect(writes).toHaveLength(1);
-		const picture = allBlocks(writes[0]!).find((b) => b.body.type === 'barcode')!.print!.picture!;
-		expect(picture.x_mm * 10).toBeCloseTo(Math.round(picture.x_mm * 10), 6);
-		await page.getByRole('button', { name: 'Отменить', exact: true }).click();
-		expect((await position(client)).x).toBeCloseTo(c.x, 1);
-		await page.getByRole('button', { name: 'Повторить', exact: true }).click();
-		await expect.poll(async () => (await fetchTemplate(request, kind)).template).toEqual(writes[0]);
-		await page.reload();
-		expect((await position(client)).x).toBeCloseTo(result.x, 1);
-	});
-	test('переход строки через скрытые, выбор всей таблицы и каретка', async ({ page }) => {
-		const writes = await start(page);
-		const source = shown(page, /Значение · Строка 9 · Выполненные работы.*клиента/);
-		await source.click();
-		await page.keyboard.press('ArrowUp');
-		await expect(save(page)).toBeEnabled();
-		await expect(shown(page, /Значение · Строка 6 · Выполненные работы/)).toHaveCount(2);
-		await expect(shifted(page)).toHaveCount(2);
-		await page.keyboard.press('Escape');
-		await expect(source).toBeVisible();
-		const old = await position(source);
-		await page.getByRole('button', { name: 'Вся таблица', exact: true }).click();
-		await page.keyboard.press('Shift+ArrowDown');
-		await expect(save(page)).toBeEnabled();
-		expect((await position(source)).y).toBeCloseTo(old.y + 1, 1);
-		await page.getByRole('button', { name: 'Свойства', exact: true }).click();
-		const input = props(page)
-			.getByRole('group', { name: 'Строка 9', exact: true })
-			.getByRole('textbox', { name: 'Название' });
-		await input.focus();
-		await input.press('End');
-		await input.press('ArrowLeft');
-		expect(await input.evaluate((e) => (e as HTMLInputElement).selectionStart)).toBe(
-			'Выполненные работы'.length - 1
-		);
-		await save(page).click();
-		await expect(save(page)).toBeHidden();
-		expect(writes).toHaveLength(1);
-		expect(writes[0]!.blocks[2]!.print?.before_mm).toBe(1);
-	});
-	async function oldHeader(request: APIRequestContext) {
-		const current = await fetchTemplate(request, kind);
-		const title = allBlocks(current.standard).find((b) => b.body.type === 'text')!;
-		const model: Template = {
-			...current.standard,
-			blocks: [
-				{
-					copies: 'both',
-					body: {
-						type: 'columns',
-						gap_mm: 6,
-						columns: [
-							[{ copies: 'both', body: title.body }],
-							[
-								{
-									copies: 'both',
-									body: {
-										type: 'barcode',
-										height_mm: 12,
-										align: 'right',
-										digits: true,
-										fill: false,
-										stretch: false
-									}
-								},
-								{ copies: 'both', body: { type: 'copy_label', align: 'right' } }
-							]
-						]
-					}
-				}
-			]
-		};
-		const stored = await request.put('/api/v1/document-templates/' + kind, {
-			data: { version: current.version, template: model }
-		});
-		await expect(stored).toBeOK();
-		return model;
-	}
-
-	const margins = (page: Page) => page.getByRole('region', { name: 'Отступы', exact: true });
-	const marginToggle = (page: Page) => page.getByRole('button', { name: 'Отступы', exact: true });
-	const sheetTop = (page: Page) => margins(page).getByRole('textbox', { name: 'Сверху' });
-
-	test('отступы листа и кода видны на двух копиях, печать меняется только по галочке', async ({
-		page,
-		request
-	}) => {
-		const writes = await start(page);
-		const toggle = marginToggle(page);
-		const panel = margins(page);
-		const code = barcode(page);
-		const service = shown(page, /Штрихкод.*сервиса/);
-		const first = await position(code),
-			second = await position(service);
-		const printout = async (format: 'png' | 'pdf') => {
-			const response = await request.get('/api/v1/documents/' + kind + '?format=' + format);
-			await expect(response).toBeOK();
-			return response.body();
-		};
-		const [png, pdf] = await Promise.all([printout('png'), printout('pdf')]);
-		await toggle.click();
-		await expect(toggle).toHaveAttribute('aria-expanded', 'true');
-		await expect(panel.getByRole('textbox')).toHaveCount(4);
-		await expect(figure(page).locator('svg .copy-boundary')).toHaveCount(2);
-		await toggle.click();
-		await expect(figure(page).locator('svg .copy-boundary')).toHaveCount(0);
-		await expect(save(page)).toBeHidden();
-		await code.click();
-		await toggle.click();
-		const x = panel.getByRole('textbox', { name: 'От левого края экземпляра' });
-		await expect(x).toHaveValue('78,5');
-		await x.fill('74,5');
-		await sheetTop(page).fill('7,5');
-		await expect(save(page)).toBeEnabled();
-		for (const [locator, where] of [
-			[code, first],
-			[service, second]
-		] as const) {
-			const draft = await position(locator);
-			expect(draft.x).toBeCloseTo(where.x - 4, 1);
-			expect(draft.y).toBeCloseTo(where.y + 1.5, 1);
-		}
-		expect((await printout('png')).equals(png)).toBe(true);
-		expect((await printout('pdf')).equals(pdf)).toBe(true);
-		expect(writes).toHaveLength(0);
-		await toggle.click();
-		await expect(panel).toBeHidden();
-		await expect(save(page)).toBeEnabled();
-		await save(page).click();
-		await expect(save(page)).toBeHidden();
-		expect(writes).toHaveLength(1);
-		expect(writes[0]!.page.margins_mm.top).toBe(7.5);
-		expect(allBlocks(writes[0]!).find((b) => b.body.type === 'barcode')?.print?.picture?.x_mm).toBe(
-			74.5
-		);
-		const changed = await printout('png');
-		expect(changed.equals(png)).toBe(false);
-		await page.reload();
-		expect((await position(code)).x).toBeCloseTo(first.x - 4, 1);
-		expect((await position(service)).y).toBeCloseTo(second.y + 1.5, 1);
-		await code.click();
-		await toggle.click();
-		await expect(sheetTop(page)).toHaveValue('7,5');
-		await expect(x).toHaveValue('74,5');
-		expect((await printout('png')).equals(changed)).toBe(true);
-		expect(writes).toHaveLength(1);
-	});
-
-	test('отступы без выделения на узком экране, ошибка, закрытие панели, Esc и подтверждение', async ({
-		page
-	}) => {
-		await page.setViewportSize({ width: 320, height: 680 });
-		const writes = await start(page);
-		const initial = await position(barcode(page));
-		const toggle = marginToggle(page);
-		await toggle.click();
-		const top = sheetTop(page);
-		await top.fill('8');
-		await expect(save(page)).toBeEnabled();
-		await top.fill('85');
-		await expect(save(page)).toBeDisabled();
-		await toggle.click();
-		await expect(save(page)).toBeDisabled();
-		await toggle.click();
-		await expect(top).toHaveValue('85');
-		await top.press('Escape');
-		await expect(save(page)).toBeHidden();
-		await expect(top).toHaveValue('6');
-		expect(await position(barcode(page))).toEqual(initial);
-		await top.fill('7,5');
-		await expect(save(page)).toBeEnabled();
-		expect(writes).toHaveLength(0);
-		await save(page).click();
-		await expect(save(page)).toBeHidden();
-		expect(writes).toHaveLength(1);
-		expect(writes[0]!.page.margins_mm.top).toBe(7.5);
-		await barcode(page).click();
-		await expect(margins(page).getByRole('textbox', { name: 'От верха участка' })).toBeVisible();
-		expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
-			320
-		);
-	});
-
-	test('отступы переживают отказ в автосохранении и ждут отдельного подтверждения', async ({
-		page
-	}) => {
-		const writes = await start(page);
-		const values = () => writes.map((t) => t.page.margins_mm.top);
-		await marginToggle(page).click();
-		await page.getByRole('button', { name: 'Свойства', exact: true }).click();
-		const top = sheetTop(page);
-		const gate = Promise.withResolvers<void>();
-		await page.route(
-			'**/api/v1/document-templates/' + kind,
-			async (route) => {
-				await gate.promise;
-				await route.fulfill({
-					status: 403,
-					json: { code: 'forbidden', message: 'Нет права', fields: [] }
-				});
-			},
-			{ times: 1 }
-		);
-		try {
-			await props(page).getByRole('textbox', { name: 'Сверху' }).fill('7');
-			await expect.poll(values).toEqual([7]);
-			await top.fill('8,5');
-			await expect(save(page)).toBeDisabled();
-			await page.getByRole('link', { name: 'Документы и реквизиты' }).first().click();
-			const dialog = page.getByRole('dialog', { name: 'Сохранить правку листа?' });
-			await dialog.getByRole('button', { name: 'Остаться' }).click();
-			await expect(dialog).toBeHidden();
-		} finally {
-			gate.resolve();
-		}
-		const retry = page.getByRole('button', { name: 'Повторить сохранение', exact: true });
-		await expect(retry).toBeVisible();
-		await expect(top).toHaveValue('8,5');
-		await expect(save(page)).toBeDisabled();
-		expect(values()).toEqual([7]);
-		await retry.click();
-		await expect(save(page)).toBeEnabled();
-		expect(values()).toEqual([7, 7]);
-		await expect(top).toHaveValue('8,5');
-		await save(page).click();
-		await expect(save(page)).toBeHidden();
-		expect(values()).toEqual([7, 7, 8.5]);
-	});
-
-	test('отступы штрихкода в прежней колонке не меняют раскладку', async ({ page, request }) => {
-		const old = await oldHeader(request);
-		const writes = await start(page);
-		const code = barcode(page);
-		const base = await position(code);
-		await code.click();
-		await marginToggle(page).click();
-		const group = margins(page).getByRole('group', { name: /Штрихкод.*колонка 2/ });
-		await expect(figure(page).locator('svg .column-boundary.active')).toHaveCount(2);
-		await group.getByRole('textbox', { name: 'Справа' }).fill('2');
-		await group.getByRole('textbox', { name: 'Перед блоком' }).fill('1,5');
-		await expect(save(page)).toBeEnabled();
-		expect((await position(code)).x).toBeCloseTo(base.x - 2, 1);
-		expect((await position(code)).y).toBeCloseTo(base.y + 1.5, 1);
-		expect(writes).toHaveLength(0);
-		await save(page).click();
-		await expect(save(page)).toBeHidden();
-		const expected = structuredClone(old);
-		const block = allBlocks(expected).find((b) => b.body.type === 'barcode')!;
-		block.print = { band: false, keep_next: false, right_mm: 2, before_mm: 1.5 };
-		expect(writes).toEqual([expected]);
-		await page.reload();
-		expect((await position(code)).x).toBeCloseTo(base.x - 2, 1);
-	});
-
-	test('в прежних колонках край текста и ввод отступов учитываются при следующем движении', async ({
-		page,
-		request
-	}) => {
-		const original = await oldHeader(request);
-		const writes = await start(page);
-		const title = shown(page, /Текст · .*сервиса/).first();
-		await drag(page, title, 2, -1.3);
-		await expect(figure(page).getByText('×', { exact: true })).toHaveCount(2);
-		await expect(page.getByText(/Опустите на/)).toBeVisible();
-		await page.mouse.up();
-		await expect(save(page)).toBeHidden();
-		const code = barcode(page);
-		await code.click();
-		await marginToggle(page).click();
-		const group = margins(page).getByRole('group', { name: /Штрихкод.*колонка 2/ });
-		const left = group.getByRole('textbox', { name: 'Слева' });
-		const right = group.getByRole('textbox', { name: 'Справа' });
-		await left.fill('2');
-		await right.fill('3');
-		await expect(save(page)).toBeEnabled();
-		const base = await position(code);
-		await code.click();
-		await page.keyboard.press('Shift+ArrowRight');
-		await expect(save(page)).toBeEnabled();
-		await expect(left).toHaveValue('2');
-		await expect(right).toHaveValue('2');
-		expect((await position(code)).x).toBeCloseTo(base.x + 1, 1);
-		await page.keyboard.press('Shift+ArrowLeft');
-		await expect(save(page)).toBeEnabled();
-		await expect(left).toHaveValue('2');
-		await expect(right).toHaveValue('3');
-		await page.keyboard.press('Escape');
-		await expect(save(page)).toBeHidden();
-		await expect(left).toHaveValue('0');
-		await expect(right).toHaveValue('0');
-		expect(writes).toEqual([]);
-		expect((await fetchTemplate(request, kind)).template).toEqual(original);
-	});
-	test('старая шапка показывает обе колонки и возвращает только отклонённое движение', async ({
-		page,
-		request
-	}) => {
-		await oldHeader(request);
-		const writes = await start(page);
-		const code = barcode(page);
-		const original = await position(code);
-		await drag(page, code, -50, -1);
-		await expect(figure(page).getByText('×', { exact: true })).toHaveCount(2);
-		await expect(figure(page).locator('svg .column-boundary')).toHaveCount(4);
-		await expect(page.getByText(/Опустите на .*колонке 2/)).toBeVisible();
-		await page.mouse.up();
-		await expect(page.getByText(/Возвращено предыдущее положение/)).toBeVisible();
-		await expect(figure(page).getByText('×', { exact: true })).toHaveCount(0);
-		await expect(save(page)).toBeHidden();
-		expect(await position(code)).toEqual(original);
-		await drag(page, code, -3, 1);
-		await expect(figure(page).getByText('✓', { exact: true })).toHaveCount(2);
-		await page.mouse.up();
-		await expect(save(page)).toBeEnabled();
-		const last = await position(code);
-		expect(last.x).toBeLessThan(original.x - 2);
-		await drag(page, code, -50, 0);
-		await expect(page.getByText(/Штрихкод не помещается в колонке 2/)).toBeVisible();
-		await page.mouse.up();
-		await expect(figure(page).getByText('×', { exact: true })).toHaveCount(0);
-		await expect(save(page)).toBeEnabled();
-		expect(await position(code)).toEqual(last);
-		expect(writes).toEqual([]);
-		await save(page).click();
-		await expect(save(page)).toBeHidden();
-		expect(writes).toHaveLength(1);
-		expect(writes[0]!.blocks[0]!.print?.band).toBeFalsy();
-		await page.reload();
-		expect(await position(code)).toEqual(last);
-	});
-	test('за границей, в защитном поле QR и после прерывания жеста', async ({ page, request }) => {
-		const { firm_links: links } = (await (await request.get('/api/v1/settings')).json()) as {
-			firm_links: { id: string; name: string; url: string; enabled: boolean }[];
-		};
-		const update = async (firm_links: typeof links) =>
-			expect((await request.patch('/api/v1/settings', { data: { firm_links } })).ok()).toBe(true);
-		await update(
-			links.map((l) =>
-				l.id === 'yandex_maps'
-					? { ...l, url: 'https://example.test/' + uniq('maps'), enabled: true }
-					: l
-			)
-		);
-		try {
-			const writes = await start(page);
-			const qr = shown(page, /QR-код.*клиента/);
-			await qr.click();
-			await page.keyboard.press('ArrowRight');
-			await expect(page.getByText(/выходит за границы экземпляра/)).toBeVisible();
-			await expect(save(page)).toBeHidden();
-			await expect(qr).toBeVisible();
-			await qr.click();
-			await page.keyboard.press('Shift+ArrowLeft');
-			await expect(save(page)).toBeEnabled();
-			const before = await position(qr);
-			await drag(page, qr, -8, 4);
-			await qr.dispatchEvent('pointercancel', { pointerId: 1 });
-			await page.mouse.up();
-			await expect(save(page)).toBeEnabled();
-			expect((await position(qr)).x).toBeCloseTo(before.x, 1);
-			await qr.click();
-			await page.keyboard.press('ArrowLeft');
-			await expect(page.getByText(/защитное поле QR-кода/)).toBeVisible();
-			await expect(save(page)).toBeEnabled();
-			await expect(page.getByText('Проверяю правку…')).toBeHidden();
-			expect(await position(qr)).toEqual(before);
-			await page.keyboard.press('ArrowRight');
-			await expect(save(page)).toBeEnabled();
-			expect((await position(qr)).x).toBeCloseTo(before.x + 0.5, 1);
-			expect(writes).toHaveLength(0);
-			await page.keyboard.press('Escape');
-		} finally {
-			await update(links);
-		}
-	});
-	test('перетаскивание в новый участок и защита его структуры в списке', async ({ page }) => {
-		const writes = await start(page);
-		const code = barcode(page);
-		await drag(page, code, -8, 36);
-		await page.mouse.up();
-		await expect(save(page)).toBeEnabled();
-		await expect(shifted(page)).toHaveCount(2);
-		expect(writes).toHaveLength(0);
-		await save(page).click();
-		await expect(save(page)).toBeHidden();
-		expect(writes).toHaveLength(1);
-		const model = writes[0]!;
-		expect(model.blocks.filter((b) => b.print?.band)).toHaveLength(2);
-		expect(allBlocks(model).filter((b) => b.body.type === 'barcode')).toHaveLength(1);
-		await openPanels(page);
-		await blocks(page).getByRole('button', { name: 'Действия: Штрихкод', exact: true }).click();
-		await expect(page.getByRole('menuitem', { name: 'Удалить' })).toBeVisible();
-		await expect(page.getByRole('menuitem', { name: /Вынести|Дублировать/ })).toHaveCount(0);
-		await page.keyboard.press('Escape');
-		await addBlock(page, 'Текст');
-		await expect.poll(() => writes.length).toBe(2);
-		const added = writes[1]!;
-		expect(added.blocks.some((b) => b.body.type === 'text' && b.body.text === 'Текст')).toBe(true);
-	});
-
-	test('несколько быстрых нажатий переносят строку и сохраняют её выбор до ответа', async ({
-		page
-	}) => {
-		const writes = await start(page);
-		const source = shown(page, /Значение · Строка 9 · Выполненные работы.*клиента/);
-		await source.click();
-		await page.keyboard.press('ArrowUp');
-		await page.keyboard.press('ArrowUp');
-		await page.keyboard.press('ArrowUp');
-		await expect(save(page)).toBeEnabled();
-		await expect(shown(page, /Значение · Строка 4 · Выполненные работы/)).toHaveCount(2);
-		await expect(shifted(page)).toHaveCount(2);
-		expect(writes).toHaveLength(0);
-		await save(page).click();
-		await expect(save(page)).toBeHidden();
-		expect(writes).toHaveLength(1);
-		const rows = writes[0]!.blocks[2]!.body;
-		expect(rows.type === 'fields' && rows.rows[3]?.label).toBe('Выполненные работы');
-		await page.getByRole('button', { name: 'Отменить', exact: true }).click();
-		await expect(source).toHaveAttribute('aria-pressed', 'true');
-	});
-	test('Esc во время жеста не создаёт черновик при отпускании мыши', async ({ page }) => {
-		const writes = await start(page);
-		const code = barcode(page);
-		const initial = await position(code);
-		await drag(page, code, -9, 1);
-		await expect(figure(page).locator('svg rect')).toHaveCount(2);
-		await page.keyboard.press('Escape');
-		await page.mouse.up();
-		await expect(figure(page).locator('svg rect')).toHaveCount(0);
-		await expect(save(page)).toHaveCount(0);
-		expect(await position(code)).toEqual(initial);
-		expect(writes).toHaveLength(0);
-	});
-	test('строка мышью переходит через две скрытые с линией вставки в каждой копии', async ({
-		page
-	}) => {
-		const writes = await start(page);
-		const source = shown(page, /Значение · Строка 9 · Выполненные работы.*клиента/);
-		const prior = shown(page, /Значение · Строка 6 · Серийный номер.*клиента/);
-		const from = await position(source);
-		const to = await position(prior);
-		await drag(page, source, 0, to.y - from.y);
-		await expect(figure(page).locator('svg line')).toHaveCount(2);
-		await page.mouse.up();
-		await expect(save(page)).toBeEnabled();
-		await expect(shown(page, /Значение · Строка 6 · Выполненные работы/)).toHaveCount(2);
-		await expect(shifted(page)).toHaveCount(2);
-		expect(writes).toHaveLength(0);
-		await save(page).click();
-		await expect(save(page)).toBeHidden();
-		expect(writes).toHaveLength(1);
-		const body = writes[0]!.blocks[2]!.body;
-		expect(body.type === 'fields' && body.rows.slice(5, 9).map((r) => r.label)).toEqual([
-			'Выполненные работы',
-			'Серийный номер',
-			'Исходный заказ',
-			'Решение по гарантии'
-		]);
-	});
-	test('перетаскивание заголовка за таблицу показывает линию и меняет порядок', async ({
-		page
-	}) => {
-		const writes = await start(page);
-		const heading = shown(page, /Текст · Акт выдачи.*клиента/);
-		const table = shown(page, /Значение · Строка 9 · Выполненные работы.*клиента/);
-		const dy = (await position(table)).y - (await position(heading)).y;
-		await drag(page, heading, 0, dy);
-		await expect(figure(page).locator('svg line')).toHaveCount(2);
-		await page.mouse.up();
-		await expect(save(page)).toBeEnabled();
-		expect((await position(heading)).y).toBeGreaterThan((await position(table)).y);
-		await expect(shifted(page)).toHaveCount(2);
-		expect(writes).toHaveLength(0);
-		await save(page).click();
-		await expect(save(page)).toBeHidden();
-		expect(writes[0]!.blocks[2]!.body.type).toBe('text');
-		expect(writes[0]!.blocks[1]!.body.type).toBe('fields');
-	});
-
-	test('серия в обратную сторону возвращает строку без записи, смена пути не теряет блок', async ({
-		page
-	}) => {
-		const writes = await start(page);
-		const source = shown(page, /Значение · Строка 9 · Выполненные работы.*клиента/);
-		await source.click();
-		for (const key of ['ArrowUp', 'ArrowDown'])
-			for (let i = 0; i < 3; i++) await page.keyboard.press(key);
-		await expect(save(page)).toBeEnabled();
-		await expect(source).toHaveAttribute('aria-pressed', 'true');
-		await save(page).click();
-		await expect(save(page)).toBeHidden();
-		expect(writes).toHaveLength(0);
-		const fault = shown(page, /Текст · Неисправность.*клиента/);
-		await fault.click();
-		await page.keyboard.press('ArrowUp');
-		await page.keyboard.press('ArrowUp');
-		await page.keyboard.press('ArrowRight');
-		await expect(save(page)).toBeEnabled();
-		await expect(fault).toHaveAttribute('aria-pressed', 'true');
-		await save(page).click();
-		await expect(save(page)).toBeHidden();
-		expect(writes).toHaveLength(1);
-		expect(writes[0]!.blocks[2]!.body).toMatchObject({
-			type: 'text',
-			text: expect.stringMatching(/^Неисправность/)
-		});
-		expect(writes[0]!.blocks[2]!.print?.left_mm).toBe(0.5);
-	});
-	test('первый сдвиг прежнего шаблона объясняет перенос экземпляра вправо и отменяется', async ({
-		page,
-		request
-	}) => {
-		const current = await fetchTemplate(request, kind);
-		const preset = current.presets.find((p) => p.name === 'Как в MyWork 2')!.template;
-		const response = await request.put('/api/v1/document-templates/' + kind, {
-			data: { version: current.version, template: preset }
-		});
-		expect(response.ok()).toBe(true);
-		const writes = await start(page);
-		const code = barcode(page);
-		const old = await position(code);
-		expect(old.x).toBeLessThan(148.5);
-		await code.click();
-		await page.keyboard.press('ArrowLeft');
-		await expect(save(page)).toBeEnabled();
-		const note = page.getByText(/Экземпляр клиента перенесён вправо/);
-		await expect(note).toBeVisible();
-		expect((await position(code)).x - old.x).toBeCloseTo(144, 1);
-		await page.keyboard.press('Escape');
-		await expect(save(page)).toBeHidden();
-		await expect(note).toHaveCount(0);
-		expect(await position(code)).toEqual(old);
-		expect(writes).toHaveLength(0);
-		expect((await fetchTemplate(request, kind)).template).toEqual(preset);
-	});
-	async function qrTemplate(request: APIRequestContext, adjust?: (model: Template) => void) {
-		const { template, version } = await fetchTemplate(request, kind);
-		const code = allBlocks(template).find((b) => b.body.type === 'qr')!;
-		if (code.body.type !== 'qr') throw Error();
-		code.body.link = 'https://example.test/repair';
-		adjust?.(template);
-		const next = await request.put('/api/v1/document-templates/' + kind, {
-			data: { template, version }
-		});
-		expect(next.ok(), await next.text()).toBe(true);
-		return template;
-	}
-	test('в одиночном акте выдачи QR занимает место скрытого штрихкода', async ({
-		page,
-		request
-	}) => {
-		await qrTemplate(request, (template) => {
-			template.layout = 'one_per_page';
-			allBlocks(template).find((b) => b.body.type === 'barcode')!.copies = 'service';
-		});
-		await page.goto('/templates/' + kind);
-		const qr = shown(page, /QR-код/);
-		const before = await position(qr);
-		await expect(shown(page, /Штрихкод/)).toHaveCount(0);
-		await qr.click();
-		for (let i = 0; i < 4; i++) await page.keyboard.press('Shift+ArrowLeft');
-		await expect(save(page)).toBeEnabled();
-		expect((await position(qr)).x).toBeCloseTo(before.x - 4, 1);
-		await save(page).click();
-		await expect(save(page)).toBeHidden();
-		const stored = allBlocks((await fetchTemplate(request, kind)).template);
-		expect(stored.find((b) => b.body.type === 'qr')?.print?.picture?.x_mm).toBe(117.5);
-		await page.reload();
-		expect((await position(qr)).x).toBeCloseTo(before.x - 4, 1);
-	});
-
-	const rightQr = (page: Page) => shown(page, /QR-код.*клиента/);
-	async function pressOn(page: Page, button: Locator, inset?: number) {
-		await button.scrollIntoViewIfNeeded();
-		const box = (await button.boundingBox())!;
-		const px = (await figure(page).first().getByRole('img').boundingBox())!.width / 297;
-		const x = box.x + box.width / 2,
-			y = box.y + (inset === undefined ? box.height / 2 : inset * px);
-		await page.mouse.move(x, y);
-		await page.mouse.down();
-		return (dx: number, dy: number) => page.mouse.move(x + dx * px, y + dy * px, { steps: 8 });
-	}
-
-	for (const mode of ['захват', 'движение', 'фокус'] as const)
-		test('другая цель и стрелка · ' + mode, async ({ page, request }) => {
-			await qrTemplate(request);
-			const writes = await start(page);
-			const code = barcode(page),
-				target = rightQr(page);
-			const before = await position(code),
-				qr = await position(target);
-			await code.click();
-			if (mode === 'фокус') {
-				await target.focus();
-				await page.keyboard.press('ArrowLeft');
-				await expect(target).toBeFocused();
-				await expect(save(page)).toHaveCount(0);
-			} else {
-				const move = await pressOn(page, target);
-				if (mode === 'движение') await move(0, 2);
-				await page.keyboard.press('ArrowLeft');
-				if (mode === 'захват') await move(0, 2);
-				await page.mouse.up();
-				await expect(save(page)).toBeEnabled();
-				expect((await position(target)).y).toBeGreaterThan(qr.y + 1.5);
-				await expect(target).toHaveAttribute('aria-pressed', 'true');
-			}
-			expect(await position(code)).toEqual(before);
-			expect(writes).toEqual([]);
-			await page.keyboard.press('Escape');
-		});
-	for (const mode of ['быстро', 'Shift', 'мышь'] as const)
-		test('подъём над шапкой расходует отступ · ' + mode, async ({ page }) => {
-			const writes = await start(page);
-			const title = shown(page, /Текст · Акт выдачи.*клиента/);
-			await title.click();
-			const shift = mode === 'Shift' ? 'Shift+' : '';
-			await page.keyboard.press(shift + 'ArrowDown');
-			await expect(save(page)).toBeEnabled();
-			if (mode === 'мышь') {
-				await drag(page, title, 0, -13);
-				await page.mouse.up();
-			} else {
-				await page.keyboard.press(shift + 'ArrowUp');
-				await page.keyboard.press('ArrowUp');
-			}
-			await expect(save(page)).toBeEnabled();
-			expect(writes).toHaveLength(0);
-			await save(page).click();
-			await expect(save(page)).toBeHidden();
-			expect(writes).toHaveLength(1);
-			expect(writes[0]!.blocks[0]!.body.type).toBe('text');
-			expect(writes[0]!.blocks[0]!.print?.before_mm ?? 0).toBe(0);
-		});
-	test('положение возле цифр штрихкода можно исправить без потери первого шага', async ({
-		page,
-		request
-	}) => {
-		await qrTemplate(request);
-		const writes = await start(page);
-		const qr = rightQr(page);
-		await qr.click();
-		await page.keyboard.press('Shift+ArrowLeft');
-		await expect(save(page)).toBeEnabled();
-		const statuses: number[] = [];
-		page.on('response', (r) => {
-			if (r.url().endsWith('/preview')) statuses.push(r.status());
-		});
-		const move = await pressOn(page, qr, 1);
-		await move(-4, 13);
-		await page.mouse.up();
-		await expect(page.getByText(/перекрывают друг друга/).first()).toBeVisible();
-		await expect(save(page)).toBeEnabled();
-		await expect(qr).toBeVisible();
-		for (let i = 0; i < 8; i++) await page.keyboard.press('Shift+ArrowDown');
-		await expect(save(page)).toBeEnabled();
-		expect(statuses).not.toContain(422);
-		await save(page).click();
-		await expect(save(page)).toBeHidden();
-		expect(writes).toHaveLength(1);
-		expect(allBlocks(writes[0]!).find((b) => b.body.type === 'qr')!.print!.picture).toMatchObject({
-			x_mm: 120.5,
-			y_mm: 8
-		});
-	});
-	function emptyBand(model: Template): Block {
-		const band = structuredClone(model.blocks[0]!);
-		if (band.body.type !== 'columns') throw Error();
-		band.body.columns = [[], []];
-		band.print!.gap_mm = 1.5;
-		return band;
-	}
-	test('отказ 422 возвращает последнюю правку только по новой карте', async ({ page, request }) => {
-		await qrTemplate(request, (model) => {
-			const extra = emptyBand(model);
-			const count = 200 - allBlocks(model).length;
-			for (let i = 0; i < count; i++) model.blocks.push(extra);
-		});
-		const writes = await start(page);
-		const qr = rightQr(page);
-		await qr.click();
-		await page.keyboard.press('Shift+ArrowLeft');
-		await expect(save(page)).toBeEnabled();
-		const prior = await position(qr);
-		const failed = page.waitForResponse((r) => r.url().endsWith('/preview') && r.status() === 422);
-		const statuses: number[] = [];
-		page.on('response', (r) => {
-			if (r.url().endsWith('/preview')) statuses.push(r.status());
-		});
-		await drag(page, qr, -8, 36);
-		await page.mouse.up();
-		await failed;
-		await expect(save(page)).toBeDisabled();
-		await expect.poll(() => statuses).toEqual([422, 200]);
-		await expect(qr).toHaveAttribute('aria-pressed', 'true');
-		expect(await position(qr)).toEqual(prior);
-		await expect(save(page)).toBeEnabled();
-		await page.keyboard.press('ArrowDown');
-		await expect(save(page)).toBeEnabled();
-		expect(writes).toEqual([]);
-		await save(page).click();
-		await expect(save(page)).toBeHidden();
-		expect(allBlocks(writes[0]!).find((b) => b.body.type === 'qr')!.print!.picture).toMatchObject({
-			x_mm: 120.5,
-			y_mm: 0.5
-		});
-	});
-	test('возврат QR в шапку убирает только временный участок', async ({ page, request }) => {
-		const initial = await qrTemplate(request, (model) => {
-			model.blocks.splice(4);
-			model.blocks[0]!.print!.before_mm = 3;
-			model.blocks.push(emptyBand(model));
-		});
-		const writes = await start(page);
-		const qr = rightQr(page);
-		const old = await position(qr);
-		const previews: Template[] = [];
-		page.on('request', (r) => {
-			if (r.url().endsWith('/preview'))
-				previews.push((r.postDataJSON() as { template: Template }).template);
-		});
-		for (let i = 0; i < 4; i++) {
-			const dy = i % 2 === 0 ? 36 : old.y - (await position(qr)).y - 1;
-			await drag(page, qr, 0, dy);
-			await page.mouse.up();
-			await expect(save(page)).toBeEnabled();
-			await expect(qr).toHaveAttribute('aria-pressed', 'true');
-			const result = previews.at(-1)!;
-			expect(result.blocks.length).toBe(initial.blocks.length + (i % 2 === 0 ? 1 : 0));
-			expect(result.blocks.at(-1)).toEqual(initial.blocks.at(-1));
-			if (i % 2 !== 0) expect(result).toEqual(initial);
-		}
-		await save(page).click();
-		await expect(save(page)).toBeHidden();
-		expect(writes).toEqual([]);
-	});
-	test('фокус по Tab не двигает выделенный ранее код и не теряется', async ({
-		page,
-		request,
-		browserName
-	}) => {
-		await qrTemplate(request);
-		const writes = await start(page);
-		const code = barcode(page);
-		await code.click();
-		await expect(code).toBeFocused();
-		// Как в print.spec.ts, WebKit на Mac включает кнопки в обход через Option+Tab.
-		const tab = browserName === 'webkit' && process.platform === 'darwin' ? 'Alt+Tab' : 'Tab';
-		await page.keyboard.press(tab);
-		const focused = figure(page).locator('button:focus');
-		await expect(focused).toHaveAttribute('aria-pressed', 'false');
-		const label = await focused.getAttribute('aria-label');
-		await page.keyboard.press('ArrowLeft');
-		await expect(focused).toHaveAttribute('aria-label', label!);
-		await expect(focused).toBeInViewport();
-		await expect(save(page)).toHaveCount(0);
-		await expect(code).toHaveAttribute('aria-pressed', 'true');
-		await page.keyboard.press('Enter');
-		await expect(focused).toHaveAttribute('aria-pressed', 'true');
-		await expect(code).toHaveAttribute('aria-pressed', 'false');
-		expect(writes).toEqual([]);
-	});
-	for (const mode of ['до запроса', 'после запроса', 'Остаться', 'Отменить правку'] as const)
-		test('поздний 422 и следующее действие · ' + mode, async ({ page, request }) => {
-			const initial = await qrTemplate(request, (model) => {
-				model.blocks.splice(4);
-				const extra = emptyBand(model);
-				const count = 200 - allBlocks(model).length;
-				for (let i = 0; i < count; i++) model.blocks.push(extra);
-			});
-			const writes = await start(page);
-			const ask = mode === 'Остаться' || mode === 'Отменить правку';
-			if (ask) await page.getByRole('button', { name: 'Блоки', exact: true }).click();
-			const qr = rightQr(page);
-			await qr.click();
-			await page.keyboard.press('ArrowDown');
-			await expect(save(page)).toBeEnabled();
-			const previous = await position(qr);
-			const statuses: number[] = [];
-			page.on('response', (r) => {
-				if (r.url().endsWith('/preview')) statuses.push(r.status());
-			});
-			const gate = Promise.withResolvers<void>();
-			let status = 0;
-			let count = 0;
-			await page.route(
-				'**/document-templates/' + kind + '/preview',
-				async (route) => {
-					const response = await route.fetch();
-					count = allBlocks(
-						(route.request().postDataJSON() as { template: Template }).template
-					).length;
-					status = response.status();
-					await gate.promise;
-					await route.fulfill({ response });
-				},
-				{ times: 1 }
-			);
-			const question = page.getByRole('dialog', { name: 'Сохранить правку листа?' });
-			try {
-				if (ask) {
-					await drag(page, qr, -8, 36);
-					await page.mouse.up();
-				} else {
-					for (let i = 0; i < 25; i++) await page.keyboard.press('Shift+ArrowDown');
-					if (mode === 'до запроса') await page.keyboard.press('ArrowRight');
-				}
-				await expect.poll(() => status).toBe(422);
-				expect(count).toBe(201);
-				if (mode === 'после запроса') await page.keyboard.press('ArrowRight');
-				if (ask) {
-					await blocks(page)
-						.getByRole('button', { name: /^Текст · Акт выдачи/ })
-						.first()
-						.click();
-					await expect(question).toBeVisible();
-				}
-				gate.resolve();
-				await expect.poll(() => statuses[0]).toBe(422);
-				if (ask) {
-					await expect(
-						question.getByRole('button', { name: 'Сохранить', exact: true })
-					).toBeDisabled();
-					await question.getByRole('button', { name: mode, exact: true }).click();
-					await expect(question).toBeHidden();
-				}
-				await expect.poll(() => statuses).toEqual([422, 200]);
-				expect(writes).toEqual([]);
-				if (mode === 'Отменить правку') {
-					await expect(save(page)).toBeHidden();
-					expect((await fetchTemplate(request, kind)).template).toEqual(initial);
-					await barcode(page).click();
-					await page.keyboard.press('ArrowLeft');
-				} else {
-					await expect(qr).toHaveAttribute('aria-pressed', 'true');
-					expect(await position(qr)).toEqual(previous);
-					await expect(save(page)).toBeEnabled();
-					await page.getByRole('button', { name: 'Сдвинуть вниз', exact: true }).click();
-				}
-				await expect(save(page)).toBeEnabled();
-				await save(page).click();
-				await expect(save(page)).toBeHidden();
-				expect(writes).toHaveLength(1);
-				const blocksAfter = allBlocks(writes[0]!);
-				expect(blocksAfter).toHaveLength(200);
-				const cancelled = mode === 'Отменить правку';
-				expect(blocksAfter.find((b) => b.body.type === 'qr')!.print!.picture).toMatchObject({
-					x_mm: 121.5,
-					y_mm: cancelled ? 0 : 1
-				});
-				expect(blocksAfter.find((b) => b.body.type === 'barcode')!.print!.picture!.x_mm).toBe(
-					cancelled ? 78 : 78.5
-				);
-			} finally {
-				gate.resolve();
-			}
-		});
-});
-
-test.describe('ввод на листе', () => {
-	const kind = 'intake_act';
-	const endpoint = '/api/v1/document-templates/' + kind;
-	const preview = (page: Page) => page.getByRole('region', { name: 'Превью' });
-	const pick = (page: Page, name: RegExp) =>
-		preview(page).getByRole('figure').getByRole('button', { name }).last();
-	const input = (page: Page) => preview(page).getByRole('textbox');
-	const save = (page: Page) =>
-		page.getByRole('main').getByRole('button', { name: 'Сохранить', exact: true });
-	const contract = (page: Page) => pick(page, /договор_приёма.*клиента/);
-	const heading = (page: Page) => pick(page, /Текст · Акт приёма.*клиента/);
-	const settings = async (request: APIRequestContext) =>
-		(await (await request.get('/api/v1/settings')).json()) as AppSettings;
-	async function setTerms(
-		request: APIRequestContext,
-		group: 'intake' | 'issue',
-		text: string,
-		formatted: boolean
-	) {
-		const current = await settings(request);
-		const field = `${group}_terms` as const;
-		const response = await request.patch('/api/v1/settings', {
-			data: {
-				[field]: text,
-				[`${field}_guard`]: {
-					expected: { text: current[field], formatted: current[`${field}_formatted`] },
-					formatted
-				}
-			}
-		});
-		expect(response.ok(), await response.text()).toBe(true);
-	}
-	async function start(page: Page) {
-		const writes: string[] = [];
-		page.on('request', (r) => {
-			if (r.method() === 'PUT' && r.url().endsWith(endpoint)) writes.push('PUT');
-			if (r.method() === 'PATCH' && r.url().endsWith('/api/v1/settings')) writes.push('PATCH');
-		});
-		await page.goto('/templates/' + kind);
-		return writes;
-	}
-	test.afterEach(({ request }) => restoreStandard(request, kind));
-
-	test('Esc в диалоге, меню файла и масштабе не отменяет черновик свойств', async ({ page }) => {
-		const writes = await start(page);
-		await heading(page).click();
-		await preview(page).getByRole('button', { name: 'Править на листе' }).click();
-		const field = props(page).getByRole('textbox', { name: 'Текст', exact: true });
-		const mine = uniq('Заголовок');
-		await field.fill(mine);
-		await page.getByRole('link', { name: 'Документы и реквизиты' }).first().click();
-		const question = page.getByRole('dialog', { name: 'Сохранить правку листа?' });
-		await question.getByRole('button', { name: 'Остаться' }).press('Escape');
-		await expect(question).toBeHidden();
-		await expect(field).toHaveValue(mine);
-		for (const menu of [
-			page.getByRole('button', { name: 'Файл', exact: true }),
-			preview(page).getByRole('combobox', { name: 'Масштаб' })
-		]) {
-			await menu.click();
-			await expect(menu).toHaveAttribute('aria-expanded', 'true');
-			await page.keyboard.press('Escape');
-			await expect(menu).toHaveAttribute('aria-expanded', 'false');
-			await expect(field).toHaveValue(mine);
-		}
-		await field.press('Escape');
-		await expect(save(page)).toBeHidden();
-		expect(writes).toEqual([]);
-	});
-	test('текст и оформление обеих копий подтверждаются вместе', async ({ page, request }) => {
-		const before = await fetchTemplate(request, kind);
-		const writes = await start(page);
-		await heading(page).dblclick();
-		const field = input(page);
-		await expect(field).toBeFocused();
-		await expect(field).toHaveValue('Акт приёма № {заказ.номер} от {документ.дата}');
-		await expect(preview(page).getByRole('img', { name: 'Результат подстановки' })).toBeVisible();
-		const text = uniq('Новый акт') + ' № {заказ.номер}';
-		await field.fill(text);
-		await field.press('ArrowLeft');
-		await expect(save(page)).toBeEnabled();
-		await expect(field).toBeFocused();
-		expect(await field.evaluate((e) => (e as HTMLTextAreaElement).selectionStart)).toBe(
-			text.length - 1
-		);
-		await expect(
-			preview(page).getByRole('figure').getByRole('button', { pressed: true })
-		).toHaveCount(2);
-		await page.getByRole('button', { name: 'Свойства', exact: true }).click();
-		await expect(props(page).getByRole('textbox', { name: 'Текст', exact: true })).toHaveValue(
-			text
-		);
-		const size = props(page).getByRole('textbox', { name: 'Размер, пт' });
-		await size.fill('12');
-		await props(page).getByRole('switch', { name: 'В рамке' }).click();
-		await props(page).getByRole('textbox', { name: 'Отступ перед блоком, мм' }).fill('1,5');
-		await size.fill('123');
-		await expect(save(page)).toBeDisabled();
-		await size.fill('12');
-		await expect(save(page)).toBeEnabled();
-		expect(writes).toEqual([]);
-		await save(page).click();
-		await expect(save(page)).toBeHidden();
-		expect(writes).toEqual(['PUT']);
-		const after = await fetchTemplate(request, kind);
-		expect(after.template.blocks).toContainEqual(
-			expect.objectContaining({
-				body: expect.objectContaining({ text, size_pt: 12, frame: false }),
-				print: expect.objectContaining({ before_mm: 1.5 })
-			})
-		);
-		await page.getByRole('button', { name: 'Отменить', exact: true }).click();
-		await expect
-			.poll(async () => (await fetchTemplate(request, kind)).template)
-			.toEqual(before.template);
-	});
-	test('общий договор после Enter и Esc отправляет только выбранную пару', async ({
-		page,
-		request
-	}) => {
-		const before = await settings(request);
-		try {
-			const writes = await start(page);
-			await contract(page).press('Enter');
-			const field = input(page);
-			await expect(field).toBeFocused();
-			await expect(field).toHaveValue(before.intake_terms);
-			await expect(page.getByText(/Текст подставляется в .*Акт приёма/)).toBeVisible();
-			await field.fill(uniq('Временный текст'));
-			await field.press('Escape');
-			await expect(save(page)).toBeHidden();
-			await contract(page).dblclick();
-			await expect(field).toHaveValue(before.intake_terms);
-			const mine = uniq('Условия');
-			await field.fill(mine);
-			await field.press('End');
-			await field.press('Enter');
-			await field.pressSequentially('2. Конец');
-			await expect(field).toHaveValue(mine + '\n2. Конец');
-			const back = page.getByRole('link', { name: 'Документы и реквизиты' }).first();
-			await back.click();
-			const dialog = page.getByRole('dialog', { name: 'Сохранить правку листа?' });
-			await dialog.getByRole('button', { name: 'Остаться' }).press('Escape');
-			await expect(dialog).toBeHidden();
-			await expect(field).toHaveValue(mine + '\n2. Конец');
-			await expect(save(page)).toBeEnabled();
-			expect(writes).toEqual([]);
-			const sent = page.waitForRequest((r) => r.method() === 'PATCH');
-			await save(page).click();
-			expect((await sent).postDataJSON()).toEqual({
-				intake_terms: mine + '\n2. Конец',
-				intake_terms_guard: {
-					expected: { text: before.intake_terms, formatted: before.intake_terms_formatted },
-					formatted: before.intake_terms_formatted
-				}
-			});
-			await expect(save(page)).toBeHidden();
-			await contract(page).press('Enter');
-			await expect(field).toHaveValue(mine + '\n2. Конец');
-			await field.press('Escape');
-			expect(writes).toEqual(['PATCH']);
-			expect((await settings(request)).issue_terms).toBe(before.issue_terms);
-		} finally {
-			await setTerms(request, 'intake', before.intake_terms, before.intake_terms_formatted);
-		}
-	});
-	test('замена выражения в свойствах после паузы меняет группу всех частей', async ({
-		page,
-		request
-	}) => {
-		const writes = await start(page);
-		await contract(page).click();
-		await page.getByRole('button', { name: 'Свойства', exact: true }).click();
-		const field = props(page).getByRole('textbox', { name: 'Текст', exact: true });
-		await field.fill('{фирма.');
-		await expect.poll(() => writes.length).toBe(1);
-		await field.pressSequentially('договор_выдачи}');
-		await expect.poll(() => writes.length).toBe(2);
-		const after = await fetchTemplate(request, kind);
-		expect(
-			after.template.blocks.filter((b) => b.print?.terms).map((b) => b.print!.terms!.group)
-		).toEqual(['issue', 'issue', 'issue']);
-		await pick(page, /договор_выдачи.*клиента/).press('Enter');
-		await expect(input(page)).toHaveAccessibleName('Условия выдачи');
-		await input(page).press('Escape');
-		expect(writes).toEqual(['PUT', 'PUT']);
-	});
-	test('после 403 в свойствах ввод доступен для копирования без автоматического PUT', async ({
-		page
-	}) => {
-		const writes = await start(page);
-		await heading(page).click();
-		await preview(page).getByRole('button', { name: 'Править на листе' }).click();
-		const mine = uniq('Заголовок') + ' {заказ.номер}';
-		await props(page).getByRole('textbox', { name: 'Текст', exact: true }).fill(mine);
-		await props(page).getByRole('textbox', { name: 'Размер, пт' }).fill('10');
-		await page.route('**/api/v1/auth/me', (route) => route.abort(), { times: 1 });
-		await page.route(
-			'**' + endpoint,
-			(route) =>
-				route.fulfill({
-					status: 403,
-					json: { code: 'forbidden', message: 'Нет права', fields: [] }
-				}),
-			{ times: 1 }
-		);
-		await save(page).click();
-		const recovery = page.getByRole('textbox', { name: 'Ваш ввод для копирования' });
-		await expect(recovery).toHaveValue(mine);
-		await expect(recovery).not.toBeEditable();
-		await recovery.focus();
-		await recovery.press('ControlOrMeta+a');
-		expect(await recovery.evaluate((el) => (el as HTMLTextAreaElement).selectionEnd)).toBe(
-			mine.length
-		);
-		await recovery.press('Escape');
-		await expect(recovery).toHaveValue(mine);
-		await expect(save(page)).toBeDisabled();
-		await page.getByRole('button', { name: 'Проверить права' }).click();
-		await expect(save(page)).toBeEnabled();
-		expect(writes).toEqual(['PUT']);
-		await save(page).click();
-		await expect(save(page)).toBeHidden();
-		expect(writes).toEqual(['PUT', 'PUT']);
-	});
-	test('исходник Typst с листа требует подтверждения после исправления диагностики', async ({
-		page,
-		request
-	}) => {
-		const before = await fetchTemplate(request, kind);
-		const template = {
-			...before.standard,
-			blocks: [{ copies: 'both', body: { type: 'typst_code', code: '#text[Блок]' } }]
-		};
-		expect(
-			(await request.put(endpoint, { data: { template, version: before.version } })).ok()
-		).toBe(true);
-		const writes = await start(page);
-		await pick(page, /Typst-код.*клиента/).dblclick();
-		const code = props(page).getByRole('textbox', { name: 'Typst-код' });
-		await expect(code).toBeFocused();
-		await expect(code).toHaveValue('#text[Блок]');
-		await code.fill('#unknownVar');
-		await expect(code).toHaveAttribute('aria-invalid', 'true');
-		await expect(save(page)).toBeDisabled();
-		await code.fill('#text[Проверено]');
-		await expect(save(page)).toBeEnabled();
-		await expect(code).not.toHaveAttribute('aria-invalid', 'true');
-		expect(writes).toEqual([]);
-		await save(page).click();
-		await expect(save(page)).toBeHidden();
-		expect(writes).toEqual(['PUT']);
-		expect((await fetchTemplate(request, kind)).template.blocks[0]!.body).toEqual({
-			type: 'typst_code',
-			code: '#text[Проверено]'
-		});
-	});
-
-	test('выражение на листе переживает скрытие, при пустом договоре приёма остаются все части выдачи', async ({
-		page,
-		request
-	}) => {
-		const before = await settings(request);
-		try {
-			const writes = await start(page);
-			await contract(page).click();
-			await preview(page).getByRole('button', { name: 'Изменить подстановку' }).click();
-			const field = input(page);
-			await expect(field).toHaveValue('{фирма.договор_приёма}');
-			await field.fill('');
-			await expect(save(page)).toBeEnabled();
-			await expect(field).toBeFocused();
-			await field.pressSequentially('{Фирма.Договор_Выдачи}');
-			await save(page).click();
-			await expect(save(page)).toBeHidden();
-			expect(writes).toEqual(['PUT']);
-			const template = (await fetchTemplate(request, kind)).template;
-			expect(
-				template.blocks.filter((b) => b.print?.terms).map((b) => b.print!.terms!.group)
-			).toEqual(['issue', 'issue', 'issue']);
-			await setTerms(request, 'intake', '', false);
-			await page.reload();
-			await expect(pick(page, /Условия обслуживания.*клиента/)).toBeVisible();
-			await expect(pick(page, /С комплектацией.*клиента/)).toBeVisible();
-			await pick(page, /Договор_Выдачи.*клиента/).press('Enter');
-			await expect(input(page)).toHaveValue(before.issue_terms);
-			await input(page).press('Escape');
-		} finally {
-			await setTerms(request, 'intake', before.intake_terms, before.intake_terms_formatted);
-		}
-	});
-
-	test('в ячейке с двумя договорами доступна только явная правка выбранной группы', async ({
-		page,
-		request
-	}) => {
-		const before = await settings(request);
-		const initial = await fetchTemplate(request, kind);
-		const first = uniq('Общие при приёме');
-		const second = uniq('Общие при выдаче');
-		const source = 'Приём {ФиРма.ДоГоВоР_ПРИЕМА}\nВыдача {фирма.договор_выдачи}';
-		try {
-			await setTerms(request, 'intake', first, true);
-			await setTerms(request, 'issue', second, false);
-			const template = {
-				...initial.template,
-				blocks: [
-					{
-						copies: 'both',
-						body: {
-							type: 'fields',
-							grid: true,
-							rows: [{ label: 'Договоры', value: source, hide_if_empty: false, bold: false }]
-						}
-					},
-					{ copies: 'both', body: { type: 'typst_code', code: '#text[Блок]' } }
-				]
-			};
-			expect(
-				(await request.put(endpoint, { data: { template, version: initial.version } })).ok()
-			).toBe(true);
-			const drafts: TermsDraft[] = [];
-			page.on('request', (r) => {
-				if (r.url().endsWith('/preview')) {
-					const draft = (r.postDataJSON() as { terms_draft?: TermsDraft }).terms_draft;
-					if (draft) drafts.push(draft);
-				}
-			});
-			const writes = await start(page);
-			const target = pick(page, /Значение.*Договоры.*клиента/);
-			await target.press('Enter');
-			await expect(input(page)).toHaveValue(source);
-			await expect(
-				preview(page).getByRole('button', { name: /Изменить общий договор/ })
-			).toHaveCount(2);
-			await input(page).press('Escape');
-			expect(drafts).toEqual([]);
-			await target.click();
-			await preview(page)
-				.getByRole('button', { name: /Изменить общий договор.*выдачи/ })
-				.click();
-			const field = props(page).getByRole('textbox', { name: 'Условия выдачи', exact: true });
-			await expect(field).toHaveValue(second);
-			await expect(page.getByText(/Свой код Typst.*договор/)).toBeVisible();
-			const next = uniq('Новый текст');
-			await field.fill(next);
-			await props(page)
-				.getByRole('switch', { name: /Условия выдачи с нумерацией/ })
-				.click();
-			await expect(save(page)).toBeEnabled();
-			expect(drafts.at(-1)).toEqual({ group: 'issue', value: { text: next, formatted: true } });
-			expect(drafts.every((d) => d.group === 'issue')).toBe(true);
-			expect(writes).toEqual([]);
-			await save(page).click();
-			await expect(save(page)).toBeHidden();
-			await expect(target).toBeVisible();
-			expect(writes).toEqual(['PATCH']);
-			const after = await settings(request);
-			expect(after.intake_terms).toBe(first);
-			expect(after.issue_terms).toBe(next);
-			expect(after.issue_terms_formatted).toBe(true);
-			expect((await fetchTemplate(request, kind)).template).toEqual(template);
-		} finally {
-			await setTerms(request, 'intake', before.intake_terms, before.intake_terms_formatted);
-			await setTerms(request, 'issue', before.issue_terms, before.issue_terms_formatted);
-		}
-	});
-
-	test('после пропавшего ответа PATCH возврат многострочного договора требует сравнения', async ({
-		page,
-		request
-	}) => {
-		const before = await settings(request);
-		try {
-			const original = '  <p>Первые</p>\r\nВторые\r\n';
-			await setTerms(request, 'intake', original, false);
-			const writes = await start(page);
-			await contract(page).press('Enter');
-			const field = input(page);
-			await expect(field).toHaveValue(original.replaceAll('\r', ''));
-			const mine = uniq('Новые') + '\n2. Вторая строка';
-			await field.fill(mine);
-			let lost = false;
-			await page.route('**/api/v1/settings', async (route) => {
-				if (lost || route.request().method() !== 'PATCH') return route.continue();
-				lost = true;
-				expect((await route.fetch()).ok()).toBe(true);
-				await route.abort('failed');
-			});
-			await save(page).click();
-			await expect.poll(async () => (await settings(request)).intake_terms).toBe(mine);
-			await expect(save(page)).toBeEnabled();
-			await expect(field).toHaveValue(mine);
-			await field.fill(original.replaceAll('\r', ''));
-			await save(page).click();
-			const compare = page.getByRole('button', { name: 'Сравнить версии' });
-			await compare.click();
-			const dialog = page.getByRole('dialog', { name: 'Сравнить версии' });
-			await expect(dialog.getByRole('textbox', { name: 'Сохранено в мастерской' })).toHaveValue(
-				mine
-			);
-			await dialog.getByRole('button', { name: 'Остаться' }).press('Escape');
-			await expect(field).toHaveValue(original.replaceAll('\r', ''));
-			await compare.click();
-			await dialog.getByRole('button', { name: 'Оставить моё' }).click();
-			await save(page).click();
-			await expect(save(page)).toBeHidden();
-			expect(writes).toEqual(['PATCH', 'PATCH', 'PATCH']);
-			expect((await settings(request)).intake_terms).toBe(original);
-		} finally {
-			await setTerms(request, 'intake', before.intake_terms, before.intake_terms_formatted);
-		}
-	});
-
-	test('значение из заказа не попадает в поле, экспорт и повтор после сбоя PUT', async ({
-		page,
-		request
-	}) => {
-		const client = uniq('Образцов');
-		const order = await createOrder(request, { clientName: client });
-		const writes = await start(page);
-		const combo = page.getByRole('combobox', { name: 'Заказ для примера' });
-		const rendered = page.waitForRequest(
-			(r) => r.url().endsWith('/preview') && r.postDataJSON().order_id === order.id
-		);
-		await combo.fill(client);
-		await page.getByRole('option', { name: new RegExp('№ ' + order.id + '\\b') }).click();
-		await rendered;
-		await pick(page, /Значение.*Клиент.*клиента/).dblclick();
-		const field = input(page);
-		await expect(field).toHaveValue('{клиент.фио}');
-		await expect(preview(page).getByRole('img', { name: 'Результат подстановки' })).toBeVisible();
-		const value = 'Получатель {клиент.фио}';
-		await field.fill(value);
-		await page.route('**' + endpoint, (r) => r.abort('failed'), { times: 1 });
-		await save(page).click();
-		await expect(save(page)).toBeEnabled();
-		await expect(field).toHaveValue(value);
-		await save(page).click();
-		await expect(save(page)).toBeHidden();
-		expect(writes).toEqual(['PUT', 'PUT']);
-		const stored = (await fetchTemplate(request, kind)).template;
-		expect(JSON.stringify(stored)).toContain(value);
-		expect(JSON.stringify(stored)).not.toContain(client);
-		const file = await request.get(endpoint + '/file');
-		expect(file.ok()).toBe(true);
-		expect(await file.text()).not.toContain(client);
-		expect(decodeURIComponent(page.url())).not.toContain(client);
-		expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain(client);
-	});
-	test('после 403 в предпросмотре договора повтор доступен целиком после проверки прав', async ({
-		page,
-		request
-	}) => {
-		const before = await settings(request);
-		const writes = await start(page);
-		await contract(page).press('Enter');
-		await expect(save(page)).toBeEnabled();
-		const mine = before.intake_terms + '\n' + uniq('Дополнение');
-		await page.route('**/api/v1/auth/me', (route) => route.abort(), { times: 1 });
-		await page.route(
-			'**/preview',
-			(route) =>
-				route.fulfill({
-					status: 403,
-					json: { code: 'forbidden', message: 'Нет права на изменение настроек', fields: [] }
-				}),
-			{ times: 1 }
-		);
-		await input(page).fill(mine);
-		const copy = page.getByRole('textbox', { name: 'Ваш ввод для копирования' });
-		await expect(copy).toHaveValue(mine);
-		await expect(copy).not.toBeEditable();
-		await expect(save(page)).toBeDisabled();
-		const retry = preview(page).getByRole('button', { name: 'Повторить', exact: true });
-		const access = page.getByRole('button', { name: 'Проверить права' });
-		await expect(access).toBeEnabled();
-		await expect.soft(retry).toBeDisabled({ timeout: 500 });
-		await access.click();
-		await expect(access).toBeHidden();
-		await expect(retry).toBeEnabled();
-		await expect(retry).toBeInViewport({ ratio: 0.99 });
-		await retry.click();
-		await expect(save(page)).toBeEnabled();
-		await expect(input(page)).toHaveValue(mine);
-		await input(page).press('Escape');
-		expect(writes).toEqual([]);
-	});
-	test('узкое окно и последний лист не теряют каретку договора и правой подписи при смене картинки', async ({
-		page,
-		request
-	}) => {
-		const client = uniq('Образцов');
-		const order = await createOrder(request, {
-			clientName: client,
-			malfunction: 'Неисправность '.repeat(450)
-		});
-		await page.setViewportSize({ width: 360, height: 720 });
-		const writes = await start(page);
-		const combo = page.getByRole('combobox', { name: 'Заказ для примера' });
-		const rendered = page.waitForRequest(
-			(r) => r.url().endsWith('/preview') && r.postDataJSON().order_id === order.id
-		);
-		await combo.fill(client);
-		await page.getByRole('option', { name: new RegExp('№ ' + order.id + '\\b') }).click();
-		await rendered;
-		await preview(page).getByRole('combobox', { name: 'Масштаб' }).click();
-		await page.getByRole('option', { name: '150 %', exact: true }).click();
-		const right = pick(page, /Подпись справа.*клиента/);
-		await right.press('Enter');
-		const field = input(page);
-		await expect(field).toBeFocused();
-		await expect(field).toHaveValue('Подпись исполнителя');
-		await expect(field).toBeInViewport({ ratio: 0.98 });
-		await field.fill('Ответственный');
-		await expect(save(page)).toBeEnabled();
-		await expect(field).toBeInViewport({ ratio: 0.98 });
-		await field.press('Escape');
-		await contract(page).press('Enter');
-		await expect(field).toBeFocused();
-		await expect(preview(page).getByRole('figure').nth(1)).toBeVisible();
-		const before = await field.inputValue();
-		await field.evaluate((el) => {
-			const input = el as HTMLTextAreaElement;
-			input.setSelectionRange(input.value.length, input.value.length);
-		});
-		await field.press('Enter');
-		await field.pressSequentially('Конец');
-		await expect(save(page)).toBeEnabled();
-		await expect(field).toBeFocused();
-		await expect(field).toHaveValue(before + '\nКонец');
-		await expect(field).toBeInViewport({ ratio: 0.96 });
-		const end = await field.evaluate((el) => {
-			const input = el as HTMLTextAreaElement;
-			return {
-				origin: input.selectionStart,
-				below: input.scrollHeight - input.scrollTop - input.clientHeight
-			};
-		});
-		expect(end.origin).toBe(before.length + 6);
-		expect(end.below).toBeLessThan(12);
-		expect(
-			await page.getByRole('main').evaluate((el) => el.scrollWidth - el.clientWidth)
-		).toBeLessThanOrEqual(1);
-		await field.press('Escape');
-		expect(writes).toEqual([]);
-	});
-
-	test('после 403 в предпросмотре оформление не подменяет исходник с листа', async ({ page }) => {
-		const writes = await start(page);
-		await heading(page).press('Enter');
-		const mine = uniq('Номер') + ' {заказ.номер}';
-		await input(page).fill(mine);
-		await expect(save(page)).toBeEnabled();
-		await page.getByRole('button', { name: 'Свойства', exact: true }).click();
-		await page.route('**/api/v1/auth/me', (route) => route.abort(), { times: 1 });
-		await page.route(
-			'**/preview',
-			(route) =>
-				route.fulfill({
-					status: 403,
-					json: { code: 'forbidden', message: 'Нет права', fields: [] }
-				}),
-			{ times: 1 }
-		);
-		await props(page).getByRole('switch', { name: 'Жирный' }).click();
-		const recovery = page.getByRole('textbox', { name: 'Ваш ввод для копирования' });
-		await expect(recovery).toHaveValue(mine);
-		await expect(recovery).not.toBeEditable();
-		await page.getByRole('button', { name: 'Проверить права' }).click();
-		await preview(page).getByRole('button', { name: 'Повторить', exact: true }).click();
-		await expect(input(page)).toHaveValue(mine);
-		await input(page).press('Escape');
-		await expect(recovery).toBeHidden();
-		expect(writes).toEqual([]);
-	});
-
-	test('переход к договору из изменённого выражения ждёт актуального списка бланков', async ({
-		page,
-		request
-	}) => {
-		const before = await settings(request);
-		const writes = await start(page);
-		await heading(page).press('Enter');
-		const expression = 'См. {фирма.договор_выдачи}';
-		await input(page).fill(expression);
-		await expect(save(page)).toBeEnabled();
-		await preview(page)
-			.getByRole('button', { name: /Изменить общий договор.*выдачи/ })
-			.click();
-		const question = page.getByRole('dialog', { name: 'Сохранить правку листа?' });
-		const gate = Promise.withResolvers<void>();
-		const path = '**/api/v1/document-terms';
-		await page.route(
-			path,
-			async (route) => {
-				await gate.promise;
-				await route.continue();
-			},
-			{ times: 1 }
-		);
-		try {
-			const pending = page.waitForRequest(path);
-			await question.getByRole('button', { name: 'Сохранить', exact: true }).click();
-			await pending;
-			await expect(question).toBeHidden();
-			await expect(save(page)).toBeDisabled();
-			expect(writes).toEqual(['PUT']);
-		} finally {
-			gate.resolve();
-		}
-		const field = props(page).getByRole('textbox', { name: 'Условия выдачи', exact: true });
-		await expect(field).toBeFocused();
-		await expect(field).toHaveValue(before.issue_terms);
-		await expect(page.getByText(/Текст подставляется в .*«Акт приёма»/)).toBeVisible();
-		await field.press('Escape');
-		expect(writes).toEqual(['PUT']);
-		expect(textsOf((await fetchTemplate(request, kind)).template)).toContain(expression);
-	});
-
-	test.describe('сохранность правки', () => {
-		test('Esc закрывает поверх листа карточку заказа и не прерывает ввод IME', async ({
-			page,
-			request
-		}) => {
-			const order = await createOrder(request, { model: uniq('Панель') });
-			const writes = await start(page);
-			await heading(page).press('Enter');
-			const field = input(page);
-			const mine = uniq('Надпись');
-			await field.fill(mine);
-			await expect(save(page)).toBeEnabled();
-			for (const composing of [{ isComposing: true }, { keyCode: 229 }]) {
-				await field.dispatchEvent('keydown', { key: 'Escape', ...composing });
-				await expect(field).toHaveValue(mine);
-			}
-			await page.keyboard.press((await mod(page)) + '+KeyF');
-			const palette = page.getByRole('dialog', { name: 'Найти или выполнить' });
-			await palette.getByRole('combobox').fill(String(order.id));
-			await expect(palette.getByRole('option').first()).toContainText('№ ' + order.id);
-			await page.keyboard.press('Enter');
-			await expect(palette).toBeHidden();
-			const panel = orderPanel(page, order.id);
-			await expect(panel).toBeVisible();
-			await panel.press('Escape');
-			await expect(panel).toBeHidden();
-			await expect(field).toHaveValue(mine);
-			await field.press('Escape');
-			await expect(save(page)).toBeHidden();
-			expect(writes).toEqual([]);
-		});
-
-		for (const inline of [false, true])
-			test(
-				'при наборе ссылки оформление сохраняет три связи ' + (inline ? 'на листе' : 'в свойствах'),
-				async ({ page, request }) => {
-					const writes = await start(page);
-					await contract(page).click();
-					if (inline)
-						await preview(page).getByRole('button', { name: 'Изменить подстановку' }).click();
-					await page.getByRole('button', { name: 'Свойства', exact: true }).click();
-					const field = inline
-						? input(page)
-						: props(page).getByRole('textbox', { name: 'Текст', exact: true });
-					await field.fill('{фирма.');
-					if (inline) await expect(save(page)).toBeEnabled();
-					else await expect.poll(() => writes.length).toBe(1);
-					await props(page).getByRole('switch', { name: 'Жирный', exact: true }).click();
-					if (inline) await expect(save(page)).toBeEnabled();
-					else await expect.poll(() => writes.length).toBe(2);
-					await field.press('End');
-					await field.pressSequentially('договор_выдачи}');
-					if (inline) {
-						await expect(save(page)).toBeEnabled();
-						expect(writes).toEqual([]);
-						await save(page).click();
-						await expect(save(page)).toBeHidden();
-						expect(writes).toEqual(['PUT']);
-					} else await expect.poll(() => writes.length).toBe(3);
-					const { template } = await fetchTemplate(request, kind);
-					expect(
-						template.blocks.filter((b) => b.print?.terms).map((b) => b.print!.terms!.group)
-					).toEqual(['issue', 'issue', 'issue']);
-				}
-			);
-
-		for (const mode of ['исходно без отступов', 'пустые настройки', 'явный ноль'] as const)
-			test(
-				'обратная правка не перемещает клиентскую копию и не делает PUT · ' + mode,
-				async ({ page, request }) => {
-					const current = await fetchTemplate(request, kind);
-					const template = current.presets.find((p) => p.name === 'Как в MyWork 2')!.template;
-					const block = template.blocks.find((b) => b.body.type === 'text' && !b.print)!;
-					if (block.body.type !== 'text') throw new Error('В образце нет заголовка');
-					block.body.text = 'Проба отступов';
-					if (mode !== 'исходно без отступов') block.print = { band: false, keep_next: false };
-					if (mode === 'явный ноль')
-						Object.assign(block.print!, { left_mm: 0, right_mm: 0, before_mm: 0 });
-					expect(
-						(await request.put(endpoint, { data: { template, version: current.version } })).ok()
-					).toBe(true);
-					const before = await fetchTemplate(request, kind);
-					const writes = await start(page);
-					const service = pick(page, /Текст · Проба отступов.*сервиса/);
-					const client = pick(page, /Текст · Проба отступов.*клиента/);
-					const x = () =>
-						client.evaluate(
-							(el) =>
-								el.getBoundingClientRect().left - el.closest('figure')!.getBoundingClientRect().left
-						);
-					const left = await x();
-					if (mode === 'исходно без отступов') {
-						await service.press('Enter');
-						await page.getByRole('button', { name: 'Свойства', exact: true }).click();
-						const field = props(page).getByRole('textbox', { name: 'Отступ перед блоком, мм' });
-						await field.fill('2,5');
-						await expect(save(page)).toBeEnabled();
-						await field.fill('');
-						await field.blur();
-						await expect(save(page)).toBeEnabled();
-						await page.getByRole('button', { name: 'Свойства', exact: true }).click();
-					} else {
-						await service.click();
-						await page.keyboard.press('ArrowDown');
-						await expect(save(page)).toBeEnabled();
-						await page.keyboard.press('ArrowUp');
-						await expect(save(page)).toBeEnabled();
-					}
-					await save(page).click();
-					await expect(save(page)).toBeHidden();
-					await expect.poll(x).toBeCloseTo(left, 1);
-					expect(writes).toEqual([]);
-					expect(await fetchTemplate(request, kind)).toEqual(before);
-				}
-			);
-
-		for (const inline of [true, false])
-			test(
-				'название строки и подпись сохраняют переносы ' + (inline ? 'на листе' : 'в свойствах'),
-				async ({ page, request }) => {
-					const { template, version } = await fetchTemplate(request, kind);
-					const label = 'Название\nстроки';
-					const right = 'Подпись\r\nисполнителя';
-					template.blocks = [
-						{
-							copies: 'both',
-							body: {
-								type: 'fields',
-								grid: true,
-								rows: [{ label, value: 'Описание', hide_if_empty: false, bold: false }]
-							}
-						},
-						{ copies: 'both', body: { type: 'signatures', left: 'Заказчик', right } }
-					];
-					expect((await request.put(endpoint, { data: { template, version } })).ok()).toBe(true);
-					const writes = await start(page);
-					for (const [region, name, source] of [
-						[/Название · Строка 1.*клиента/, 'Название', label],
-						[/Подпись справа.*клиента/, 'Справа', right.replaceAll('\r', '')]
-					] as const) {
-						await pick(page, region).press('Enter');
-						await expect(input(page)).toBeFocused();
-						if (!inline && !(await props(page).isVisible()))
-							await page.getByRole('button', { name: 'Свойства', exact: true }).click();
-						const field = inline
-							? input(page)
-							: props(page).getByRole('textbox', { name, exact: true });
-						await field.focus();
-						expect.soft(await field.inputValue()).toBe(source);
-						await field.press('End');
-						await field.evaluate((el) => {
-							const node = el as HTMLTextAreaElement;
-							node.setSelectionRange(node.value.length, node.value.length);
-						});
-						await page.keyboard.insertText('!');
-						await field.press('Enter');
-						await page.keyboard.insertText('Конец');
-						await expect(save(page)).toBeEnabled();
-						await expect(field).toBeFocused();
-						await save(page).click();
-						await expect(save(page)).toBeHidden();
-					}
-					const blocks = (await fetchTemplate(request, kind)).template.blocks;
-					expect(blocks[0]!.body).toMatchObject({ rows: [{ label: label + '!\nКонец' }] });
-					expect(blocks[1]!.body).toMatchObject({ right: 'Подпись\nисполнителя!\nКонец' });
-					expect(writes).toEqual(['PUT', 'PUT']);
-				}
-			);
-
-		for (const second of ['Новая подпись', ''])
-			test(
-				'403 оставляет доступными обе правки подписи · ' + (second ? 'текст' : 'очистка'),
-				async ({ page }) => {
-					const writes = await start(page);
-					await pick(page, /Подпись слева.*клиента/).press('Enter');
-					const first = uniq('Заказчик') + ' {клиент.фио}';
-					await input(page).fill(first);
-					await page.getByRole('button', { name: 'Свойства', exact: true }).click();
-					await props(page).getByRole('textbox', { name: 'Справа', exact: true }).fill(second);
-					await page.route('**/api/v1/auth/me', (r) => r.abort(), { times: 1 });
-					await page.route(
-						'**' + endpoint,
-						(r) =>
-							r.fulfill({
-								status: 403,
-								json: { code: 'forbidden', message: 'Нет права', fields: [] }
-							}),
-						{ times: 1 }
-					);
-					await save(page).click();
-					const copy = page.getByRole('textbox', { name: 'Ваш ввод для копирования' });
-					await expect(copy).toBeVisible();
-					await expect(copy).not.toBeEditable();
-					await copy.focus();
-					await expect(copy).toBeFocused();
-					expect(await copy.inputValue()).toContain(first);
-					if (second) expect(await copy.inputValue()).toContain(second);
-					await copy.press('Escape');
-					await expect(copy).toBeVisible();
-					await page.getByRole('button', { name: 'Проверить права' }).click();
-					await expect(input(page)).toHaveValue(first);
-					await input(page).press('Escape');
-					expect(writes).toEqual(['PUT']);
-				}
-			);
-
-		test('403 при автосохранении сохраняет для копирования оба поля обычных свойств', async ({
-			page,
-			request
-		}) => {
-			const writes = await start(page);
-			await pick(page, /Подпись слева.*клиента/).click();
-			await page.getByRole('button', { name: 'Свойства', exact: true }).click();
-			const left = props(page).getByRole('textbox', { name: 'Слева', exact: true });
-			const right = props(page).getByRole('textbox', { name: 'Справа', exact: true });
-			await expect(save(page)).toBeHidden();
-			await page.route('**/api/v1/auth/me', (r) => r.abort(), { times: 1 });
-			await page.route(
-				'**' + endpoint,
-				(r) =>
-					r.fulfill({
-						status: 403,
-						json: { code: 'forbidden', message: 'Нет права', fields: [] }
-					}),
-				{ times: 1 }
-			);
-			const first = uniq('Заказчик') + ' {клиент.фио}';
-			const second = uniq('Исполнитель');
-			await left.fill(first);
-			await right.fill(second);
-			const copy = page.getByRole('textbox', { name: 'Ваш ввод для копирования' });
-			await expect(copy).toHaveValue(first + '\n' + second);
-			await expect(copy).not.toBeEditable();
-			await copy.focus();
-			await expect(copy).toBeFocused();
-			await page.getByRole('button', { name: 'Проверить права' }).click();
-			await expect(copy).toBeHidden();
-			await expect(left).toHaveValue(first);
-			await expect(right).toHaveValue(second);
-			expect(writes).toEqual(['PUT']);
-			await page
-				.getByRole('button', { name: 'Повторить', exact: true })
-				.filter({ hasText: 'Повторить' })
-				.click();
-			await expect
-				.poll(
-					async () =>
-						(await fetchTemplate(request, kind)).template.blocks.find(
-							(b) => b.body.type === 'signatures'
-						)?.body
-				)
-				.toMatchObject({ left: first, right: second });
-			expect(writes).toEqual(['PUT', 'PUT']);
-		});
 	});
 });
 

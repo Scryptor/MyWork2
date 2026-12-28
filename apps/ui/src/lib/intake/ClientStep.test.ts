@@ -16,6 +16,7 @@ beforeEach(() => {
 	vi.spyOn(app, 'can').mockImplementation((p) => p === 'orders_edit');
 });
 afterEach(() => {
+	vi.useRealTimers();
 	vi.unstubAllGlobals();
 	vi.restoreAllMocks();
 });
@@ -344,12 +345,24 @@ it('при новой правке снимает старую подсказк�
 	expect(name).toHaveValue('Петров пЁТР');
 });
 
+function suggestionUser() {
+	vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+	return userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+}
+
+/** Время ожидания поиска идёт только после ввода, чтобы видеть отменённые запросы. */
+async function suggestions() {
+	await vi.advanceTimersByTimeAsync(300);
+	return screen.getAllByRole('option', hidden);
+}
+
 it('Ctrl+Enter из ФИО не подменяет нового клиента первым совпадением из справочника', async () => {
+	const user = suggestionUser();
 	server('name', 'семен');
 	render(Harness);
-	await userEvent.type(field('ФИО'), 'семен');
-	await screen.findAllByRole('option', hidden);
-	await userEvent.keyboard('{Control>}{Enter}{/Control}');
+	await user.type(field('ФИО'), 'семен');
+	await suggestions();
+	await user.keyboard('{Control>}{Enter}{/Control}');
 	expect(payload().new.full_name).toBe('Семен');
 });
 
@@ -358,56 +371,60 @@ it.each([
 	['8 900 12', '890012'],
 	['90012', '90012']
 ])('выделяет совпавшие цифры дополнительного телефона при вводе %s', async (input, q) => {
+	const user = suggestionUser();
 	server('phone', input.startsWith('+') ? '+' + q : q);
 	render(Harness);
-	await userEvent.type(field('Телефон'), input);
-	const row = (await screen.findAllByRole('option', hidden))[0]!;
+	await user.type(field('Телефон'), input);
+	const row = (await suggestions())[0]!;
 	expect(row).toHaveTextContent('+7 900 123-45-67 · Петров Семён');
 	expect(row.querySelector('mark')).toHaveTextContent('900 12');
 	expect(payload().new.phones[0].phone).toBe(q);
-	await userEvent.click(row);
+	await user.click(row);
 	expect(payload()).toEqual({ existing: 13 });
 });
 
 it('ищет ФИО без учёта регистра и ё, показывает основной телефон и выбирает стрелками', async () => {
+	const user = suggestionUser();
 	server('name', 'сем');
 	render(Harness);
-	await userEvent.type(field('ФИО'), 'сем');
-	const row = (await screen.findAllByRole('option', hidden))[0]!;
+	await user.type(field('ФИО'), 'сем');
+	const row = (await suggestions())[0]!;
 	expect(row).toHaveTextContent('Петров Семён · +7 911 222-33-44');
 	expect(row.querySelector('mark')).toHaveTextContent('Сем');
-	await waitFor(() => expect(field('ФИО')).toHaveAttribute('aria-activedescendant', row.id));
-	await userEvent.keyboard('{ArrowDown}');
+	expect(field('ФИО')).toHaveAttribute('aria-activedescendant', row.id);
+	await user.keyboard('{ArrowDown}');
 	expect(field('ФИО')).not.toHaveAttribute('aria-activedescendant', row.id);
-	await userEvent.keyboard('{ArrowUp}{Enter}');
+	await user.keyboard('{ArrowUp}{Enter}');
 	expect(payload()).toEqual({ existing: 13 });
 	expect(screen.queryByRole('button', { name: 'Отменить' })).toBeNull();
-	expect(saved.full_name).toBe('ПЕТРОВ СЕМЁН');
+	expect(screen.getByText('Петров Семён')).toBeVisible();
 });
 
 it('позволяет оставить введённые данные для нового клиента', async () => {
+	const user = suggestionUser();
 	server('name', 'семен');
 	render(Harness);
-	await userEvent.type(field('ФИО'), 'семен');
-	const rows = await screen.findAllByRole('option', hidden);
+	await user.type(field('ФИО'), 'семен');
+	const rows = await suggestions();
 	expect(rows[0]!.querySelector('mark')).toHaveTextContent('Семён');
-	await userEvent.click(rows.find((r) => r.textContent?.includes('Новый клиент'))!);
+	await user.click(rows.find((r) => r.textContent?.includes('Новый клиент'))!);
 	expect(screen.queryAllByRole('option', hidden)).toHaveLength(0);
-	await userEvent.tab();
+	await user.tab();
 	expect(payload().new.full_name).toBe('Семен');
 });
 
 it('не отправляет пустой код страны, закрывает устаревшие подсказки при редактировании', async () => {
+	const user = suggestionUser();
 	const fetch = server('phone', '89');
 	render(Harness);
 	const phone = field('Телефон');
-	await userEvent.type(phone, '8');
-	await new Promise((r) => setTimeout(r, 350));
+	await user.type(phone, '8');
+	await vi.advanceTimersByTimeAsync(300);
 	expect(fetch).not.toHaveBeenCalled();
-	await userEvent.type(phone, '9');
-	await screen.findAllByRole('option', hidden);
-	await userEvent.type(phone, '0');
-	await waitFor(() => expect(screen.queryAllByRole('option', hidden)).toHaveLength(0));
+	await user.type(phone, '9');
+	await suggestions();
+	await user.type(phone, '0');
+	expect(screen.queryAllByRole('option', hidden)).toHaveLength(0);
 });
 
 it.each([
@@ -427,22 +444,24 @@ it.each([
 });
 
 it('по фокусу на телефоне из черновика предлагает клиента первой попытки, даже если номер записан с 8', async () => {
+	const user = suggestionUser();
 	server('phone', '89001234567');
 	render(Harness, { phone: '89001234567' });
-	await userEvent.click(field('Телефон'));
-	const row = (await screen.findAllByRole('option', hidden))[0]!;
-	await userEvent.click(row);
+	await user.click(field('Телефон'));
+	const row = (await suggestions())[0]!;
+	await user.click(row);
 	expect(payload()).toEqual({ existing: 13 });
 });
 
 it('восстановленный выбор нового клиента не открывает список по фокусу, стрелка снова запрашивает поиск', async () => {
+	const user = suggestionUser();
 	const fetch = server('phone', '890012');
 	render(Harness, { phone: '890012', manual: true });
-	await userEvent.click(field('Телефон'));
-	await new Promise((r) => setTimeout(r, 350));
+	await user.click(field('Телефон'));
+	await vi.advanceTimersByTimeAsync(300);
 	expect(fetch).not.toHaveBeenCalled();
-	await userEvent.keyboard('{ArrowDown}');
-	expect((await screen.findAllByRole('option', hidden))[0]).toHaveTextContent('Петров Семён');
+	await user.keyboard('{ArrowDown}');
+	expect((await suggestions())[0]).toHaveTextContent('Петров Семён');
 });
 
 it.each([
@@ -452,6 +471,7 @@ it.each([
 	['+81901234567', '+81901234567'],
 	['+79001234567', '+7 900 123-45-67']
 ])('после возврата в поле сохраняет явный префикс поиска %s', async (query, shown) => {
+	const user = suggestionUser();
 	const record = client(7, {
 		phones: [
 			{
@@ -463,19 +483,19 @@ it.each([
 	server('phone', query, [record]);
 	render(Harness);
 	const phone = field('Телефон');
-	await userEvent.type(phone, query);
-	await screen.findAllByRole('option', hidden);
-	await userEvent.tab();
+	await user.type(phone, query);
+	await suggestions();
+	await user.tab();
 	expect(phone).toHaveValue(shown);
 	expect(payload().new.phones[0].phone).toBe(query.slice(1));
-	await userEvent.click(phone);
-	expect((await screen.findAllByRole('option', hidden))[0]).toHaveTextContent('Тестова Анна');
+	await user.click(phone);
+	expect((await suggestions())[0]).toHaveTextContent('Тестова Анна');
 });
 
 it('код в строке, отдельный выбор для второго телефона и полный номер в заказе', async () => {
+	const user = suggestionUser();
 	const fetch = server('phone', 'unused');
 	render(Harness, { defaultCountry: 'RU' });
-	const user = userEvent.setup();
 	const input = field('Телефон');
 	expect(screen.getByRole('button', { name: /Россия.*\+7/ })).toBeVisible();
 	expect(payload().new.phones).toHaveLength(0);
@@ -483,7 +503,8 @@ it('код в строке, отдельный выбор для второго 
 	await user.paste('+1 (202) 555-0143');
 	expect(input).toHaveValue('202 555-0143');
 	expect(payload().new.phones).toEqual([{ phone: '12025550143', country: 'US', note: '' }]);
-	await waitFor(() => expect(fetch).toHaveBeenCalled());
+	await vi.advanceTimersByTimeAsync(300);
+	expect(fetch).toHaveBeenCalledOnce();
 	expect(new URL(fetch.mock.calls.at(-1)![0], 'http://localhost').searchParams.get('q')).toBe(
 		'+12025550143'
 	);
@@ -494,16 +515,19 @@ it('код в строке, отдельный выбор для второго 
 });
 
 it('при открытии нового черновика на прежнем сервере не передаёт неизвестный параметр страны', async () => {
+	const user = suggestionUser();
 	const fetch = server('phone', 'unused');
 	const { rerender } = render(Harness, { defaultCountry: 'BY' });
 	const input = field('Телефон');
-	await userEvent.type(input, '290');
-	await waitFor(() => expect(fetch).toHaveBeenCalled());
+	await user.type(input, '290');
+	await vi.advanceTimersByTimeAsync(300);
+	expect(fetch).toHaveBeenCalledOnce();
 	expect(fetch.mock.calls.at(-1)![0]).toContain('country=BY');
 	fetch.mockClear();
 	await rerender({ defaultCountry: undefined });
-	await userEvent.type(input, '0');
-	await waitFor(() => expect(fetch).toHaveBeenCalled());
+	await user.type(input, '0');
+	await vi.advanceTimersByTimeAsync(300);
+	expect(fetch).toHaveBeenCalledOnce();
 	const query = new URL(fetch.mock.calls.at(-1)![0], 'http://localhost').searchParams;
 	expect(query.has('country')).toBe(false);
 	expect(screen.getByRole('button', { name: /Беларусь.*\+375/ })).toBeVisible();

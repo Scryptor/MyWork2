@@ -9,12 +9,19 @@ import Page from './+page.svelte';
 
 const cashBook = vi.hoisted(() => vi.fn());
 const cashOpening = vi.hoisted(() => vi.fn());
+const support = vi.hoisted(() => ({ opening: true, permissions: ['cash_view'] }));
 vi.mock('#lib/api/cash.js', () => ({ cashBook, cashOpening }));
 vi.mock('#lib/app/context.svelte.js', () => ({
 	app: {
-		me: { permissions: ['cash_view'] },
+		me: {
+			get permissions() {
+				return support.permissions;
+			}
+		},
 		cashSupported: true,
-		cashOpeningSupported: true,
+		get cashOpeningSupported() {
+			return support.opening;
+		},
 		settings: { timezone: 'Europe/Moscow' },
 		points: [],
 		activePoints: []
@@ -31,6 +38,8 @@ vi.mock('$app/state', async () => {
 	return { page: { url } };
 });
 beforeEach(async () => {
+	support.opening = true;
+	support.permissions = ['cash_view'];
 	await goto('/cash');
 	cashOpening.mockReset();
 });
@@ -96,6 +105,18 @@ const previous = {
 	method: null,
 	amount: 12345
 };
+
+it('на старом сервере виден остаток без кнопки и запросов расшифровки', async () => {
+	support.opening = false;
+	support.permissions.push('cash_manage');
+	await goto('/cash?p=all&period=custom&from=2026-12-01');
+	cashBook.mockReset().mockResolvedValue(emptyBook(10345));
+	render(Page, {}, { wrapper: Tooltip.Provider });
+	expect(await screen.findByText('На начало')).toBeVisible();
+	expect(screen.queryByRole('button', opening)).toBeNull();
+	expect(screen.getByRole('button', { name: 'Начальный остаток' })).toBeVisible();
+	expect(cashOpening).not.toHaveBeenCalled();
+});
 
 it('показывает остаток по всем способам при пустой выборке и подгружает операции по страницам', async () => {
 	await goto('/cash?p=0&period=custom&from=2026-12-01&to=2026-12-15&method=card&q=поиск');

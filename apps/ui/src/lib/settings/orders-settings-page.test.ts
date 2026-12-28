@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '#lib/api/client.js';
@@ -31,7 +31,7 @@ vi.mock('#lib/app/context.svelte.js', () => ({
 		get settings() {
 			return state.settings;
 		},
-		activePoints: [],
+		activePoints: [{ id: 5, name: 'Северная' }],
 		refreshCatalogs: state.refreshCatalogs
 	}
 }));
@@ -143,6 +143,44 @@ beforeEach(() => {
 		{ id: 7, display_name: 'Уволен', active: false }
 	]);
 	state.settings = { ...state.settings, default_warranty: '30 дней', default_master_user_id: null };
+});
+
+it('по умолчанию можно оставить точку пустой или сохранить выбранную действующую точку', async () => {
+	render(Page);
+	const point = screen.getByRole('combobox', { name: 'Точка по умолчанию' });
+	expect(point).toBeEnabled();
+	expect(point).toHaveTextContent('Не выбрана');
+	point.focus();
+	await userEvent.keyboard('{Enter}');
+	await screen.findAllByRole('option', { hidden: true });
+	expect(optionTexts()).toEqual(['Не выбрана', 'Северная']);
+	await userEvent.click(option('Северная'));
+	await waitFor(() =>
+		expect(api.updateSettings).toHaveBeenCalledWith({ default_service_point_id: 5 })
+	);
+});
+
+it('подсказка обязательных полей отличает бренд и модель от типа и неисправности', async () => {
+	render(Page);
+	const name = 'Проверять обязательные поля при приёме';
+	expect(screen.getByRole('switch', { name })).toBeEnabled();
+	await userEvent.click(screen.getByRole('button', { name: `Что такое «${name}»` }));
+	const hint = await screen.findByRole('dialog', { name });
+	expect(hint).toHaveTextContent('бренд и модель можно не заполнять');
+	expect(hint).toHaveTextContent('Тип устройства, неисправность');
+	await userEvent.keyboard('{Escape}');
+	await waitFor(() => expect(hint).not.toBeInTheDocument());
+});
+
+it('подсказка «Давно готов, дней» объясняет срок ожидания клиента до попадания в боковую панель', async () => {
+	render(Page);
+	const name = 'Давно готов, дней';
+	await userEvent.click(screen.getByRole('button', { name: `Что такое «${name}»` }));
+	const hint = await screen.findByRole('dialog', { name });
+	expect(hint).toHaveTextContent('статус вида «Готов»');
+	expect(hint).toHaveTextContent('«Давно готовы» в боковой панели');
+	await userEvent.click(within(hint).getByRole('button', { name: 'Понятно' }));
+	await waitFor(() => expect(hint).not.toBeInTheDocument());
 });
 
 describe('«Мастер по умолчанию»', () => {

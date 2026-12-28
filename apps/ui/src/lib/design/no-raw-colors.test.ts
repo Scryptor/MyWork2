@@ -1,11 +1,12 @@
 import { expect, it } from 'vitest';
-import { rawColors } from './source-scan.test-helper.js';
+import { rawColors, readSources } from './source-scan.test-helper.js';
 
-const files = import.meta.glob('/src/**/*.{svelte,css,ts}', {
-	query: '?raw',
-	import: 'default',
-	eager: true
-}) as Record<string, string>;
+const files = await readSources(
+	import.meta.glob<string>('/src/**/*.{svelte,css,ts}', {
+		query: '?raw',
+		import: 'default'
+	})
+);
 
 it('has no raw colors outside tokens.css', () => {
 	const checked = Object.entries(files).filter(

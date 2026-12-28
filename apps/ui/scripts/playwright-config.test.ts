@@ -1,5 +1,7 @@
+// @vitest-environment node
+import { readFileSync, readdirSync } from 'node:fs';
 import { afterEach, expect, test, vi } from 'vitest';
-import { ADMIN_PORTS, FRESH_PORTS, OWN_PORTS } from '../e2e/support/fresh.js';
+import { ADMIN_PORTS, FRESH_PORTS, OWN_PORTS, RESTART_PORTS } from '../e2e/support/fresh.js';
 
 afterEach(() => {
 	vi.unstubAllEnvs();
@@ -41,7 +43,9 @@ test.each([
 	}
 );
 
-async function config(project?: string) {
+async function config(project?: string, files?: string[]) {
+	vi.resetModules();
+	vi.stubEnv('MW_E2E_FILES', files && JSON.stringify(files));
 	vi.stubEnv('MW_E2E_PROJECT', project);
 	return (await import('../playwright.config.js')).default;
 }
@@ -53,6 +57,11 @@ const dedicated = [
 ];
 const browsers = ['chromium', 'webkit'] as const;
 
+test('порты всех баз различаются между файлами, движками и перезапускаемыми серверами', () => {
+	const ports = [4173, 4174, ...[...dedicated, RESTART_PORTS].flatMap((p) => Object.values(p))];
+	expect(new Set(ports).size).toBe(ports.length);
+});
+
 test.each(browsers)(
 	'в задании %s работают только общие серверы и серверы этого браузера',
 	async (browser) => {
@@ -63,24 +72,85 @@ test.each(browsers)(
 	}
 );
 
-test('локально доступны оба браузера, настройка печати задана только для адресов приёмки', async () => {
-	const { webServer, projects } = await config();
+test('без фильтра доступны оба браузера и все серверы, хранилище по умолчанию пустое', async () => {
+	const { webServer, projects, globalSetup } = await config();
 	expect([webServer].flat()).toHaveLength(2 + 2 * dedicated.length);
 	expect(projects?.map((p) => p.name)).toEqual(browsers);
-	for (const browser of browsers) {
-		const state = projects?.find((p) => p.name === browser)?.use?.storageState;
-		if (!state || typeof state === 'string') throw new Error('Нет настроек печати');
-		const ports = [
-			4173,
-			4174,
-			OWN_PORTS.partnerOrder[browser],
-			OWN_PORTS.phoneCountries[browser],
-			ADMIN_PORTS.mobile[browser]
-		];
-		expect(state.origins.map((o) => Number(new URL(o.origin).port)).sort()).toEqual(ports.sort());
-		for (const origin of state.origins) {
-			const item = origin.localStorage.find((entry) => entry.name === 'mw.print');
-			expect(JSON.parse(item!.value)).toEqual({ v: 1, onIntake: { act: false, sticker: false } });
+	expect(projects?.every((p) => !p.use?.storageState)).toBe(true);
+	expect(globalSetup).toBeTruthy();
+});
+
+async function selection(files: string[], browser?: string) {
+	const { webServer, globalSetup, testMatch } = await config(browser, files);
+	return {
+		ports: [webServer]
+			.flat()
+			.map((s) => Number(new URL(s!.url!).port))
+			.sort(),
+		globalSetup,
+		testMatch
+	};
+}
+
+test('при выборе кассы готовим только её базу, без сборки импорта', async () => {
+	const { ports, globalSetup, testMatch } = await selection(['cash.spec.ts'], 'webkit');
+	expect(ports).toEqual([ADMIN_PORTS.cash.webkit]);
+	expect(globalSetup).toBeUndefined();
+	expect(testMatch).toEqual(['**/cash.spec.ts']);
+});
+
+test.each(browsers)(
+	'у каждой группы редактора свой сервер, база с правами нужна только основной группе (%s)',
+	async (browser) => {
+		for (const [file, expected] of [
+			['template-editor.spec.ts', [4174, OWN_PORTS.templates[browser]]],
+			['template-movement.spec.ts', [OWN_PORTS.templateMovement[browser]]],
+			['template-input.spec.ts', [OWN_PORTS.templateInput[browser]]]
+		] as const) {
+			const { ports, globalSetup, testMatch } = await selection([file], browser);
+			expect(ports, file).toEqual(expected);
+			expect(testMatch, file).toEqual(['**/' + file]);
+			expect(globalSetup, file).toBeUndefined();
 		}
 	}
+);
+
+test('для смешанного набора доступны общие серверы, отдельные и фикстура импорта', async () => {
+	const { ports, globalSetup } = await selection([
+		'import.spec.ts',
+		'template-editor.spec.ts',
+		'orders.spec.ts'
+	]);
+	expect(ports).toEqual(
+		[
+			4173,
+			4174,
+			...Object.values(FRESH_PORTS.import),
+			...Object.values(FRESH_PORTS.importWithAdmin),
+			...Object.values(OWN_PORTS.templates)
+		].sort()
+	);
+	expect(globalSetup).toBeTruthy();
 });
+
+test('каждая прямая ссылка на сервер из выбранного файла обеспечена в обоих движках', async () => {
+	const origins = { ...FRESH_PORTS, ...ADMIN_PORTS, ...OWN_PORTS };
+	for (const file of readdirSync('e2e').filter((f) => f.endsWith('.spec.ts'))) {
+		const source = readFileSync('e2e/' + file, 'utf8');
+		const used = [...source.matchAll(/(?:(?:fresh|admin|own)Origin|templateTest)\('([a-zA-Z]+)'/g)];
+		if (!used.length && !source.includes(':4174')) continue;
+		const { ports } = await selection([file]);
+		for (const match of used) {
+			const key = match[1] as keyof typeof origins;
+			expect(ports, file).toEqual(expect.arrayContaining(Object.values(origins[key])));
+		}
+		if (source.includes(':4174')) expect(ports, file).toContain(4174);
+	}
+});
+
+test.each([[], ['../cash.spec.ts'], ['*.spec.ts'], ['missing.spec.ts']])(
+	'случайно пустая или неверная выборка не даёт ложного успеха',
+	async (...files: string[]) => {
+		await expect(config('chromium', files)).rejects.toThrow(/MW_E2E_FILES/);
+	}
+);

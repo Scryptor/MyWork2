@@ -1,3 +1,4 @@
+// @vitest-environment node
 import type { StockItem } from '$api/StockItem';
 import type { StockListQuery } from '$api/StockListQuery';
 import type { StockPage } from '$api/StockPage';

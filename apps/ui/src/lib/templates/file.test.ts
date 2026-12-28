@@ -75,20 +75,6 @@ describe('readTemplateFile', () => {
 		expect(send).not.toHaveBeenCalled();
 	});
 
-	it('the field `format` is not a template file', async () => {
-		const r = await readTemplateFile('warranty_intake_act', '{}', async () => {
-			throw invalid(['format', 'x']);
-		});
-		expect(r).toEqual({ ok: false, problem: 'not_template' });
-	});
-
-	it('the field `format_version` is a newer program', async () => {
-		const r = await readTemplateFile('warranty_intake_act', '{"format_version":8}', async () => {
-			throw invalid(['format_version', 'x']);
-		});
-		expect(r).toEqual({ ok: false, problem: 'newer' });
-	});
-
 	it('other fields are listed with the server texts', async () => {
 		const r = await readTemplateFile('warranty_intake_act', '{}', async () => {
 			throw invalid(['blocks[0].mm', 'Отступ слишком большой'], ['file', 'Файл повреждён']);

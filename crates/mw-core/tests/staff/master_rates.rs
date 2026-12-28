@@ -50,6 +50,33 @@ async fn future_rate_switches_without_restart_and_old_settings_preserve_history(
         );
         t.clock.advance(Duration::seconds(1));
         assert_eq!(core.settings().master_percent, 45);
+
+        // После перевода местного времени назад та же ставка снова запланирована.
+        // В настройках и в истории она должна вступить в силу в одну и ту же секунду.
+        let shifted = core
+            .update_settings(
+                &admin(),
+                SettingsPatch {
+                    timezone: Some("Europe/Kaliningrad".into()),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        assert_eq!(shifted.master_percent, 37);
+        for (elapsed, percent, active) in [(3599, 37, None), (1, 45, Some(future))] {
+            t.clock.advance(Duration::seconds(elapsed));
+            let history = core.master_rates(&admin(), None).await?;
+            assert_eq!(core.settings().master_percent, percent);
+            assert_eq!(
+                (history.current_percent, history.effective_at),
+                (percent, active)
+            );
+            assert_eq!(
+                (history.version, history.rates.as_slice()),
+                (1, h.rates.as_slice())
+            );
+        }
+
         let patch = |percent| SettingsPatch {
             master_percent: Some(percent),
             ..Default::default()

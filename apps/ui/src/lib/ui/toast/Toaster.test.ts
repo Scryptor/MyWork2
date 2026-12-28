@@ -119,6 +119,8 @@ describe('Toaster', () => {
 		toast.show({ message: 'Сохранено' });
 		await tick();
 		const region = screen.getByRole('status', { name: 'Уведомления' });
+		expect(region).toHaveAttribute('aria-live', 'polite');
+		expect(region).toHaveAttribute('aria-atomic', 'false');
 		expect(press(screen.getByText('Сохранено')).defaultPrevented).toBe(true);
 		expect(press(region).defaultPrevented).toBe(false);
 	});

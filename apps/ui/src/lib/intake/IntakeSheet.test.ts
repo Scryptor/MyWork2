@@ -23,6 +23,7 @@ vi.mock('$app/navigation', () => ({ afterNavigate: vi.fn() }));
 vi.mock('$app/state', () => ({ navigating: { to: null } }));
 
 afterEach(() => {
+	vi.useRealTimers();
 	intake.reset();
 	printSettings.set(DEFAULT_PRINT_SETTINGS);
 	localStorage.removeItem(INTAKE_DRAFT_KEY);
@@ -366,6 +367,16 @@ const samsung = {
 	sources: [{ name: 'Optus', date: '2026-12-15' }]
 };
 
+// Время поиска перематываем только там, где не ждём автоматического открытия окна bits-ui.
+function controlLookupTime() {
+	vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldClearNativeTimers: true });
+}
+
+async function enterSerial(value: string) {
+	await fireEvent.input(serialInput(), { target: { value } });
+	await vi.advanceTimersByTimeAsync(300);
+}
+
 function lookupResponse(lookup: (init: RequestInit) => Response | Promise<Response>) {
 	vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
 		if (url === tacEndpoint) return lookup(init);
@@ -397,6 +408,7 @@ it.each([true, false])(
 
 it('S/N отменяет запрос по TAC и не даёт опоздавшей подсказке изменить форму', async () => {
 	await openIntake(true, false, true, undefined, {}, { serialKind: true });
+	controlLookupTime();
 	const pending = Promise.withResolvers<Response>();
 	const requests: RequestInit[] = [];
 	lookupResponse((init) => {
@@ -405,24 +417,22 @@ it('S/N отменяет запрос по TAC и не даёт опоздавш
 	});
 	const sn = screen.getByRole('button', { name: 'S/N', pressed: false });
 	const imei = screen.getByRole('button', { name: 'IMEI', pressed: false });
-	await fireEvent.input(serialInput(), { target: { value: '01124500' } });
-	await waitFor(() => expect(requests).toHaveLength(1));
+	await enterSerial('01124500');
+	expect(requests).toHaveLength(1);
 	await fireEvent.click(sn);
 	expect(requests[0]?.signal?.aborted).toBe(true);
 	expect(sn).toHaveAttribute('aria-pressed', 'true');
 	expect(serialInput()).toHaveValue('01124500');
 	pending.resolve(Response.json({ devices: [samsung] }));
-	await fireEvent.input(serialInput(), { target: { value: '350040840000007' } });
-	await new Promise((resolve) => setTimeout(resolve, 300));
+	await enterSerial('350040840000007');
 	expect(requests).toHaveLength(1);
 	expect(screen.queryByRole('dialog', imeiInfo)).toBeNull();
 	expect(screen.queryByRole('button', { name: 'Проверьте контрольную цифру IMEI' })).toBeNull();
 	await fireEvent.click(imei);
+	await vi.advanceTimersByTimeAsync(300);
 	expect(sn).toHaveAttribute('aria-pressed', 'false');
 	expect(imei).toHaveAttribute('aria-pressed', 'true');
-	expect(
-		await screen.findByRole('button', { name: 'Проверьте контрольную цифру IMEI' })
-	).toBeVisible();
+	expect(screen.getByRole('button', { name: 'Проверьте контрольную цифру IMEI' })).toBeVisible();
 	expect(requests).toHaveLength(2);
 	await fireEvent.input(serialInput(), { target: { value: '' } });
 	expect(imei).toHaveAttribute('aria-pressed', 'true');
@@ -508,16 +518,18 @@ it('игнорирует опоздавший ответ при смене TAC �
 
 it('закрытие отменяет поиск, а новый черновик с тем же TAC не получит старую модель', async () => {
 	await openIntake();
+	controlLookupTime();
 	const pending = Promise.withResolvers<Response>();
 	const requests: RequestInit[] = [];
 	lookupResponse((init) => {
 		requests.push(init);
 		return requests.length === 1 ? pending.promise : Response.json({ devices: [samsung] });
 	});
-	await fireEvent.input(serialInput(), { target: { value: '35004084' } });
-	await waitFor(() => expect(requests).toHaveLength(1));
+	await enterSerial('35004084');
+	expect(requests).toHaveLength(1);
 	await fireEvent.click(screen.getByRole('button', { name: 'Закрыть' }));
-	await waitFor(() => expect(requests[0]?.signal?.aborted).toBe(true));
+	await vi.advanceTimersByTimeAsync(0);
+	expect(requests[0]?.signal?.aborted).toBe(true);
 	localStorage.setItem(
 		INTAKE_DRAFT_KEY,
 		JSON.stringify({
@@ -528,10 +540,12 @@ it('закрытие отменяет поиск, а новый черновик
 		})
 	);
 	intake.open();
-	const mark = await screen.findByRole('button', { name: 'Данные совпадают с IMEI' });
+	await tick();
+	await vi.advanceTimersByTimeAsync(300);
+	const mark = screen.getByRole('button', { name: 'Данные совпадают с IMEI' });
 	expect(requests).toHaveLength(2);
 	pending.resolve(Response.json({ devices: [{ ...samsung, model: 'Galaxy S24' }] }));
-	await new Promise((resolve) => setTimeout(resolve, 0));
+	await vi.advanceTimersByTimeAsync(0);
 	expect(serialInput()).toHaveValue('350040840000006');
 	expect(mark).toHaveAccessibleName('Данные совпадают с IMEI');
 	await fireEvent.click(mark);
@@ -540,13 +554,15 @@ it('закрытие отменяет поиск, а новый черновик
 
 it('когда сотрудник уже перешёл к другому полю, подсказка ждёт нажатия на значок', async () => {
 	await openIntake();
+	controlLookupTime();
 	lookupResponse(() => Response.json({ devices: [samsung] }));
 	const serial = serialInput();
 	serial.focus();
 	await fireEvent.input(serial, { target: { value: '35004084' } });
 	const password = screen.getByLabelText('Пароль');
 	password.focus();
-	const mark = await screen.findByRole('button', { name: 'Заполнить по IMEI' });
+	await vi.advanceTimersByTimeAsync(300);
+	const mark = screen.getByRole('button', { name: 'Заполнить по IMEI' });
 	expect(mark).toHaveAttribute('aria-expanded', 'false');
 	expect(password).toHaveFocus();
 	await fireEvent.click(mark);
@@ -555,12 +571,12 @@ it('когда сотрудник уже перешёл к другому пол
 
 it('со старым сервером оставляет обычное поле и не повторяет неподдерживаемый запрос', async () => {
 	await openIntake();
+	controlLookupTime();
 	const lookup = vi.fn(() => new Response(null, { status: 404 }));
 	lookupResponse(lookup);
-	await fireEvent.input(serialInput(), { target: { value: '35004084' } });
-	await waitFor(() => expect(lookup).toHaveBeenCalledTimes(1));
-	await fireEvent.input(serialInput(), { target: { value: '350168500000006' } });
-	await new Promise((resolve) => setTimeout(resolve, 300));
+	await enterSerial('35004084');
+	expect(lookup).toHaveBeenCalledTimes(1);
+	await enterSerial('350168500000006');
 	expect(lookup).toHaveBeenCalledTimes(1);
 	expect(screen.queryByRole('button', { name: 'Не удалось проверить IMEI' })).toBeNull();
 	expect(serialInput()).toHaveValue('350168500000006');
@@ -568,16 +584,18 @@ it('со старым сервером оставляет обычное пол�
 
 it('оставляет ручной приём при сетевом сбое, даёт повторить и отличает неизвестный код', async () => {
 	await openIntake();
+	controlLookupTime();
 	let offline = true;
 	lookupResponse(() => {
 		if (offline) throw new Error('Сеть отключена');
 		return Response.json({ devices: [] });
 	});
-	await fireEvent.input(serialInput(), { target: { value: '123456780000002' } });
-	await fireEvent.click(await screen.findByRole('button', { name: 'Не удалось проверить IMEI' }));
+	await enterSerial('123456780000002');
+	await fireEvent.click(screen.getByRole('button', { name: 'Не удалось проверить IMEI' }));
 	offline = false;
 	await fireEvent.click(screen.getByRole('button', { name: 'Повторить' }));
-	await fireEvent.click(await screen.findByRole('button', { name: 'Модель по IMEI не найдена' }));
+	await vi.advanceTimersByTimeAsync(300);
+	await fireEvent.click(screen.getByRole('button', { name: 'Модель по IMEI не найдена' }));
 	expect(screen.getByRole('dialog', imeiInfo)).toHaveTextContent('вручную');
 	expect(serialInput()).toHaveValue('123456780000002');
 });

@@ -62,6 +62,39 @@ const codeError = (diagnostics: CodeDiagnostic[]) =>
 	});
 
 describe('TemplatePreview: the errors of own code', () => {
+	it('при превышении срока показывает причину от сервера и строит исправленный код', async () => {
+		const { finish } = pngs();
+		const reason = 'Свой Typst-код строится дольше 5 секунд — проверьте циклы';
+		previewTemplate
+			.mockRejectedValueOnce(
+				new ApiError(422, 'validation', 'Проверьте введённые данные', {
+					code: 'validation',
+					message: 'Проверьте введённые данные',
+					fields: [{ field: 'template', code: 'code_timeout', message: reason }],
+					current_version: null,
+					permission: null,
+					retry_after_secs: null,
+					diagnostics: []
+				})
+			)
+			.mockResolvedValueOnce({ ...PAGES, pages: ['iVBORw0KGgo='] });
+		const { rerender } = render(TemplatePreview, {
+			kind: 'intake_act',
+			template: templateOf('intake_act', [code('#long_job()')]),
+			orderId: null
+		});
+		await vi.advanceTimersByTimeAsync(400);
+		expect(screen.getByRole('alert')).toHaveTextContent(reason);
+		expect(screen.queryByRole('img')).toBeNull();
+		const fixed = templateOf('intake_act', [code('#v("order.number")')]);
+		await rerender({ template: fixed });
+		await vi.advanceTimersByTimeAsync(400);
+		await finish(0);
+		expect(previewTemplate.mock.calls[1]![1].template).toEqual(fixed);
+		expect(screen.queryByRole('alert')).toBeNull();
+		expect(screen.getByRole('img', { name: 'Страница 1 из 1' })).toBeVisible();
+	});
+
 	it('повтор после обрыва показывает тот же шаблон без правки', async () => {
 		vi.useFakeTimers();
 		const revokeObjectURL = vi.fn();
@@ -608,7 +641,7 @@ it('фильтр экземпляра оставляет только допус
 	expect(props.onselect).toHaveBeenCalledWith(client, 1);
 });
 
-it('команды для выбранной части исчезают, если новый заказ её не печатает', async () => {
+it('масштаб не меняет образец, новый заказ убирает команды скрытой части', async () => {
 	const { finish } = pngs();
 	const props = interactive();
 	const actions = createRawSnippet(() => ({ render: () => '<button>Править на листе</button>' }));
@@ -622,6 +655,9 @@ it('команды для выбранной части исчезают, есл
 	);
 	await vi.advanceTimersByTimeAsync(400);
 	await finish(0);
+	await fireEvent.click(screen.getByRole('button', { name: 'Увеличить' }));
+	await vi.advanceTimersByTimeAsync(1000);
+	expect(previewTemplate).toHaveBeenCalledOnce();
 	expect(screen.getByRole('button', { name: 'Править на листе' })).toBeVisible();
 	await rerender({ orderId: 7 });
 	expect(screen.queryByRole('button', { name: 'Править на листе' })).toBeNull();

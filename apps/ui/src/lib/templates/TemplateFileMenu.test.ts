@@ -260,14 +260,49 @@ it('старый редактор принимает проверенную ст
 	expect(writes).toEqual([imported, template]);
 });
 
-it('файл больше 1 МиБ не читается и не отправляется', async () => {
-	const { editor, draft, load, writes } = openAct();
+it('ошибочные файлы не меняют шаблон и историю, после них можно открыть файл ровно 1 МиБ', async () => {
+	const { editor, draft, template, load, writes } = openAct();
+	for (const [payload, field, code, message] of [
+		[{ format: 'x' }, 'format', 'invalid', 'Это не файл шаблона MyWork'],
+		[
+			{ format: 'mwtemplate', format_version: 8, template },
+			'format_version',
+			'unsupported',
+			'Файл сделан в более новой версии программы'
+		]
+	] as const) {
+		importFile.mockRejectedValueOnce(
+			new ApiError(422, 'validation', 'Проверьте файл', {
+				code: 'validation',
+				message: 'Проверьте файл',
+				fields: [{ field, code, message: 'Ошибка формата' }],
+				current_version: null,
+				permission: null,
+				retry_after_secs: null,
+				diagnostics: []
+			})
+		);
+		await load(async () => JSON.stringify(payload));
+		await waitFor(() => expect(toast.items.at(-1)?.message).toBe(message));
+		expect(importFile.mock.lastCall?.[1]).toEqual(payload);
+		expect(draft.active).toBe(false);
+		expect(editor.template).toEqual(template);
+	}
+	expect(importFile).toHaveBeenCalledTimes(2);
 	const read = vi.fn(async () => '{}');
 	await load(read, 1_048_577);
 	expect(read).not.toHaveBeenCalled();
-	expect(importFile).not.toHaveBeenCalled();
+	expect(importFile).toHaveBeenCalledTimes(2);
 	expect(toast.items.at(-1)?.message).toContain('1 МиБ');
 	expect(draft.active).toBe(false);
+	const allowed = { ...template, font_size_pt: 13 };
+	importFile.mockResolvedValueOnce(allowed);
+	await load(async () => '{}'.padEnd(1_048_576), 1_048_576);
+	await waitFor(() => expect(draft.active).toBe(true));
+	expect(importFile).toHaveBeenCalledTimes(3);
+	expect(draft.template).toEqual(allowed);
+	draft.cancel();
+	expect(editor.template).toEqual(template);
 	expect(editor.canUndo).toBe(false);
 	expect(writes).toEqual([]);
 });

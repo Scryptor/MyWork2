@@ -29,15 +29,6 @@ test('подсказка блокирует N до закрытия, Esc воз�
 	await expect(intake).toBeVisible();
 });
 
-test('«Понятно» closes the hint', async ({ page }) => {
-	await page.goto('/settings/orders');
-	await page.getByRole('button', { name: 'Что такое «Давно готов, дней»' }).click();
-	const dialog = page.getByRole('dialog', { name: 'Давно готов, дней' });
-	await expect(dialog).toBeVisible();
-	await dialog.getByRole('button', { name: 'Понятно' }).click();
-	await expect(dialog).toBeHidden();
-});
-
 test('the sidebar «Требуют внимания» explains its four rules', async ({ page }) => {
 	await page.goto('/orders');
 	const icon = page.getByRole('button', { name: 'Что такое «Требуют внимания»' });

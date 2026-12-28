@@ -1,4 +1,5 @@
-import { expect, test, type APIRequest, type APIRequestContext } from '@playwright/test';
+import { expect, type APIRequest, type APIRequestContext } from '@playwright/test';
+import { test } from './support/intake';
 import type { LoginResponse } from '$api/LoginResponse';
 import type { OrderPage } from '$api/OrderPage';
 import type { StockItem } from '$api/StockItem';

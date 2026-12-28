@@ -1,7 +1,9 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import css from './tokens.css?raw';
 import report from '../reports/OrdersReport.svelte?raw';
 import { contrastRatio } from './contrast.js';
+import { readSources } from './source-scan.test-helper.js';
 import { STATUS_HUES } from './status-colors.js';
 import { ROW_REM } from '../ui/table/sizes.js';
 
@@ -191,12 +193,14 @@ describe('tokens: denser defaults (spec 3.3, 3.4, decision 48)', () => {
 	});
 });
 
-describe('tokens: sizes live only here', () => {
-	const files = import.meta.glob('/src/**/*.{svelte,css}', {
+const files = await readSources(
+	import.meta.glob<string>('/src/**/*.{svelte,css}', {
 		query: '?raw',
-		import: 'default',
-		eager: true
-	}) as Record<string, string>;
+		import: 'default'
+	})
+);
+
+describe('tokens: sizes live only here', () => {
 	const strip = (s: string) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/<!--[\s\S]*?-->/g, '');
 	const outside = Object.entries(files).filter(([p]) => p !== '/src/lib/design/tokens.css');
 

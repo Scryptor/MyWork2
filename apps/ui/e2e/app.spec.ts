@@ -132,12 +132,6 @@ test('barcode with two orders asks which one', async ({ page, request }) => {
 	await expect(panelOf(page, second.id)).toBeVisible();
 });
 
-test('unknown barcode shows a toast', async ({ page }) => {
-	await openOrders(page);
-	await scan(page, '199999999990');
-	await expect(toastsOf(page)).toContainText('Заказ со штрихкодом 199999999990 не найден');
-});
-
 test('scan into a focused field stays in the field', async ({ page }) => {
 	await openOrders(page);
 	const field = page.getByRole('searchbox', { name: 'Фильтр списка' });

@@ -298,9 +298,7 @@ it('при отказе копируются все изменённые исх�
 	for (const second of ['Новая строка', '']) {
 		const next = model(make(first, second));
 		const result = recoverText(next, [0], { part: 'signature_left', row: null }, second, old)!;
-		expect(result).toContain(first);
-		if (second) expect(result).toContain(second);
-		expect(result).not.toContain('Исполнитель');
+		expect(result).toBe(second ? first + '\n' + second : first);
 	}
 	const row = (label: string, value: string) => ({
 		label,

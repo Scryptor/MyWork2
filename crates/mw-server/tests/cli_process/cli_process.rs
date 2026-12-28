@@ -15,6 +15,7 @@ fn free_port() -> u16 {
 
 fn server_info(port: u16) -> Option<String> {
     let mut stream = TcpStream::connect(("127.0.0.1", port)).ok()?;
+    stream.set_read_timeout(Some(Duration::from_secs(2))).ok()?;
     stream
         .write_all(
             b"GET /api/v1/server-info HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n",
@@ -43,19 +44,43 @@ fn setup_required_with(extra: &[&str]) -> bool {
         .args(extra)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(Stdio::inherit())
         .spawn()
         .unwrap();
     let deadline = Instant::now() + Duration::from_secs(20);
     let info = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            panic!("сервер вышел до первого ответа: {status}");
+        }
         if let Some(text) = server_info(port) {
             break text;
         }
-        assert!(Instant::now() < deadline, "сервер не поднялся");
-        std::thread::sleep(Duration::from_millis(100));
+        if Instant::now() >= deadline {
+            child.kill().ok();
+            child.wait().unwrap();
+            panic!("сервер не поднялся");
+        }
+        std::thread::sleep(Duration::from_millis(25));
     };
+    // Дожидаемся ответа на настоящем порту, затем проверяем --exit-on-stdin-close.
+    assert!(
+        child.try_wait().unwrap().is_none(),
+        "сервер вышел до закрытия stdin"
+    );
     drop(child.stdin.take());
-    child.wait().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            assert!(status.success(), "сервер завершился с ошибкой: {status}");
+            break;
+        }
+        if Instant::now() >= deadline {
+            child.kill().ok();
+            child.wait().unwrap();
+            panic!("сервер не завершился после закрытия stdin");
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
     if info.contains("\"setup_required\":true") {
         true
     } else {
@@ -65,7 +90,7 @@ fn setup_required_with(extra: &[&str]) -> bool {
 }
 
 #[test]
-fn assume_setup_flag_marks_a_new_base_as_set_up() {
+fn assume_setup_flag_marks_a_new_base_as_set_up_and_server_exits_when_stdin_is_closed() {
     assert!(setup_required_with(&[]), "без флага база новая");
     assert!(!setup_required_with(&["--assume-setup"]));
 }

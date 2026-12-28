@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
+import { ru } from '#lib/i18n/ru.js';
 import { BLOCK_TYPES, CODE_MAX, newBlock, QR_LINK_MAX } from './defaults.js';
 
 describe('newBlock', () => {
@@ -20,11 +21,15 @@ describe('newBlock', () => {
 		]);
 	});
 
-	it('gives the exact starting value of each type, for both copies', () => {
+	it('создаёт каждый тип блока для обеих копий с подписями из словаря', () => {
+		const d = ru.templates.defaults;
+		for (const label of [d.text, d.fieldLabel, d.signatureLeft, d.signatureRight]) {
+			expect(label.trim()).not.toBe('');
+		}
 		const bodies = {
 			text: {
 				type: 'text',
-				text: 'Текст',
+				text: d.text,
 				size_pt: null,
 				bold: false,
 				align: 'left',
@@ -34,7 +39,7 @@ describe('newBlock', () => {
 			},
 			fields: {
 				type: 'fields',
-				rows: [{ label: 'Название', value: '', hide_if_empty: false, bold: false }],
+				rows: [{ label: d.fieldLabel, value: '', hide_if_empty: false, bold: false }],
 				grid: false
 			},
 			barcode: {
@@ -54,7 +59,7 @@ describe('newBlock', () => {
 				align: 'center'
 			},
 			pattern: { type: 'pattern', size_mm: 25, align: 'center' },
-			signatures: { type: 'signatures', left: 'Подпись сервиса', right: 'Подпись клиента' },
+			signatures: { type: 'signatures', left: d.signatureLeft, right: d.signatureRight },
 			separator: { type: 'separator' },
 			spacer: { type: 'spacer', mm: 4 },
 			columns: { type: 'columns', columns: [[], []], gap_mm: 6 },
@@ -80,8 +85,14 @@ describe('newBlock', () => {
 		expect(QR_LINK_MAX).toBe(500);
 	});
 
-	it('every call gives a fresh object', () => {
-		expect(newBlock('columns')).not.toBe(newBlock('columns'));
+	it('добавление в колонку одного блока не меняет другой блок и следующее создание', () => {
+		const first = newBlock('columns').body;
+		const second = newBlock('columns').body;
+		if (first.type !== 'columns' || second.type !== 'columns') throw Error('Ожидались колонки');
+		first.columns[0]!.push(newBlock('text'));
+		expect(first.columns[1]).toEqual([]);
+		expect(second.columns).toEqual([[], []]);
+		expect(newBlock('columns').body).toEqual(second);
 	});
 
 	it('does not make calibration marks: they belong to the calibration label only', () => {

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import type { ClientListQuery } from '$api/ClientListQuery';
 import type { ClientPage } from '$api/ClientPage';
 import { describe, expect, it, vi } from 'vitest';

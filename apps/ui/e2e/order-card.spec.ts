@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
+import { test } from './support/intake';
 import { parseDate } from '@internationalized/date';
 import type { ServicePoint } from '$api/ServicePoint';
 import {

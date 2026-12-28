@@ -1,3 +1,4 @@
+// @vitest-environment node
 import type { StockItem } from '$api/StockItem';
 import type { Snippet } from 'svelte';
 import { describe, expect, it } from 'vitest';

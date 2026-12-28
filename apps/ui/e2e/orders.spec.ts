@@ -52,7 +52,10 @@ test('quick filters and counts follow the server', async ({ page, request }) => 
 	await expect(chip(page, 'Готов')).toHaveAttribute('aria-pressed', 'true');
 	await expect(chip(page, 'В работе')).toHaveAttribute('aria-pressed', 'false');
 
+	await expect(chip(page, 'Диагностика')).toHaveAttribute('aria-pressed', 'false');
 	await chip(page, 'Диагностика').click({ modifiers: [await mod(page)] });
+	await expect(chip(page, 'Диагностика')).toHaveAttribute('aria-pressed', 'true');
+	await expect(chip(page, 'Готов')).toHaveAttribute('aria-pressed', 'true');
 	await expect(rowsOf(page, m)).toHaveCount(3);
 	await expect(page).toHaveURL(new RegExp(`chips=${ready}%2C${diag}|chips=${ready},${diag}`));
 

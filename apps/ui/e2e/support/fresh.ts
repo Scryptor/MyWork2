@@ -37,8 +37,10 @@ export const OWN_PORTS = {
 	masterRates: { chromium: 4198, webkit: 4199 },
 	/** `settings-logo.spec.ts`: the logo of the firm is uploaded and removed. */
 	logo: { chromium: 4179, webkit: 4180 },
-	/** `template-editor.spec.ts`: the templates of the documents are saved and put back, and stickers and acts are what every printing spec on 4173 renders. */
+	/** Редактор, перемещение и ввод меняют общие шаблоны, договоры и логотип мастерской. */
 	templates: { chromium: 4181, webkit: 4182 },
+	templateMovement: { chromium: 4218, webkit: 4219 },
+	templateInput: { chromium: 4220, webkit: 4221 },
 	/** `backups.spec.ts`: copies are made, restored (requested) and deleted in the data folder of the base. */
 	backups: { chromium: 4187, webkit: 4188 },
 	/** В `stock-map.spec.ts` свои стеллажи, ячейки и шаблоны. Порт 4190 WebKit запрещает. */

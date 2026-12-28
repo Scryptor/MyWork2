@@ -87,7 +87,10 @@ it('сохраняет обычный комплект приёмки на эт�
 describe('in a browser', () => {
 	it('explains printing through a PDF; no printers and no copies, no question to the program', () => {
 		render(Page);
-		expect(screen.getByText('Печать из браузера — через PDF')).toBeVisible();
+		expect(screen.getByRole('heading', { name: 'Печать' })).toBeVisible();
+		expect(screen.getByText('Только на этом компьютере')).toBeVisible();
+		expect(screen.getByText(ru.print.browserTitle)).toBeVisible();
+		expect(screen.getByText(ru.print.browserText)).toHaveTextContent(/PDF/i);
 		expect(screen.queryByRole('combobox', { name: 'Принтер актов' })).toBeNull();
 		expect(screen.queryByRole('combobox', { name: 'Принтер наклеек' })).toBeNull();
 		expect(screen.queryByRole('textbox', { name: 'Копий акта' })).toBeNull();
@@ -151,11 +154,13 @@ describe('in a browser', () => {
 		expect(textbox('Высота, мм')).toHaveAccessibleDescription(/От 15 до 200 мм/);
 		expect(textbox('Высота, мм')).toHaveAttribute('aria-invalid', 'true');
 		expect(printSettings.labelMm).toEqual([70.5, 40]);
+		expect(JSON.parse(localStorage.getItem(PRINT_KEY)!).labelMm).toEqual([70.5, 40]);
 
 		await userEvent.clear(textbox('Высота, мм'));
 		await userEvent.type(textbox('Высота, мм'), '50');
 		expect(textbox('Высота, мм')).not.toHaveAttribute('aria-invalid');
 		expect(printSettings.labelMm).toEqual([70.5, 50]);
+		expect(JSON.parse(localStorage.getItem(PRINT_KEY)!).labelMm).toEqual([70.5, 50]);
 	});
 
 	it('a saved size not of the list opens as «Свой»', () => {
@@ -201,7 +206,8 @@ describe('in the program', () => {
 
 	it('the printers of this computer, «Принтер по умолчанию» first; no word about the browser', async () => {
 		render(Page);
-		expect(screen.queryByText('Печать из браузера — через PDF')).toBeNull();
+		expect(screen.queryByText(ru.print.browserTitle)).toBeNull();
+		expect(screen.queryByText(ru.print.browserText)).toBeNull();
 		await waitFor(() => expect(platform.listPrinters).toHaveBeenCalledOnce());
 		const box = screen.getByRole('combobox', { name: 'Принтер актов' });
 		expect(box).toHaveTextContent('Принтер по умолчанию');

@@ -1,16 +1,19 @@
+// @vitest-environment node
 import { expect, it } from 'vitest';
-import { stripComments, windowWidthReads } from './source-scan.test-helper.js';
+import { readSources, stripComments, windowWidthReads } from './source-scan.test-helper.js';
 
-const styles = import.meta.glob('/src/**/*.{svelte,css}', {
-	query: '?raw',
-	import: 'default',
-	eager: true
-}) as Record<string, string>;
-const scripts = import.meta.glob('/src/**/*.{svelte,ts}', {
-	query: '?raw',
-	import: 'default',
-	eager: true
-}) as Record<string, string>;
+const styles = await readSources(
+	import.meta.glob<string>('/src/**/*.{svelte,css}', {
+		query: '?raw',
+		import: 'default'
+	})
+);
+const scripts = await readSources(
+	import.meta.glob<string>('/src/**/*.{svelte,ts}', {
+		query: '?raw',
+		import: 'default'
+	})
+);
 
 // The layout follows the UI scale: widths come from `display` and `[data-width]`, never from the window.
 it('has no width media queries in styles', () => {

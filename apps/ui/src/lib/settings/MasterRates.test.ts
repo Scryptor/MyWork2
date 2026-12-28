@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { MasterRateHistory } from '$api/MasterRateHistory';
 import { ApiError } from '#lib/api/client.js';
 import { serverClock } from '#lib/api/server-clock.svelte.js';
+import { clockAt, schedule } from './master-rates.test-helper.js';
 import General from './MasterRatesHarness.test-helper.svelte';
 import Page from './UsersPageHarness.test-helper.svelte';
 vi.mock('#lib/api/users.js', () => ({
@@ -122,6 +123,7 @@ it('у отключённого мастера можно отменить ис�
 	});
 });
 it('следит за общей ставкой при пустой личной истории, сохраняя личную версию', async () => {
+	clockAt();
 	const due = '2027-01-01T00:00:00';
 	const general = {
 		...history,
@@ -141,7 +143,8 @@ it('следит за общей ставкой при пустой личной
 	await fireEvent.input(input, { target: { value: '58' } });
 	personal = { ...personal, now: due, current_percent: 33, general_percent: 33, effective_at: due };
 	serverClock.sync(due);
-	expect(await dialog.findByText('Сейчас · 33 %', {}, { timeout: 3000 })).toBeVisible();
+	await vi.advanceTimersByTimeAsync(1000);
+	expect(dialog.getByText('Сейчас · 33 %')).toBeVisible();
 	expect(input).toHaveValue('58');
 	api.changeMasterRate.mockResolvedValue({ ...personal, current_percent: 58 });
 	await fireEvent.click(button('Сохранить ставку'));
@@ -195,6 +198,7 @@ it.each([3, 4])(
 	}
 );
 it.each([3, 4])('при наступлении даты сверяет версию %i и сохраняет черновик', async (version) => {
+	clockAt();
 	const dialog = await openRates();
 	const input = await dialog.findByRole('textbox', { name: 'Процент' });
 	await fireEvent.input(input, { target: { value: '19' } });
@@ -207,14 +211,13 @@ it.each([3, 4])('при наступлении даты сверяет верс�
 		effective_at: due
 	});
 	serverClock.sync(due);
+	await vi.advanceTimersByTimeAsync(1000);
 	if (version === history.version) {
-		expect(await dialog.findByText('Сейчас · 50 %', {}, { timeout: 3000 })).toBeVisible();
+		expect(dialog.getByText('Сейчас · 50 %')).toBeVisible();
 		expect(dialog.queryByText('Запланировано')).toBeNull();
 		expect(button('Сохранить ставку')).toBeEnabled();
 	} else {
-		expect(await dialog.findByRole('alert', {}, { timeout: 3000 })).toHaveTextContent(
-			/ставк.*измен/i
-		);
+		expect(dialog.getByRole('alert')).toHaveTextContent(/ставк.*измен/i);
 		expect(button('Сохранить ставку')).toBeDisabled();
 	}
 	expect(input).toHaveValue('19');
@@ -241,34 +244,10 @@ afterEach(() => {
 	vi.useRealTimers();
 });
 
-function clockAt(instant: string) {
-	vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
-	vi.setSystemTime(new Date(instant));
-}
-
 async function openGeneral() {
 	render(General);
 	await fireEvent.click(button('История ставок'));
 	return within(await screen.findByRole('dialog', { name: 'Общая ставка' }));
-}
-
-function schedule(
-	now: string,
-	start: string,
-	percent: number,
-	personal = false
-): MasterRateHistory {
-	const active = now >= start;
-	return {
-		master_user_id: personal ? 12 : null,
-		version: 3,
-		now,
-		initial_percent: 50,
-		general_percent: active && !personal ? percent : 50,
-		current_percent: active ? percent : 50,
-		effective_at: active ? start : null,
-		rates: [{ effective_at: start, percent }]
-	};
 }
 
 it.each([false, true])(

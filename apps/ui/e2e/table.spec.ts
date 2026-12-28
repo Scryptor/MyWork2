@@ -33,21 +33,22 @@ test.describe('table', () => {
 		await gridOf(page).scrollIntoViewIfNeeded();
 	});
 
-	test('keeps fewer than 100 rows in the DOM', async ({ page }) => {
-		const rows = await gridOf(page).getByRole('row').count();
+	test('виртуальная таблица подгружает все страницы до последнего номера и держит в DOM меньше 100 строк', async ({
+		page
+	}) => {
+		const grid = gridOf(page);
+		const rows = await grid.getByRole('row').count();
 		expect(rows).toBeGreaterThan(5);
 		expect(rows).toBeLessThan(100);
-		await expect(gridOf(page)).toHaveAttribute('aria-rowcount', String(PAGE + 1));
-	});
-
-	test('scrolling to the end loads the rest and shows the last number', async ({ page }) => {
-		const grid = gridOf(page);
-		await expect(async () => {
-			await grid.evaluate((el) => el.scrollTo({ top: el.scrollHeight }));
-			await expect(cellOf(page, OLDEST)).toBeVisible({ timeout: 500 });
-		}).toPass({ timeout: 20_000 });
+		await expect(grid).toHaveAttribute('aria-rowcount', String(PAGE + 1));
+		const scrollToEnd = () => grid.evaluate((el) => el.scrollTo({ top: el.scrollHeight }));
+		for (let loaded = 2 * PAGE; loaded <= NEWEST - OLDEST + 1; loaded += PAGE) {
+			await scrollToEnd();
+			await expect(grid).toHaveAttribute('aria-rowcount', String(loaded + 1));
+		}
+		await scrollToEnd();
+		await expect(cellOf(page, OLDEST)).toBeVisible();
 		await expect(cellOf(page, OLDEST)).toBeInViewport();
-		await expect(grid).toHaveAttribute('aria-rowcount', String(NEWEST - OLDEST + 2));
 		expect(await grid.getByRole('row').count()).toBeLessThan(100);
 	});
 

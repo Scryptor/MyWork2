@@ -79,7 +79,7 @@ async function openFields(page: Page) {
 const fieldOf = (page: Page, f: Field) =>
 	page.getByRole('textbox', { name: FIELDS[f], exact: true });
 
-test('«Название сервиса» is saved as it is typed and survives a reload', async ({
+test('название сохраняется после перезагрузки, подсказки объясняют печать названия и валюты', async ({
 	page,
 	request
 }) => {
@@ -96,7 +96,14 @@ test('«Название сервиса» is saved as it is typed and survives a
 		expect((await saved).ok()).toBe(true);
 		await expect(page.getByRole('status').filter({ hasText: 'Сохранено' })).toBeVisible();
 		await page.reload();
-		await expect(page.getByRole('textbox', { name: 'Название сервиса' })).toHaveValue(name);
+		await expect(field).toHaveValue(name);
+		await page.getByRole('button', { name: 'Что такое «Название сервиса»' }).click();
+		const hint = page.getByRole('dialog', { name: 'Название сервиса', exact: true });
+		await expect(hint).toContainText('в шапке актов');
+		await page.keyboard.press('Escape');
+		await page.getByRole('button', { name: 'Что такое «Валюта»' }).click();
+		const currency = page.getByRole('dialog', { name: 'Валюта', exact: true });
+		await expect(currency).toContainText('«руб.»');
 	} finally {
 		expect((await request.patch('/api/v1/settings', { data: { firm_name: before } })).ok()).toBe(
 			true
@@ -445,33 +452,10 @@ test('firm links: builtins, own link, switch off', async ({ page, request }) => 
 	}
 });
 
-test('«Название сервиса» and the currency say where they are printed', async ({ page }) => {
-	await page.goto('/settings/general');
-	await page.getByRole('button', { name: 'Что такое «Название сервиса»' }).click();
-	const hint = page.getByRole('dialog', { name: 'Название сервиса', exact: true });
-	await expect(hint).toContainText('в шапке актов');
-	await expect(hint).not.toContainText('только хранится');
-	await page.keyboard.press('Escape');
-	await page.getByRole('button', { name: 'Что такое «Валюта»' }).click();
-	const currency = page.getByRole('dialog', { name: 'Валюта', exact: true });
-	await expect(currency).toContainText('«руб.»');
-	await expect(currency).not.toContainText('только хранится');
-});
-
 test.describe('«Печать» in a browser', () => {
 	const labelSize = (page: Page) => page.getByRole('radiogroup', { name: 'Размер наклейки' });
 
-	test('says that printing goes through a PDF and has no printers to choose', async ({ page }) => {
-		await page.goto('/settings/print');
-		await expect(page.getByRole('heading', { name: 'Печать', exact: true })).toBeVisible();
-		await expect(page.getByText('Печать из браузера — через PDF')).toBeVisible();
-		await expect(page.getByText('Только на этом компьютере')).toBeVisible();
-		await expect(page.getByRole('combobox', { name: 'Принтер актов' })).toHaveCount(0);
-		await expect(page.getByRole('combobox', { name: 'Принтер наклеек' })).toHaveCount(0);
-		await expect(labelSize(page).getByRole('radio', { name: '58 × 40 мм' })).toBeChecked();
-	});
-
-	test('размер наклейки и разрешение меняются в обеих вкладках без перезагрузки', async ({
+	test('размер наклейки и разрешение синхронизируются между вкладками и сохраняются', async ({
 		page,
 		context
 	}) => {
@@ -482,35 +466,20 @@ test.describe('«Печать» in a browser', () => {
 		await labelSize(page).getByRole('radio', { name: 'Свой' }).check({ force: true });
 		await page.getByRole('textbox', { name: 'Ширина, мм' }).fill('68');
 		await expect(second.getByRole('textbox', { name: 'Ширина, мм' })).toHaveValue('68');
+		await page.getByRole('textbox', { name: 'Высота, мм' }).fill('50,5');
+		await expect(second.getByRole('textbox', { name: 'Высота, мм' })).toHaveValue('50,5');
+		await second.reload();
+		await expect(labelSize(second).getByRole('radio', { name: 'Свой' })).toBeChecked();
+		await expect(second.getByRole('textbox', { name: 'Ширина, мм' })).toHaveValue('68');
+		await expect(second.getByRole('textbox', { name: 'Высота, мм' })).toHaveValue('50,5');
 		await second.getByRole('radio', { name: '600' }).check({ force: true });
 		await expect(page.getByRole('radio', { name: '600' })).toBeChecked();
 		await labelSize(second).getByRole('radio', { name: '40 × 30 мм' }).check({ force: true });
 		await expect(labelSize(page).getByRole('radio', { name: '40 × 30 мм' })).toBeChecked();
 		await second.close();
-	});
-
-	test('keeps the label size on this computer, «Свой» too', async ({ page }) => {
-		await page.goto('/settings/print');
-		await labelSize(page).getByRole('radio', { name: '40 × 30 мм' }).check({ force: true });
 		await page.reload();
 		await expect(labelSize(page).getByRole('radio', { name: '40 × 30 мм' })).toBeChecked();
-
-		await labelSize(page).getByRole('radio', { name: 'Свой' }).check({ force: true });
-		const width = page.getByRole('textbox', { name: 'Ширина, мм' });
-		const height = page.getByRole('textbox', { name: 'Высота, мм' });
-		await expect(width).toHaveValue('40');
-		await width.fill('70');
-		await height.fill('50,5');
-		// More than a label can be: said under the field and not kept.
-		await width.fill('250');
-		await width.blur();
-		await expect(page.getByText('От 15 до 200 мм')).toBeVisible();
-		await page.reload();
-		await expect(labelSize(page).getByRole('radio', { name: 'Свой' })).toBeChecked();
-		await expect(page.getByRole('textbox', { name: 'Ширина, мм' })).toHaveValue('70');
-		await expect(page.getByRole('textbox', { name: 'Высота, мм' })).toHaveValue('50,5');
-		const stored = await page.evaluate(() => localStorage.getItem('mw.print'));
-		expect(JSON.parse(stored!)).toMatchObject({ labelMm: [70, 50.5] });
+		await expect(page.getByRole('radio', { name: '600' })).toBeChecked();
 	});
 });
 

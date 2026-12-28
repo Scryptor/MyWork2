@@ -1,4 +1,5 @@
-import { expect, test as base, type Page } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
+import { test as base } from './support/intake';
 import type { Order } from '$api/Order';
 import { createOrder, deleteOrder, fetchOrder, uniq } from './support/api';
 import { ownOrigin } from './support/fresh';

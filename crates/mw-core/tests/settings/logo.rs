@@ -102,15 +102,15 @@ async fn upload_replaces_and_keeps_alpha() {
 
 #[tokio::test]
 async fn big_logo_is_downscaled() {
+    let big = image::RgbImage::from_pixel(1280, 128, image::Rgb([1, 2, 3]));
+    let bytes = encode(image::DynamicImage::ImageRgb8(big), image::ImageFormat::Png);
     for t in cores().await {
         let (core, _dir) = with_dir(&t);
-        let big = image::RgbImage::from_pixel(3000, 1000, image::Rgb([1, 2, 3]));
-        let bytes = encode(image::DynamicImage::ImageRgb8(big), image::ImageFormat::Png);
-        let info = core.set_firm_logo(&admin(), bytes).await.unwrap();
-        assert_eq!((info.width, info.height), (1200, 400), "{}", t.label);
+        let info = core.set_firm_logo(&admin(), bytes.clone()).await.unwrap();
+        assert_eq!((info.width, info.height), (1200, 120), "{}", t.label);
         let png = png_of(&core).await;
         let img = image::load_from_memory(&png).unwrap();
-        assert_eq!((img.width(), img.height()), (1200, 400));
+        assert_eq!((img.width(), img.height()), (1200, 120));
         assert_eq!(info.size, i64::try_from(png.len()).unwrap());
     }
 }

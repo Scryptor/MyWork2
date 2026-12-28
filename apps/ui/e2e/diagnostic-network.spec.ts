@@ -83,9 +83,14 @@ test('настройки диагностики показывают дейст�
 				e.getBoundingClientRect().right <= document.documentElement.clientWidth + 1
 		);
 	expect(await fits()).toBe(true);
-	await page.setViewportSize({ width: 1024, height: 1280 });
-	await area.screenshot({ path: test.info().outputPath('diagnostics-settings.png'), scale: 'css' });
-	await page.setViewportSize({ width: 1024, height: 720 });
+	if (process.env.MW_DIAGNOSTICS_PREVIEW) {
+		await page.setViewportSize({ width: 1024, height: 1280 });
+		await area.screenshot({
+			path: test.info().outputPath('diagnostics-settings.png'),
+			scale: 'css'
+		});
+		await page.setViewportSize({ width: 1024, height: 720 });
+	}
 	const field = page.getByRole('textbox', { name: 'Порт страницы' });
 	await field.fill('8443');
 	await button('Применить настройки').click();
@@ -111,9 +116,11 @@ test('настройки диагностики показывают дейст�
 			(item) => item.clientHeight <= parseFloat(getComputedStyle(item).lineHeight) + 1
 		)
 	).toBe(true);
-	await page.setViewportSize({ width: 390, height: 2010 });
-	await area.screenshot({
-		path: test.info().outputPath('diagnostics-settings-small.png'),
-		scale: 'css'
-	});
+	if (process.env.MW_DIAGNOSTICS_PREVIEW) {
+		await page.setViewportSize({ width: 390, height: 2010 });
+		await area.screenshot({
+			path: test.info().outputPath('diagnostics-settings-small.png'),
+			scale: 'css'
+		});
+	}
 });

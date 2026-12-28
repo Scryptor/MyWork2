@@ -81,13 +81,21 @@ describe('queues', () => {
 		expect(save).toHaveBeenCalledWith({ name: 'b' }, 1);
 		expect(hasUnsaved()).toBe(false);
 
-		ed.autosave.edit('name', 'c');
-		resetSession();
-		expect(hasUnsaved()).toBe(false);
-		await new Promise((r) => setTimeout(r, 700));
-		// The edit of the user who signed out never goes out.
-		expect(save).toHaveBeenCalledTimes(1);
-		ed.dispose();
+		vi.useFakeTimers();
+		try {
+			ed.autosave.edit('name', 'c');
+			await vi.advanceTimersByTimeAsync(600);
+			expect(save).toHaveBeenCalledTimes(2);
+			expect(save).toHaveBeenLastCalledWith({ name: 'c' }, 2);
+			ed.autosave.edit('name', 'd');
+			resetSession();
+			expect(hasUnsaved()).toBe(false);
+			await vi.advanceTimersByTimeAsync(600);
+			expect(save).toHaveBeenCalledTimes(2);
+		} finally {
+			ed.dispose();
+			vi.useRealTimers();
+		}
 	});
 });
 

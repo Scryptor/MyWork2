@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,10 +8,13 @@ import { fileURLToPath } from 'node:url';
 
 const root = new URL('../../../.github/workflows/', import.meta.url);
 
+const parsed = new Map();
 function workflow(file) {
+	if (parsed.has(file)) return parsed.get(file);
 	const input = readFileSync(new URL(file, root));
 	const json = execFileSync('ruby', ['-ryaml', '-rjson', '-e', 'puts JSON.generate(YAML.load(STDIN.read))'], { input });
-	return JSON.parse(json);
+	parsed.set(file, JSON.parse(json));
+	return parsed.get(file);
 }
 
 test('ни одно задание GitHub не требует Mac, включая ручные сборки и проверку тега', () => {
@@ -84,21 +87,37 @@ test('настольная программа проверяется без dev-
 	assert.equal(check.if, undefined);
 });
 
-test('инструкция сервера запускает CI', () => {
+test('GitHub не обрезает список правок до сравнения в Git', () => {
 	const ci = workflow('ci.yml');
 	const events = ci.on ?? ci.true; // YAML 1.1 читает on как true.
 	for (const event of [events.push, events.pull_request]) {
-		assert.equal(event.paths.at(-1), 'docs/server-deploy.md');
+		assert.ok(!event?.paths && !event?.['paths-ignore']);
 	}
-	const check = ci.jobs.tested.steps.find(step => step.id === 'check').run;
-	const query = check.match(/compare\/.*?--jq '([^']+)'/)[1];
-	const docsOnly = file => execFileSync('jq', ['-r', query], {
-		input: JSON.stringify({ status: 'ahead', files: [file] }), encoding: 'utf8'
-	}).trim() === 'true';
-	assert.ok(docsOnly({ filename: 'docs/development.md' }));
-	assert.ok(!docsOnly({ filename: 'docs/server-deploy.md' }));
-	assert.ok(!docsOnly({ filename: 'docs/old.md', previous_filename: 'docs/server-deploy.md' }));
-	assert.ok(!docsOnly({ filename: 'docs/releases/0.2.6.md' }));
+	for (const name of ['push', 'pull_request', 'workflow_dispatch']) assert.ok(Object.hasOwn(events, name));
+});
+
+test('задания и подготовка запускаются по единому плану', () => {
+	const { jobs } = workflow('ci.yml');
+	const { tested } = jobs;
+	const checkout = tested.steps.find(s => s.uses?.startsWith('actions/checkout@'));
+	assert.ok(checkout.with['fetch-depth'] >= 2 || checkout.with['fetch-depth'] === 0);
+	assert.equal(checkout.with['persist-credentials'], false);
+	assert.equal(tested.permissions.actions, 'read');
+	assert.ok(tested.steps.some(s => s.run?.includes('node --test scripts/ci/*.test.mjs')));
+	assert.equal(tested.steps.find(s => s.id === 'check').run, 'node scripts/ci/check.mjs --ci');
+	assert.equal(tested.outputs.plan, '${{ steps.check.outputs.plan }}');
+	const flags = {
+		deploy: 'deploy', tools: 'tools', ui: 'ui', 'ui-build': 'build', desktop: 'desktop',
+		rust: 'rust', postgres: 'rust', 'e2e-server': 'e2e', 'ui-e2e': 'e2e'
+	};
+	for (const [id, flag] of Object.entries(flags)) {
+		assert.ok([jobs[id].needs].flat().includes('tested'), id);
+		assert.equal(jobs[id].if, 'fromJSON(needs.tested.outputs.plan).' + flag, id);
+	}
+	const generator = jobs['e2e-server'].steps.find(s => s.run?.includes('--example make_fixture'));
+	assert.equal(generator.if, 'fromJSON(needs.tested.outputs.plan).fixture');
+	assert.ok(jobs.tools.steps.some(s => s.run?.includes('node --test scripts/*.test.mjs')));
+	assert.ok(!jobs.desktop.steps.some(s => s.run?.includes('node --test scripts/*.test.mjs')));
 });
 
 test('Cargo в CI не меняет файлы блокировки', () => {
@@ -112,25 +131,62 @@ test('Cargo в CI не меняет файлы блокировки', () => {
 });
 
 test('Rust проходит один раз на каждой ОС, на Linux сразу с обеими БД', () => {
-	const { rust, postgres } = workflow('ci.yml').jobs;
-	const tests = job => job.steps.filter(step => step.run?.startsWith('cargo test --workspace --locked'));
+	const { rust, postgres, tested, desktop, 'e2e-server': server } = workflow('ci.yml').jobs;
+	const tests = job => job.steps.filter(step => step.run?.includes('cargo test --workspace --locked'));
 	assert.deepEqual(tests(rust).map(step => step.if), ["runner.os == 'Windows'"]);
 	assert.deepEqual(tests(postgres).map(step => step.if), [undefined]);
 	assert.equal(rust.if, postgres.if);
 	assert.ok(postgres.services.postgres);
 	assert.ok(postgres.env.MW_TEST_PG_URL);
 	assert.ok(rust.steps.some(step => step.run === 'cargo check --workspace --locked'));
-	assert.ok(rust.steps.some(step => step.run?.startsWith('cargo clippy --workspace --all-targets')));
-	const catalog = rust.steps.filter(step => step.run === 'python3 -I -B -m unittest discover -s crates/mw-core/tac');
-	assert.deepEqual(catalog.map(step => step.if), ["runner.os == 'Linux'"]);
+	assert.ok(rust.steps.some(step => step.run?.includes('cargo clippy --workspace') && step.run.includes('--all-targets')));
+	for (const job of [rust, postgres]) {
+		assert.equal(job.env.MW_RUST_TESTS, '${{ fromJSON(needs.tested.outputs.plan).rustArgs }}');
+		assert.equal(tests(job)[0].shell, 'bash');
+		assert.match(tests(job)[0].run, /\$MW_RUST_TESTS/);
+	}
+	const catalog = tested.steps.filter(step => step.run === 'python3 -I -B -m unittest discover -s crates/mw-core/tac');
+	assert.deepEqual(catalog.map(step => step.if), ['fromJSON(steps.check.outputs.plan).tac']);
 	for (const job of [rust, postgres]) assert.equal(job.env.CARGO_PROFILE_TEST_DEBUG, '0');
+	for (const job of [rust, desktop, server]) assert.equal(job.env.CARGO_PROFILE_DEV_DEBUG, '0');
+});
+
+test('проверки обновления Tauri выполняются с обеими базами на Linux за один прогон', () => {
+	const job = workflow('ci.yml').jobs.desktop;
+	const tests = job.steps.filter(step => step.run?.includes('cargo test --locked'));
+	assert.equal(tests.length, 1);
+	assert.equal(tests[0].shell, 'bash');
+	// Исполняем сам шаг с подменой внешних команд. Проверяем адрес, код выхода и снятие контейнера.
+	const commands = `
+		PATH=''
+		unset MW_TEST_PG_URL
+		exec 3>&1
+		docker() {
+			case "$1" in
+				run) [[ "$*" == *postgres:17* ]] || return 8; echo temporary ;;
+				port) [[ "$2" == temporary ]] || return 9; echo 127.0.0.1:50071 ;;
+				exec) [[ "$2" == temporary && "$3" == pg_isready ]] ;;
+				stop) echo "stop $2" >&3 ;;
+				*) return 10 ;;
+			esac
+		}
+		cargo() { echo "$* $MW_TEST_PG_URL" >&3; return "$CARGO_RESULT"; }
+	`;
+	for (const [os, status] of [['Windows', 0], ['Linux', 0], ['Linux', 7]]) {
+		const result = spawnSync('bash', ['-eo', 'pipefail', '-c', commands + tests[0].run], {
+			encoding: 'utf8', env: { ...process.env, RUNNER_OS: os, CARGO_RESULT: String(status) }
+		});
+		assert.equal(result.status, status, result.stderr);
+		const db = os === 'Linux' ? 'postgres://postgres:postgres@127.0.0.1:50071/postgres\nstop temporary' : '';
+		assert.equal(result.stdout, 'test --locked ' + db + '\n');
+	}
 });
 
 test('замер фильтра «Похожие» использует уже собранные тесты всего рабочего пространства', () => {
 	const { postgres } = workflow('ci.yml').jobs;
 	assert.ok(postgres.env.MW_TEST_PG_URL);
 	const commands = postgres.steps.map(step => step.run?.trim());
-	const all = commands.findIndex(command => command?.startsWith('cargo test --workspace'));
+	const all = commands.findIndex(command => command?.includes('cargo test --workspace'));
 	const speed = commands.findIndex(command => command?.startsWith(
 		'cargo test --locked --workspace --test clients duplicates_filter_is_fast_on_many_clients -- --ignored --exact --show-output'
 	));
@@ -148,6 +204,7 @@ test('замер фильтра «Похожие» использует уже �
 	}
 	assert.throws(() => run(both, 101));
 	assert.equal(postgres.steps[speed].shell, 'bash');
+	assert.equal(postgres.steps[speed].if, 'fromJSON(needs.tested.outputs.plan).measureClients');
 });
 
 test('обеим платформам Tauri и всем частям Playwright достаётся одна сборка интерфейса', () => {
@@ -167,8 +224,12 @@ test('обеим платформам Tauri и всем частям Playwright 
 	assert.ok(ui.scripts.verify.includes('npm run verify:checks'));
 	assert.ok(ui.scripts.verify.includes('npm run build'));
 	assert.ok(!ui.scripts['verify:checks'].includes('npm run build'));
-	assert.ok(jobs.ui.steps.some(step => step.run === 'npm run verify:checks'));
-	assert.ok(jobs.ui.steps.some(step => step.run === 'npm run build' && step.if === "runner.os == 'Windows'"));
+	assert.ok(ui.scripts['verify:checks'].includes('npm run verify:static'));
+	const checks = jobs.ui.steps.find(step => step.run === 'npm run verify:static');
+	assert.equal(checks.env.MW_LINT_FILES, '${{ toJSON(fromJSON(needs.tested.outputs.plan).lint) }}');
+	const unit = jobs.ui.steps.find(step => step.run?.includes('scripts/ci/unit.mjs'));
+	assert.equal(unit.env.MW_UNIT_FILES, '${{ toJSON(fromJSON(needs.tested.outputs.plan).unit) }}');
+	assert.ok(jobs.ui.steps.some(step => step.run === 'npm run build' && step.if === "runner.os == 'Windows' && fromJSON(needs.tested.outputs.plan).build"));
 });
 
 test('части Playwright проверяют оба браузера и не затирают результаты друг друга', () => {
@@ -176,19 +237,21 @@ test('части Playwright проверяют оба браузера и не �
 	assert.equal(job.strategy['fail-fast'], false);
 	const { project, shard } = job.strategy.matrix;
 	assert.deepEqual(project, ['chromium', 'webkit']);
-	assert.ok(shard?.length > 1);
-	assert.deepEqual(shard, Array.from({ length: shard.length }, (_, i) => i + 1));
+	assert.equal(shard, '${{ fromJSON(needs.tested.outputs.plan).groups }}');
 	const play = job.steps.find(step => step.run?.includes('npx playwright test'));
 	assert.equal(play.env?.MW_E2E_PROJECT, '${{ matrix.project }}');
 	assert.equal(play.env?.MW_E2E_LAYOUT_SCREENSHOTS, '${{ vars.MW_E2E_LAYOUT_SCREENSHOTS }}');
+	const fixture = job.steps.find(step => step.run?.includes('chmod') && step.run.includes('make_fixture'));
+	assert.equal(fixture.if, "contains(fromJSON(matrix.shard.files), 'import.spec.ts')");
 	const command = play.run;
 	assert.match(command, /(?:^|\s)--shuffle=\d+(?:\s|$)/, 'Для перемешивания файлов нужно фиксированное число');
 	assert.ok(command.includes('--project=${{ matrix.project }}'));
-	assert.ok(command.includes('--shard=${{ matrix.shard }}/' + shard.length));
+	assert.equal(play.env.MW_E2E_FILES, '${{ matrix.shard.files }}');
+	assert.ok(!command.includes('--shard='));
 	const results = job.steps.find(step => step.uses?.startsWith('actions/upload-artifact@'));
 	assert.equal(results.if, 'always()');
 	assert.equal(results.with.path, 'apps/ui/test-results');
-	for (const axis of ['project', 'shard']) assert.ok(results.with.name.includes('matrix.' + axis));
+	for (const axis of ['project', 'shard.number']) assert.ok(results.with.name.includes('matrix.' + axis));
 });
 
 test('кеши Cargo для пакетов изолированы от CI и подписания', () => {
@@ -218,10 +281,9 @@ test('кеши Cargo для пакетов изолированы от CI и п�
 });
 
 test('CI проверяет сценарии развёртывания вместе с сервером', () => {
-	const { deploy, rust } = workflow('ci.yml').jobs;
+	const { deploy } = workflow('ci.yml').jobs;
 	assert.ok(deploy, 'нет задания deploy');
 	assert.equal(deploy.needs, 'tested');
-	assert.equal(deploy.if, rust.if);
 	const commands = deploy.steps.map(step => step.run?.trim());
 	for (const command of [
 		'python3 -I -B deploy/tests/vps.py',
@@ -245,7 +307,6 @@ test('матрица CI и обе сборки сохраняют Windows и Lin
 	assert.ok(server.docker);
 	assert.ok(server.binary.steps.some(s => s.run?.includes('apps/desktop/scripts/package-server.py')));
 	assert.ok(!desktop.draft && !desktop['vps-sign']);
-	assert.ok(ci.desktop.steps.some(s => s.run?.includes('node --test scripts/*.test.mjs')));
 });
 
 test('локальная сборка проверяет тег, поддерживает Intel и Apple Silicon и не получает закрытый ключ', () => {

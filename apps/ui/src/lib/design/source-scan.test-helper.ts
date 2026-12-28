@@ -1,3 +1,24 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+/** В разовом прогоне читаем исходники напрямую, без сборки тысячи модулей ?raw.
+ * В режиме наблюдения Vitest нужны импорты, чтобы перезапускать проверки при правках. */
+export async function readSources(
+	files: Record<string, () => Promise<string>>
+): Promise<Record<string, string>> {
+	if (process.env.VITEST_MODE === 'WATCH') {
+		return Object.fromEntries(
+			await Promise.all(
+				Object.entries(files).map(async ([path, load]) => [path, await load()] as const)
+			)
+		);
+	}
+	const root = join(import.meta.dirname, '../../..');
+	return Object.fromEntries(
+		Object.keys(files).map((path) => [path, readFileSync(join(root, path), 'utf8')])
+	);
+}
+
 /** Сначала пропускаем строки целиком, в том числе MIME-типы и адреса. */
 export function stripComments(src: string): string {
 	return src.replace(

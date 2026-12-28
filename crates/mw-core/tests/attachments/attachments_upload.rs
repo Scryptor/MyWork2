@@ -58,9 +58,16 @@ fn photo_processing_rotates_by_exif_and_strips_metadata() {
 
 #[test]
 fn photo_processing_scales_down_and_makes_thumb() {
-    let p = process_photo(&jpeg_bytes(6000, 3000)).unwrap();
-    assert_eq!((p.width, p.height), (2560, 1280));
-    assert_eq!(dims(&p.thumb), (320, 160));
+    // Два способа уменьшения по разные стороны порога 5120 px.
+    for ((w, h), photo, thumb) in [
+        ((5376, 672), (2560, 320), (320, 40)),
+        ((270, 2700), (256, 2560), (32, 320)),
+    ] {
+        let p = process_photo(&jpeg_bytes(w, h)).unwrap();
+        assert_eq!((p.width, p.height), photo);
+        assert_eq!(dims(&p.jpeg), photo);
+        assert_eq!(dims(&p.thumb), thumb);
+    }
 }
 
 #[test]

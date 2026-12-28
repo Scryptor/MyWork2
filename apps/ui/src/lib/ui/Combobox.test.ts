@@ -30,7 +30,7 @@ describe('Combobox: Enter and leaving the field', () => {
 		expect(field).toHaveAttribute('aria-expanded', 'false');
 	});
 
-	it('a free text: Enter and leaving the field tell the owner, a key does not', async () => {
+	it('свободное значение остаётся после Tab, Enter и уход из поля вызывают свои обработчики', async () => {
 		const onenter = vi.fn();
 		const onblur = vi.fn();
 		render(Combobox, {
@@ -45,7 +45,10 @@ describe('Combobox: Enter and leaving the field', () => {
 		expect(onenter).not.toHaveBeenCalled();
 		await userEvent.keyboard('{Enter}');
 		expect(onenter).toHaveBeenCalledTimes(1);
+		await userEvent.clear(field);
+		await userEvent.type(field, 'Другое');
 		await userEvent.tab();
+		expect(field).toHaveValue('Другое');
 		expect(onblur).toHaveBeenCalledTimes(1);
 	});
 });
@@ -122,9 +125,14 @@ it('без своего значения Ctrl/⌘+Enter не отправляе�
 	}
 });
 
-it('неполный текст и Enter выбирают первую подсказку', async () => {
-	render(Combobox, { value: '', items: [{ value: 'Ноутбук' }] });
+it('учитывает неполный ввод, регистр и е вместо ё при выборе по Enter', async () => {
+	render(Combobox, { value: '', items: [{ value: 'Ноутбук' }, { value: 'Ёмкость' }] });
 	const box = screen.getByRole('combobox');
-	await userEvent.type(box, 'ноут{Enter}');
+	await userEvent.type(box, 'ноут');
+	expect(screen.getAllByRole('option', { hidden: true })).toHaveLength(1);
+	await userEvent.keyboard('{Enter}');
 	expect(box).toHaveValue('Ноутбук');
+	await userEvent.clear(box);
+	await userEvent.type(box, 'емк{Enter}');
+	expect(box).toHaveValue('Ёмкость');
 });

@@ -1,11 +1,14 @@
+// @vitest-environment node
 import { expect, it } from 'vitest';
 import base from './base.css?raw';
+import { readSources } from './source-scan.test-helper.js';
 
-const components = import.meta.glob('/src/**/*.svelte', {
-	query: '?raw',
-	import: 'default',
-	eager: true
-}) as Record<string, string>;
+const components = await readSources(
+	import.meta.glob<string>('/src/**/*.svelte', {
+		query: '?raw',
+		import: 'default'
+	})
+);
 
 /** The numbers of `size={…}` on a component tag: `size={16}`, `size={small ? 14 : 16}`. */
 function iconSizes(source: string): number[] {

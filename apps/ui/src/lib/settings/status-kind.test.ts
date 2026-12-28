@@ -1,3 +1,4 @@
+// @vitest-environment node
 import Handshake from '@lucide/svelte/icons/handshake';
 import PackageCheck from '@lucide/svelte/icons/package-check';
 import Stethoscope from '@lucide/svelte/icons/stethoscope';

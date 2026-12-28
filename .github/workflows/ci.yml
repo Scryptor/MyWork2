@@ -3,14 +3,12 @@ name: CI
 permissions:
   contents: read
 
-# Настольная программа встраивает заметки из docs/releases/<версия>.md.
-# Упаковщик берёт инструкцию для серверных архивов из docs/server-deploy.md.
-# Остальная документация не требует сборки. Те же условия действуют при сравнении тега ниже.
+# Для больших правок и переименований список путей от GitHub может быть неполным.
+# Документацию и уже проверенные коммиты отсеиваем по локальному git diff.
 on:
+  workflow_dispatch:
   push:
-    paths: ['**', '!docs/**', '!**/*.md', 'docs/releases/[0-9]*.md', 'docs/server-deploy.md']
   pull_request:
-    paths: ['**', '!docs/**', '!**/*.md', 'docs/releases/[0-9]*.md', 'docs/server-deploy.md']
 
 # Новый пуш в ту же ветку отменяет незаконченный прогон: он проверял уже устаревший код.
 concurrency:
@@ -18,55 +16,69 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # При переносе в main и выпуске тега используем успешный CI того же коммита.
-  # При ошибке запроса или неполном сравнении запускаем проверки.
+  # Сравниваем с подтверждённым предком. Ошибка поиска или ручной запуск
+  # дают полный план. Для сравнения используем локальный Git без лимита API по файлам.
   tested:
-    name: already tested
+    name: План проверок
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       actions: read
       contents: read
     outputs:
-      skip: ${{ steps.check.outputs.skip }}
+      plan: ${{ steps.check.outputs.plan }}
     steps:
-      - id: check
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 128
+          persist-credentials: false
+      - id: base
         env:
           GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          SHA: ${{ github.sha }}
-          RUN_ID: ${{ github.run_id }}
-          REF: ${{ github.ref }}
-          EVENT: ${{ github.event_name }}
-        run: |
-          skip=false
-          runs="repos/$REPO/actions/workflows/ci.yml/runs"
-          if [[ "$EVENT" == push && ( "$REF" == refs/heads/main || "$REF" == refs/tags/* ) ]] &&
-             n=$(gh api "$runs?head_sha=$SHA&status=success" \
-               --jq "[.workflow_runs[] | select(.id != $RUN_ID)] | length"); then
-            if [[ "$n" -gt 0 ]]; then
-              skip=true
-            elif [[ "$REF" == refs/tags/* && "$n" == 0 ]]; then
-              # Тег мог попасть на последующую правку документации без собственного CI.
-              # Compare возвращает до 300 файлов. На границе список может быть обрезан.
-              if base=$(gh api "$runs?branch=main&event=push&status=success&per_page=1" \
-                   --jq '.workflow_runs[0].head_sha // empty') && [[ -n "$base" ]] &&
-                 docs=$(gh api "repos/$REPO/compare/$base...$SHA" --jq '
-                   .status == "ahead" and (.files | length > 0 and length < 300) and
-                   all(.files[] | .filename, (.previous_filename // empty);
-                     (startswith("docs/") or endswith(".md")) and
-                     . != "docs/server-deploy.md" and
-                     (test("^docs/releases/[0-9][^/]*[.]md$") | not))') && [[ "$docs" == true ]]; then
-                skip=true
-              fi
-            fi
-          fi
-          echo "skip=$skip" | tee -a "$GITHUB_OUTPUT"
+        run: node scripts/ci/base.mjs
+      - uses: actions/setup-node@v5
+        if: steps.base.outputs.install == 'true'
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/ui/package-lock.json
+      # Читаем импорты через ту же версию TypeScript, что и в интерфейсе.
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        if: steps.base.outputs.install == 'true'
+        working-directory: apps/ui
+      - run: node --test scripts/ci/*.test.mjs
+        if: steps.base.outputs.verify == 'true'
+      - id: check
+        env:
+          MW_CI_BASE: ${{ steps.base.outputs.base }}
+        run: node scripts/ci/check.mjs --ci
+      - name: Проверить подготовку справочника моделей
+        if: fromJSON(steps.check.outputs.plan).tac
+        run: python3 -I -B -m unittest discover -s crates/mw-core/tac
+
+  tools:
+    name: Проверки упаковки и выпуска
+    needs: tested
+    if: fromJSON(needs.tested.outputs.plan).tools
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: apps/desktop
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - run: npm ci --ignore-scripts
+      - run: node --test scripts/*.test.mjs
 
   deploy:
     name: deploy (ubuntu-24.04)
     needs: tested
-    if: needs.tested.outputs.skip != 'true'
+    if: fromJSON(needs.tested.outputs.plan).deploy
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -80,11 +92,13 @@ jobs:
   rust:
     name: rust (${{ matrix.os }})
     needs: tested
-    if: needs.tested.outputs.skip != 'true'
+    if: fromJSON(needs.tested.outputs.plan).rust
     runs-on: ${{ matrix.os }}
     timeout-minutes: ${{ matrix.os == 'windows-latest' && 65 || 40 }}
     env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
       CARGO_PROFILE_TEST_DEBUG: '0'
+      MW_RUST_TESTS: ${{ fromJSON(needs.tested.outputs.plan).rustArgs }}
     strategy:
       fail-fast: false
       matrix:
@@ -100,24 +114,27 @@ jobs:
       - name: Format
         if: matrix.os == 'ubuntu-latest'
         run: cargo fmt --all --check
-      - name: Проверить подготовку справочника моделей
-        if: runner.os == 'Linux'
-        run: python3 -I -B -m unittest discover -s crates/mw-core/tac
       - name: Check without dev-dependencies
-        if: matrix.os == 'ubuntu-latest'
+        if: matrix.os == 'ubuntu-latest' && env.MW_RUST_TESTS == ''
         run: cargo check --workspace --locked
       - name: Clippy
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+        shell: bash
+        run: |
+          read -ra tests <<< "${MW_RUST_TESTS:---all-targets}"
+          cargo clippy --workspace --locked "${tests[@]}" -- -D warnings
       # На Linux весь набор выполняется в postgres. При заданном MW_TEST_PG_URL
       # all_backends() добавляет PostgreSQL к обязательной SQLite.
       - name: Test
         if: runner.os == 'Windows'
-        run: cargo test --workspace --locked
+        shell: bash
+        run: |
+          read -ra tests <<< "$MW_RUST_TESTS"
+          cargo test --workspace --locked "${tests[@]}"
 
   postgres:
     name: postgres (ubuntu-latest)
     needs: tested
-    if: needs.tested.outputs.skip != 'true'
+    if: fromJSON(needs.tested.outputs.plan).rust
     runs-on: ubuntu-latest
     timeout-minutes: 40
     services:
@@ -135,6 +152,7 @@ jobs:
     env:
       MW_TEST_PG_URL: postgres://postgres:postgres@localhost:5432/postgres
       CARGO_PROFILE_TEST_DEBUG: '0'
+      MW_RUST_TESTS: ${{ fromJSON(needs.tested.outputs.plan).rustArgs }}
     steps:
       - uses: actions/checkout@v5
       - name: Install toolchain from rust-toolchain.toml
@@ -144,9 +162,13 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Test
-        run: cargo test --workspace --locked
+        shell: bash
+        run: |
+          read -ra tests <<< "$MW_RUST_TESTS"
+          cargo test --workspace --locked "${tests[@]}"
       # С тем же набором пакетов Cargo повторно использует исполняемые файлы clients.
       - name: Скорость фильтра «Похожие» на 20 000 клиентов
+        if: fromJSON(needs.tested.outputs.plan).measureClients
         shell: bash
         run: |
           cargo test --locked --workspace --test clients duplicates_filter_is_fast_on_many_clients -- --ignored --exact --show-output --color never |
@@ -166,7 +188,7 @@ jobs:
   ui-build:
     name: ui-build (ubuntu-24.04)
     needs: tested
-    if: needs.tested.outputs.skip != 'true'
+    if: fromJSON(needs.tested.outputs.plan).build
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     defaults:
@@ -191,7 +213,7 @@ jobs:
   ui:
     name: ui (${{ matrix.os }})
     needs: tested
-    if: needs.tested.outputs.skip != 'true'
+    if: fromJSON(needs.tested.outputs.plan).ui
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
@@ -209,16 +231,22 @@ jobs:
           cache: npm
           cache-dependency-path: apps/ui/package-lock.json
       - run: npm ci
-      - run: npm run verify:checks
+      - run: npm run verify:static
+        env:
+          MW_LINT_FILES: ${{ toJSON(fromJSON(needs.tested.outputs.plan).lint) }}
+      - run: node ../../scripts/ci/unit.mjs
+        env:
+          MW_UNIT_FILES: ${{ toJSON(fromJSON(needs.tested.outputs.plan).unit) }}
       - run: npm run build
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && fromJSON(needs.tested.outputs.plan).build
 
   # Tauri 2 использует отдельный проект Cargo, чтобы сервер в Linux собирался без WebKitGTK.
   # tauri-build копирует apps/ui/build в ресурсы программы.
   # Установщики собирает desktop-release.yml.
   desktop:
     name: desktop (${{ matrix.os }})
-    needs: ui-build
+    needs: [tested, ui-build]
+    if: fromJSON(needs.tested.outputs.plan).desktop
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     env:
@@ -252,12 +280,6 @@ jobs:
         with:
           workspaces: apps/desktop/src-tauri
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - uses: actions/setup-node@v5
-        if: runner.os == 'Linux'
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: apps/desktop/package-lock.json
       - uses: actions/download-artifact@v6
         with:
           name: ui-build
@@ -269,20 +291,28 @@ jobs:
       - name: Clippy
         run: cargo clippy --all-targets --locked -- -D warnings
       - name: Test
-        run: cargo test --locked
-      - name: Проверить сценарии выпуска на временных пакетах
-        if: runner.os == 'Linux'
-        working-directory: apps/desktop
+        shell: bash
         run: |
-          npm ci --ignore-scripts
-          node --test scripts/*.test.mjs
+          # У Tauri свой workspace. Ветка отказа при обновлении удалённой БД
+          # проверяется только с PostgreSQL, в том же запуске, что и SQLite.
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            pg=$(docker run -d --rm -p 127.0.0.1::5432 -e POSTGRES_PASSWORD=postgres postgres:17)
+            trap 'docker stop "$pg" >/dev/null' EXIT
+            for attempt in {1..30}; do
+              if docker exec "$pg" pg_isready -q -h 127.0.0.1 -U postgres; then break; fi
+              sleep 1
+            done
+            docker exec "$pg" pg_isready -h 127.0.0.1 -U postgres
+            addr=$(docker port "$pg" 5432/tcp)
+            export MW_TEST_PG_URL="postgres://postgres:postgres@127.0.0.1:${addr##*:}/postgres"
+          fi
+          cargo test --locked
 
-  # The server is built once; both browsers take the binary as an artifact. With it goes make_fixture, which
-  # writes the synthetic MyWork 2 folder of the import tests (the artifact keeps the paths below target/debug).
+  # Сборка сервера общая для обоих движков. Генератор данных нужен только для импорта.
   e2e-server:
     name: e2e-server (ubuntu-24.04)
     needs: tested
-    if: needs.tested.outputs.skip != 'true'
+    if: fromJSON(needs.tested.outputs.plan).e2e
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
@@ -297,6 +327,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo build --locked -p mw-server
       - run: cargo build --locked -p mw-legacy --features fixtures --example make_fixture
+        if: fromJSON(needs.tested.outputs.plan).fixture
       - uses: actions/upload-artifact@v5
         with:
           name: mw-server-linux
@@ -309,8 +340,9 @@ jobs:
   # The image carries the browsers and their system libraries (no apt); its tag must equal the @playwright/test version
   # in apps/ui/package-lock.json (`npm run verify` runs scripts/check-playwright-image.mjs, which fails on a mismatch).
   ui-e2e:
-    name: ui-e2e (${{ matrix.project }} · ${{ matrix.shard }})
-    needs: [e2e-server, ui-build]
+    name: ui-e2e (${{ matrix.project }} · ${{ matrix.shard.number }})
+    needs: [tested, e2e-server, ui-build]
+    if: fromJSON(needs.tested.outputs.plan).e2e
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     container:
@@ -320,7 +352,7 @@ jobs:
       fail-fast: false
       matrix:
         project: [chromium, webkit]
-        shard: [1, 2, 3, 4]
+        shard: ${{ fromJSON(needs.tested.outputs.plan).groups }}
     defaults:
       run:
         working-directory: apps/ui
@@ -332,7 +364,9 @@ jobs:
         with:
           name: mw-server-linux
           path: mw-server-bin
-      - run: chmod +x "$GITHUB_WORKSPACE/mw-server-bin/mw-server" "$GITHUB_WORKSPACE/mw-server-bin/examples/make_fixture"
+      - run: chmod +x "$GITHUB_WORKSPACE/mw-server-bin/mw-server"
+      - run: chmod +x "$GITHUB_WORKSPACE/mw-server-bin/examples/make_fixture"
+        if: contains(fromJSON(matrix.shard.files), 'import.spec.ts')
       - uses: actions/download-artifact@v6
         with:
           name: ui-build
@@ -342,18 +376,19 @@ jobs:
       # исполнителю в самом конце. Фиксируем воспроизводимый порядок файлов.
       - env:
           MW_E2E_PROJECT: ${{ matrix.project }}
+          MW_E2E_FILES: ${{ matrix.shard.files }}
           MW_E2E_LAYOUT_SCREENSHOTS: ${{ vars.MW_E2E_LAYOUT_SCREENSHOTS }}
         run: >-
           MW_E2E_SERVER_BIN="$GITHUB_WORKSPACE/mw-server-bin/mw-server"
           MW_E2E_FIXTURE_BIN="$GITHUB_WORKSPACE/mw-server-bin/examples/make_fixture"
-          npx playwright test --project=${{ matrix.project }} --shard=${{ matrix.shard }}/4 --shuffle=1
+          npx playwright test --project=${{ matrix.project }} --shuffle=1
       # При ошибке сохраняем снимок и трассировку. Полный набор для ручной проверки
       # добавляется по запросу через переменную репозитория MW_E2E_LAYOUT_SCREENSHOTS=1.
       - name: Upload e2e results
         if: always()
         uses: actions/upload-artifact@v5
         with:
-          name: ui-e2e-results-${{ matrix.project }}-${{ matrix.shard }}
+          name: ui-e2e-results-${{ matrix.project }}-${{ matrix.shard.number }}
           path: apps/ui/test-results
           retention-days: 7
           if-no-files-found: ignore

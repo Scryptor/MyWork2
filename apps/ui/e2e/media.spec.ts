@@ -7,10 +7,6 @@ const CAMERA_TEXTS = [
 ];
 
 test.describe('media', () => {
-	test.beforeEach(async ({ page }) => {
-		await page.goto('/design');
-	});
-
 	test('camera shoots twice in a row', async ({ page, browserName }) => {
 		test.skip(browserName !== 'chromium', 'no fake camera in WebKit');
 		await page.addInitScript(() => {
@@ -23,7 +19,7 @@ test.describe('media', () => {
 				return original(c);
 			};
 		});
-		await page.reload();
+		await page.goto('/design');
 		const section = page.locator('#media');
 		await section.getByRole('button', { name: 'Открыть камеру' }).click();
 		const dialog = page.getByRole('dialog', { name: 'Камера' });
@@ -46,6 +42,7 @@ test.describe('media', () => {
 
 	test('camera failure says what to do and closes', async ({ page, browserName }) => {
 		test.skip(browserName === 'chromium', 'chromium has the fake camera');
+		await page.goto('/design');
 		await page.locator('#media').getByRole('button', { name: 'Открыть камеру' }).click();
 		const dialog = page.getByRole('dialog', { name: 'Камера' });
 		const alert = dialog.getByRole('alert');
@@ -56,7 +53,10 @@ test.describe('media', () => {
 		await expect(dialog).toBeHidden();
 	});
 
-	test('viewer pages with arrows, Esc closes, caption saves on Enter', async ({ page }) => {
+	test('стрелки листают фотографии, Enter и закрытие Esc сохраняют каждую подпись один раз', async ({
+		page
+	}) => {
+		await page.goto('/design');
 		const section = page.locator('#media');
 		await section.getByRole('button', { name: /^Открыть фото: Экран/ }).click();
 		const viewer = page.getByRole('dialog', { name: 'Просмотр фото' });
@@ -72,22 +72,12 @@ test.describe('media', () => {
 		await expect(section.getByText('Подпись сохранена: Трещина слева (1)')).toBeVisible();
 		await page.keyboard.press('Escape');
 		await expect(viewer).toBeHidden();
-	});
 
-	test('a caption typed and closed with Esc is still saved, once', async ({ page }) => {
-		const section = page.locator('#media');
-		await section.getByRole('button', { name: /^Открыть фото: Экран/ }).click();
-		const viewer = page.getByRole('dialog', { name: 'Просмотр фото' });
-		await viewer.getByRole('textbox', { name: 'Подпись' }).fill('Скол в углу');
+		await section.getByRole('button', { name: /^Открыть фото: Трещина слева/ }).click();
+		await expect(caption).toHaveValue('Трещина слева');
+		await caption.fill('Скол в углу');
 		await page.keyboard.press('Escape');
 		await expect(viewer).toBeHidden();
-		await expect(section.getByText('Подпись сохранена: Скол в углу (1)')).toBeVisible();
-	});
-
-	test('file list shows name, size, date and the missing mark', async ({ page }) => {
-		const list = page.locator('#media').getByRole('list', { name: 'Файлы' });
-		await expect(list.getByText('Акт.pdf')).toBeVisible();
-		await expect(list.getByText('1,2 МБ')).toBeVisible();
-		await expect(list.getByText('Файл не найден')).toBeVisible();
+		await expect(section.getByText('Подпись сохранена: Скол в углу (2)')).toBeVisible();
 	});
 });

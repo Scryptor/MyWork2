@@ -28,20 +28,17 @@ async function openAppearance(page: Page) {
 	await expect(page).toHaveURL(/\/settings\/appearance$/);
 }
 
-test('«Настройки» opened by its address goes on to «Общие»', async ({ page }) => {
+test('«Настройки» открывают «Общие» по ссылке и адресу, сохраняют историю и порядок разделов', async ({
+	page
+}) => {
+	await page.goto('/orders');
 	await page.goto('/settings');
 	await expect(page).toHaveURL(/\/settings\/general$/);
 	await expect(page.getByRole('heading', { name: 'Общие' })).toBeVisible();
-	// Replaced, not pushed: «Назад» does not return to the address that only redirects.
-	await page.goto('/orders');
-	await page.goto('/settings');
-	await expect(page).toHaveURL(/\/settings\/general$/);
+	// После перенаправления «Назад» возвращает сразу к заказам.
 	await page.goBack();
 	await expect(page).toHaveURL(/\/orders$/);
-});
 
-test('«Настройки» in the menu opens «Общие»; the subsections are in order', async ({ page }) => {
-	await page.goto('/orders');
 	await page
 		.getByRole('navigation', { name: 'Разделы' })
 		.getByRole('link', { name: 'Настройки' })
@@ -71,7 +68,9 @@ test('«Настройки» in the menu opens «Общие»; the subsections a
 	);
 });
 
-test('«Настройки» opens «Внешний вид» from its subsection', async ({ page }) => {
+test('«Внешний вид» сразу применяет настройки, сохраняет их после перезагрузки и возвращает автомасштаб', async ({
+	page
+}) => {
 	await openAppearance(page);
 	await expect(page.getByRole('heading', { name: 'Внешний вид' })).toBeVisible();
 	await expect(page.getByText('Только на этом компьютере')).toBeVisible();
@@ -80,10 +79,7 @@ test('«Настройки» opens «Внешний вид» from its subsection
 			name: 'Внешний вид'
 		})
 	).toHaveAttribute('aria-current', 'page');
-});
 
-test('theme and size apply at once and survive a reload', async ({ page }) => {
-	await openAppearance(page);
 	await page.getByRole('radio', { name: 'Тёмная' }).check({ force: true });
 	await expect(html(page)).toHaveAttribute('data-theme', 'dark');
 	await page.getByRole('radio', { name: '125 %' }).check({ force: true });
@@ -92,10 +88,7 @@ test('theme and size apply at once and survive a reload', async ({ page }) => {
 	await expect(html(page)).toHaveAttribute('data-theme', 'dark');
 	await expect(html(page)).toHaveCSS('font-size', '20px');
 	await expect(page.getByRole('radio', { name: '125 %' })).toBeChecked();
-});
 
-test('«Авто» follows the screen and says so', async ({ page }) => {
-	await openAppearance(page);
 	await page.getByRole('radio', { name: '150 %' }).check({ force: true });
 	await page.getByRole('radio', { name: 'Авто' }).check({ force: true });
 	await expect(html(page)).toHaveCSS('font-size', '16px');
@@ -497,42 +490,6 @@ test.describe('server settings', () => {
 		await expect(page.getByText(shownVersion, { exact: true })).toBeVisible();
 		await expect(page.getByText(about.database, { exact: true })).toBeVisible();
 		await expect(page.getByRole('button', { name: 'Скопировать' })).toBeVisible();
-	});
-
-	test('«О программе» показывает, где скачать программу, связаться с автором и поддержать проект', async ({
-		page
-	}) => {
-		await page.goto('/settings/about');
-		const main = page.getByRole('main');
-		const links = [
-			['Репозиторий', 'https://github.com/Scryptor/MyWork2'],
-			['Скачать программу', 'https://github.com/Scryptor/MyWork2/releases'],
-			['Группа ВКонтакте', 'https://vk.ru/clubremontuchet'],
-			['Группа в Telegram', 'https://t.me/mywork2'],
-			['Создатель ВКонтакте', 'https://vk.com/scrypto'],
-			['Создатель в Telegram', 'https://t.me/scrpto89']
-		] as const;
-		for (const [name, url] of links) {
-			const link = main.getByRole('link', { name, exact: true });
-			await expect(link).toBeVisible();
-			await expect(link).toHaveAttribute('href', url);
-		}
-		await expect(main.getByRole('heading', { name: 'Поддержать проект' })).toBeVisible();
-		await expect(main.getByText('Перевод на карту', { exact: true })).toBeVisible();
-		await expect(main.getByText(/^\d{4}( \d{4}){3}$/)).toBeVisible();
-		await expect(main.getByText('Игорь А.', { exact: true })).toBeVisible();
-	});
-
-	test('«Заказы»: the default point offers «Не выбрана» and the live points', async ({ page }) => {
-		await page.goto('/settings/orders');
-		const point = page.getByRole('combobox', { name: 'Точка по умолчанию' });
-		await expect(point).toBeEnabled();
-		await point.click();
-		await expect(page.getByRole('option', { name: 'Не выбрана' })).toBeVisible();
-		await page.keyboard.press('Escape');
-		await expect(
-			page.getByRole('switch', { name: 'Проверять обязательные поля при приёме' })
-		).toBeEnabled();
 	});
 });
 

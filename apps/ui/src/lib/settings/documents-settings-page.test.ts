@@ -77,8 +77,7 @@ afterEach(() => {
 it.each([true, false])(
 	'открывает образец и предупреждает только при отказе сохранения, успех — %s',
 	async (ok) => {
-		if (ok) updateSettings.mockResolvedValue({});
-		else updateSettings.mockRejectedValue(new ApiError(0, 'network', 'Нет связи', null));
+		if (!ok) updateSettings.mockRejectedValueOnce(new ApiError(0, 'network', 'Нет связи', null));
 		render(Page);
 		await fireEvent.click(toggle('Фирма и реквизиты'));
 		await fireEvent.input(screen.getByRole('textbox', { name: 'Телефон сервиса' }), {
@@ -86,12 +85,41 @@ it.each([true, false])(
 		});
 		await fireEvent.click(screen.getByRole('button', { name: 'Образец: intake_act' }));
 		await waitFor(() => expect(openPreview).toHaveBeenCalledWith('intake_act', {}));
-		expect(updateSettings).toHaveBeenCalledWith({ firm_phone: '123' });
+		expect(updateSettings).toHaveBeenCalledExactlyOnceWith({ firm_phone: '123' });
 		expect(toast.items.map((t) => t.message)).toEqual(
 			ok ? [] : ['В образце — сохранённые настройки. Не сохранено — Телефон сервиса (Нет связи)']
 		);
+		if (!ok) {
+			await fireEvent.click(
+				within(screen.getByRole('status')).getByRole('button', { name: 'Повторить' })
+			);
+			await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Сохранено'));
+			expect(updateSettings).toHaveBeenCalledTimes(2);
+			expect(openPreview).toHaveBeenCalledOnce();
+		}
 	}
 );
+
+it('образец ждёт сохранения только что введённого договора', async () => {
+	const saved = Promise.withResolvers<{ intake_terms: string; intake_terms_formatted: boolean }>();
+	updateSettings.mockReturnValueOnce(saved.promise);
+	render(Page);
+	await fireEvent.click(toggle('Условия приёма'));
+	const terms = 'Новый текст условий';
+	await fireEvent.input(text('Условия приёма'), { target: { value: terms } });
+	await fireEvent.click(toggle('Образец: intake_act'));
+	await waitFor(() =>
+		expect(updateSettings).toHaveBeenCalledWith({
+			intake_terms: terms,
+			intake_terms_guard: { expected: { text: 'Мои условия', formatted: false }, formatted: false }
+		})
+	);
+	expect.soft(openPreview).not.toHaveBeenCalled();
+	saved.resolve({ intake_terms: terms, intake_terms_formatted: false });
+	await waitFor(() => expect(openPreview).toHaveBeenCalledExactlyOnceWith('intake_act', {}));
+	expect(updateSettings).toHaveBeenCalledOnce();
+	expect(toast.items.map((t) => t.message)).toEqual([]);
+});
 
 it('acts_first_on_document_settings', async () => {
 	render(Page);

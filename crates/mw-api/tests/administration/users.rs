@@ -340,51 +340,35 @@ async fn masters_list_works_in_open_mode() {
 }
 
 #[tokio::test]
-async fn last_users_manage_role_is_not_deleted_over_http() {
+async fn last_users_manage_role_cannot_be_deleted_or_lose_its_permission_over_http() {
     for t in apis(Listen::Loopback).await {
         let role = role_by_name(&t.core, "Администратор").await;
-        let r = t
-            .send(
+        let path = format!("/api/v1/roles/{}?version={}", role.id, role.version);
+        for (method, body, message) in [
+            (
                 Method::DELETE,
-                &format!("/api/v1/roles/{}?version={}", role.id, role.version),
                 None,
-                None,
-            )
-            .await;
-        assert_eq!(
-            (r.status, &r.body["code"], &r.body["message"]),
-            (
-                409,
-                &json!("conflict"),
-                &json!("Нельзя удалить последнюю роль с правом «Пользователи и права»")
+                "Нельзя удалить последнюю роль с правом «Пользователи и права»",
             ),
-            "{}",
-            t.label
-        );
-    }
-}
-
-#[tokio::test]
-async fn last_users_manage_role_keeps_the_permission_over_http() {
-    for t in apis(Listen::Loopback).await {
-        let role = role_by_name(&t.core, "Администратор").await;
-        let r = t
-            .send(
+            (
                 Method::PATCH,
-                &format!("/api/v1/roles/{}?version={}", role.id, role.version),
-                None,
                 Some(json!({ "permissions": ["orders_create"] })),
-            )
-            .await;
-        assert_eq!(
-            (r.status, &r.body["code"], &r.body["message"]),
-            (
-                409,
-                &json!("conflict"),
-                &json!("Нельзя снять право «Пользователи и права» с последней роли, где оно есть")
+                "Нельзя снять право «Пользователи и права» с последней роли, где оно есть",
             ),
-            "{}",
-            t.label
-        );
+        ] {
+            let r = t.send(method.clone(), &path, None, body).await;
+            assert_eq!(
+                (r.status, &r.body["code"], &r.body["message"]),
+                (409, &json!("conflict"), &json!(message)),
+                "{} {method}",
+                t.label
+            );
+            assert_eq!(
+                role_by_name(&t.core, "Администратор").await,
+                role,
+                "{} {method}",
+                t.label
+            );
+        }
     }
 }

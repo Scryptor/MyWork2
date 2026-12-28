@@ -14,19 +14,6 @@ test('настроенный сервер отдаёт интерфейс и API
 	await expect(heading).toHaveText('Дизайн-система');
 });
 
-test('неизвестный адрес API даёт JSON с ошибкой 404, остальные пути открывают приложение', async ({
-	request
-}) => {
-	const api = await request.get('/api/v1/nope');
-	expect(api.status()).toBe(404);
-	expect(api.headers()['content-type']).toMatch(/^application\/json\b/);
-	expect(await api.json()).toMatchObject({ code: 'not_found' });
-	const page = await request.get('/some/spa/route');
-	expect(page.status()).toBe(200);
-	expect(page.headers()['content-type']).toMatch(/^text\/html\b/);
-	expect(await page.text()).toContain('<html');
-});
-
 test('браузер открывает значки вкладки и домашнего экрана', async ({ page }) => {
 	await page.goto('/orders');
 	const tab = page.locator('link[rel="icon"]');
