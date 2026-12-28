@@ -157,27 +157,31 @@
 
 		// A popup can disappear between pointerdown and click. Both must belong to this panel.
 		let press: PointerEvent | null = null;
-		const offPress = on(
-			window,
-			'pointerdown',
-			(e) => {
-				press = e.isPrimary && plainClick(e) ? e : null;
-			},
-			{ capture: true }
-		);
+		function startPress(e: PointerEvent) {
+			press = null;
+			const target = e.target;
+			if (!e.isPrimary || !plainClick(e) || !(target instanceof HTMLElement)) return;
+			if (target.closest('[role="dialog"]')) return;
+			if (target.matches('main, main > div:not([role]), main [role="grid"], nav')) press = e;
+		}
+		// Once a drag begins, returning to the starting point cannot turn it back into a click.
+		function cancelDrag(e: MouseEvent) {
+			if (press && Math.hypot(e.clientX - press.clientX, e.clientY - press.clientY) > 5) {
+				press = null;
+			}
+		}
+		const offPress = on(window, 'pointerdown', startPress, { capture: true });
+		const offMove = on(window, 'pointermove', cancelDrag, { capture: true });
 		const offClick = on(window, 'click', (e) => {
+			cancelDrag(e);
 			const start = press;
 			press = null;
 			if (!start || e.defaultPrevented || !plainClick(e) || start.target !== e.target) return;
-			if (Math.hypot(e.clientX - start.clientX, e.clientY - start.clientY) > 5) return;
-			const target = e.target;
-			if (!(target instanceof HTMLElement) || target.closest('[role="dialog"]')) return;
-			if (target.matches('main, main > div:not([role]), main [role="grid"], nav')) {
-				void orderPanel.close();
-			}
+			void orderPanel.close();
 		});
 		return () => {
 			offPress();
+			offMove();
 			offClick();
 		};
 	});

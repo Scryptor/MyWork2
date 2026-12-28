@@ -791,11 +791,14 @@ test('клик на пустом месте под заказами сначал
 	const box = (await grid.boundingBox())!;
 	const x = box.x + belowRows.x;
 	const y = box.y + belowRows.y;
-	await page.mouse.move(x, y);
-	await page.mouse.down();
-	await page.mouse.move(x, y + 60);
-	await page.mouse.up();
-	await expect(panel).toBeVisible();
+	for (const returnToStart of [false, true]) {
+		await page.mouse.move(x, y);
+		await page.mouse.down();
+		await page.mouse.move(x, y + 60);
+		if (returnToStart) await page.mouse.move(x, y);
+		await page.mouse.up();
+		await expect(panel).toBeVisible();
+	}
 
 	await panel.getByRole('button', { name: 'Разделы' }).click();
 	const menu = page.getByRole('menu');
