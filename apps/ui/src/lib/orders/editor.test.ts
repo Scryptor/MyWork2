@@ -104,6 +104,22 @@ it('при споре название и этап передачи запчас
 });
 
 describe('createOrderEditor', () => {
+	it('разрешает конфликт типа номера и сохраняет возврат к автоматическому режиму', async () => {
+		const server = fakeServer(order(7, { serial: '00123000', serial_kind: null }));
+		const ed = createOrderEditor(server.current, { api: server.api, emit: vi.fn() });
+		server.elsewhere({ serial_kind: 'imei' });
+		ed.autosave.edit('serial_kind', 'sn');
+		expect(await ed.flush()).toBe(false);
+		expect(ed.conflicts.get('serial_kind')).toEqual({ mine: 'sn', theirs: 'imei' });
+		ed.keep('serial_kind');
+		expect(await ed.flush()).toBe(true);
+		expect(server.current).toMatchObject({ serial: '00123000', serial_kind: 'sn' });
+		ed.autosave.commit('serial_kind', null);
+		expect(await ed.flush()).toBe(true);
+		expect(server.api.updateOrder).toHaveBeenLastCalledWith(7, 3, { serial_kind: null });
+		ed.dispose();
+	});
+
 	it('свежая версия обновляет чистую панель, но не снимает проверку версии с набранного текста', async () => {
 		const server = fakeServer(order(7, { version: 1, model: 'A' }));
 		const ed = createOrderEditor(server.current, { api: server.api });

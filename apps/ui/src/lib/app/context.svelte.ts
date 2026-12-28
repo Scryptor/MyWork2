@@ -84,6 +84,9 @@ class AppContext {
 	get statusVisibilitySupported(): boolean {
 		return this.#data?.server?.status_visibility === true;
 	}
+	get serialKindSupported(): boolean {
+		return this.#data?.server?.serial_kind === true;
+	}
 	get warrantyRefundSupported(): boolean {
 		return this.cashSupported && this.#data?.server?.warranty_refund === true;
 	}

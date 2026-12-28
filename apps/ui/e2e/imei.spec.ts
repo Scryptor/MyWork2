@@ -66,6 +66,55 @@ test('Предложение по TAC не забирает фокус, запо
 	expect(queries).toEqual([{ tac: '35004084' }]);
 });
 
+test('цифровой S/N сохраняет нули в черновике, заказе и истории, смена типа не меняет номер', async ({
+	page,
+	request
+}) => {
+	const queries: string[] = [];
+	page.on('request', (r) => {
+		if (r.url().endsWith('/devices/tac-lookup')) queries.push(r.url());
+	});
+	const { sheet, serial, card } = await intake(page);
+	const sn = sheet.getByRole('button', { name: 'S/N', exact: true });
+	await sn.focus();
+	await sn.press('Space');
+	await expect(sn).toHaveAttribute('aria-pressed', 'true');
+	const value = '011245000000007';
+	await serial.fill(value);
+	await sheet.getByRole('combobox', { name: 'ФИО', exact: true }).fill(uniq('Приём'));
+	await sheet.getByRole('combobox', { name: /^Тип устройства/ }).fill('Телефон');
+	await sheet.getByRole('combobox', { name: /^Бренд/ }).fill('Телефон');
+	await sheet.getByRole('combobox', { name: /^Модель/ }).fill(uniq('Модель'));
+	await sheet.getByRole('textbox', { name: /^Неисправность/ }).fill('Пропадает звук');
+	await sheet.getByRole('button', { name: 'Закрыть', exact: true }).click();
+	await expect(sheet).toBeHidden();
+	await page.keyboard.press('n');
+	await expect(sn).toHaveAttribute('aria-pressed', 'true');
+	await expect(serial).toHaveValue(value);
+	await expect(card).toBeHidden();
+	const made = page.waitForResponse(
+		(r) => r.url().endsWith('/api/v1/orders') && r.request().method() === 'POST'
+	);
+	await sheet.getByRole('button', { name: /^Принять(?:\s*(?:Ctrl|⌘)|$)/ }).click();
+	const { id } = await (await made).json();
+	await expect(sheet).toBeHidden();
+	expect(queries).toHaveLength(0);
+	expect(await fetchOrder(request, id)).toMatchObject({ serial: value, serial_kind: 'sn' });
+	await page.goto(`/orders/${id}`);
+	const main = page.getByRole('main');
+	await main.getByRole('button', { name: 'История устройства' }).click();
+	await expect(page.getByRole('dialog', { name: 'История устройства' })).toContainText(
+		'S/N ' + value
+	);
+	await page.keyboard.press('Escape');
+	const imei = main.getByRole('button', { name: 'IMEI', exact: true });
+	await imei.click();
+	await expect.poll(async () => (await fetchOrder(request, id)).serial_kind).toBe('imei');
+	await imei.click();
+	await expect.poll(async () => (await fetchOrder(request, id)).serial_kind).toBeNull();
+	expect((await fetchOrder(request, id)).serial).toBe(value);
+});
+
 test('Можно продолжать ввод, закрыть подсказку клавишей Escape и перейти в другое поле', async ({
 	page
 }) => {

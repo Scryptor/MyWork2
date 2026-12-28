@@ -32,6 +32,7 @@ export const ORDER_FIELDS = [
 	'model',
 	'color',
 	'serial',
+	'serial_kind',
 	'device_password',
 	'device_pattern',
 	'completeness',

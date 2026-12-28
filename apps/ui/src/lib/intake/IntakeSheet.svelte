@@ -855,7 +855,7 @@
 		else flush();
 		const sent = JSON.stringify(draft);
 		const form = $state.snapshot(draft);
-		const request = toNewOrder(form, point, app.cashSupported);
+		const request = toNewOrder(form, point, app.cashSupported, app.serialKindSupported);
 		const epoch = sessionEpoch();
 		// Пока сохраняется этот заказ, сотрудник уже может открыть приём следующего.
 		const job = intakePrintJob(
@@ -1197,6 +1197,7 @@
 						{#key draft.key}
 							<ImeiField
 								bind:value={draft.serial}
+								bind:kind={draft.serialKind}
 								brand={draft.brand}
 								model={draft.model}
 								active={intake.isOpen && !intake.formLocked && app.can('orders_create')}
@@ -1376,6 +1377,7 @@
 			wrong={wrong.map((k) => MONEY_FIELDS[k].label)}
 			clientId={draft.clientId}
 			serial={draft.serial}
+			serialKind={app.serialKindSupported ? draft.serialKind : null}
 			locked={intake.formLocked}
 			onopen={openOrder}
 			onreuse={reuseDevice}

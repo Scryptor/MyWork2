@@ -15,6 +15,7 @@
 
 <ol class:phone={display.phone}>
 	{#each visits as v (v.order_id)}
+		{@const details = v.other_client ? null : v.details}
 		<li class:current={current === v.order_id}>
 			<div class="top">
 				{#if onopen && !v.other_client && current !== v.order_id}
@@ -26,8 +27,7 @@
 					>{formatDate(v.received_at)}{v.issued_at ? ' – ' + formatDate(v.issued_at) : ''}</span
 				>
 				<Badge tone={v.issued_at ? 'neutral' : 'info'}>{v.status}</Badge>
-				{#if v.details?.price != null}<strong class="price num"
-						>{formatMoney(v.details.price)}</strong
+				{#if details?.price != null}<strong class="price num">{formatMoney(details.price)}</strong
 					>{/if}
 			</div>
 			{#if v.related_order_id}
@@ -35,18 +35,17 @@
 					{v.warranty_state ? t[v.warranty_state] : t.repeated} · {t.source(v.related_order_id)}
 				</div>
 			{/if}
-			{#if v.details}
-				{#if v.details.malfunction}<p>{v.details.malfunction}</p>{/if}
-				{#if v.details.work_done}<p class="muted">{v.details.work_done}</p>{/if}
-				{#if v.details.conclusion}<p>{v.details.conclusion}</p>{/if}
-			{:else}
+			{#if details}
+				{#if details.malfunction}<p>{details.malfunction}</p>{/if}
+				{#if details.work_done}<p class="muted">{details.work_done}</p>{/if}
+				{#if details.conclusion}<p>{details.conclusion}</p>{/if}
+			{:else if v.other_client}
 				<p class="muted">Другой клиент · подробности скрыты</p>
 			{/if}
 			{#if v.warranty_until}<span class="muted"
 					>{t.warrantyUntil(formatDate(v.warranty_until))}</span
 				>
-			{:else if v.details?.warranty && v.can_reference}<span class="muted"
-					>{v.details.warranty}</span
+			{:else if details?.warranty && v.can_reference}<span class="muted">{details.warranty}</span
 				>{/if}
 		</li>
 	{/each}

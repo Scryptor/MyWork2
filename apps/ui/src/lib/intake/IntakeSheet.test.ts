@@ -3,6 +3,7 @@ import { Tooltip } from 'bits-ui';
 import { tick } from 'svelte';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { AppSettings } from '$api/AppSettings';
+import type { NewOrder } from '$api/NewOrder';
 import type { ServerInfo } from '$api/ServerInfo';
 import { serverClock } from '#lib/api/server-clock.svelte.js';
 import { setToken, clearToken } from '#lib/api/session.js';
@@ -29,15 +30,19 @@ async function openIntake(
 	ready = false,
 	showPartner = true,
 	partnerOrderNumber?: string,
-	fields: Record<string, unknown> = {}
+	fields: Record<string, unknown> = {},
+	{ serialKind = false, defaultMaster = null as number | null, assignMaster = false } = {}
 ) {
 	serverClock.sync('2026-12-15T09:23:00', 'Europe/Moscow');
 	app.set({
-		server: {} as ServerInfo,
+		server: (serialKind ? { serial_kind: true } : {}) as ServerInfo,
 		me: user({
-			permissions: editable
-				? ['orders_create', 'cash', 'order_dates_edit']
-				: ['orders_create', 'cash']
+			permissions: [
+				'orders_create',
+				'cash',
+				...(editable ? ['order_dates_edit' as const] : []),
+				...(assignMaster ? ['order_master_assign' as const] : [])
+			]
 		}),
 		statuses: STATUSES,
 		points: [],
@@ -45,10 +50,18 @@ async function openIntake(
 			timezone: 'Europe/Moscow',
 			default_warranty: '',
 			show_partner_order_number: showPartner,
-			default_master_user_id: null
+			default_master_user_id: defaultMaster
 		} as AppSettings
 	});
-	vi.stubGlobal('fetch', async () => Response.json([]));
+	vi.stubGlobal('fetch', async (url: string) => {
+		if (url === '/api/v1/masters' && defaultMaster)
+			return Response.json([
+				{ id: 1, display_name: 'Антон', active: true },
+				{ id: 2, display_name: 'Борис', active: true }
+			]);
+		if (url.startsWith('/api/v1/devices?')) return Response.json({ items: [], total: 0 });
+		return Response.json([]);
+	});
 	localStorage.setItem(
 		INTAKE_DRAFT_KEY,
 		JSON.stringify({
@@ -72,6 +85,40 @@ const partner = { name: 'Номер заказа партнёра' };
 const serialInput = () => screen.getByRole('textbox', { name: 'IMEI или серийный номер' });
 const imeiInfo = { name: 'Сведения по IMEI' };
 const tacEndpoint = '/api/v1/devices/tac-lookup';
+
+async function submitIntake(): Promise<NewOrder> {
+	const submitted = vi.fn<(body: NewOrder) => void>();
+	vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+		if (url === '/api/v1/orders' && init?.method === 'POST') {
+			submitted(JSON.parse(String(init.body)));
+			return Response.json(order(7));
+		}
+		if (url.startsWith('/api/v1/devices?')) return Response.json({ items: [], total: 0 });
+		return Response.json([]);
+	});
+	printSettings.set({ onIntake: { act: false } });
+	await fireEvent.click(screen.getByRole('button', { name: /^Принять/ }));
+	await waitFor(() => expect(submitted).toHaveBeenCalledOnce());
+	return submitted.mock.calls[0]![0];
+}
+
+it.each([
+	{ defaultMaster: 1, assignMaster: false, shown: 'Антон', sent: 1 },
+	{ defaultMaster: 2, assignMaster: false, shown: 'Не выбран', sent: null },
+	{ defaultMaster: 2, assignMaster: true, shown: 'Борис', sent: 2 }
+])(
+	'подставляет допустимого мастера по умолчанию — $shown',
+	async ({ defaultMaster, assignMaster, shown, sent }) => {
+		await openIntake(true, true, true, undefined, {}, { defaultMaster, assignMaster });
+		const field = screen.getByRole('combobox', { name: 'Мастер' });
+		await waitFor(() => {
+			expect(field).toBeEnabled();
+			expect(field).toHaveTextContent(shown);
+		});
+		expect((await submitIntake()).master_user_id).toBe(sent);
+	}
+);
+
 const samsung = {
 	brand: 'Samsung',
 	model: 'Galaxy A56 5G',
@@ -86,6 +133,63 @@ function lookupResponse(lookup: (init: RequestInit) => Response | Promise<Respon
 		return Response.json([]);
 	});
 }
+
+it('S/N отменяет запрос по TAC и не даёт опоздавшей подсказке изменить форму', async () => {
+	await openIntake(true, false, true, undefined, {}, { serialKind: true });
+	const pending = Promise.withResolvers<Response>();
+	const requests: RequestInit[] = [];
+	lookupResponse((init) => {
+		requests.push(init);
+		return requests.length === 1 ? pending.promise : Response.json({ devices: [samsung] });
+	});
+	const sn = screen.getByRole('button', { name: 'S/N', pressed: false });
+	const imei = screen.getByRole('button', { name: 'IMEI', pressed: false });
+	await fireEvent.input(serialInput(), { target: { value: '01124500' } });
+	await waitFor(() => expect(requests).toHaveLength(1));
+	await fireEvent.click(sn);
+	expect(requests[0]?.signal?.aborted).toBe(true);
+	expect(sn).toHaveAttribute('aria-pressed', 'true');
+	expect(serialInput()).toHaveValue('01124500');
+	pending.resolve(Response.json({ devices: [samsung] }));
+	await fireEvent.input(serialInput(), { target: { value: '350040840000007' } });
+	await new Promise((resolve) => setTimeout(resolve, 300));
+	expect(requests).toHaveLength(1);
+	expect(screen.queryByRole('dialog', imeiInfo)).toBeNull();
+	expect(screen.queryByRole('button', { name: 'Проверьте контрольную цифру IMEI' })).toBeNull();
+	await fireEvent.click(imei);
+	expect(sn).toHaveAttribute('aria-pressed', 'false');
+	expect(imei).toHaveAttribute('aria-pressed', 'true');
+	expect(
+		await screen.findByRole('button', { name: 'Проверьте контрольную цифру IMEI' })
+	).toBeVisible();
+	expect(requests).toHaveLength(2);
+	await fireEvent.input(serialInput(), { target: { value: '' } });
+	expect(imei).toHaveAttribute('aria-pressed', 'true');
+	await fireEvent.click(imei);
+	expect(imei).toHaveAttribute('aria-pressed', 'false');
+});
+
+it.each([false, true])(
+	'отправляет тип номера из черновика только при поддержке сервером — %s',
+	async (serialKind) => {
+		await openIntake(
+			true,
+			true,
+			true,
+			undefined,
+			{ serial: '000100', serialKind: 'sn' },
+			{ serialKind }
+		);
+		expect(serialInput()).toHaveValue('000100');
+		if (serialKind)
+			expect(screen.getByRole('button', { name: 'S/N', pressed: true })).toBeVisible();
+		else expect(screen.queryByRole('group', { name: 'Тип номера' })).toBeNull();
+		const body = await submitIntake();
+		expect(body.serial).toBe('000100');
+		if (serialKind) expect(body.serial_kind).toBe('sn');
+		else expect(body).not.toHaveProperty('serial_kind');
+	}
+);
 
 it('дополняет пустое поле только по согласию и сверяет ручную правку без нового запроса', async () => {
 	await openIntake();

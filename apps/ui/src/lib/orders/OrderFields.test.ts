@@ -1,5 +1,5 @@
 import { settlement } from './payments.test-helper.js';
-import { render, screen, waitFor, within } from '@testing-library/svelte';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { Tooltip } from 'bits-ui';
 import { createRawSnippet, type ComponentProps } from 'svelte';
@@ -16,6 +16,7 @@ import type { Conflict, OrderField, OrderValues } from './editor.svelte.js';
 import OrderFields from './OrderFields.svelte';
 
 const permissions = vi.hoisted(() => new Set(['orders_edit']));
+const features = vi.hoisted(() => ({ serialKind: true }));
 const points = vi.hoisted(() => [] as ServicePoint[]);
 const settings = vi.hoisted(() => ({
 	client_part_warranty: 'За качество установки отвечает мастерская.',
@@ -27,6 +28,9 @@ vi.mock('#lib/api/stock.js', async (original) => ({
 }));
 vi.mock('#lib/app/context.svelte.js', () => ({
 	app: {
+		get serialKindSupported() {
+			return features.serialKind;
+		},
 		can: (p: string) => permissions.has(p),
 		me: { user_id: 3 },
 		settings,
@@ -70,6 +74,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+	features.serialKind = true;
 	vi.unstubAllGlobals();
 	toast.clear();
 	settings.show_partner_order_number = true;
@@ -135,6 +140,92 @@ function show(
 
 const partner = { name: 'Номер заказа партнёра' };
 const editPartner = { name: 'Изменить номер заказа партнёра' };
+
+it('сначала выбирает тип пустого номера без записи, затем отправляет номер и тип вместе', async () => {
+	const { pending, autosave, save } = show(null, '', false, { serial: '' }, { editDevice: true });
+	const sn = screen.getByRole('button', { name: 'S/N', pressed: false });
+	await userEvent.click(sn);
+	expect(sn).toHaveAttribute('aria-pressed', 'true');
+	expect(autosave.pending).toEqual({});
+	const input = screen.getByRole('textbox', { name: 'IMEI/серийный' });
+	await fireEvent.input(input, { target: { value: '00123000' } });
+	expect(autosave.pending).toEqual({ serial: '00123000', serial_kind: 'sn' });
+	const saved = autosave.flush();
+	expect(save).toHaveBeenCalledWith({ serial: '00123000', serial_kind: 'sn' });
+	pending.resolve();
+	await saved;
+	autosave.dispose();
+});
+
+it('после очистки в заказе нет типа, следующий номер получает прежний выбор', async () => {
+	const { pending, autosave, save, rerender } = show(
+		null,
+		'',
+		false,
+		{ serial: '123', serial_kind: 'sn' },
+		{ editDevice: true }
+	);
+	const input = screen.getByRole('textbox', { name: 'IMEI/серийный' });
+	await userEvent.clear(input);
+	const saved = autosave.flush();
+	expect(save).toHaveBeenCalledWith({ serial: '', serial_kind: null });
+	await rerender({ order: order(7, { serial: '', serial_kind: null, version: 2 }) });
+	pending.resolve();
+	await saved;
+	expect(screen.getByRole('button', { name: 'S/N', pressed: true })).toBeVisible();
+	await userEvent.type(input, '00222');
+	expect(input).toHaveValue('00222');
+	expect(autosave.pending).toEqual({ serial: '00222', serial_kind: 'sn' });
+	autosave.dispose();
+});
+
+it('повторное нажатие снимает выбор без правки самого номера', async () => {
+	const { pending, autosave, save } = show(
+		null,
+		'',
+		false,
+		{ serial: '00123000', serial_kind: 'imei' },
+		{ editDevice: true }
+	);
+	await userEvent.click(screen.getByRole('button', { name: 'IMEI', pressed: true }));
+	expect(save).toHaveBeenCalledWith({ serial_kind: null });
+	expect(screen.getByRole('textbox', { name: 'IMEI/серийный' })).toHaveValue('00123000');
+	pending.resolve();
+	autosave.dispose();
+});
+
+it('старому серверу сохраняет только обычный номер', async () => {
+	features.serialKind = false;
+	const { pending, autosave, save } = show(
+		null,
+		'',
+		false,
+		{ serial: '', serial_kind: undefined },
+		{ editDevice: true }
+	);
+	expect(screen.queryByRole('group', { name: 'Тип номера' })).toBeNull();
+	await fireEvent.input(screen.getByRole('textbox', { name: 'IMEI/серийный' }), {
+		target: { value: '00011' }
+	});
+	const saved = autosave.flush();
+	expect(save).toHaveBeenCalledWith({ serial: '00011' });
+	pending.resolve();
+	await saved;
+	autosave.dispose();
+});
+
+it('без права редактирования показывает тип, но запрещает его менять', () => {
+	const { autosave } = show(
+		null,
+		'',
+		false,
+		{ serial: '00123000', serial_kind: 'sn' },
+		{ editDevice: true, readonly: true }
+	);
+	expect(screen.getByRole('button', { name: 'S/N', pressed: true })).toBeDisabled();
+	expect(screen.getByRole('button', { name: 'IMEI' })).toBeDisabled();
+	autosave.dispose();
+});
 
 it('у удалённого заказа можно прочесть номер партнёра, правка недоступна', () => {
 	show(null, '', false, { partner_order_number: '1220', deleted_at: '2026-12-16T10:00:00' });

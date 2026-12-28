@@ -18,6 +18,30 @@ afterEach(() => {
 	deviceWindow.close();
 });
 
+it('показывает выбранный тип отдельно от номера и не открывает чужое обращение', async () => {
+	const data = history(1, '');
+	data.device.serial_kind = 'sn';
+	data.device.serial = '001234';
+	data.visits.push({
+		...data.visits[0]!,
+		order_id: 88,
+		other_client: true,
+		details: {
+			malfunction: 'Чужое описание',
+			work_done: '',
+			conclusion: '',
+			price: null,
+			warranty: ''
+		}
+	});
+	vi.spyOn(devices, 'deviceHistory').mockResolvedValue(data);
+	render(DeviceHistoryDialog, { source: { id: 7, clientId: 9 } }, { wrapper: Tooltip.Provider });
+	expect(await screen.findByText(/S\/N 001234/)).toBeVisible();
+	expect(screen.getByText('№ 88')).toBeVisible();
+	expect(screen.queryByRole('button', { name: '№ 88' })).toBeNull();
+	expect(screen.queryByText('Чужое описание')).toBeNull();
+});
+
 it('Escape прерывает чтение истории после закрытия окна', async () => {
 	const read = vi.spyOn(devices, 'deviceHistory').mockReturnValue(new Promise(() => {}));
 	const source = { id: 7 };

@@ -21,7 +21,7 @@
 	import TextInput from '#lib/ui/TextInput.svelte';
 	import DeviceList from './DeviceList.svelte';
 	import DeviceVisits from './DeviceVisits.svelte';
-	import { deviceWindow, type HistorySource } from './history.svelte.js';
+	import { deviceSerial, deviceWindow, type HistorySource } from './history.svelte.js';
 
 	let { source: input }: { source: HistorySource } = $props();
 	// Новый источник создаёт экземпляр с новым ключом. Обработчик выбора принадлежит этому окну и после закрытия.
@@ -180,7 +180,7 @@
 			<div class="summary">
 				<strong>{deviceOf(d) || ru.intake.device}</strong>
 				<span
-					>{[d.color, d.serial || t.noSerial, t.visits(d.visit_count)]
+					>{[d.color, deviceSerial(d) || t.noSerial, t.visits(d.visit_count)]
 						.filter(Boolean)
 						.join(' · ')}</span
 				>
@@ -258,7 +258,10 @@
 						у прежнего устройства.</Callout
 					>
 				{:else if target}
-					<strong>Выбранное устройство · {deviceOf(target.device)} · {target.device.serial}</strong>
+					<strong
+						>Выбранное устройство · {deviceOf(target.device)} · {deviceSerial(target.device) ||
+							t.noSerial}</strong
+					>
 					<DeviceVisits visits={target.visits} />
 					{#if mode === 'merge'}
 						<Callout tone="warning"

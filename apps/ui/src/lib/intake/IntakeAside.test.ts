@@ -4,12 +4,15 @@ import { afterEach, expect, it, vi } from 'vitest';
 import type { OrderPage } from '$api/OrderPage';
 import { listOrders } from '#lib/api/orders.js';
 import { app } from '#lib/app/context.svelte.js';
-import { item, STATUSES } from '#lib/app/fixtures.test-helper.js';
+import { device, item, STATUSES } from '#lib/app/fixtures.test-helper.js';
+import { listDevices } from '#lib/api/devices.js';
 import { settlement } from '#lib/orders/payments.test-helper.js';
 import IntakeAside from './IntakeAside.svelte';
 
 vi.mock('#lib/api/orders.js', () => ({ listOrders: vi.fn() }));
-vi.mock('#lib/api/devices.js', () => ({ listDevices: async () => ({ items: [], total: 0 }) }));
+vi.mock('#lib/api/devices.js', () => ({
+	listDevices: vi.fn(async () => ({ items: [], total: 0 }))
+}));
 
 afterEach(() => {
 	vi.unstubAllGlobals();
@@ -17,7 +20,7 @@ afterEach(() => {
 	vi.mocked(listOrders).mockReset();
 });
 
-function showHistory(clientId: number) {
+function showHistory(clientId: number | null) {
 	return render(IntakeAside, {
 		missing: [],
 		wrong: [],
@@ -31,6 +34,33 @@ function showHistory(clientId: number) {
 		needsConfirmation: false
 	});
 }
+
+it('открывает «Все устройства» только для выбранного клиента, даже если список пока пуст', async () => {
+	vi.mocked(listOrders).mockResolvedValue({ items: [], total: 0 });
+	const { rerender } = showHistory(null);
+	const button = { name: /Все устройства/ };
+	expect(screen.queryByRole('button', button)).toBeNull();
+	await rerender({ clientId: 9 });
+	await fireEvent.click(await screen.findByRole('button', button));
+	const dialog = await screen.findByRole('dialog', { name: 'Все устройства' });
+	expect(await within(dialog).findByText('У клиента пока нет устройств')).toBeVisible();
+	await rerender({ clientId: null });
+	expect(screen.queryByRole('button', button)).toBeNull();
+	expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+it('показывает совпавший S/N отдельно от IMEI без привязки к клиенту', async () => {
+	vi.mocked(listDevices).mockResolvedValueOnce({
+		items: [device({ serial: '12345', serial_kind: 'sn' })],
+		total: 1
+	});
+	const { rerender } = showHistory(null);
+	await rerender({ serial: '12345', serialKind: 'sn' });
+	expect(
+		await screen.findByRole('list', { name: 'Этот серийный номер уже был' })
+	).toHaveTextContent('S/N 12345');
+	expect(screen.queryByRole('button', { name: /Все устройства/ })).toBeNull();
+});
 
 it('без AbortSignal.any отменяет прежнюю историю при смене клиента и дозагрузку при закрытии', async () => {
 	vi.stubGlobal('AbortSignal', Object.assign(class extends AbortSignal {}, { any: undefined }));

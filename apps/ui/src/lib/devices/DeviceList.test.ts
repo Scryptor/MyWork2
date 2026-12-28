@@ -17,6 +17,54 @@ afterEach(() => {
 const empty = { items: [], total: 0 };
 const found = { items: [device()], total: 1 };
 const none = 'Других устройств не найдено';
+
+it('показывает короткий список с типом номера и открывает полный только для текущего клиента', async () => {
+	const read = vi
+		.spyOn(devices, 'listDevices')
+		.mockResolvedValueOnce({ items: [device({ serial: '00180', serial_kind: 'sn' })], total: 253 })
+		.mockResolvedValue(empty);
+	const { rerender } = render(
+		DeviceList,
+		{
+			title: 'Устройства клиента',
+			clientId: 7,
+			onopen: vi.fn(),
+			onopenorder: vi.fn()
+		},
+		{ wrapper: Tooltip.Provider }
+	);
+	await vi.advanceTimersByTimeAsync(0);
+	expect(read.mock.calls[0]![0]).toMatchObject({ client_id: 7, limit: 5 });
+	expect(screen.getByRole('button', { name: /S\/N 00180/ })).toBeVisible();
+	const all = screen.getByRole('button', { name: /Все устройства/ });
+	expect(all).toHaveTextContent('253');
+	await fireEvent.click(all);
+	await vi.advanceTimersByTimeAsync(0);
+	expect(screen.getByRole('dialog', { name: 'Все устройства' })).toBeVisible();
+	expect(read.mock.calls[1]![0]).toMatchObject({ client_id: 7, offset: 0 });
+	await rerender({ clientId: 8 });
+	await vi.advanceTimersByTimeAsync(0);
+	expect(screen.queryByRole('dialog')).toBeNull();
+	expect(screen.queryByText(/00180/)).toBeNull();
+	expect(screen.getByRole('button', { name: /Все устройства/ })).toBeEnabled();
+});
+
+it('не разрешает выбрать старое совпадение, пока ищет изменённый номер', async () => {
+	const next = Promise.withResolvers<DevicePage>();
+	vi.spyOn(devices, 'listDevices').mockResolvedValueOnce(found).mockReturnValue(next.promise);
+	const { rerender } = show();
+	await vi.advanceTimersByTimeAsync(250);
+	const before = screen.getByRole('button', { name: /Модель А/ });
+	expect(before).toBeEnabled();
+	await rerender({ query: '56789' });
+	expect(before).toBeDisabled();
+	await vi.advanceTimersByTimeAsync(250);
+	expect(before).toBeDisabled();
+	next.resolve(found);
+	await vi.advanceTimersByTimeAsync(0);
+	expect(before).toBeEnabled();
+});
+
 function show() {
 	return render(
 		DeviceList,

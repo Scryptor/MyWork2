@@ -15,6 +15,7 @@ import type { PaymentMethod } from '$api/PaymentMethod';
 import { paymentPoint } from '#lib/cash/view.js';
 import type { NewOrder } from '$api/NewOrder';
 import type { Order } from '$api/Order';
+import type { SerialKind } from '$api/SerialKind';
 import type { Status } from '$api/Status';
 import {
 	formatTime,
@@ -79,6 +80,7 @@ export interface IntakeDraft {
 	model: string;
 	color: string;
 	serial: string;
+	serialKind: SerialKind | null;
 	password: string;
 	/** The unlock pattern: the points in their order, «1596»; empty — none. */
 	pattern: string;
@@ -175,6 +177,7 @@ export function emptyDraft(settings: AppSettings, statuses: readonly Status[]): 
 		model: '',
 		color: '',
 		serial: '',
+		serialKind: null,
 		password: '',
 		pattern: '',
 		completeness: [],
@@ -371,6 +374,7 @@ export function parseDraft(
 		model: readText(o, 'model'),
 		color: readText(o, 'color'),
 		serial: readText(o, 'serial'),
+		serialKind: o.serialKind === 'imei' || o.serialKind === 'sn' ? o.serialKind : null,
 		password: readText(o, 'password'),
 		// A pattern the server would not take (three points, a repeat) is none: it is entered again.
 		pattern: isPattern(readText(o, 'pattern')) ? readText(o, 'pattern') : '',
@@ -471,7 +475,7 @@ export function lateAnswer(
 /** What a «Принять» of the draft asks the server for, as text: the order without its point and photos. */
 export function attemptOf(d: IntakeDraft): string {
 	// Сохраняем вид попытки из прежних версий. Снимки в сравнении формы не участвуют.
-	return JSON.stringify({ ...toNewOrder(d, null, true), attachment_draft: null });
+	return JSON.stringify({ ...toNewOrder(d, null, true, true), attachment_draft: null });
 }
 
 /**
@@ -494,7 +498,8 @@ export function photosMayBeOrders(d: IntakeDraft): boolean {
 
 /** Повтор из другой вкладки. В заказе нет исходных полей нового клиента и текста гарантии. */
 function sameAsOrder(d: IntakeDraft, order: Order): boolean {
-	const form = toNewOrder(d, null, true);
+	const form = toNewOrder(d, null, true, true);
+	if ((form.serial_kind ?? null) !== (order.serial_kind ?? null)) return false;
 	if ('existing' in form.client && form.client.existing !== order.client_id) return false;
 	if (form.status_id !== null && form.status_id !== order.status_id) return false;
 	if ((form.partner_order_number ?? '').trim() !== (order.partner_order_number ?? '').trim())
@@ -597,6 +602,7 @@ export function applyDevice(d: IntakeDraft, device: DeviceSummary) {
 	d.model = device.model;
 	d.color = device.color;
 	d.serial = device.serial;
+	d.serialKind = device.serial_kind ?? null;
 }
 
 export function unlinkDevice(d: IntakeDraft) {
@@ -767,9 +773,11 @@ export function finishClientName(d: IntakeDraft): boolean {
 export function toNewOrder(
 	d: IntakeDraft,
 	pointId: number | null,
-	cashSupported = false
+	cashSupported = false,
+	serialKindSupported = false
 ): NewOrder {
 	const partnerNumber = d.partnerOrderNumber.trim();
+	const serial = d.serial.trim();
 	const phones = d.phones.map(clientPhone).filter((p) => p.phone !== '' || p.note !== '');
 	return {
 		client:
@@ -793,7 +801,8 @@ export function toNewOrder(
 		device_type: d.deviceType.trim(),
 		brand: d.brand.trim(),
 		model: d.model.trim(),
-		serial: d.serial.trim(),
+		serial,
+		...(serialKindSupported && serial && d.serialKind ? { serial_kind: d.serialKind } : {}),
 		color: d.color.trim(),
 		device_password: d.password,
 		device_pattern: d.pattern,

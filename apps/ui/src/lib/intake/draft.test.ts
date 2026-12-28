@@ -218,6 +218,42 @@ describe('emptyDraft', () => {
 });
 
 describe('toNewOrder', () => {
+	it('не классифицирует старый номер и игнорирует неизвестный тип в черновике', () => {
+		for (const serialKind of [undefined, 'unknown', 1]) {
+			const d = parseDraft(
+				JSON.stringify({ serial: '00123456', serialKind }),
+				SETTINGS,
+				STATUS_LIST
+			);
+			expect(d.serialKind).toBeNull();
+			expect(toNewOrder(d, null, false, true)).not.toHaveProperty('serial_kind');
+		}
+	});
+
+	it.each(['sn', 'imei'] as const)(
+		'хранит %s в черновике отдельно от номера и сверяет повтор',
+		(serialKind) => {
+			const d = filled({ serial: ' 00123456 ', serialKind });
+			const restored = parseDraft(JSON.stringify(d), SETTINGS, STATUS_LIST);
+			expect(restored).toEqual(d);
+			expect(toNewOrder(restored, null, false, true)).toMatchObject({
+				serial: '00123456',
+				serial_kind: serialKind
+			});
+			expect(toNewOrder(restored, null)).not.toHaveProperty('serial_kind');
+			const saved = { ...replayOf(d), serial_kind: serialKind };
+			expect(acceptedAnswer(restored, saved)).toBe('close');
+			const changed = { ...restored, serialKind: null };
+			expect(acceptedAnswer(changed, saved)).toBe('keep');
+			expect(acceptedAnswer({ ...changed, attempt: attemptOf(d) }, saved)).toBe('keep');
+			restored.serial = ' ';
+			expect(toNewOrder(restored, null, false, true)).not.toHaveProperty('serial_kind');
+			expect(parseDraft(JSON.stringify(restored), SETTINGS, STATUS_LIST).serialKind).toBe(
+				serialKind
+			);
+		}
+	);
+
 	it.each([
 		['Иванов иВАН иванович', 'Иванов Иван Иванович'],
 		[' сервис 24 ', 'сервис 24'],
@@ -1079,6 +1115,21 @@ it('восстанавливает выбор сохранения шаблон�
 });
 
 describe('повторный приём того же аппарата', () => {
+	it('передаёт тип номера в повтор и гарантию, снимает выбор при переходе к старому аппарату', () => {
+		const card = device({ serial: '00123000', serial_kind: 'sn' });
+		const d = withPrefill(empty(), { clientId: 15, device: card }, SETTINGS, STATUS_LIST);
+		expect(d.serialKind).toBe('sn');
+		d.device = { ...d.device!, related_order_id: 18, related_version: 2, warranty: true };
+		const restored = parseDraft(JSON.stringify(d), SETTINGS, STATUS_LIST);
+		expect(toNewOrder(restored, null, false, true)).toMatchObject({
+			serial: card.serial,
+			serial_kind: 'sn',
+			device: { warranty: true }
+		});
+		applyDevice(d, device({ serial_kind: undefined }));
+		expect(d.serialKind).toBeNull();
+	});
+
 	it('в новый заказ переходят только аппарат и клиент, связь сохраняется при перезагрузке', () => {
 		const card = {
 			...device(),
