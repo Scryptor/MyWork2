@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/svelte';
 import { expect, it, vi } from 'vitest';
+import type { Template } from '$api/Template';
 import type { EditorPage } from '$api/EditorPage';
 import type { EditorRegion } from '$api/EditorRegion';
 import SheetPage from './SheetPage.svelte';
@@ -105,4 +106,74 @@ it('захват блокирует стрелки уже при нажатии 
 	await fireEvent.pointerDown(button, pointer);
 	await fireEvent.pointerCancel(button, pointer);
 	expect(holding.mock.calls.flat()).toEqual([true, false, true, false]);
+});
+
+it('перенос показывает границы и знак на двух копиях, после отпускания их убирает', async () => {
+	const target: EditorRegion = {
+		...service,
+		part: 'graphic',
+		row: null,
+		path: [0, 1, 0],
+		rect_mm: { x: 106, y: 6, width: 38.5, height: 16.2 }
+	};
+	const p = {
+		...props(),
+		page: {
+			...page,
+			width_mm: 297,
+			height_mm: 210,
+			regions: [
+				target,
+				{ ...target, role: 'client' as const, rect_mm: { ...target.rect_mm, x: 252.5 } }
+			]
+		},
+		template: {
+			kind: 'intake_act',
+			layout: 'two_across',
+			font_size_pt: 9,
+			page: { size: 'a4', landscape: true, margins_mm: { top: 6, left: 6, right: 6, bottom: 0 } },
+			blocks: [
+				{
+					copies: 'both',
+					body: {
+						type: 'columns',
+						gap_mm: 6,
+						columns: [
+							[],
+							[
+								{
+									copies: 'both',
+									body: {
+										type: 'barcode',
+										height_mm: 12,
+										align: 'right',
+										digits: true,
+										fill: false,
+										stretch: false
+									}
+								}
+							]
+						]
+					}
+				}
+			]
+		} satisfies Template
+	};
+	const guide = {
+		target,
+		delta: { dx: -50.5, dy: -0.8 },
+		destination: { type: 'flow' as const, index: 0, dx: -50.5, dy: -0.8 },
+		invalid: true
+	};
+	const { container, rerender } = render(SheetPage, { ...p, guide });
+	expect(screen.getAllByText('×')).toHaveLength(2);
+	expect(container.querySelectorAll('svg .copy-boundary')).toHaveLength(2);
+	expect(container.querySelectorAll('svg .column-boundary')).toHaveLength(4);
+	expect(container.querySelector('svg')?.getAttribute('viewBox')).toBe('0 0 297 210');
+	await rerender({ guide: { ...guide, delta: { dx: -1, dy: 0 }, invalid: false } });
+	expect(screen.getAllByText('✓')).toHaveLength(2);
+	await rerender({ guide: null, selected: target });
+	expect(screen.queryByText('✓')).toBeNull();
+	expect(container.querySelector('svg .copy-boundary')).toBeNull();
+	expect(container.querySelectorAll('svg rect')).toHaveLength(2);
 });

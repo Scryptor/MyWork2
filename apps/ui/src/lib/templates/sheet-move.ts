@@ -10,6 +10,9 @@ import {
 	replaceBlock,
 	type BlockPath
 } from './ops.js';
+import { columnArea, copySize, horizontalLimit, mm } from './sheet-bounds.js';
+
+export { copySize, mm } from './sheet-bounds.js';
 
 export type Delta = { dx: number; dy: number; point?: { x: number; y: number } };
 export type SheetDestination =
@@ -24,7 +27,7 @@ export type SheetDestination =
 	  }
 	| ({ type: 'flow'; index: number; outside?: boolean; before_mm?: number } & Delta)
 	| { type: 'row'; index: number; outside?: boolean };
-export type MoveReason = 'outside' | 'overlap' | 'unsupported';
+export type MoveReason = 'outside' | 'overlap' | 'unsupported' | 'column';
 export type MoveResult =
 	{ ok: true; model: Template; path: BlockPath } | { ok: false; reason: MoveReason };
 const fail = (reason: MoveReason): MoveResult => ({ ok: false, reason });
@@ -46,25 +49,7 @@ export function arrowStep(key: string, shift: boolean): Delta | null {
 	}
 }
 
-export const mm = (value: number) => Math.round(value * 10) / 10;
 const sum = (a: number, b: number) => Math.round((a + b) * 1000) / 1000;
-
-export function copySize({ page, layout }: Template) {
-	const size = page.size;
-	const [w, h] =
-		size === 'a4'
-			? [210, 297]
-			: size === 'a5'
-				? [148, 210]
-				: [size.custom.width_mm, size.custom.height_mm];
-	const { left, top, right, bottom } = page.margins_mm;
-	const width = (page.landscape ? h : w) - left - right;
-	const height = (page.landscape ? w : h) - top - bottom;
-	return {
-		width: layout === 'two_across' ? (width - 8) / 2 : width,
-		height: layout === 'two_per_a4' ? (height - 8) / 2 : height
-	};
-}
 
 // Минимальные высоты для проверки модели из mw-domain/document_template/print.rs.
 // Фактические переносы, размеры при данном DPI и тихие зоны проверяет Typst.
@@ -216,12 +201,13 @@ export function withPrint(block: Block, print: BlockPrint, origin: Block): Block
 
 function moveFlow(
 	model: Template,
-	path: BlockPath,
+	target: EditorRegion,
 	block: Block,
 	at: Extract<SheetDestination, { type: 'flow' }>,
 	origin: Block
 ): MoveResult {
 	const { body } = block;
+	const { path } = target;
 	const parent = path.length === 3 ? model.blocks[path[0]!] : null;
 	const columns = parent?.body.type === 'columns' ? parent.body : null;
 	const list = columns ? columns.columns[path[1]!] : model.blocks;
@@ -244,6 +230,10 @@ function moveFlow(
 	if (!Number.isFinite(nextBefore) || nextBefore < 0) return fail('outside');
 	if (before !== nextBefore) print.before_mm = nextBefore;
 	if (dx) {
+		if (target.part === 'graphic' && columns && !parent?.print?.band) {
+			const limit = horizontalLimit(model, target, dx);
+			if (limit) return fail(limit);
+		}
 		// Рамка текста и сетка обведены с двух сторон границы. Не съедаем
 		// предусмотренные формой 0,11 и 0,08 мм даже при движении влево.
 		const floor =
@@ -285,16 +275,13 @@ function moveFlow(
 		if (r !== right) print.right_mm = r;
 	}
 	const { width, height } = copySize(model);
-	const room = width - (parent?.print?.left_mm ?? 0) - (parent?.print?.right_mm ?? 0);
+	const column = columnArea(model, path);
 	const available =
-		columns && !parent?.print?.band
-			? (room - columns.gap_mm * (columns.columns.length - 1)) / columns.columns.length
-			: room;
-	if (
-		(print.left_mm ?? 0) + (print.right_mm ?? 0) + 10 > available + 0.0001 ||
-		(print.before_mm ?? 0) >= height - (parent?.print?.before_mm ?? 0)
-	)
-		return fail('outside');
+		column?.width ?? width - (parent?.print?.left_mm ?? 0) - (parent?.print?.right_mm ?? 0);
+	const minimum = body.type === 'barcode' ? 28.25 : body.type === 'logo' ? body.width_mm : 10;
+	if ((print.left_mm ?? 0) + (print.right_mm ?? 0) + minimum > available + 0.0001)
+		return fail(column ? 'column' : 'outside');
+	if ((print.before_mm ?? 0) >= height - (parent?.print?.before_mm ?? 0)) return fail('outside');
 	// При обратном движении возвращаем явные нули из начала правки,
 	// даже если между шагами пришла новая карта с ненулевым отступом.
 	for (const side of ['left_mm', 'right_mm', 'before_mm'] as const) {
@@ -338,5 +325,5 @@ export function moveOnSheet(
 	if (row !== null) return fail('unsupported');
 	return destination.type === 'picture'
 		? movePicture(model, target, block, destination)
-		: moveFlow(model, path, block, destination, origin ?? block);
+		: moveFlow(model, target, block, destination, origin ?? block);
 }

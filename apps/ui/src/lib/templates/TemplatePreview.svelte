@@ -421,7 +421,8 @@
 		{#if motion.moving && motion.guide}
 			{@const delta = motion.guide.delta}
 			<span class="movement" class:wrong={!!motion.warning} role="status">
-				{motion.warning ?? t.sheetDelta(formatMm(mm(delta.dx)), formatMm(mm(delta.dy)))}
+				{motion.warning ??
+					t.sheetCanPlace + ' ' + t.sheetDelta(formatMm(mm(delta.dx)), formatMm(mm(delta.dy)))}
 			</span>
 		{/if}
 		<div class="viewport" bind:this={viewport} tabindex="-1">

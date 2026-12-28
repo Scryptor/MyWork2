@@ -1,7 +1,7 @@
 import type { EditorPage } from '$api/EditorPage';
 import type { EditorRegion } from '$api/EditorRegion';
 import type { Template } from '$api/Template';
-import { ru } from '#lib/i18n/ru.js';
+import { moveMessage } from './sheet-bounds.js';
 import { blockAt, type BlockPath } from './ops.js';
 import type { SheetDraft } from './sheet-draft.svelte.js';
 import { sameTarget, sheetRegions, type SheetTarget } from './sheet-geometry.js';
@@ -39,12 +39,19 @@ export type OnSheetMove = (
 	removedBand?: boolean
 ) => void;
 
-const t = ru.templates;
-const reasons = {
-	outside: t.sheetOutside,
-	overlap: t.sheetOverlap,
-	unsupported: t.sheetMoveUnsupported
-};
+function warning(p: Proposal, pages?: EditorPage[]) {
+	return p.result.ok
+		? null
+		: moveMessage(
+				p.model,
+				p.page,
+				p.target,
+				p.guide.delta,
+				p.result.reason,
+				pages,
+				p.guide.destination
+			);
+}
 
 /** Пока Typst проверяет новую позицию, допускаем только продолжение того же
  * движения стрелками. Любая другая правка или выход меняет ревизию черновика. */
@@ -156,7 +163,7 @@ export function createSheetMotion(
 			model,
 			guide: { destination }
 		} = p;
-		if (!result.ok) draft.rejectPosition(reasons[result.reason]);
+		if (!result.ok) draft.rejectPosition(warning(p, read().pages)!);
 		else {
 			const row = destination.type === 'row' ? destination.index : null;
 			const creates = destination.type === 'picture' && !!destination.create;
@@ -277,7 +284,7 @@ export function createSheetMotion(
 			return guide;
 		},
 		get warning() {
-			return drag && !drag.result.ok ? reasons[drag.result.reason] : null;
+			return drag ? warning(drag, read().pages) : null;
 		},
 		get moving() {
 			return !!drag;

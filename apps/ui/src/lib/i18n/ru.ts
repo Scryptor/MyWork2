@@ -4394,6 +4394,14 @@ export const ru = {
 		sheetRowStep: 'Перетащите строку или переместите её стрелками вверх и вниз.',
 		sheetRestored: (reason: string) =>
 			reason + ' Возвращено предыдущее положение. Выберите другое место.',
+		sheetColumnLimit: (element: string, column: number) =>
+			`${element} не помещается в колонке ${column}.`,
+		sheetBeyondEdge: 'Элемент выходит за границы экземпляра.',
+		sheetDown: (n: string) => `Опустите на ${n} мм.`,
+		sheetUp: (n: string) => `Поднимите на ${n} мм.`,
+		sheetRight: (n: string) => `Сдвиньте вправо на ${n} мм.`,
+		sheetLeft: (n: string) => `Сдвиньте влево на ${n} мм.`,
+		sheetCanPlace: 'Можно разместить.',
 		sheetMoveUnsupported: 'Здесь элемент разместить нельзя. Выберите другое место.',
 		sheetPosition: (x: string, y: string) => `От края экземпляра ${x} мм, от верха участка ${y} мм`,
 		sheetArrows: {

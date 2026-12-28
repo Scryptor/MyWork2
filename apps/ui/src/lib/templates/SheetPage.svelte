@@ -8,6 +8,7 @@
 	import { onDestroy } from 'svelte';
 	import { guideFor, selectedRegions, tableRegion, type SheetGuide } from './sheet-placement.js';
 	import type { Delta } from './sheet-move.js';
+	import { sheetBounds } from './sheet-bounds.js';
 	import { sameTarget, sheetRegions, toSheetPoint, type SheetTarget } from './sheet-geometry.js';
 
 	let {
@@ -45,6 +46,9 @@
 	const regions = $derived(enabled ? sheetRegions(page, template) : []);
 	const highlights = $derived(selectedRegions(page, regions, selected));
 	const guides = $derived(guide ? guideFor(page, guide, template) : []);
+	const bounds = $derived(
+		template && guide && guides.length ? sheetBounds(template, page, guide.target.path) : []
+	);
 	const outlines = $derived(
 		guides.length ? guides : highlights.map((r) => ({ rect: r.rect_mm, line: undefined }))
 	);
@@ -212,6 +216,21 @@
 				viewBox="0 0 {page.width_mm} {page.height_mm}"
 				preserveAspectRatio="none"
 			>
+				{#each bounds as { rect, columns }, index (index)}
+					<path
+						class="copy-boundary"
+						d="M{rect.x} {rect.y}h{rect.width}v{rect.height}h{-rect.width}Z"
+						vector-effect="non-scaling-stroke"
+					/>
+					{#each columns as c, j (j)}
+						<path
+							class="column-boundary"
+							class:active={j === guide?.target.path[1]}
+							d="M{c.x} {c.y}h{c.width}v{c.height}h{-c.width}Z"
+							vector-effect="non-scaling-stroke"
+						/>
+					{/each}
+				{/each}
 				{#each outlines as { rect: r, line }, i (i)}
 					<rect
 						x={r.x}
@@ -231,6 +250,16 @@
 					{/if}
 				{/each}
 			</svg>
+			{#each guides as { rect }, i (i)}
+				<span
+					class="verdict"
+					aria-hidden="true"
+					class:invalid={guide?.invalid}
+					style:left={`clamp(0.7rem, ${(100 * (rect.x + rect.width)) / page.width_mm}%, 100% - 0.7rem)`}
+					style:top={`clamp(0.7rem, ${(100 * rect.y) / page.height_mm}%, 100% - 0.7rem)`}
+					>{guide?.invalid ? '×' : '✓'}</span
+				>
+			{/each}
 		{/if}
 	{/key}
 </div>
@@ -282,6 +311,43 @@
 	line {
 		stroke: var(--accent-active);
 		stroke-width: 3px;
+	}
+	.copy-boundary,
+	.column-boundary {
+		stroke: var(--accent-active);
+		stroke-width: 1.5px;
+		stroke-dasharray: 6 4;
+		fill: none;
+	}
+	.column-boundary {
+		stroke-dasharray: 2 3;
+	}
+	.column-boundary.active {
+		fill: var(--accent);
+		fill-opacity: 0.08;
+	}
+	.invalid .column-boundary.active {
+		stroke: var(--danger);
+	}
+	.verdict {
+		position: absolute;
+		pointer-events: none;
+		user-select: none;
+		display: grid;
+		place-items: center;
+		width: 1.25rem;
+		height: 1.25rem;
+		border-radius: 50%;
+		font-size: var(--text-md);
+		font-weight: 700;
+		transform: translate(-50%, -50%);
+		background: var(--accent-active);
+		color: var(--on-accent);
+		box-shadow: var(--shadow-sm);
+	}
+	.verdict.invalid {
+		background: var(--danger);
+		color: var(--on-danger);
 	}
 	.invalid rect {
 		stroke: var(--danger-text);
