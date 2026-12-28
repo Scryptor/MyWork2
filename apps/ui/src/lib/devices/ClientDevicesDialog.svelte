@@ -104,6 +104,16 @@
 		onclose();
 		onopen(id);
 	}
+
+	// В списке гарантированно известен только заказ этого клиента, через который найден аппарат.
+	function openRepair(device: DeviceSummary) {
+		const id = device.open_order_id;
+		if (!id) return '';
+		return id === device.anchor_id ||
+			(history?.device.id === device.id && history.visits.some((visit) => visit.order_id === id))
+			? t.open(id)
+			: t.hasOpenOrder;
+	}
 </script>
 
 <Dialog open={true} title={t.all} size="xl" {onclose}>
@@ -143,7 +153,7 @@
 								>
 								{#if term && d.previous_serials.length}<span>{t.prior(d.previous_serials)}</span
 									>{/if}
-								{#if d.open_order_id}<span class="open">{t.open(d.open_order_id)}</span>{/if}
+								{#if d.open_order_id}<span class="open">{openRepair(d)}</span>{/if}
 							</button>
 						</li>
 					{/each}
@@ -158,7 +168,7 @@
 				</p>
 			{/if}
 			{#if results.error}
-				<p role="alert">{errorReason(results.error)}</p>
+				<p role="alert">{results.error}</p>
 			{/if}
 			{#if results.error || results.rows.length < results.total}
 				<div class="actions">
@@ -189,7 +199,7 @@
 									>{[deviceOf(d) || ru.intake.device, d.color].filter(Boolean).join(' · ')}</strong
 								>
 								<span class="num">{deviceSerial(d) || t.noSerial}</span>
-								{#if d.open_order_id}<span class="open">{t.open(d.open_order_id)}</span>{/if}
+								{#if d.open_order_id}<span class="open">{openRepair(d)}</span>{/if}
 							</div>
 							<DeviceVisits visits={history.visits} onopen={openOrder} />
 						{:else}

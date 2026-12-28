@@ -73,8 +73,10 @@ export interface IntakeDraft {
 	device: DeviceSelection | null;
 	deviceAnchor: number | null;
 	openDeviceOrder: number | null;
-	/** Есть несколько оснований. Сотрудник ещё не выбрал конкретный ремонт. */
+	/** Сотрудник ещё не выбрал конкретный ремонт. */
 	needsSource: boolean;
+	/** Ручной выбор гарантии другого владельца. В запрос заказа не входит. */
+	confirmedSource: { clientId: number | null; deviceId: string; orderId: number } | null;
 	deviceType: string;
 	brand: string;
 	model: string;
@@ -172,6 +174,7 @@ export function emptyDraft(settings: AppSettings, statuses: readonly Status[]): 
 		deviceAnchor: null,
 		openDeviceOrder: null,
 		needsSource: false,
+		confirmedSource: null,
 		deviceType: '',
 		brand: '',
 		model: '',
@@ -269,6 +272,23 @@ function savedDevice(data: Stored): DeviceSelection | null {
 		...(related && version ? { related_version: version } : {}),
 		warranty: d.warranty
 	};
+}
+
+function savedConfirmation(
+	data: Stored,
+	device: DeviceSelection | null
+): IntakeDraft['confirmedSource'] {
+	const source = data.confirmedSource as IntakeDraft['confirmedSource'];
+	const clientId = positiveId(data.clientId);
+	if (
+		!device?.warranty ||
+		!device.related_order_id ||
+		source?.clientId !== clientId ||
+		source.deviceId !== device.device_id ||
+		source.orderId !== device.related_order_id
+	)
+		return null;
+	return { clientId, deviceId: device.device_id, orderId: device.related_order_id };
 }
 
 /** A mark of the draft's own key, or none: a mark of 5.1 (a bare number) has no key to belong to. */
@@ -369,6 +389,7 @@ export function parseDraft(
 		deviceAnchor: device ? positiveId(o.deviceAnchor) : null,
 		openDeviceOrder: device ? positiveId(o.openDeviceOrder) : null,
 		needsSource: !!device && device.related_order_id === null && o.needsSource === true,
+		confirmedSource: savedConfirmation(o, device),
 		deviceType: readText(o, 'deviceType'),
 		brand: readText(o, 'brand'),
 		model: readText(o, 'model'),
@@ -540,6 +561,16 @@ function sameAsOrder(d: IntakeDraft, order: Order): boolean {
 	);
 }
 
+/** При выборе в форме related_version добавлялся после warranty, при чтении черновика — до него. */
+function normalizeSourceAttempt(attempt: string): string {
+	const order = readRecord(attempt);
+	const device = order?.device;
+	if (!order || !device || typeof device !== 'object' || !('related_version' in device))
+		return attempt;
+	const { related_version, ...rest } = device;
+	return JSON.stringify({ ...order, device: { ...rest, related_version } });
+}
+
 /**
  * «Принять» got its order back. `close`: the order is the draft as it is. `keep`: the order was made by
  * an earlier attempt of this key and the draft was changed since, so the changes are not in it — the
@@ -552,7 +583,12 @@ export function acceptedAnswer(d: IntakeDraft, replayedOrder: Order | null): 'cl
 	// В режиме «Сейчас» сервер ставит время создания, даже если ответ пришёл на другой день.
 	if ((d.receivedAt ?? replayedOrder.created_at) !== replayedOrder.received_at) return 'keep';
 	if (d.attempt === null) return sameAsOrder(d, replayedOrder) ? 'close' : 'keep';
-	return d.attempt !== attemptOf(d) ? 'keep' : 'close';
+	const current = attemptOf(d);
+	if (d.attempt === current) return 'close';
+	return d.device?.related_version &&
+		normalizeSourceAttempt(d.attempt) === normalizeSourceAttempt(current)
+		? 'close'
+		: 'keep';
 }
 
 /** The client an attempt was sent for: an existing one or the fields of a new one. */
@@ -597,6 +633,7 @@ export function applyDevice(d: IntakeDraft, device: DeviceSummary) {
 	d.deviceAnchor = device.anchor_id;
 	d.openDeviceOrder = device.open_order_id;
 	d.needsSource = false;
+	d.confirmedSource = null;
 	d.deviceType = device.device_type;
 	d.brand = device.brand;
 	d.model = device.model;
@@ -610,6 +647,7 @@ export function unlinkDevice(d: IntakeDraft) {
 	d.deviceAnchor = null;
 	d.openDeviceOrder = null;
 	d.needsSource = false;
+	d.confirmedSource = null;
 }
 
 /**

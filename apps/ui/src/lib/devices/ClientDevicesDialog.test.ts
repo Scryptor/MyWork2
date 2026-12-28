@@ -131,6 +131,82 @@ it('при смене строки отменяет старую историю 
 	expect(onopen).toHaveBeenCalledWith(9);
 });
 
+it('после переноса аппарата на следующую страницу убирает устаревшие данные и перечитывает список с начала', async () => {
+	const previous = Array.from({ length: 20 }, (_, i) => card(22 - i));
+	const moved = { ...card(1), id: previous[0]!.id };
+	const next = Array.from({ length: 20 }, (_, i) => card(21 - i));
+	const read = vi
+		.spyOn(devices, 'listDevices')
+		.mockResolvedValueOnce(page(previous, 21))
+		.mockResolvedValueOnce(page([moved], 21))
+		.mockResolvedValueOnce(page(next, 21))
+		.mockResolvedValue(page([moved], 21));
+	vi.spyOn(devices, 'deviceHistory').mockImplementation(async (id) =>
+		history(id === 1 ? moved : card(id))
+	);
+	const { onpick } = show();
+	const more = () => fireEvent.click(screen.getByRole('button', { name: 'Ещё устройства' }));
+	await vi.advanceTimersByTimeAsync(0);
+	expect(screen.getByText('Поломка 22')).toBeVisible();
+	await more();
+	await vi.advanceTimersByTimeAsync(0);
+	expect(screen.getByRole('alert')).toHaveTextContent('Обновите список');
+	expect(screen.queryByText('Поломка 22')).toBeNull();
+	expect(screen.queryByRole('button', again)).toBeNull();
+	await fireEvent.click(screen.getByRole('button', { name: 'Повторить' }));
+	await vi.advanceTimersByTimeAsync(0);
+	await more();
+	await vi.advanceTimersByTimeAsync(0);
+	const list = within(screen.getByRole('list', { name: 'Устройства клиента' }));
+	expect(list.getAllByRole('listitem')).toHaveLength(21);
+	expect(list.queryByText(/Аппарат 22/)).toBeNull();
+	expect(list.getByText(/Аппарат 2 ·/)).toBeVisible();
+	expect(read.mock.calls.map(([q]) => q.offset)).toEqual([0, 20, 0, 20]);
+	await fireEvent.click(list.getByRole('button', { name: /S\/N 0001 ·/ }));
+	await vi.advanceTimersByTimeAsync(0);
+	expect(screen.getByText('Поломка 1')).toBeVisible();
+	await fireEvent.click(screen.getByRole('button', again));
+	expect(onpick).toHaveBeenCalledWith(moved);
+});
+
+it('не раскрывает номера чужого открытого заказа и основания гарантии, сохраняя предупреждение и статус', async () => {
+	const shared = { ...card(9), open_order_id: 88 };
+	const details = history(shared);
+	details.visits[0]!.related_order_id = 84;
+	details.visits[0]!.warranty_state = 'pending';
+	for (const id of [88, 84]) {
+		details.visits.push({ ...history(card(id)).visits[0]!, other_client: true });
+	}
+	const pending = Promise.withResolvers<DeviceHistory>();
+	vi.spyOn(devices, 'listDevices').mockResolvedValue(page([shared]));
+	vi.spyOn(devices, 'deviceHistory').mockReturnValue(pending.promise);
+	const { onpick } = show();
+	await vi.advanceTimersByTimeAsync(0);
+	const dialog = screen.getByRole('dialog');
+	expect(dialog).not.toHaveTextContent(/№ (88|84)/);
+	expect(dialog).toHaveTextContent('Есть открытый заказ');
+	pending.resolve(details);
+	await vi.advanceTimersByTimeAsync(0);
+	expect(dialog).not.toHaveTextContent(/№ (88|84)/);
+	expect(screen.getAllByText('Есть открытый заказ')).toHaveLength(2);
+	expect(dialog).toHaveTextContent('Проверка гарантии');
+	await fireEvent.click(screen.getByRole('button', again));
+	expect(onpick).toHaveBeenCalledWith(shared);
+});
+
+it('оставляет номера подтверждённых своих заказов в предупреждении и у основания', async () => {
+	const shared = { ...card(9), open_order_id: 8 };
+	const details = history(shared);
+	details.visits[0]!.related_order_id = 7;
+	details.visits.push(history(card(8)).visits[0]!, history(card(7)).visits[0]!);
+	vi.spyOn(devices, 'listDevices').mockResolvedValue(page([shared]));
+	vi.spyOn(devices, 'deviceHistory').mockResolvedValue(details);
+	show();
+	await vi.advanceTimersByTimeAsync(0);
+	expect(screen.getAllByText('Открыт заказ № 8')).toHaveLength(2);
+	expect(screen.getByText(/По заказу № 7/)).toBeVisible();
+});
+
 it.each(['перенос', 'другой клиент'])(
 	'не разрешает повтор при изменении привязки — %s',
 	async (reason) => {

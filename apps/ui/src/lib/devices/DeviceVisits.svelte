@@ -11,6 +11,7 @@
 		onopen
 	}: { visits: DeviceVisit[]; current?: number; onopen?: (id: number) => void } = $props();
 	const t = ru.devices;
+	const ownOrders = $derived(new Set(visits.filter((v) => !v.other_client).map((v) => v.order_id)));
 </script>
 
 <ol class:phone={display.phone}>
@@ -32,7 +33,9 @@
 			</div>
 			{#if v.related_order_id}
 				<div class="tag">
-					{v.warranty_state ? t[v.warranty_state] : t.repeated} · {t.source(v.related_order_id)}
+					{v.warranty_state ? t[v.warranty_state] : t.repeated}
+					{#if ownOrders.has(v.related_order_id)}
+						· {t.source(v.related_order_id)}{/if}
 				</div>
 			{/if}
 			{#if details}

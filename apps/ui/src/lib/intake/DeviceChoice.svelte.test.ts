@@ -6,7 +6,7 @@ import type { AppSettings } from '$api/AppSettings';
 import type { DeviceVisit } from '$api/DeviceVisit';
 import { deviceHistory } from '#lib/api/devices.js';
 import { device } from '#lib/app/fixtures.test-helper.js';
-import { applyDevice, emptyDraft } from './draft.js';
+import { applyDevice, emptyDraft, parseDraft, type IntakeDraft } from './draft.js';
 import DeviceChoice from './DeviceChoice.svelte';
 
 vi.mock('#lib/api/devices.js', () => ({ deviceHistory: vi.fn() }));
@@ -44,13 +44,16 @@ const own = {
 	other_client: false,
 	details: { ...previous.details!, work_done: 'Дисплей' }
 };
-function show(visits: DeviceVisit[]) {
+const settings = { default_master_user_id: null, default_warranty: '' } as AppSettings;
+function show(visits: DeviceVisit[], stored?: IntakeDraft) {
 	const d = device();
 	const state = $state({
-		draft: emptyDraft({ default_master_user_id: null, default_warranty: '' } as AppSettings, [])
+		draft: stored ? parseDraft(JSON.stringify(stored), settings, []) : emptyDraft(settings, [])
 	});
-	state.draft.clientId = 7;
-	applyDevice(state.draft, d);
+	if (!stored) {
+		state.draft.clientId = 7;
+		applyDevice(state.draft, d);
+	}
 	vi.mocked(deviceHistory).mockResolvedValue({ device: d, visits, note: '' });
 	render(
 		DeviceChoice,
@@ -91,6 +94,7 @@ it('единственный ремонт прежнего владельца д
 	expect(screen.queryByText(/Чуж/)).toBeNull();
 	expect(draft.device).toMatchObject({ warranty: true, related_order_id: 16, related_version: 4 });
 	expect(draft.needsSource).toBe(false);
+	expect(draft.confirmedSource).toEqual({ clientId: 7, deviceId: device().id, orderId: 16 });
 });
 
 it('при переходе от гарантии по чужому заказу к повтору подставляет только ремонт текущего клиента', async () => {
@@ -100,6 +104,7 @@ it('при переходе от гарантии по чужому заказу
 	await userEvent.click(option(/Другой клиент · № 16/));
 	await choose('Повтор неисправности');
 	expect(draft.device).toMatchObject({ warranty: false, related_order_id: 18 });
+	expect(draft.confirmedSource).toBeNull();
 	expect(screen.getByRole('combobox', source)).toHaveTextContent('Дисплей');
 	await userEvent.click(screen.getByRole('combobox', source));
 	expect(screen.queryByText(/№ 16/, { selector: '[role="option"]' })).toBeNull();
@@ -127,3 +132,37 @@ it('в сохранённом повторе больше нельзя прин�
 	expect(draft.needsSource).toBe(true);
 	expect(screen.getByRole('combobox', source)).toHaveTextContent('Выберите ремонт');
 });
+
+it.each([
+	{ saved: 'автоматически', explicit: false, foreign: true },
+	{ saved: 'вручную', explicit: true, foreign: true },
+	{ saved: 'по своему заказу', explicit: false, foreign: false }
+])(
+	'восстанавливает гарантию, выбранную $saved, с проверкой владельца',
+	async ({ explicit, foreign }) => {
+		const old = emptyDraft(settings, []);
+		old.clientId = 7;
+		applyDevice(old, device());
+		const visit = foreign ? previous : own;
+		old.device = {
+			...old.device!,
+			warranty: true,
+			related_order_id: visit.order_id,
+			related_version: 4
+		};
+		if (explicit) old.confirmedSource = { clientId: 7, deviceId: device().id, orderId: 16 };
+		const draft = show([previous, own], old);
+		const select = await screen.findByRole('combobox', source);
+		expect(draft.device?.warranty).toBe(true);
+		if (foreign && !explicit) {
+			expect(select).toHaveTextContent('Выберите ремонт');
+			expect(draft.device?.related_order_id).toBeNull();
+			expect(draft.device?.related_version).toBeUndefined();
+			expect(draft.needsSource).toBe(true);
+		} else {
+			expect(select).toHaveTextContent(foreign ? 'Другой клиент · № 16' : 'Дисплей');
+			expect(draft.device?.related_order_id).toBe(visit.order_id);
+			expect(draft.needsSource).toBe(false);
+		}
+	}
+);

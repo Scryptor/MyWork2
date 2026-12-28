@@ -51,7 +51,7 @@
 				const source = draft.device?.related_order_id;
 				if (
 					source &&
-					!draft.device?.warranty &&
+					!confirmed(source) &&
 					h.visits.some((v) => v.order_id === source && v.other_client)
 				) {
 					relate(null);
@@ -92,6 +92,25 @@
 		}))
 	);
 	const selected = $derived(choices.find((v) => v.order_id === draft.device?.related_order_id));
+	function confirmed(id: number) {
+		const source = draft.confirmedSource;
+		return (
+			draft.device?.warranty &&
+			source?.orderId === id &&
+			source.clientId === draft.clientId &&
+			source.deviceId === draft.device.device_id
+		);
+	}
+
+	// Проверка принадлежит текущему ответу истории. Состояние загрузки в черновик не записываем.
+	export function sourceReady() {
+		return (
+			previousClient === client &&
+			card?.id === draft.device?.device_id &&
+			!!selected &&
+			(!selected.other_client || confirmed(selected.order_id))
+		);
+	}
 	const modes = $derived([
 		{ value: 'separate', label: 'Новый ремонт' },
 		{ value: 'repeat', label: t.repeated, disabled: !own.length },
@@ -125,6 +144,10 @@
 		const visit = choices.find((v) => v.order_id === id);
 		d.related_order_id = visit?.order_id ?? null;
 		draft.needsSource = !visit;
+		draft.confirmedSource =
+			visit?.other_client && d.warranty
+				? { clientId: draft.clientId, deviceId: d.device_id, orderId: visit.order_id }
+				: null;
 		if (visit) d.related_version = visit.version;
 		else delete d.related_version;
 	}

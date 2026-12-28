@@ -1,7 +1,6 @@
 <script lang="ts">
 	import type { DeviceSummary } from '$api/DeviceSummary';
 	import type { DeviceListQuery } from '$api/DeviceListQuery';
-	import { errorReason } from '#lib/api/client.js';
 	import { formatDate } from '#lib/format/date.js';
 	import { deviceOf } from '#lib/orders/view.js';
 	import { ru } from '#lib/i18n/ru.js';
@@ -116,7 +115,7 @@
 				</ul>
 			{:else if waiting || results.loading}<span role="status">{ru.common.loading}</span>
 			{:else if showEmpty && !error}<span>Других устройств не найдено</span>{/if}
-			{#if error}<span role="alert">{errorReason(error)}</span>{/if}
+			{#if error}<span role="alert">{error}</span>{/if}
 			{#if error || more}
 				<Button
 					size="sm"

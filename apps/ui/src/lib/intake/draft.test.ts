@@ -1115,6 +1115,44 @@ it('восстанавливает выбор сохранения шаблон�
 });
 
 describe('повторный приём того же аппарата', () => {
+	it('помнит явный выбор чужой гарантии только для того же клиента, аппарата и заказа, без нового поля в запросе', () => {
+		const d = filled({ clientId: 7 });
+		applyDevice(d, device());
+		d.device = { ...d.device!, warranty: true, related_order_id: 16, related_version: 4 };
+		const request = toNewOrder(d, null);
+		d.confirmedSource = { clientId: 7, deviceId: device().id, orderId: 16 };
+		const restore = (fields: object) =>
+			parseDraft(JSON.stringify({ ...d, ...fields }), SETTINGS, STATUS_LIST);
+		const restored = restore({});
+		expect(restored.confirmedSource).toEqual(d.confirmedSource);
+		expect(toNewOrder(restored, null)).toEqual(request);
+		expect(restore({ clientId: 8 }).confirmedSource).toBeNull();
+		expect(
+			restore({ device: { ...d.device, device_id: '0'.repeat(32) } }).confirmedSource
+		).toBeNull();
+		expect(restore({ device: { ...d.device, related_order_id: 15 } }).confirmedSource).toBeNull();
+		expect(restore({ device: { ...d.device, warranty: false } }).confirmedSource).toBeNull();
+		expect(restore({ confirmedSource: true }).confirmedSource).toBeNull();
+		unlinkDevice(restored);
+		expect(restored.confirmedSource).toBeNull();
+		applyDevice(d, device());
+		expect(d.confirmedSource).toBeNull();
+	});
+
+	it('повтор после обрыва ответа и восстановления гарантии сохраняет ключ и снимок принятого заказа', () => {
+		const d = filled({ clientId: 7 });
+		applyDevice(d, device());
+		d.device!.warranty = true;
+		d.device!.related_order_id = 16;
+		d.device!.related_version = 4;
+		d.attempt = attemptOf(d);
+		const restored = parseDraft(JSON.stringify(d), SETTINGS, STATUS_LIST);
+		expect(toNewOrder(restored, null).request_key).toBe(d.key);
+		expect(acceptedAnswer(restored, replayOf(d))).toBe('close');
+		restored.device!.related_version = 5;
+		expect(acceptedAnswer(restored, replayOf(d))).toBe('keep');
+	});
+
 	it('передаёт тип номера в повтор и гарантию, снимает выбор при переходе к старому аппарату', () => {
 		const card = device({ serial: '00123000', serial_kind: 'sn' });
 		const d = withPrefill(empty(), { clientId: 15, device: card }, SETTINGS, STATUS_LIST);

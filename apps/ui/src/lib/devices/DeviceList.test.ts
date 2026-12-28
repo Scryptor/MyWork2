@@ -142,6 +142,30 @@ it('повтор после ошибки отправляет тот же зап
 	expect(screen.getByText(/Модель А/)).toBeVisible();
 });
 
+it('совпадение аппарата с другой привязкой между страницами требует обновить короткий список', async () => {
+	const moved = device({ anchor_id: 3, model: 'Перенесённый' });
+	vi.spyOn(devices, 'listDevices')
+		.mockResolvedValueOnce({ ...found, total: 2 })
+		.mockResolvedValueOnce({ items: [moved], total: 2 })
+		.mockResolvedValue({ items: [moved], total: 1 });
+	const onpick = vi.fn();
+	render(
+		DeviceList,
+		{ title: 'История', clientId: 7, onopen: vi.fn(), onpick },
+		{ wrapper: Tooltip.Provider }
+	);
+	await vi.advanceTimersByTimeAsync(0);
+	await fireEvent.click(screen.getByRole('button', { name: 'Ещё устройства' }));
+	await vi.advanceTimersByTimeAsync(0);
+	expect(screen.getByRole('alert')).toHaveTextContent('Обновите список');
+	expect(screen.queryByText(/Модель А/)).toBeNull();
+	expect(screen.queryByRole('button', { name: 'Выбрать это устройство' })).toBeNull();
+	await fireEvent.click(screen.getByRole('button', { name: 'Повторить' }));
+	await vi.advanceTimersByTimeAsync(0);
+	await fireEvent.click(screen.getByRole('button', { name: 'Выбрать это устройство' }));
+	expect(onpick).toHaveBeenCalledWith(moved);
+});
+
 it('отменяет предыдущий поиск при отправке нового и последний при закрытии', async () => {
 	const read = vi.spyOn(devices, 'listDevices').mockReturnValue(new Promise(() => {}));
 	const { rerender, unmount } = show();

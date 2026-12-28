@@ -240,6 +240,8 @@
 	let pending = $state<Record<ListKey, string>>({ completeness: '', condition: '' });
 	let submitError = $state<string | null>(null);
 	let deviceRevision = $state(0);
+	let deviceChoice = $state<ReturnType<typeof DeviceChoice>>();
+	const checkingSource = $derived(!!draft.device?.related_order_id && !deviceChoice?.sourceReady());
 	/** The draft as it was when `submitError` was shown: any edit since then hides it. */
 	let errorFor = '';
 	/**
@@ -817,6 +819,11 @@
 				?.focus();
 			return;
 		}
+		if (checkingSource) {
+			attempted = true;
+			document.getElementById('intake-device-choice')?.scrollIntoView?.({ block: 'center' });
+			return;
+		}
 		if (draft.device && draft.needsSource) {
 			showError('Выберите исходный заказ для этого обращения');
 			document.getElementById('intake-device-source')?.focus();
@@ -1134,6 +1141,7 @@
 						{/if}
 					{/snippet}
 					{#if draft.device}<DeviceChoice
+							bind:this={deviceChoice}
 							bind:draft
 							revision={deviceRevision}
 							onopen={openOrder}
@@ -1383,7 +1391,7 @@
 			onreuse={reuseDevice}
 			onpick={selectDevice}
 			selected={draft.device?.device_id}
-			needsSource={draft.needsSource}
+			needsSource={draft.needsSource || checkingSource}
 			needsConfirmation={!!draft.openDeviceOrder && !draft.device?.confirm_open}
 		/>
 	</div>
@@ -1480,6 +1488,9 @@
 	{/key}
 
 	{#snippet footer()}
+		{#if attempted && checkingSource}
+			<p class="failed" role="alert">Проверьте исходный заказ в истории устройства</p>
+		{/if}
 		{#if submitError}<p class="failed" role="alert">{submitError}</p>{/if}
 		{#if draft.acceptedAs !== null}
 			{@const id = draft.acceptedAs.id}
