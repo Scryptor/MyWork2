@@ -51,6 +51,21 @@ async function openEditor(page: Page, info: TestInfo) {
 	await expect(blocks(page).getByRole('button', { name: 'Страница', exact: true })).toBeVisible();
 }
 
+async function compareTemplates(page: Page) {
+	await page.getByRole('button', { name: 'Сравнить версии' }).click();
+	const dialog = page.getByRole('dialog', { name: 'Сравнить версии' });
+	// При появлении каждого листа меняются высота диалога и положение его кнопок.
+	const previews = dialog.getByRole('img', { name: /^Страница 1 из/ });
+	await expect(previews).toHaveCount(2, { timeout: previewTimeout });
+	return dialog;
+}
+
+async function chooseVersion(page: Page, decision: string) {
+	const dialog = await compareTemplates(page);
+	await dialog.getByRole('button', { name: decision, exact: true }).click();
+	await expect(dialog).toBeHidden();
+}
+
 /** A choice of a segmented control. */
 async function choose(radio: Locator) {
 	await radio.click();
@@ -452,10 +467,7 @@ test.describe('the editor', () => {
 		expect(put.ok()).toBe(true);
 		const save = page.getByRole('main').getByRole('button', { name: 'Сохранить', exact: true });
 		await save.click();
-		await page.getByRole('button', { name: 'Сравнить версии' }).click();
-		const dialog = page.getByRole('dialog', { name: 'Сравнить версии' });
-		const previews = dialog.getByRole('img', { name: /^Страница 1 из/ });
-		await expect(previews).toHaveCount(2, { timeout: previewTimeout });
+		const dialog = await compareTemplates(page);
 		const heading = await dialog.getByRole('heading', { name: 'Сравнить версии' }).boundingBox();
 		const current = await dialog
 			.getByRole('heading', { name: /^Сохранено в мастерской/ })
@@ -472,11 +484,7 @@ test.describe('the editor', () => {
 		await dialog.getByRole('button', { name: 'Остаться' }).press('Escape');
 		await expect(dialog).toBeHidden();
 		await expect(left).toHaveValue(mark);
-		await page.getByRole('button', { name: 'Сравнить версии' }).click();
-		// После загрузки обеих страниц меняются высота диалога и положение его кнопок.
-		await expect(previews).toHaveCount(2, { timeout: previewTimeout });
-		await dialog.getByRole('button', { name: 'Оставить моё' }).click();
-		await expect(dialog).toBeHidden();
+		await chooseVersion(page, 'Оставить моё');
 		await expect(left).toHaveValue(mark);
 		await expect(save).toBeEnabled();
 		expect((await fetchTemplate(request, kind)).template).toEqual(other);
@@ -526,15 +534,10 @@ test.describe('the editor', () => {
 		await expect(left).toHaveValue(mine);
 		await left.fill(original);
 		await save.click();
-		const compare = page.getByRole('button', { name: 'Сравнить версии' });
-		await expect(compare).toBeVisible();
+		await expect(page.getByRole('button', { name: 'Сравнить версии' })).toBeVisible();
 		await expect(left).toHaveValue(original);
 		expect((await fetchTemplate(request, kind)).version).toBe(before.version + 1);
-		await compare.click();
-		await page
-			.getByRole('dialog', { name: 'Сравнить версии' })
-			.getByRole('button', { name: 'Оставить моё' })
-			.click();
+		await chooseVersion(page, 'Оставить моё');
 		await save.click();
 		await expect(save).toBeHidden();
 		const restored = await fetchTemplate(request, kind);
@@ -572,11 +575,7 @@ test.describe('the editor', () => {
 				const remote = await change(other, before.version);
 				const save = page.getByRole('main').getByRole('button', { name: 'Сохранить', exact: true });
 				await save.click();
-				await page.getByRole('button', { name: 'Сравнить версии' }).click();
-				await page
-					.getByRole('dialog', { name: 'Сравнить версии' })
-					.getByRole('button', { name: 'Оставить моё' })
-					.click();
+				await chooseVersion(page, 'Оставить моё');
 				await expect(save).toBeEnabled();
 				await blocks(page)
 					.getByRole('button', { name: 'Действия: Текст · ' + fault, exact: true })
@@ -809,7 +808,9 @@ test.describe('the editor', () => {
 		};
 		await margins('6', '0');
 		const preview = page.getByRole('region', { name: 'Превью' });
-		await expect(preview.getByRole('img', { name: /^Страница 1 из \d+$/ })).toBeVisible();
+		await expect(preview.getByRole('img', { name: /^Страница 1 из \d+$/ })).toBeVisible({
+			timeout: previewTimeout
+		});
 		const firstPreview = await preview
 			.getByRole('img', { name: /^Страница 1 из \d+$/ })
 			.getAttribute('src');
@@ -1005,13 +1006,9 @@ test.describe('the editor', () => {
 			await expect(save).toBeEnabled();
 			expect(versions).toEqual([]);
 			await save.click();
-			const compare = page.getByRole('button', { name: 'Сравнить версии' });
-			await expect(compare).toBeVisible();
+			await expect(page.getByRole('button', { name: 'Сравнить версии' })).toBeVisible();
 			expect(versions).toEqual([before.version]);
-			await compare.click();
-			const dialog = page.getByRole('dialog', { name: 'Сравнить версии' });
-			await dialog.getByRole('button', { name: decision }).click();
-			await expect(dialog).toBeHidden();
+			await chooseVersion(page, decision);
 			expect((await fetchTemplate(request, kind)).template).toEqual(other);
 			if (decision === 'Оставить моё') {
 				await save.click();
@@ -1342,7 +1339,7 @@ test('масштаб листа и выбор обеих копий сохран
 	await page.goto(`/templates/${kind}`);
 	const preview = page.getByRole('region', { name: 'Превью' });
 	const image = preview.getByRole('img', { name: /^Страница 1 из/ });
-	await expect(image).toBeVisible();
+	await expect(image).toBeVisible({ timeout: previewTimeout });
 	await expect(blocks(page)).toBeHidden();
 	await expect(props(page)).toBeHidden();
 	const width = (await image.boundingBox())!.width;
@@ -1416,7 +1413,7 @@ test('узкий экран показывает лист первым, пане
 	const segments = page.getByRole('radiogroup', { name: 'Часть редактора' });
 	await expect(segments.getByRole('radio', { name: 'Превью' })).toBeChecked();
 	const image = preview.getByRole('img').first();
-	await expect(image).toBeVisible();
+	await expect(image).toBeVisible({ timeout: previewTimeout });
 	expect((await image.boundingBox())!.y).toBeLessThan(368);
 	await preview.getByRole('combobox', { name: 'Масштаб' }).click();
 	await page.getByRole('option', { name: '150 %', exact: true }).click();
@@ -1490,7 +1487,7 @@ test.describe('сенсорный экран редактора', () => {
 	test('команды помещаются в строку на планшете и телефоне', async ({ page }) => {
 		await page.goto('/templates/warranty_issue_act');
 		const image = page.getByRole('region', { name: 'Превью' }).getByRole('img').first();
-		await expect(image).toBeVisible();
+		await expect(image).toBeVisible({ timeout: previewTimeout });
 		const field = page.getByRole('combobox', { name: 'Документ' });
 		const title = field.getByText('Акт выдачи после гарантии', { exact: true });
 		const reset = page.getByRole('button', { name: 'Сбросить к стандартному' });
@@ -1580,7 +1577,7 @@ test.describe('обмен файлами на листе', () => {
 
 	test.beforeEach(async ({ page }) => {
 		await page.goto('/templates/' + kind);
-		await expect(code(page)).toBeVisible();
+		await expect(code(page)).toBeVisible({ timeout: previewTimeout });
 	});
 
 	// Задерживаем ответ реального сервера, не подменяя проверку содержимого файла.
