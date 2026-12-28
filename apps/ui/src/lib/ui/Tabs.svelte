@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { Tabs } from 'bits-ui';
-	import { tick, type Snippet } from 'svelte';
+	import type { Snippet } from 'svelte';
 
 	let {
 		value = $bindable(),
@@ -21,16 +21,19 @@
 		class?: string;
 	} = $props();
 
-	// После выбора меняется ширина надписи. Браузер может оставить видимым лишь край вкладки.
-	async function revealTab(tab: HTMLElement) {
-		await tick();
+	// Фокус может прийти до завершения навигации. Измеряем вкладку после применения
+	// выбранного значения, когда у полужирной надписи уже окончательная ширина.
+	let focused = $state<{ tab: HTMLElement; value: string }>();
+	$effect(() => {
+		if (!focused || focused.value !== value) return;
+		const { tab } = focused;
 		const list = tab.parentElement;
 		if (!list || !tab.matches(':focus') || list.scrollWidth <= list.clientWidth) return;
 		const item = tab.getBoundingClientRect();
 		const view = list.getBoundingClientRect();
 		if (item.left < view.left) list.scrollLeft += Math.floor(item.left - view.left);
 		else if (item.right > view.right) list.scrollLeft += Math.ceil(item.right - view.right);
-	}
+	});
 </script>
 
 <Tabs.Root bind:value class={className}>
@@ -39,7 +42,8 @@
 			<Tabs.Trigger
 				value={item.value}
 				class="mw-tab"
-				onfocus={(e) => void revealTab(e.currentTarget)}
+				onfocus={(e) => (focused = { tab: e.currentTarget, value: item.value })}
+				onblur={() => (focused = undefined)}
 			>
 				{item.label}
 				{#if item.count !== undefined}<span class="num mw-tab-count">{item.count}</span>{/if}

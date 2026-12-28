@@ -576,57 +576,65 @@ test('обрыв дозагрузки сохраняет журнал и сво�
 	await expect(rows).toHaveCount(0);
 });
 
-test('вкладки кассы не прокручиваются по вертикали и показывают фокус целиком', async ({
-	page
-}) => {
-	await signInAdmin(page);
-	await page.evaluate(() => localStorage.setItem('mw.prefs', JSON.stringify({ v: 2, scale: 0.9 })));
-	await page.goto('/cash?p=all');
-	const list = page.getByRole('tablist');
-	const first = list.getByRole('tab', { name: 'Журнал' });
-	const last = list.getByRole('tab', { name: 'По сотрудникам' });
-	await expect(first).toHaveAttribute('aria-selected', 'true');
-	await page.evaluate(() => document.fonts.ready);
-	const overflow = () => list.evaluate((el) => el.scrollHeight - el.clientHeight);
-	expect.soft(await overflow()).toBeLessThanOrEqual(0);
-	await page.setViewportSize({ width: 390, height: 844 });
-	await expect(page.locator('html')).toHaveAttribute('data-width', 'xs');
-	await expect(page.locator('html')).toHaveCSS('font-size', '14.4px');
-	expect.soft(await overflow()).toBeLessThanOrEqual(0);
-	await expect(list).toHaveCSS('overflow-x', 'auto');
-	expect(await list.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeGreaterThan(0);
-	await first.focus();
-	const top = await list.evaluate((el) => el.getBoundingClientRect().top);
-	for (const [key, tab] of [
-		['End', last],
-		['Home', first]
-	] as const) {
-		await page.keyboard.press(key);
-		await expect(tab).toBeFocused();
-		await expect(tab).toHaveAttribute('aria-selected', 'true');
-		const state = await tab.evaluate((el) => {
-			const style = getComputedStyle(el);
-			const rect = el.getBoundingClientRect();
-			const viewport = el.closest('[role=tablist]')!.getBoundingClientRect();
-			return {
-				clipped: Math.max(viewport.left - rect.left, rect.right - viewport.right),
-				top: viewport.top,
-				underline: style.borderBottomColor,
-				line: parseFloat(style.borderBottomWidth),
-				outline: style.outlineStyle,
-				offset: parseFloat(style.outlineOffset),
-				width: parseFloat(style.outlineWidth)
-			};
-		});
-		expect.soft(state.clipped).toBeLessThanOrEqual(1);
-		expect.soft(Math.abs(state.top - top)).toBeLessThanOrEqual(1);
-		expect(state.underline).not.toBe('rgba(0, 0, 0, 0)');
-		expect(state.line).toBeGreaterThan(0);
-		expect(state.outline).toBe('solid');
-		expect(state.width).toBeGreaterThan(0);
-		expect.soft(state.offset).toBeLessThanOrEqual(-state.width);
-	}
-});
+// После навигации активный заголовок становится полужирным. Его ширина зависит от масштаба и ОС.
+for (const scale of [0.9, 1.25, 1.5]) {
+	test(`вкладки кассы не прокручиваются по вертикали и показывают фокус целиком · ${scale * 100}%`, async ({
+		page
+	}) => {
+		await signInAdmin(page);
+		await page.evaluate(
+			(scale) => localStorage.setItem('mw.prefs', JSON.stringify({ v: 2, scale })),
+			scale
+		);
+		await page.goto('/cash?p=all');
+		const list = page.getByRole('tablist');
+		const first = list.getByRole('tab', { name: 'Журнал' });
+		const last = list.getByRole('tab', { name: 'По сотрудникам' });
+		await expect(first).toHaveAttribute('aria-selected', 'true');
+		await page.evaluate(() => document.fonts.ready);
+		const overflow = () => list.evaluate((el) => el.scrollHeight - el.clientHeight);
+		expect.soft(await overflow()).toBeLessThanOrEqual(0);
+		await page.setViewportSize({ width: 390, height: 844 });
+		await expect(page.locator('html')).toHaveAttribute('data-width', 'xs');
+		await expect(page.locator('html')).toHaveCSS('font-size', `${16 * scale}px`);
+		expect.soft(await overflow()).toBeLessThanOrEqual(0);
+		await expect(list).toHaveCSS('overflow-x', 'auto');
+		expect(await list.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeGreaterThan(0);
+		// При 150% вкладки ниже экрана. Оставляем место для более короткой сводки после переключения.
+		await list.evaluate((el) => el.scrollIntoView({ block: 'nearest' }));
+		await first.focus();
+		const top = await list.evaluate((el) => el.getBoundingClientRect().top);
+		for (const [key, tab] of [
+			['End', last],
+			['Home', first]
+		] as const) {
+			await page.keyboard.press(key);
+			await expect(tab).toBeFocused();
+			await expect(tab).toHaveAttribute('aria-selected', 'true');
+			const state = await tab.evaluate((el) => {
+				const style = getComputedStyle(el);
+				const rect = el.getBoundingClientRect();
+				const viewport = el.closest('[role=tablist]')!.getBoundingClientRect();
+				return {
+					clipped: Math.max(viewport.left - rect.left, rect.right - viewport.right),
+					top: viewport.top,
+					underline: style.borderBottomColor,
+					line: parseFloat(style.borderBottomWidth),
+					outline: style.outlineStyle,
+					offset: parseFloat(style.outlineOffset),
+					width: parseFloat(style.outlineWidth)
+				};
+			});
+			expect.soft(state.clipped).toBeLessThanOrEqual(1);
+			expect.soft(Math.abs(state.top - top)).toBeLessThanOrEqual(1);
+			expect(state.underline).not.toBe('rgba(0, 0, 0, 0)');
+			expect(state.line).toBeGreaterThan(0);
+			expect(state.outline).toBe('solid');
+			expect(state.width).toBeGreaterThan(0);
+			expect.soft(state.offset).toBeLessThanOrEqual(-state.width);
+		}
+	});
+}
 
 test('Смена вкладки не перечитывает кассу', async ({ page }) => {
 	await signInAdmin(page);
