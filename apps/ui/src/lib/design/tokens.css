@@ -8,6 +8,7 @@
 	--surface-3: #f1efeb;
 	--border: #e6e2dc;
 	--border-strong: #d6d1c9;
+	--required-mix: 50%;
 	--text: #22201c;
 	--text-2: #57524c;
 	--text-3: #6b655e;
@@ -150,6 +151,7 @@
 	--surface-3: #2a2724;
 	--border: #34302c;
 	--border-strong: #45403b;
+	--required-mix: 32%;
 	--text: #ecebe8;
 	--text-2: #c2bdb6;
 	--text-3: #a39d95;
@@ -217,6 +219,26 @@
 	--shadow-sm: 0 1px 3px rgb(0 0 0 / 0.5), 0 1px 2px rgb(0 0 0 / 0.4);
 	--shadow-md: 0 4px 12px rgb(0 0 0 / 0.55), 0 2px 4px rgb(0 0 0 / 0.4);
 	--shadow-lg: 0 12px 32px rgb(0 0 0 / 0.65), 0 4px 8px rgb(0 0 0 / 0.45);
+}
+
+:root {
+	--required-hue: var(--st-amber-fg);
+	--required-border: var(--border-strong);
+}
+:root[data-required-border='blue'] {
+	--required-hue: var(--st-blue-fg);
+}
+:root[data-required-border='violet'] {
+	--required-hue: var(--st-violet-fg);
+}
+@supports (color: color-mix(in srgb, currentColor, transparent)) {
+	:root:not([data-required-border='off']) {
+		--required-border: color-mix(
+			in srgb,
+			var(--required-hue) var(--required-mix),
+			var(--border-strong)
+		);
+	}
 }
 
 :root[data-density='compact'] {

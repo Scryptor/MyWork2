@@ -7,7 +7,9 @@ use crate::{
     state::AppState,
 };
 use axum::{extract::State, response::Response};
-use mw_core::{CashBook, CashCommand, CashFilter, CashPosted, WarrantyRefund};
+use mw_core::{
+    CashBook, CashCommand, CashFilter, CashOpening, CashOpeningQuery, CashPosted, WarrantyRefund,
+};
 
 /// Остатки и страница журнала за период, обе даты включительно (право cash_view).
 #[utoipa::path(get,path="/api/v1/cash",tag="Касса",security(("bearer"=[])),params(CashFilter),
@@ -18,6 +20,17 @@ pub(super) async fn book(
     Query(filter): Query<CashFilter>,
 ) -> Result<Json<CashBook>, ApiError> {
     Ok(Json(state.core.cash_book(&actor, &filter).await?))
+}
+
+/// Из чего сложился остаток на начало дня, включая сверки этого дня (право cash_view).
+#[utoipa::path(get,path="/api/v1/cash/opening",tag="Касса",security(("bearer"=[])),params(CashOpeningQuery),
+    responses((status=200,description="Состав остатка",body=CashOpening)))]
+pub(super) async fn opening(
+    State(state): State<AppState>,
+    CurrentActor(actor): CurrentActor,
+    Query(filter): Query<CashOpeningQuery>,
+) -> Result<Json<CashOpening>, ApiError> {
+    Ok(Json(state.core.cash_opening(&actor, &filter).await?))
 }
 
 /// Остатки оплат предыдущего ремонта для возврата по гарантийному обращению.

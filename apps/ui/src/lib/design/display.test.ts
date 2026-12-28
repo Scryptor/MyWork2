@@ -41,7 +41,7 @@ describe('bandForWidth', () => {
 describe('computeDisplay', () => {
 	it('auto on a 4K screen in a half-width window', () => {
 		const d = computeDisplay(
-			{ theme: 'system', scale: 'auto', density: 'comfortable' },
+			{ theme: 'system', scale: 'auto', density: 'comfortable', requiredBorder: 'amber' },
 			{ systemDark: true, screenWidth: 3840, screenHeight: 2160, windowWidth: 1920 }
 		);
 		expect(d).toMatchObject({
@@ -54,7 +54,7 @@ describe('computeDisplay', () => {
 	});
 	it('manual 125 % in a 1366 window is a rail (1093 layout px)', () => {
 		const d = computeDisplay(
-			{ theme: 'light', scale: 1.25, density: 'compact' },
+			{ theme: 'light', scale: 1.25, density: 'compact', requiredBorder: 'off' },
 			{ systemDark: false, screenWidth: 1366, screenHeight: 768, windowWidth: 1366 }
 		);
 		expect(d).toMatchObject({ scale: 1.25, band: 'lg', layout: 'rail', density: 'compact' });
@@ -65,12 +65,13 @@ describe('applyDisplay', () => {
 	it('sets the root', () => {
 		const root = document.createElement('html');
 		const d = computeDisplay(
-			{ theme: 'dark', scale: 1.1, density: 'compact' },
+			{ theme: 'dark', scale: 1.1, density: 'compact', requiredBorder: 'blue' },
 			{ systemDark: false, screenWidth: 1920, screenHeight: 1080, windowWidth: 1100 }
 		);
 		applyDisplay(d, root);
 		expect(root.getAttribute('data-theme')).toBe('dark');
 		expect(root.getAttribute('data-density')).toBe('compact');
+		expect(root.getAttribute('data-required-border')).toBe('blue');
 		expect(root.getAttribute('data-width')).toBe('md');
 		expect(root.style.getPropertyValue('--ui-scale')).toBe('1.1');
 	});

@@ -1,13 +1,70 @@
 mod common;
 
 use common::*;
-use mw_core::{ClientRef, CoreError, NewClient, NewOrder, SettingsPatch};
+use mw_core::{ClientRef, CoreError, NewClient, NewOrder, SerialKind, SettingsPatch};
 use mw_domain::barcode::order_barcode;
 use mw_domain::money::Money;
 use mw_domain::payment::{MAX_PAYMENT, PaymentStage};
 use mw_domain::permission::Permission;
 use mw_domain::status::StatusKind;
 use sea_orm::EntityTrait;
+
+#[tokio::test]
+async fn numeric_serial_keeps_its_leading_zeroes_and_explicit_kind_in_search()
+-> Result<(), CoreError> {
+    for t in cores().await {
+        let c = &t.core;
+        let a = admin();
+        let serial = "001234567890123";
+        let order = c
+            .create_order(
+                &a,
+                NewOrder {
+                    serial: serial.into(),
+                    serial_kind: Some(SerialKind::Sn),
+                    ..sample_new_order()
+                },
+            )
+            .await?;
+        assert_eq!(
+            (order.serial.as_str(), order.serial_kind),
+            (serial, Some(SerialKind::Sn))
+        );
+        assert_eq!(order, c.get_order(&a, order.id).await?);
+        let result = c
+            .list_orders(
+                &a,
+                &mw_core::OrderFilter {
+                    query: serial.into(),
+                    ..Default::default()
+                },
+                Default::default(),
+                10,
+                0,
+            )
+            .await?;
+        assert_eq!(result.total, 1);
+        let row = &result.items[0];
+        assert_eq!(
+            (row.id, row.serial.as_str(), row.serial_kind),
+            (order.id, serial, Some(SerialKind::Sn))
+        );
+        for (number, kind) in [("   ", Some(SerialKind::Imei)), (serial, None)] {
+            let saved = c
+                .create_order(
+                    &a,
+                    NewOrder {
+                        serial: number.into(),
+                        serial_kind: kind,
+                        ..sample_new_order()
+                    },
+                )
+                .await?;
+            assert_eq!(saved.serial_kind, None);
+        }
+    }
+    Ok(())
+}
 
 #[tokio::test]
 async fn international_phone_retry_keeps_first_country() -> Result<(), CoreError> {

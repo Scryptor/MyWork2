@@ -21,6 +21,7 @@ pub use settlement::{
 pub(crate) use settlement::{merge_buyout_masters, paid as order_paid, reclassify};
 mod types;
 mod update;
+mod visibility;
 
 pub use comments::{NewOrderComment, OrderComment};
 pub(crate) use devices::touch_clients;
@@ -48,7 +49,7 @@ pub(crate) use update::{live_order, load as load_order};
 
 pub use types::{
     ClientPartInfo, ClientRef, IssueRequest, NewOrder, NewWarrantyCase, Order, OrderPatch,
-    StatusChange, StatusDatePatch, WithoutRepair,
+    StatusChange, StatusDatePatch, StatusVisibilityPatch, WithoutRepair,
 };
 
 fn partner_order_number(value: Option<String>) -> Option<String> {

@@ -6,6 +6,199 @@ use mw_core::{CoreError, LegacyWarrantyCase, OrderPatch, PageRequest};
 use mw_domain::permission::Permission;
 use mw_domain::status::StatusKind;
 use sea_orm::{ActiveModelTrait, Set};
+use serde_json::json;
+
+fn visibility(audit_id: i64, hidden: bool) -> OrderPatch {
+    OrderPatch {
+        status_visibility: Some(mw_core::StatusVisibilityPatch { audit_id, hidden }),
+        ..Default::default()
+    }
+}
+
+#[tokio::test]
+async fn hiding_a_transition_preserves_history_dates_and_payments_and_is_reversible()
+-> Result<(), CoreError> {
+    for t in cores().await {
+        let c = &t.core;
+        let editor = actor_with(&[Permission::OrdersEdit, Permission::OrderDatesEdit]);
+        let order = c
+            .create_order(
+                &admin(),
+                mw_core::NewOrder {
+                    prepayment: mw_domain::money::Money::from_rubles(125),
+                    request_key: Some("paid-history".into()),
+                    ..sample_new_order()
+                },
+            )
+            .await?;
+        let id = order.id;
+        t.clock.advance(Duration::minutes(10));
+        let second = c
+            .change_status(
+                &admin(),
+                id,
+                order.version,
+                status_id_by_name(c, "Согласовано").await,
+            )
+            .await?;
+        let audit_id = c
+            .order_history(&editor, id, Default::default())
+            .await?
+            .items[0]
+            .id;
+        t.clock.advance(Duration::minutes(5));
+        let third = c
+            .change_status(
+                &admin(),
+                id,
+                second.version,
+                status_id_by_name(c, "Готов").await,
+            )
+            .await?;
+        let corrected = c
+            .update_order(
+                &editor,
+                id,
+                third.version,
+                OrderPatch {
+                    status_date: Some(mw_core::StatusDatePatch {
+                        audit_id,
+                        at: order.received_at + Duration::minutes(8),
+                    }),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        let history = c.order_history(&editor, id, Default::default()).await?;
+        let payments = c.list_order_payments(&admin(), id).await?.payments;
+        let last = status_changed_at(c, id).await;
+        t.clock.advance(Duration::minutes(1));
+        let hidden = c
+            .update_order(&editor, id, corrected.version, visibility(audit_id, true))
+            .await?;
+        assert_eq!(hidden.version, corrected.version + 1);
+        assert_eq!(hidden.hidden_status_ids, [audit_id]);
+        assert_eq!(hidden, c.get_order(&admin(), id).await?);
+        assert_eq!(hidden.status_dates, corrected.status_dates);
+        assert_eq!(hidden.status_id, third.status_id);
+        assert_eq!(hidden.paid, order.paid);
+        assert_eq!(
+            hidden,
+            c.update_order(&editor, id, corrected.version, visibility(audit_id, true))
+                .await?
+        );
+        assert_eq!(count_audit(c, "order.status_visibility").await, 1);
+        // Справочник изменился после скрытия, восстановление должно остаться доступно.
+        mw_db::entity::status::ActiveModel {
+            id: Set(second.status_id),
+            warranty_intake: Set(true),
+            ..Default::default()
+        }
+        .update(c.db())
+        .await?;
+        let restored = c
+            .update_order(&editor, id, hidden.version, visibility(audit_id, false))
+            .await?;
+        assert_eq!(
+            restored,
+            mw_core::Order {
+                version: hidden.version + 1,
+                updated_at: c.now(),
+                ..corrected
+            }
+        );
+        assert_eq!(last, status_changed_at(c, id).await);
+        assert_eq!(
+            payments,
+            c.list_order_payments(&admin(), id).await?.payments
+        );
+        let after = c.order_history(&editor, id, Default::default()).await?;
+        assert_eq!(&after.items[2..], &history.items);
+        for (row, hidden) in after.items.iter().zip([false, true]) {
+            assert_eq!(row.action, "order.status_visibility");
+            assert_eq!(row.user_name, "Тест");
+            assert_eq!(
+                row.details,
+                Some(json!({"audit_id":audit_id,"hidden":hidden,
+                "from":order.status_id, "to":second.status_id}))
+            );
+        }
+        assert_validation(
+            c.update_order(&editor, id, restored.version, visibility(audit_id, true))
+                .await,
+            &[("status_visibility", "invalid")],
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn visibility_rejects_ambiguous_financial_and_handoff_events() -> Result<(), CoreError> {
+    use mw_db::entity::audit_log;
+    for t in cores().await {
+        let c = &t.core;
+        let a = admin();
+        let issued = issued_order(&t).await?;
+        let id = issued.id;
+        let prev = status_id_by_kind(c, StatusKind::Diagnostics).await;
+        let back = c
+            .undo_issue(&a, id, issued.version, prev, issued.version)
+            .await?;
+        let mut protected = c
+            .order_history(&a, id, Default::default())
+            .await?
+            .items
+            .into_iter()
+            .map(|e| e.id)
+            .collect::<Vec<_>>();
+        let valid = json!({"from":prev, "to":status_id_by_kind(c, StatusKind::Ready).await,
+            "from_kind":"diagnostics", "to_kind":"ready", "from_issued":false, "to_issued":false, "intent":"edit"});
+        for (key, value) in [
+            ("intent", json!("issue")),
+            ("from_kind", json!("issued")),
+            ("to_kind", json!("unknown")),
+            ("from_issued", json!(true)),
+            ("to_issued", json!(null)),
+            ("from", json!(0)),
+            ("payment", json!({"amount":100})),
+            ("settlement", json!({"kind":"waived"})),
+            ("undo_issue_audit_id", json!(12)),
+            ("warranty", json!(true)),
+        ] {
+            let mut data = valid.clone();
+            if value.is_null() {
+                data.as_object_mut().unwrap().remove(key);
+            } else {
+                data[key] = value;
+            }
+            let row = audit_log::ActiveModel {
+                at: Set(c.now()),
+                user_name: Set("Тест".into()),
+                action: Set("order.status_changed".into()),
+                order_id: Set(Some(id)),
+                summary: Set("Прежняя запись".into()),
+                details: Set(Some(data.to_string())),
+                ..Default::default()
+            }
+            .insert(c.db())
+            .await?;
+            protected.push(row.id);
+        }
+        let current = c
+            .change_status(&a, id, back.version, status_id_by_name(c, "Готов").await)
+            .await?;
+        for audit_id in protected {
+            assert_validation(
+                c.update_order(&a, id, current.version, visibility(audit_id, true))
+                    .await,
+                &[("status_visibility", "invalid")],
+            );
+        }
+        assert_eq!(current, c.get_order(&a, id).await?);
+        assert_eq!(count_audit(c, "order.status_visibility").await, 0);
+    }
+    Ok(())
+}
 
 async fn issued_order(t: &TestCore) -> Result<mw_core::Order, CoreError> {
     let o = t.core.create_order(&admin(), sample_new_order()).await?;

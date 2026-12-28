@@ -1,13 +1,15 @@
 <!-- «Внешний вид» (spec 6.8): kept on this computer only; every field applies at once. -->
 <script lang="ts">
-	import { display, prefs } from '#lib/design/prefs.svelte.js';
+	import { DEFAULT_PREFS, display, prefs } from '#lib/design/prefs.svelte.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import { scaleLabel } from '#lib/settings/size.js';
+	import Button from '#lib/ui/Button.svelte';
 	import Card from '#lib/ui/Card.svelte';
 	import SegmentedControl from '#lib/ui/SegmentedControl.svelte';
 	import HelpHint from '#lib/ui/HelpHint.svelte';
 	import Select from '#lib/ui/Select.svelte';
-	import { UI_SCALES } from '#lib/design/display.js';
+	import { REQUIRED_BORDERS, UI_SCALES } from '#lib/design/display.js';
+	import '#lib/ui/field.css';
 
 	const t = ru.settings;
 	const THEMES = (['system', 'light', 'dark'] as const).map((value) => ({
@@ -21,6 +23,10 @@
 	const DENSITIES = (['comfortable', 'compact'] as const).map((value) => ({
 		value,
 		label: t.densities[value]
+	}));
+	const BORDERS = REQUIRED_BORDERS.map((value) => ({
+		value,
+		label: t.requiredBorders[value]
 	}));
 	const autoHint = $derived(
 		prefs.value.scale === 'auto' ? t.autoHint(scaleLabel(display.value.scale)) : undefined
@@ -77,6 +83,23 @@
 				bind:value={() => prefs.value.density, (v) => prefs.set({ density: v })}
 			/>
 		</div>
+		<div class="field">
+			<span class="label">{t.requiredBorder}</span>
+			<SegmentedControl
+				label={t.requiredBorder}
+				options={BORDERS}
+				bind:value={() => prefs.value.requiredBorder, (v) => prefs.set({ requiredBorder: v })}
+			/>
+			<div class="sample">
+				<span class="mw-box missing preview">{t.emptyFieldExample}</span>
+				<Button
+					variant="ghost"
+					disabled={prefs.value.requiredBorder === DEFAULT_PREFS.requiredBorder}
+					onclick={() => prefs.set({ requiredBorder: DEFAULT_PREFS.requiredBorder })}
+					>{t.resetBorder}</Button
+				>
+			</div>
+		</div>
 	</div>
 </Card>
 
@@ -100,6 +123,21 @@
 	}
 	.field.wide {
 		align-self: stretch;
+	}
+	.sample {
+		display: flex;
+		align-items: center;
+		flex-wrap: wrap;
+		gap: var(--space-2);
+		margin-top: var(--space-1);
+	}
+	.preview {
+		flex: 1 1 auto;
+		width: auto;
+		height: auto;
+		min-height: var(--control-md);
+		color: var(--text-3);
+		pointer-events: none;
 	}
 	.head {
 		display: flex;

@@ -7,6 +7,7 @@ import type { HandoffStamp } from "./HandoffStamp";
 import type { Money } from "./Money";
 import type { OrderSettlement } from "./OrderSettlement";
 import type { PriceAdjustment } from "./PriceAdjustment";
+import type { SerialKind } from "./SerialKind";
 import type { StatusDatePatch } from "./StatusDatePatch";
 import type { StockCellRef } from "./StockCellRef";
 import type { WarrantyTerm } from "./WarrantyTerm";
@@ -57,6 +58,10 @@ issued_at: string | null,
  */
 status_dates: Array<StatusDatePatch>, 
 /**
+ * Номера скрытых записей журнала. Полная история заказа не изменяется.
+ */
+hidden_status_ids: Array<number>, 
+/**
  * Кто принял устройство при последнем обращении.
  */
 received_by: HandoffStamp | null, 
@@ -79,7 +84,7 @@ model: string,
 /**
  * Серийный номер.
  */
-serial: string, 
+serial: string, serial_kind: SerialKind | null, 
 /**
  * Цвет.
  */

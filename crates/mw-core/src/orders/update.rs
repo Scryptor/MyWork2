@@ -34,7 +34,7 @@ use crate::search_index::{order_search_text, set_order_keys};
 use crate::{Actor, Core, CoreError, EditVia, HandoffKind, NewAuditEntry, Order, write_audit};
 use mw_domain::settlement::SettlementKind;
 
-const ENTITY: &str = "заказ";
+pub(super) const ENTITY: &str = "заказ";
 const MASK: &str = "***";
 
 #[derive(Clone, Copy)]
@@ -54,7 +54,11 @@ pub(super) fn deleted_error() -> CoreError {
 
 /// Даты приёма, переходов и выдачи правит только тот, у кого есть `order_dates_edit`.
 fn require_dates_permission(actor: &Actor, patch: &OrderPatch) -> Result<(), CoreError> {
-    if patch.received_at.is_some() || patch.issued_at.is_some() || patch.status_date.is_some() {
+    if patch.received_at.is_some()
+        || patch.issued_at.is_some()
+        || patch.status_date.is_some()
+        || patch.status_visibility.is_some()
+    {
         actor.require(Permission::OrderDatesEdit)?;
     }
     Ok(())
@@ -305,13 +309,31 @@ impl Core {
         actor: &Actor,
         id: i64,
         expected_version: i64,
-        patch: OrderPatch,
+        mut patch: OrderPatch,
         via: Option<EditVia>,
     ) -> Result<(Order, bool), CoreError> {
         require_dates_permission(actor, &patch)?;
         let current = load(tx, id).await?;
         if current.deleted_at.is_some() {
             return Err(deleted_error());
+        }
+        if let Some(command) = patch.status_visibility.take() {
+            if patch != OrderPatch::default() {
+                return Err(CoreError::Validation(vec![FieldError::with_message(
+                    "status_visibility",
+                    "invalid",
+                    "Измените видимость статуса отдельно от других полей",
+                )]));
+            }
+            return super::visibility::change(
+                tx,
+                actor,
+                current,
+                expected_version,
+                command,
+                self.now(),
+            )
+            .await;
         }
 
         let mut m = current.clone();
@@ -368,6 +390,12 @@ impl Core {
         apply!(d, m, brand, "бренд", trimmed(patch.brand));
         apply!(d, m, model, "модель", trimmed(patch.model));
         apply!(d, m, serial, "серийный номер", trimmed(patch.serial));
+        let serial_kind = if m.serial.trim().is_empty() {
+            Some(None)
+        } else {
+            patch.serial_kind.map(super::types::serial_kind_code)
+        };
+        apply!(d, m, serial_kind, "тип номера", serial_kind);
         apply!(d, m, color, "цвет", trimmed(patch.color));
         if patch.client_part_info.is_some() && patch.client_part.is_some() {
             return Err(CoreError::Validation(vec![FieldError::new(
@@ -721,6 +749,10 @@ impl Core {
             .col_expr(order::Column::Brand, Expr::value(m.brand.clone()))
             .col_expr(order::Column::Model, Expr::value(m.model.clone()))
             .col_expr(order::Column::Serial, Expr::value(m.serial.clone()))
+            .col_expr(
+                order::Column::SerialKind,
+                Expr::value(m.serial_kind.clone()),
+            )
             .col_expr(order::Column::Color, Expr::value(m.color.clone()))
             .col_expr(
                 order::Column::ClientPart,
@@ -808,6 +840,7 @@ impl Core {
             crate::master_rates::clear_source(tx, id).await?;
         }
         if current.serial != m.serial
+            || current.serial_kind != m.serial_kind
             || current.received_at != m.received_at
             || current.client_id != m.client_id
             || current.device_type != m.device_type
@@ -1586,7 +1619,11 @@ impl Core {
 }
 
 /// Ноль затронутых строк: конфликт версий, если заказ есть, иначе «не найден».
-async fn check_affected(conn: &impl ConnectionTrait, rows: u64, id: i64) -> Result<(), CoreError> {
+pub(super) async fn check_affected(
+    conn: &impl ConnectionTrait,
+    rows: u64,
+    id: i64,
+) -> Result<(), CoreError> {
     if rows > 0 {
         return Ok(());
     }

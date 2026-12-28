@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import type { DeviceHistory } from '$api/DeviceHistory';
 	import { deviceHistory } from '#lib/api/devices.js';
 	import { errorReason } from '#lib/api/client.js';
@@ -25,9 +26,17 @@
 	const anchor = $derived(draft.deviceAnchor);
 	const client = $derived(draft.clientId ?? 0);
 	const t = ru.devices;
+	let previousClient: number | undefined;
 	$effect(() => {
 		const id = anchor;
 		const clientId = client;
+		if (previousClient !== undefined && previousClient !== clientId) {
+			// Прежний выбор относился к другому владельцу. Не отправляем его даже во время загрузки.
+			untrack(() => {
+				if (draft.device?.related_order_id) relate(null);
+			});
+		}
+		previousClient = clientId;
 		void revision;
 		void retry;
 		history = null;
@@ -36,7 +45,17 @@
 		const ctl = new AbortController();
 		deviceHistory(id, { client_id: clientId }, ctl.signal).then(
 			(h) => {
-				if (!ctl.signal.aborted) history = h;
+				if (ctl.signal.aborted || id !== anchor || clientId !== client) return;
+				history = h;
+				// В старом черновике могло остаться автоматически выбранное чужое основание.
+				const source = draft.device?.related_order_id;
+				if (
+					source &&
+					!confirmed(source) &&
+					h.visits.some((v) => v.order_id === source && v.other_client)
+				) {
+					relate(null);
+				}
 			},
 			(e) => {
 				if (!ctl.signal.aborted) error = errorReason(e);
@@ -45,34 +64,67 @@
 		return () => ctl.abort();
 	});
 	const card = $derived(history?.device);
+	// Номер из черновика может относиться к другому владельцу. Его принадлежность
+	// подтверждает только актуальная история, запрошенная для выбранного клиента.
+	export function ownOpenOrder(id: number) {
+		return (
+			previousClient === client &&
+			card?.id === draft.device?.device_id &&
+			history?.visits.some((visit) => visit.order_id === id && !visit.other_client)
+		);
+	}
 	const stale = $derived(
 		card && (card.id !== draft.device?.device_id || card.version !== draft.device.device_version)
 	);
 	const edited = $derived(
 		card &&
 			(card.serial !== draft.serial ||
+				(app.serialKindSupported && (card.serial_kind ?? null) !== draft.serialKind) ||
 				card.model !== draft.model ||
 				card.brand !== draft.brand ||
 				card.device_type !== draft.deviceType ||
 				card.color !== draft.color)
 	);
-	const choices = $derived((history?.visits ?? []).filter((v) => v.can_reference));
+	const sources = $derived((history?.visits ?? []).filter((v) => v.can_reference));
+	const own = $derived(sources.filter((v) => !v.other_client));
+	const choices = $derived(draft.device?.warranty ? sources : own);
 	const options = $derived(
 		choices.map((v) => ({
 			value: v.order_id,
-			label: [
-				`№ ${v.order_id}`,
-				formatDate(v.issued_at ?? v.received_at),
-				v.details?.work_done || v.details?.malfunction || v.status
-			].join(' · ')
+			label: v.other_client
+				? t.otherSource(v.order_id)
+				: [
+						`№ ${v.order_id}`,
+						formatDate(v.issued_at ?? v.received_at),
+						v.details?.work_done || v.details?.malfunction || v.status
+					].join(' · ')
 		}))
 	);
 	const selected = $derived(choices.find((v) => v.order_id === draft.device?.related_order_id));
+	function confirmed(id: number) {
+		const source = draft.confirmedSource;
+		return (
+			draft.device?.warranty &&
+			source?.orderId === id &&
+			source.clientId === draft.clientId &&
+			source.deviceId === draft.device.device_id
+		);
+	}
+
+	// Проверка принадлежит текущему ответу истории. Состояние загрузки в черновик не записываем.
+	export function sourceReady() {
+		return (
+			previousClient === client &&
+			card?.id === draft.device?.device_id &&
+			!!selected &&
+			(!selected.other_client || confirmed(selected.order_id))
+		);
+	}
 	const modes = $derived([
 		{ value: 'separate', label: 'Новый ремонт' },
-		{ value: 'repeat', label: t.repeated, disabled: !choices.length },
+		{ value: 'repeat', label: t.repeated, disabled: !own.length },
 		...(app.can('orders_edit')
-			? [{ value: 'warranty', label: t.pending, disabled: !choices.length || !!draft.prepayment }]
+			? [{ value: 'warranty', label: t.pending, disabled: !sources.length || !!draft.prepayment }]
 			: [])
 	]);
 	const mode = $derived(
@@ -89,7 +141,10 @@
 		if (value === 'separate') {
 			relate(null);
 			draft.needsSource = false;
-		} else if (!selected) relate(choices.length === 1 ? choices[0]!.order_id : null);
+		} else if (!selected) {
+			const single = choices.length === 1 ? choices[0] : undefined;
+			relate(single && !single.other_client ? single.order_id : null);
+		}
 	}
 
 	function relate(id: number | null) {
@@ -98,6 +153,10 @@
 		const visit = choices.find((v) => v.order_id === id);
 		d.related_order_id = visit?.order_id ?? null;
 		draft.needsSource = !visit;
+		draft.confirmedSource =
+			visit?.other_client && d.warranty
+				? { clientId: draft.clientId, deviceId: d.device_id, orderId: visit.order_id }
+				: null;
 		if (visit) d.related_version = visit.version;
 		else delete d.related_version;
 	}
@@ -138,7 +197,9 @@
 				<Callout tone="warning"
 					>Карточка изменилась. Сверьте сведения.
 					{#if card?.id === draft.device.device_id}
-						{#if card?.open_order_id}Открыт заказ № {card.open_order_id}.{/if}
+						{#if card?.open_order_id}
+							{ownOpenOrder(card.open_order_id) ? t.open(card.open_order_id) : t.hasOpenOrder}.
+						{/if}
 						<Button size="sm" onclick={refresh}>Обновить привязку</Button>
 					{:else}
 						Снимите привязку и выберите устройство заново.
@@ -152,11 +213,13 @@
 			{/if}
 			{#if draft.openDeviceOrder}
 				<Checkbox
-					label={`Создать ещё один заказ, хотя № ${draft.openDeviceOrder} ещё открыт`}
+					label={ownOpenOrder(draft.openDeviceOrder)
+						? `Создать ещё один заказ, хотя № ${draft.openDeviceOrder} ещё открыт`
+						: 'Создать ещё один заказ, хотя у устройства уже есть открытый заказ'}
 					bind:checked={draft.device.confirm_open}
 				/>
 			{/if}
-			{#if choices.length || mode !== 'separate'}
+			{#if own.length || (app.can('orders_edit') && sources.length) || mode !== 'separate'}
 				<Select label="Причина обращения" items={modes} bind:value={() => mode, changeMode} />
 				{#if draft.prepayment}<span
 						>Чтобы оформить проверку гарантии, сначала уберите предоплату.</span
@@ -180,7 +243,7 @@
 							>
 						{:else if mode === 'warranty'}
 							<span
-								>{selected.details?.warranty ||
+								>{(!selected.other_client && selected.details?.warranty) ||
 									'Срок не определён. Проверьте условия исходного ремонта.'}</span
 							>
 						{/if}

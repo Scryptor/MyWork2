@@ -68,6 +68,7 @@ pub mod permission;
 pub mod phone;
 pub mod report;
 pub mod search;
+pub mod serial;
 pub mod spelling;
 pub mod status;
 pub mod stock;

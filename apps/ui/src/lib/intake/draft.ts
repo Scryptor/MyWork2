@@ -15,6 +15,7 @@ import type { PaymentMethod } from '$api/PaymentMethod';
 import { paymentPoint } from '#lib/cash/view.js';
 import type { NewOrder } from '$api/NewOrder';
 import type { Order } from '$api/Order';
+import type { SerialKind } from '$api/SerialKind';
 import type { Status } from '$api/Status';
 import {
 	formatTime,
@@ -72,13 +73,16 @@ export interface IntakeDraft {
 	device: DeviceSelection | null;
 	deviceAnchor: number | null;
 	openDeviceOrder: number | null;
-	/** Есть несколько оснований. Сотрудник ещё не выбрал конкретный ремонт. */
+	/** Сотрудник ещё не выбрал конкретный ремонт. */
 	needsSource: boolean;
+	/** Ручной выбор гарантии другого владельца. В запрос заказа не входит. */
+	confirmedSource: { clientId: number | null; deviceId: string; orderId: number } | null;
 	deviceType: string;
 	brand: string;
 	model: string;
 	color: string;
 	serial: string;
+	serialKind: SerialKind | null;
 	password: string;
 	/** The unlock pattern: the points in their order, «1596»; empty — none. */
 	pattern: string;
@@ -170,11 +174,13 @@ export function emptyDraft(settings: AppSettings, statuses: readonly Status[]): 
 		deviceAnchor: null,
 		openDeviceOrder: null,
 		needsSource: false,
+		confirmedSource: null,
 		deviceType: '',
 		brand: '',
 		model: '',
 		color: '',
 		serial: '',
+		serialKind: null,
 		password: '',
 		pattern: '',
 		completeness: [],
@@ -266,6 +272,23 @@ function savedDevice(data: Stored): DeviceSelection | null {
 		...(related && version ? { related_version: version } : {}),
 		warranty: d.warranty
 	};
+}
+
+function savedConfirmation(
+	data: Stored,
+	device: DeviceSelection | null
+): IntakeDraft['confirmedSource'] {
+	const source = data.confirmedSource as IntakeDraft['confirmedSource'];
+	const clientId = positiveId(data.clientId);
+	if (
+		!device?.warranty ||
+		!device.related_order_id ||
+		source?.clientId !== clientId ||
+		source.deviceId !== device.device_id ||
+		source.orderId !== device.related_order_id
+	)
+		return null;
+	return { clientId, deviceId: device.device_id, orderId: device.related_order_id };
 }
 
 /** A mark of the draft's own key, or none: a mark of 5.1 (a bare number) has no key to belong to. */
@@ -366,11 +389,13 @@ export function parseDraft(
 		deviceAnchor: device ? positiveId(o.deviceAnchor) : null,
 		openDeviceOrder: device ? positiveId(o.openDeviceOrder) : null,
 		needsSource: !!device && device.related_order_id === null && o.needsSource === true,
+		confirmedSource: savedConfirmation(o, device),
 		deviceType: readText(o, 'deviceType'),
 		brand: readText(o, 'brand'),
 		model: readText(o, 'model'),
 		color: readText(o, 'color'),
 		serial: readText(o, 'serial'),
+		serialKind: o.serialKind === 'imei' || o.serialKind === 'sn' ? o.serialKind : null,
 		password: readText(o, 'password'),
 		// A pattern the server would not take (three points, a repeat) is none: it is entered again.
 		pattern: isPattern(readText(o, 'pattern')) ? readText(o, 'pattern') : '',
@@ -471,7 +496,7 @@ export function lateAnswer(
 /** What a «Принять» of the draft asks the server for, as text: the order without its point and photos. */
 export function attemptOf(d: IntakeDraft): string {
 	// Сохраняем вид попытки из прежних версий. Снимки в сравнении формы не участвуют.
-	return JSON.stringify({ ...toNewOrder(d, null, true), attachment_draft: null });
+	return JSON.stringify({ ...toNewOrder(d, null, true, true), attachment_draft: null });
 }
 
 /**
@@ -494,7 +519,8 @@ export function photosMayBeOrders(d: IntakeDraft): boolean {
 
 /** Повтор из другой вкладки. В заказе нет исходных полей нового клиента и текста гарантии. */
 function sameAsOrder(d: IntakeDraft, order: Order): boolean {
-	const form = toNewOrder(d, null, true);
+	const form = toNewOrder(d, null, true, true);
+	if ((form.serial_kind ?? null) !== (order.serial_kind ?? null)) return false;
 	if ('existing' in form.client && form.client.existing !== order.client_id) return false;
 	if (form.status_id !== null && form.status_id !== order.status_id) return false;
 	if ((form.partner_order_number ?? '').trim() !== (order.partner_order_number ?? '').trim())
@@ -535,6 +561,16 @@ function sameAsOrder(d: IntakeDraft, order: Order): boolean {
 	);
 }
 
+/** При выборе в форме related_version добавлялся после warranty, при чтении черновика — до него. */
+function normalizeSourceAttempt(attempt: string): string {
+	const order = readRecord(attempt);
+	const device = order?.device;
+	if (!order || !device || typeof device !== 'object' || !('related_version' in device))
+		return attempt;
+	const { related_version, ...rest } = device;
+	return JSON.stringify({ ...order, device: { ...rest, related_version } });
+}
+
 /**
  * «Принять» got its order back. `close`: the order is the draft as it is. `keep`: the order was made by
  * an earlier attempt of this key and the draft was changed since, so the changes are not in it — the
@@ -547,7 +583,12 @@ export function acceptedAnswer(d: IntakeDraft, replayedOrder: Order | null): 'cl
 	// В режиме «Сейчас» сервер ставит время создания, даже если ответ пришёл на другой день.
 	if ((d.receivedAt ?? replayedOrder.created_at) !== replayedOrder.received_at) return 'keep';
 	if (d.attempt === null) return sameAsOrder(d, replayedOrder) ? 'close' : 'keep';
-	return d.attempt !== attemptOf(d) ? 'keep' : 'close';
+	const current = attemptOf(d);
+	if (d.attempt === current) return 'close';
+	return d.device?.related_version &&
+		normalizeSourceAttempt(d.attempt) === normalizeSourceAttempt(current)
+		? 'close'
+		: 'keep';
 }
 
 /** The client an attempt was sent for: an existing one or the fields of a new one. */
@@ -592,11 +633,13 @@ export function applyDevice(d: IntakeDraft, device: DeviceSummary) {
 	d.deviceAnchor = device.anchor_id;
 	d.openDeviceOrder = device.open_order_id;
 	d.needsSource = false;
+	d.confirmedSource = null;
 	d.deviceType = device.device_type;
 	d.brand = device.brand;
 	d.model = device.model;
 	d.color = device.color;
 	d.serial = device.serial;
+	d.serialKind = device.serial_kind ?? null;
 }
 
 export function unlinkDevice(d: IntakeDraft) {
@@ -604,6 +647,7 @@ export function unlinkDevice(d: IntakeDraft) {
 	d.deviceAnchor = null;
 	d.openDeviceOrder = null;
 	d.needsSource = false;
+	d.confirmedSource = null;
 }
 
 /**
@@ -714,20 +758,28 @@ export const REQUIRED_LABELS: Record<RequiredKey, string> = {
 /** A phone counts from five digits: a small town number «2-12-34» is one too. */
 const MIN_PHONE_DIGITS = 5;
 
+function phoneError(row: PhoneDraft, defaultCountry: string | undefined): string | undefined {
+	if (row.rejectedPaste) return ru.phoneCountry.errors.multiple;
+	if (!defaultCountry && (row.country || row.entry?.text)) return ru.phoneCountry.errors.server;
+	if (!row.entry) return;
+	const result = analysePhone(row.entry);
+	if (result.error) return ru.phoneCountry.errors[result.error];
+	if (result.phone !== row.phone || (row.phone && result.country !== row.country)) {
+		return ru.phoneCountry.errors.code;
+	}
+}
+
+// Достаточно одного пригодного номера. Ошибки остальных проверяем отдельно перед отправкой.
+function isContactPhone(row: PhoneDraft, defaultCountry: string | undefined): boolean {
+	return phoneDigits(row.phone).length >= MIN_PHONE_DIGITS && !phoneError(row, defaultCountry);
+}
+
 /** Неполный номер нельзя отправить как местный даже при заполненном ФИО. */
 export function phoneIssue(d: IntakeDraft, defaultCountry: string | undefined) {
 	if (d.clientId !== null) return;
 	for (const [index, row] of d.phones.entries()) {
-		if (row.rejectedPaste) return { index, message: ru.phoneCountry.errors.multiple };
-		if (!defaultCountry && (row.country || row.entry?.text)) {
-			return { index, message: ru.phoneCountry.errors.server };
-		}
-		if (!row.entry) continue;
-		const result = analysePhone(row.entry);
-		if (result.error) return { index, message: ru.phoneCountry.errors[result.error] };
-		if (result.phone !== row.phone || (row.phone && result.country !== row.country)) {
-			return { index, message: ru.phoneCountry.errors.code };
-		}
+		const message = phoneError(row, defaultCountry);
+		if (message) return { index, message };
 	}
 }
 
@@ -736,11 +788,19 @@ export function phoneIssue(d: IntakeDraft, defaultCountry: string | undefined) {
  * `strict` is the setting «intake_required_fields»: then the server also wants the brand and the model.
  * In the order of the form.
  */
-export function missingRequired(d: IntakeDraft, strict = false): RequiredKey[] {
+export function missingRequired(
+	d: IntakeDraft,
+	strict = false,
+	defaultCountry?: string
+): RequiredKey[] {
 	const missing: RequiredKey[] = [];
 	const blank = (v: string) => v.trim() === '';
-	const phone = d.phones.some((p) => phoneDigits(p.phone).length >= MIN_PHONE_DIGITS);
-	if (d.clientId === null && !phone && blank(d.fullName)) missing.push('contact');
+	if (
+		d.clientId === null &&
+		blank(d.fullName) &&
+		!d.phones.some((row) => isContactPhone(row, defaultCountry))
+	)
+		missing.push('contact');
 	if (blank(d.deviceType)) missing.push('deviceType');
 	if (strict && blank(d.brand)) missing.push('brand');
 	if (strict && blank(d.model)) missing.push('model');
@@ -767,9 +827,11 @@ export function finishClientName(d: IntakeDraft): boolean {
 export function toNewOrder(
 	d: IntakeDraft,
 	pointId: number | null,
-	cashSupported = false
+	cashSupported = false,
+	serialKindSupported = false
 ): NewOrder {
 	const partnerNumber = d.partnerOrderNumber.trim();
+	const serial = d.serial.trim();
 	const phones = d.phones.map(clientPhone).filter((p) => p.phone !== '' || p.note !== '');
 	return {
 		client:
@@ -793,7 +855,8 @@ export function toNewOrder(
 		device_type: d.deviceType.trim(),
 		brand: d.brand.trim(),
 		model: d.model.trim(),
-		serial: d.serial.trim(),
+		serial,
+		...(serialKindSupported && serial && d.serialKind ? { serial_kind: d.serialKind } : {}),
 		color: d.color.trim(),
 		device_password: d.password,
 		device_pattern: d.pattern,

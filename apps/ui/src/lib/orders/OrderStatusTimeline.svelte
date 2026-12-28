@@ -2,7 +2,10 @@
 	import Check from '@lucide/svelte/icons/check';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import ChevronUp from '@lucide/svelte/icons/chevron-up';
+	import Eye from '@lucide/svelte/icons/eye';
+	import EyeOff from '@lucide/svelte/icons/eye-off';
 	import Pencil from '@lucide/svelte/icons/pencil';
+	import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
 	import X from '@lucide/svelte/icons/x';
 	import { tick } from 'svelte';
 	import { errorReason } from '#lib/api/client.js';
@@ -12,33 +15,42 @@
 	import { statusHue } from '#lib/design/status-colors.js';
 	import {
 		formatDay,
+		formatFull,
 		formatTime,
 		localDateTimeValue,
 		parseLocalDateTime
 	} from '#lib/format/date.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import Button from '#lib/ui/Button.svelte';
+	import ConfirmDialog from '#lib/ui/ConfirmDialog.svelte';
 	import IconButton from '#lib/ui/IconButton.svelte';
 	import OrderDateTime from '#lib/ui/OrderDateTime.svelte';
-	import type { OrderEditor } from './editor.svelte.js';
+	import { unsavedText } from './actions.svelte.js';
+	import type { CardHistory } from './card-history.svelte.js';
+	import { saveStatusVisibility, type OrderEditor } from './editor.svelte.js';
 	import type { StatusItem } from './history.js';
 	import { datesBase, saveOrderDates, type DatesBase } from './order-dates.js';
 
 	let {
 		items,
 		editor,
+		journal,
 		preview = Infinity,
+		visibilitySupported = false,
 		editable = false
 	}: {
 		items: StatusItem[];
+		journal?: CardHistory;
 		preview?: number;
 		editor: OrderEditor;
+		visibilitySupported?: boolean;
 		editable?: boolean;
 	} = $props();
 
 	const t = ru.order.dates;
 	const key = (item: StatusItem) => (item.kind === 'receipt' ? 'receipt' : item.id);
-	const name = (item: StatusItem) => (item.kind === 'receipt' ? ru.orders.received : item.text);
+	const text = (item: StatusItem) => (showHidden && item.fullText ? item.fullText : item.text);
+	const name = (item: StatusItem) => (item.kind === 'receipt' ? ru.orders.received : text(item));
 	function hue(item: StatusItem) {
 		if (item.kind === 'receipt') return 'blue';
 		const status = item.statusId && app.statusById(item.statusId);
@@ -53,18 +65,51 @@
 	let error = $state('');
 	let stale = $state<ReturnType<typeof key> | null>(null);
 	let expanded = $state(false);
+	let showHidden = $state(false);
+	let visibilityError = $state('');
+	let pending = $state.raw<{ item: StatusItem; revision: number } | null>(null);
+	const canChange = $derived(
+		editable && visibilitySupported && Array.isArray(editor.order.hidden_status_ids)
+	);
+	const hiddenCount = $derived(editor.order.hidden_status_ids?.length ?? 0);
+	const hiddenMissing = $derived(hiddenCount > items.filter((item) => item.hidden).length);
+	function loadHidden() {
+		if (hiddenMissing) void journal?.loadHidden(editor.order.id, editor.order.hidden_status_ids);
+	}
+	const rows = $derived(showHidden ? items : items.filter((item) => !item.hidden));
 	// Новая запись с другой кассы может вытеснить открытую строку за пределы первых трёх.
 	const pinned = $derived(active ? key(active.item) : stale);
 	const displaced = $derived(
-		pinned !== null && items.findIndex((item) => key(item) === pinned) >= preview
+		pinned !== null && rows.findIndex((item) => key(item) === pinned) >= preview
 	);
-	const showAll = $derived(expanded || displaced);
-	const visible = $derived(showAll ? items : items.slice(0, preview));
+	const showAll = $derived(expanded || displaced || showHidden);
+	const visible = $derived(showAll ? rows : rows.slice(0, preview));
 
 	$effect(() => {
 		const edit = active;
-		if (edit && (!editable || !items.some((row) => key(row) === key(edit.item)))) active = null;
+		if (edit && (!editable || !rows.some((row) => key(row) === key(edit.item)))) active = null;
+		if (!hiddenCount) showHidden = false;
+		if (!canChange) pending = null;
 	});
+
+	async function changeVisibility(item: StatusItem, revision: number) {
+		if (!canChange || !item.canToggle || busy || active) return;
+		busy = true;
+		visibilityError = '';
+		try {
+			const saved = await saveStatusVisibility(editor, revision, {
+				audit_id: item.id,
+				hidden: !item.hidden
+			});
+			if (!saved) visibilityError = unsavedText(editor);
+			else if (item.hidden) expanded = true;
+			else showHidden = false;
+		} catch (e) {
+			visibilityError = isConflict(e) ? ru.card.visibilityStale : errorReason(e);
+		} finally {
+			busy = false;
+		}
+	}
 
 	async function begin(item: StatusItem, trigger: HTMLElement) {
 		const time = parseLocalDateTime(item.at);
@@ -131,12 +176,13 @@
 	{#each visible as item (key(item))}
 		{@const date = parseLocalDateTime(item.at)}
 		{@const editing = editable && active !== null && key(active.item) === key(item)}
-		<li>
+		<li class:concealed={item.hidden}>
 			<div class="row">
 				<div class="description">
 					<span class="dot st-{hue(item)}" aria-hidden="true"></span>
 					<div>
-						<span>{item.text}</span>
+						<span>{text(item)}</span>
+						{#if item.hidden}<span class="marker">Скрыто</span>{/if}
 						{#if item.who}<div class="author">{item.who}</div>{/if}
 					</div>
 				</div>
@@ -157,6 +203,26 @@
 								onclick={(e) => void begin(item, e.currentTarget as HTMLElement)}
 							/>
 						</span>
+					{/if}
+					{#if canChange && item.canToggle}
+						{#if item.hidden}
+							<IconButton
+								icon={RotateCcw}
+								label={ru.card.restoreStatus(name(item))}
+								disabled={busy || !!active}
+								onclick={() => void changeVisibility(item, editor.foreignRevision)}
+							/>
+						{:else}
+							<IconButton
+								icon={EyeOff}
+								label={ru.card.hideStatus(name(item))}
+								disabled={busy || !!active}
+								onclick={() => {
+									visibilityError = '';
+									pending = { item, revision: editor.foreignRevision };
+								}}
+							/>
+						{/if}
 					{/if}
 				</div>
 			</div>
@@ -207,8 +273,9 @@
 		</li>
 	{/each}
 </ol>
-{#if items.length > preview}
-	<div>
+{#if visibilityError}<div class="error" role="alert">{visibilityError}</div>{/if}
+<div class="controls">
+	{#if rows.length > preview && !showHidden}
 		<Button
 			size="sm"
 			variant="ghost"
@@ -220,9 +287,48 @@
 				stale = null;
 			}}
 		>
-			{showAll ? ru.card.foldStatuses : ru.card.allStatuses(items.length)}
+			{showAll ? ru.card.foldStatuses : ru.card.allStatuses(rows.length)}
 		</Button>
-	</div>
+	{/if}
+	{#if hiddenCount}
+		<Button
+			size="sm"
+			variant="ghost"
+			icon={showHidden ? EyeOff : Eye}
+			aria-expanded={showHidden}
+			disabled={busy || !!active || (hiddenMissing && journal?.timelineLoading)}
+			onclick={() => {
+				showHidden = !showHidden;
+				if (showHidden) loadHidden();
+			}}
+		>
+			{showHidden ? ru.card.foldHidden(hiddenCount) : ru.card.showHidden(hiddenCount)}
+		</Button>
+	{/if}
+	{#if showHidden && hiddenMissing && journal && journal.timelineCut !== null}
+		{#if journal.hiddenFailed}
+			<span class="error" role="alert">{ru.card.hiddenFailed}</span>
+		{/if}
+		<Button size="sm" busy={journal.timelineLoading} onclick={loadHidden}>
+			{journal.hiddenFailed ? ru.common.retry : ru.card.moreHidden}
+		</Button>
+	{/if}
+</div>
+{#if pending}
+	{@const request = pending}
+	<ConfirmDialog
+		bind:open={
+			() => pending !== null,
+			(open) => {
+				if (!open) pending = null;
+			}
+		}
+		title="Скрыть смену статуса?"
+		description={`${name(request.item)} · ${formatFull(request.item.at)}. Запись исчезнет из раздела «Статусы и сроки» на всех рабочих местах. Текущий статус и даты сохранятся. В истории изменений останется видно, кто скрыл запись.`}
+		confirmLabel="Скрыть из истории"
+		tone="primary"
+		onconfirm={() => changeVisibility(request.item, request.revision)}
+	/>
 {/if}
 
 <style>
@@ -238,6 +344,24 @@
 	li + li {
 		border-top: 1px solid var(--border);
 	}
+	.controls {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-1);
+	}
+	.controls:empty {
+		display: none;
+	}
+	.concealed {
+		color: var(--text-2);
+	}
+	.marker {
+		display: inline-block;
+		padding-inline: var(--space-1-5);
+		border-radius: var(--radius-sm);
+		background: var(--surface-3);
+		font-size: var(--text-sm);
+	}
 	.row,
 	.description,
 	.when,
@@ -248,6 +372,7 @@
 		gap: var(--space-2);
 	}
 	.row,
+	.when,
 	time {
 		flex-wrap: wrap;
 	}

@@ -7,6 +7,8 @@
 	import Smartphone from '@lucide/svelte/icons/smartphone';
 	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
 	import type { TacResult } from '$api/TacResult';
+	import type { SerialKind } from '$api/SerialKind';
+	import { app } from '#lib/app/context.svelte.js';
 	import { ApiError } from '#lib/api/client.js';
 	import { lookupTac } from '#lib/api/devices.js';
 	import { sessionEpoch } from '#lib/app/session-reset.js';
@@ -16,12 +18,13 @@
 	import { ru } from '#lib/i18n/ru.js';
 	import Button from '#lib/ui/Button.svelte';
 	import '#lib/ui/popup.css';
-	import TextInput from '#lib/ui/TextInput.svelte';
+	import SerialField from '#lib/devices/SerialField.svelte';
 	import VisuallyHidden from '#lib/ui/VisuallyHidden.svelte';
 	import { compareDevice, imeiDigits, wrongCheckDigit } from './imei.js';
 
 	let {
 		value = $bindable(''),
+		kind = $bindable(null),
 		brand,
 		model,
 		active,
@@ -29,6 +32,7 @@
 		onapply
 	}: {
 		value: string;
+		kind: SerialKind | null;
 		brand: string;
 		model: string;
 		active: boolean;
@@ -47,7 +51,8 @@
 	let expanded = $state<boolean | null>(null);
 	let confirming = $state(false);
 
-	const digits = $derived(imeiDigits(value));
+	const mode = $derived(app.serialKindSupported ? kind : null);
+	const digits = $derived(imeiDigits(value, mode));
 	const tac = $derived(active ? digits.slice(0, 8) : '');
 	const wrong = $derived(wrongCheckDigit(digits));
 	const single = $derived(result?.devices.length === 1 ? result.devices[0] : undefined);
@@ -71,6 +76,8 @@
 
 	$effect(() => {
 		const key = tac;
+		// Даже при том же TAC смена режима отменяет прежний запрос и подсказку.
+		void mode;
 		void retry;
 		expanded = null;
 		result = null;
@@ -94,6 +101,7 @@
 	// Согласие на замену относится только к показанной паре.
 	$effect.pre(() => {
 		void value;
+		void mode;
 		void brand;
 		void model;
 		void linked;
@@ -107,7 +115,7 @@
 	}
 
 	function apply() {
-		if (!active || linked || !single?.brand || (!offer && !(mismatch && confirming))) return;
+		if (!tac || linked || !single?.brand || (!offer && !(mismatch && confirming))) return;
 		onapply(
 			offer && brand.trim() ? brand : single.brand,
 			offer && model.trim() ? model : single.model
@@ -146,11 +154,11 @@
 </script>
 
 <div class="serial" bind:this={anchor} onkeydowncapture={stopRepeatedEnter}>
-	<TextInput
+	<SerialField
 		label={ru.intake.serial}
-		help={ru.help.intake.serial}
-		autocomplete="off"
+		help={ru.help.intake.serial(app.serialKindSupported)}
 		bind:value
+		bind:kind
 		bind:ref={input}
 		oninput={() => (typing = true)}
 		onblur={() => {
@@ -264,7 +272,7 @@
 				</Popover.Root>
 			{/if}
 		{/snippet}
-	</TextInput>
+	</SerialField>
 	<VisuallyHidden><span role="status">{status ? t[status] : ''}</span></VisuallyHidden>
 </div>
 

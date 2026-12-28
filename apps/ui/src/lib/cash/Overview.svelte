@@ -1,14 +1,26 @@
 <script lang="ts">
 	import type { CashBook } from '$api/CashBook';
+	import ChevronDown from '@lucide/svelte/icons/chevron-down';
+	import ChevronUp from '@lucide/svelte/icons/chevron-up';
 	import { formatMoney } from '#lib/format/money.js';
 	import { display } from '#lib/design/prefs.svelte.js';
 	import Button from '#lib/ui/Button.svelte';
 	import { methodClosing, methods, operationColumns } from './view.js';
 	let {
 		book,
+		expanded,
+		ontoggle,
+		openingButton = $bindable(),
 		onmethod,
 		onopening
-	}: { book: CashBook; onmethod: (m: string) => void; onopening?: () => void } = $props();
+	}: {
+		book: CashBook;
+		expanded: boolean;
+		ontoggle?: () => void;
+		openingButton?: HTMLButtonElement;
+		onmethod: (m: string) => void;
+		onopening?: () => void;
+	} = $props();
 	const columns = [['opening', 'На начало'], ...operationColumns, ['closing', 'На конец']] as const;
 	const visible = $derived(
 		Object.entries(methods).filter(
@@ -26,14 +38,36 @@
 	<dl>
 		{#each columns as [key, title] (key)}
 			{@const value = book.totals[key]}
-			<div class:final={key === 'closing'}>
-				<dt>{title}</dt>
+			{@const disclosure = key === 'opening' && ontoggle}
+			<div
+				class:final={key === 'closing'}
+				class:disclosure={!!disclosure}
+				class:expanded={disclosure && expanded}
+			>
+				<dt>
+					{#if disclosure}
+						<button
+							type="button"
+							bind:this={openingButton}
+							aria-label={`${title} · ${formatMoney(value)}`}
+							aria-expanded={expanded}
+							aria-controls={expanded ? 'cash-opening' : undefined}
+							onclick={disclosure}>{title}</button
+						>
+					{:else}
+						{title}
+					{/if}
+				</dt>
 				<dd
 					class="num"
 					class:positive={key === 'income' && value > 0}
 					class:negative={value < 0 || (key === 'expense' && value > 0)}
 				>
 					{formatMoney(value)}
+					{#if disclosure}
+						{@const Chevron = expanded ? ChevronUp : ChevronDown}
+						<Chevron size={16} aria-hidden="true" />
+					{/if}
 				</dd>
 			</div>
 		{/each}
@@ -110,7 +144,34 @@
 		border-top: 1px solid var(--border);
 		padding: var(--space-2) var(--space-3);
 	}
-	button {
+	.disclosure {
+		position: relative;
+		color: var(--accent-text);
+	}
+	.disclosure button {
+		padding: 0;
+		background: none;
+		border: none;
+		color: inherit;
+		font: inherit;
+		cursor: pointer;
+	}
+	.disclosure button::after {
+		content: '';
+		position: absolute;
+		inset: 0;
+	}
+	.disclosure:hover,
+	.disclosure:focus-within {
+		background: var(--accent-soft);
+	}
+	.expanded {
+		box-shadow: inset 0 -2px var(--accent);
+	}
+	.disclosure dd :global(svg) {
+		vertical-align: middle;
+	}
+	.detail button {
 		display: inline-flex;
 		flex-wrap: wrap;
 		align-items: baseline;
@@ -123,7 +184,7 @@
 		color: var(--text-2);
 		padding: var(--space-1) 0;
 	}
-	button:hover {
+	.detail button:hover {
 		color: var(--accent-text);
 		text-decoration: underline;
 	}

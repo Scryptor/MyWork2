@@ -3,6 +3,7 @@ import type { HandoffStamp } from "./HandoffStamp";
 import type { Money } from "./Money";
 import type { OrderListDetails } from "./OrderListDetails";
 import type { OrderSettlement } from "./OrderSettlement";
+import type { SerialKind } from "./SerialKind";
 
 /**
  * Строка списка заказов.
@@ -67,7 +68,7 @@ model: string,
 /**
  * Серийный номер.
  */
-serial: string, 
+serial: string, serial_kind: SerialKind | null, 
 /**
  * Неисправность со слов клиента.
  */

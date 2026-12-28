@@ -14,6 +14,9 @@ const SERVER: ServerInfo = {
 	warranty_refund: true,
 	stock_entry_purchase: true,
 	cash_ledger: true,
+	cash_opening: true,
+	status_visibility: true,
+	serial_kind: true,
 	vps_id: null,
 	app: 'mw',
 	version: '0.1.0',
@@ -91,6 +94,22 @@ describe('app context', () => {
 			else expect(app.me.name).toBe('Новое имя');
 		}
 	);
+	it('расшифровка остатка и видимость статусов требуют явной поддержки сервера', () => {
+		app.set(data());
+		expect(app.cashOpeningSupported).toBe(true);
+		expect(app.statusVisibilitySupported).toBe(true);
+		app.set(data({ server: { ...SERVER, cash_ledger: false } }));
+		expect(app.cashOpeningSupported).toBe(false);
+		expect(app.statusVisibilitySupported).toBe(true);
+		const old = { ...SERVER };
+		Reflect.deleteProperty(old, 'cash_opening');
+		Reflect.deleteProperty(old, 'status_visibility');
+		app.set(data({ server: old }));
+		expect(app.cashOpeningSupported).toBe(false);
+		expect(app.statusVisibilitySupported).toBe(false);
+		app.reset();
+	});
+
 	it('возврат по гарантии требует поддержки кассы и новой команды', () => {
 		app.set(data());
 		expect(app.warrantyRefundSupported).toBe(true);

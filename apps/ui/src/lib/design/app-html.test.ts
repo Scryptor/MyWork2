@@ -33,6 +33,7 @@ function run(
 	const root = document.documentElement;
 	root.removeAttribute('data-theme');
 	root.removeAttribute('data-density');
+	root.removeAttribute('data-required-border');
 	root.removeAttribute('data-width');
 	root.removeAttribute('style');
 	vi.stubGlobal(
@@ -60,6 +61,15 @@ describe('app.html inline script', () => {
 		expect(script).toBeTruthy();
 		expect(head.querySelector('script:not([src])')?.textContent).toBe(script);
 	});
+	it.each(['amber', 'blue', 'violet', 'off', 'unknown'])(
+		'применяет цвет рамки %s при первом показе как при смене настроек',
+		(requiredBorder) => {
+			const raw = JSON.stringify({ v: 2, requiredBorder });
+			expect(run(raw, false).getAttribute('data-required-border')).toBe(
+				parsePrefs(raw).requiredBorder
+			);
+		}
+	);
 	it('the screens below reach every «Авто» step and, «Авто», every width band', () => {
 		const steps = new Set(SCREENS.map((s) => autoScale(s.sw, s.sh)));
 		expect([...steps].sort((a, b) => a - b)).toEqual(UI_SCALES.filter((s) => s >= 1));
@@ -94,6 +104,7 @@ describe('app.html inline script', () => {
 					const pick = (el: HTMLElement) => ({
 						theme: el.getAttribute('data-theme'),
 						density: el.getAttribute('data-density'),
+						requiredBorder: el.getAttribute('data-required-border'),
 						width: el.getAttribute('data-width'),
 						scale: el.style.getPropertyValue('--ui-scale')
 					});

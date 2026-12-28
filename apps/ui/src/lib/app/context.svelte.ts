@@ -78,6 +78,15 @@ class AppContext {
 	get cashSupported(): boolean {
 		return this.#data?.server?.cash_ledger === true;
 	}
+	get cashOpeningSupported(): boolean {
+		return this.cashSupported && this.#data?.server?.cash_opening === true;
+	}
+	get statusVisibilitySupported(): boolean {
+		return this.#data?.server?.status_visibility === true;
+	}
+	get serialKindSupported(): boolean {
+		return this.#data?.server?.serial_kind === true;
+	}
 	get warrantyRefundSupported(): boolean {
 		return this.cashSupported && this.#data?.server?.warranty_refund === true;
 	}

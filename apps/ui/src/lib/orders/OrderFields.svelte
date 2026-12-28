@@ -22,6 +22,8 @@
 	import { resolve } from '$app/paths';
 	import type { Client } from '$api/Client';
 	import type { Order } from '$api/Order';
+	import type { SerialKind } from '$api/SerialKind';
+	import SerialField from '#lib/devices/SerialField.svelte';
 	import type { StockRack } from '$api/StockRack';
 	import type { StockCellRef } from '$api/StockCellRef';
 	import { listStockRacks } from '#lib/api/stock.js';
@@ -169,6 +171,7 @@
 		model: t.model,
 		color: t.color,
 		serial: t.serial,
+		serial_kind: ru.devices.serialKind,
 		device_password: t.devicePassword,
 		device_pattern: t.devicePattern,
 		completeness: t.completeness,
@@ -203,7 +206,7 @@
 		'completeness',
 		'device_condition'
 	] as const satisfies readonly OrderField[];
-	const DEVICE_ALL = [...DEVICE, ...DEVICE_NOTES];
+	const DEVICE_ALL: OrderField[] = [...DEVICE, 'serial_kind', ...DEVICE_NOTES];
 	type NoteField = (typeof DEVICE_NOTES)[number];
 	let notes = $state<Partial<Record<NoteField, ReturnType<typeof MultiCombobox>>>>({});
 
@@ -268,6 +271,30 @@
 
 	/** What the field shows: own unsaved value, or the order's. */
 	const shown = <K extends OrderField>(f: K): OrderValues[K] => autosave.value(f, order[f]);
+
+	// У пустого номера нет сохранённого типа. Оставляем выбор в форме для следующего ввода.
+	let emptyChoice = $state<{ orderId: number; kind: SerialKind | null } | null>(null);
+	const serialKind = $derived(
+		!shown('serial').trim() && emptyChoice?.orderId === order.id
+			? emptyChoice.kind
+			: (shown('serial_kind') ?? null)
+	);
+	function chooseKind(kind: SerialKind | null) {
+		if (shown('serial').trim()) autosave.commit('serial_kind', kind);
+		else emptyChoice = { orderId: order.id, kind };
+	}
+	function editSerial(value: string) {
+		if (app.serialKindSupported) {
+			if (!value.trim()) {
+				emptyChoice = { orderId: order.id, kind: serialKind };
+				if (shown('serial_kind')) autosave.edit('serial_kind', null);
+			} else if (!shown('serial').trim() && emptyChoice?.orderId === order.id) {
+				if (emptyChoice.kind) autosave.edit('serial_kind', emptyChoice.kind);
+				emptyChoice = null;
+			}
+		}
+		autosave.edit('serial', value);
+	}
 
 	const canEditPartner = $derived(
 		!readonly && !order.deleted_at && app.settings.show_partner_order_number !== false
@@ -488,10 +515,18 @@
 
 	function resolveDispute(f: OrderField, choose?: (field: OrderField) => void) {
 		if (secretField(f)) revealed = false;
+		if ((f === 'serial' || f === 'serial_kind') && choose === ontake) emptyChoice = null;
 		choose?.(f);
 	}
 
 	function asText(f: OrderField, v: unknown): string {
+		if (f === 'serial' && app.serialKindSupported) {
+			if (!order.serial) return ru.devices.noSerial;
+			const kind = order.serial_kind
+				? ru.devices.serialKinds[order.serial_kind]
+				: ru.devices.autoSerial;
+			return `${kind} · ${order.serial}`;
+		}
 		if (f === 'pickup_point_id') return typeof v === 'number' ? pointLabel(v) : t.atIntake;
 		if (f === 'storage_cell' && v) {
 			const at = v as StockCellRef;
@@ -512,15 +547,16 @@
 </script>
 
 {#snippet dispute(f: OrderField)}
-	{@const c = conflicts.get(f)}
+	{@const field = f === 'serial' && !conflicts.has(f) ? 'serial_kind' : f}
+	{@const c = conflicts.get(field)}
 	{#if c}
 		<FieldDispute
 			label={LABELS[f] ?? f}
 			theirs={asText(f, c.theirs)}
 			onkeep={f === 'master_user_id' && masterOptions.disabled
 				? undefined
-				: () => resolveDispute(f, onkeep)}
-			ontake={() => resolveDispute(f, ontake)}
+				: () => resolveDispute(field, onkeep)}
+			ontake={() => resolveDispute(field, ontake)}
 		>
 			{#snippet actions()}
 				{#if secretField(f) && c.theirs}
@@ -641,7 +677,11 @@
 			{#snippet summary()}
 				<span class="device-line">
 					<span class="strong">{deviceLine || t.device}</span>
-					{#if order.serial}<span class="muted num">{t.serial} · {order.serial}</span>{/if}
+					{#if order.serial}
+						<span class="muted num"
+							>{order.serial_kind ? ru.devices.serialKinds[order.serial_kind] : t.serial} · {order.serial}</span
+						>
+					{/if}
 				</span>
 			{/snippet}
 			<div class="details">
@@ -1137,11 +1177,12 @@
 					<Section title={t.device} icon={Monitor} region>
 						<div class="device">
 							{#each DEVICE as f (f)}
+								{@const related: OrderField[] = f === 'serial' ? [f, 'serial_kind'] : [f]}
 								<div
 									hidden={compactDevice && (f === 'device_pattern' || f === 'device_password')}
 									class="flashable"
-									class:flash={flash([f])}
-									onanimationend={() => endFlash([f])}
+									class:flash={flash(related)}
+									onanimationend={() => endFlash(related)}
 								>
 									{#if isChoice(f)}
 										<Combobox
@@ -1151,6 +1192,14 @@
 											disabled={readonly}
 											bind:value={() => shown(f), (v) => autosave.edit(f, v)}
 											onselect={(v) => autosave.commit(f, v)}
+										/>
+									{:else if f === 'serial'}
+										<SerialField
+											id={idOf(f)}
+											label={t.serial}
+											disabled={readonly}
+											bind:value={() => shown('serial'), editSerial}
+											bind:kind={() => serialKind, chooseKind}
 										/>
 									{:else if f === 'device_pattern'}
 										<PatternField

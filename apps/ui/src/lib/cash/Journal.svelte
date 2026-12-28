@@ -10,12 +10,13 @@
 	import Button from '#lib/ui/Button.svelte';
 	import IconButton from '#lib/ui/IconButton.svelte';
 	import EmptyState from '#lib/ui/EmptyState.svelte';
-	import { kinds, methods, type cashAccess } from './view.js';
+	import { methods, operationLabel, type cashAccess } from './view.js';
 	let {
 		rows,
 		total,
 		scope,
 		access,
+		filtered = false,
 		loading,
 		onmore,
 		onorder,
@@ -25,6 +26,7 @@
 		total: number;
 		scope: number | null;
 		access: ReturnType<typeof cashAccess>;
+		filtered?: boolean;
 		loading: boolean;
 		onmore?: () => void;
 		onorder: (id: number) => void;
@@ -32,10 +34,6 @@
 	} = $props();
 	const signed = (n: number) => (n > 0 ? '+' : '') + formatMoney(n);
 	const isShift = (row: CashLine) => row.kind === 'shift_open' || row.kind === 'shift_close';
-	function label(row: CashLine) {
-		if (row.kind === 'reverse' && row.order_id !== null) return 'Отмена возврата';
-		return kinds[row.kind];
-	}
 </script>
 
 {#snippet actions(row: CashLine)}
@@ -55,7 +53,7 @@
 {/snippet}
 
 {#snippet description(row: CashLine)}
-	<strong>{label(row)}</strong>
+	<strong>{operationLabel(row)}</strong>
 	{#if row.category}<span>{row.category}</span>{/if}
 	{#if row.warranty_order_id}<small>По гарантии № {row.warranty_order_id}</small>{/if}
 	{#if row.related_id !== null}<small>К операции № {row.related_id}</small>{/if}
@@ -116,7 +114,7 @@
 {#if rows.length === 0}
 	<EmptyState
 		icon={ReceiptText}
-		title="Нет операций за выбранный период"
+		title={filtered ? 'Нет операций по выбранным фильтрам' : 'Нет операций за выбранный период'}
 		description="Проверьте точку и фильтры. Оплаты заказов появляются здесь автоматически."
 	/>
 {:else if display.narrow}

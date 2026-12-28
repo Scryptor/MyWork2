@@ -1438,6 +1438,86 @@
         ]
       }
     },
+    "/api/v1/cash/opening": {
+      "get": {
+        "tags": [
+          "Касса"
+        ],
+        "summary": "Из чего сложился остаток на начало дня, включая сверки этого дня (право cash_view).",
+        "operationId": "opening",
+        "parameters": [
+          {
+            "name": "day",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "point_id",
+            "in": "query",
+            "description": "Без фильтра — сеть, 0 — касса без привязки к точке.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "maximum": 500,
+              "minimum": 1
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "maximum": 9223372036854775807,
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Состав остатка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CashOpening"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/cash/warranty-refund/{id}": {
       "get": {
         "tags": [
@@ -15482,6 +15562,31 @@
           }
         }
       },
+      "CashOpening": {
+        "type": "object",
+        "required": [
+          "amount",
+          "total",
+          "items"
+        ],
+        "properties": {
+          "amount": {
+            "$ref": "#/components/schemas/Money",
+            "description": "Остаток по всем страницам."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CashLine"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
       "CashOperation": {
         "oneOf": [
           {
@@ -16957,6 +17062,7 @@
           "model",
           "color",
           "serial",
+          "serial_kind",
           "previous_serials",
           "open_order_id",
           "active_warranties"
@@ -17008,6 +17114,16 @@
           },
           "serial": {
             "type": "string"
+          },
+          "serial_kind": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SerialKind"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "version": {
             "type": "integer",
@@ -20874,6 +20990,17 @@
             "type": "string",
             "description": "Серийный номер."
           },
+          "serial_kind": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SerialKind",
+                "description": "Без явного типа применяется автоматическое распознавание."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "service_point_id": {
             "type": [
               "integer",
@@ -21333,12 +21460,14 @@
           "received_at",
           "issued_at",
           "status_dates",
+          "hidden_status_ids",
           "received_by",
           "issued_by",
           "device_type",
           "brand",
           "model",
           "serial",
+          "serial_kind",
           "color",
           "device_password",
           "device_pattern",
@@ -21520,6 +21649,14 @@
               }
             ]
           },
+          "hidden_status_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "Номера скрытых записей журнала. Полная история заказа не изменяется."
+          },
           "id": {
             "type": "integer",
             "format": "int64",
@@ -21639,6 +21776,16 @@
           "serial": {
             "type": "string",
             "description": "Серийный номер."
+          },
+          "serial_kind": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SerialKind"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "service_point_id": {
             "type": [
@@ -22032,6 +22179,7 @@
           "brand",
           "model",
           "serial",
+          "serial_kind",
           "malfunction",
           "master",
           "master_user_id",
@@ -22220,6 +22368,16 @@
           "serial": {
             "type": "string",
             "description": "Серийный номер."
+          },
+          "serial_kind": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SerialKind"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "service_point_id": {
             "type": [
@@ -22564,6 +22722,17 @@
             "type": "string",
             "description": "Серийный номер."
           },
+          "serial_kind": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SerialKind",
+                "description": "Пропуск сохраняет выбор, null возвращает автоматический режим."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "service_point_id": {
             "type": [
               "integer",
@@ -22575,6 +22744,10 @@
           "status_date": {
             "$ref": "#/components/schemas/StatusDatePatch",
             "description": "Исправить время одного перехода без повторной смены статуса."
+          },
+          "status_visibility": {
+            "$ref": "#/components/schemas/StatusVisibilityPatch",
+            "description": "Передавать отдельно от других правок заказа."
           },
           "storage_cell": {
             "oneOf": [
@@ -23826,11 +23999,21 @@
         },
         "additionalProperties": false
       },
+      "SerialKind": {
+        "type": "string",
+        "enum": [
+          "imei",
+          "sn"
+        ]
+      },
       "ServerInfo": {
         "type": "object",
         "description": "Сведения о сервере; доступны без входа.",
         "required": [
           "cash_ledger",
+          "cash_opening",
+          "status_visibility",
+          "serial_kind",
           "stock_operations",
           "stock_catalog",
           "vps_id",
@@ -23863,9 +24046,17 @@
             "type": "boolean",
             "description": "Доступны журнал кассы и выбор точки платежа."
           },
+          "cash_opening": {
+            "type": "boolean",
+            "description": "Расшифровка остатка на начало периода."
+          },
           "has_users": {
             "type": "boolean",
             "description": "Есть ли в базе активные пользователи."
+          },
+          "serial_kind": {
+            "type": "boolean",
+            "description": "Явный выбор IMEI или S/N при приёме и правке заказа."
           },
           "server_time": {
             "type": "string",
@@ -23874,6 +24065,10 @@
           "setup_required": {
             "type": "boolean",
             "description": "Нужна ли начальная настройка: нет отметки «настроено» и в базе нет заказов, клиентов и импортов."
+          },
+          "status_visibility": {
+            "type": "boolean",
+            "description": "Скрытие и восстановление промежуточных переходов в карточке заказа."
           },
           "stock_catalog": {
             "type": "boolean",
@@ -24333,6 +24528,24 @@
           "name": {
             "type": "string",
             "description": "Название."
+          }
+        },
+        "additionalProperties": false
+      },
+      "StatusVisibilityPatch": {
+        "type": "object",
+        "description": "Скрытие или восстановление промежуточного перехода в списке статусов.",
+        "required": [
+          "audit_id",
+          "hidden"
+        ],
+        "properties": {
+          "audit_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "hidden": {
+            "type": "boolean"
           }
         },
         "additionalProperties": false

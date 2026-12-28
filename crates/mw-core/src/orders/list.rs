@@ -224,6 +224,9 @@ pub struct OrderListItem {
     pub model: String,
     /// Серийный номер.
     pub serial: String,
+    #[serde(default)]
+    #[schema(required = true)]
+    pub serial_kind: Option<crate::SerialKind>,
     /// Неисправность со слов клиента.
     pub malfunction: String,
     /// Имя мастера, каким оно записано в заказе.
@@ -299,6 +302,7 @@ struct Row {
     brand: String,
     model: String,
     serial: String,
+    serial_kind: Option<String>,
     malfunction: String,
     master: String,
     master_user_id: Option<i64>,
@@ -353,6 +357,7 @@ impl OrderListItem {
             brand: r.brand,
             model: r.model,
             serial: r.serial,
+            serial_kind: super::types::serial_kind(r.serial_kind.as_deref()),
             malfunction: r.malfunction,
             master: r.master,
             master_user_id: r.master_user_id,
@@ -462,6 +467,7 @@ impl Core {
                 C::Brand,
                 C::Model,
                 C::Serial,
+                C::SerialKind,
                 C::Malfunction,
                 C::Master,
                 C::EstimateFrom,

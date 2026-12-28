@@ -18,7 +18,8 @@ describe('parsePrefs', () => {
 		expect(parsePrefs('{"theme":"dark","scale":1}')).toEqual({
 			theme: 'dark',
 			scale: 'auto',
-			density: 'comfortable'
+			density: 'comfortable',
+			requiredBorder: 'amber'
 		});
 	});
 	it('reads v: 2 scale', () => {
@@ -27,19 +28,51 @@ describe('parsePrefs', () => {
 		expect(parsePrefs('{"v":2,"scale":"auto","density":"compact"}')).toEqual({
 			theme: 'system',
 			scale: 'auto',
-			density: 'compact'
+			density: 'compact',
+			requiredBorder: 'amber'
 		});
 	});
 	it('replaces invalid fields only', () => {
 		expect(parsePrefs('{"v":2,"theme":"dark","scale":3,"density":"x"}')).toEqual({
 			theme: 'dark',
 			scale: 'auto',
-			density: 'comfortable'
+			density: 'comfortable',
+			requiredBorder: 'amber'
+		});
+	});
+	it('неизвестный цвет рамки не сбрасывает остальные настройки', () => {
+		const previous = { v: 2, theme: 'dark', scale: 1.25, density: 'compact' };
+		expect(parsePrefs(JSON.stringify({ ...previous, requiredBorder: 'unknown' }))).toEqual({
+			theme: 'dark',
+			scale: 1.25,
+			density: 'compact',
+			requiredBorder: 'amber'
 		});
 	});
 });
 
 describe('prefs store', () => {
+	it('сохраняет цвет рамки и отключение, возвращает стандартный цвет отдельно', () => {
+		const previous = { theme: 'dark', scale: 1.25, density: 'compact' } as const;
+		prefs.set(previous);
+		try {
+			for (const requiredBorder of [
+				'blue',
+				'violet',
+				'off',
+				DEFAULT_PREFS.requiredBorder
+			] as const) {
+				prefs.set({ requiredBorder });
+				expect(parsePrefs(localStorage.getItem(PREFS_KEY))).toEqual({
+					...previous,
+					requiredBorder
+				});
+				expect(document.documentElement).toHaveAttribute('data-required-border', requiredBorder);
+			}
+		} finally {
+			prefs.set(DEFAULT_PREFS);
+		}
+	});
 	it('writes JSON to localStorage', () => {
 		prefs.set({ theme: 'dark' });
 		expect(JSON.parse(localStorage.getItem(PREFS_KEY)!)).toMatchObject({ theme: 'dark' });
@@ -81,7 +114,12 @@ describe('the store before init()', () => {
 		vi.stubGlobal('screen', { width: 1366, height: 768 });
 		vi.resetModules();
 		const fresh = await import('./prefs.svelte.js');
-		expect(fresh.prefs.value).toEqual({ theme: 'system', scale: 1.25, density: 'compact' });
+		expect(fresh.prefs.value).toEqual({
+			theme: 'system',
+			scale: 1.25,
+			density: 'compact',
+			requiredBorder: 'amber'
+		});
 		// 700 / 1.25 = 560: a phone.
 		expect(fresh.display.value.band).toBe('xs');
 		expect(fresh.display.phone).toBe(true);

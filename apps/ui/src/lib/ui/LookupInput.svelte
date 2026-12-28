@@ -24,6 +24,7 @@
 		listLabel,
 		help,
 		error,
+		missing = false,
 		phone = false,
 		defaultCountry,
 		phoneRow,
@@ -51,6 +52,7 @@
 		listLabel: string;
 		help?: string | readonly string[];
 		error?: string;
+		missing?: boolean;
 		phone?: boolean;
 		defaultCountry?: string;
 		phoneRow?: PhoneDraft;
@@ -202,7 +204,7 @@
 			}
 			inputValue={shown}
 		>
-			<div class="mw-box" class:disabled class:invalid={f.invalid}>
+			<div class="mw-box" class:missing class:disabled class:invalid={f.invalid}>
 				{#if international}
 					<PhoneCountry
 						country={field.country}

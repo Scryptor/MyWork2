@@ -1,4 +1,5 @@
 import type { CashKind } from '$api/CashKind';
+import type { CashLine } from '$api/CashLine';
 import type { CashGroup } from '$api/CashGroup';
 import type { CashFilter } from '$api/CashFilter';
 import type { Permission } from '$api/Permission';
@@ -20,6 +21,10 @@ export const kinds: Record<CashKind, string> = {
 	shift_close: 'Закрытие смены'
 };
 export const methods: Record<PaymentMethod | 'unknown', string> = ru.order.payments.methods;
+export function operationLabel(row: CashLine) {
+	if (row.kind === 'reverse' && row.order_id !== null) return 'Отмена возврата';
+	return kinds[row.kind];
+}
 export const operationColumns = [
 	['income', 'Приход'],
 	['expense', 'Расход'],

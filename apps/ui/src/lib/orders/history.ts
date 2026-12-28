@@ -5,6 +5,7 @@ import type { Component } from 'svelte';
 import type { AuditEntry } from '$api/AuditEntry';
 import type { Checklist } from '$api/Checklist';
 import type { Order } from '$api/Order';
+import type { Status } from '$api/Status';
 import { labels, readChecklist } from '#lib/checklists/inspection.js';
 import { formatDay, formatTime, parseLocalDateTime } from '#lib/format/date.js';
 import { ru } from '#lib/i18n/ru.js';
@@ -118,7 +119,24 @@ function historyLine(e: AuditEntry, text: string) {
 }
 
 export function historyItems(entries: readonly AuditEntry[]) {
-	return entries.map((e) => historyLine(e, historyText(e)));
+	const changes = new Map(
+		entries.filter((e) => e.action === 'order.status_changed').map((e) => [e.id, e])
+	);
+	return entries.map((e) => {
+		const d = e.details;
+		if (
+			e.action === 'order.status_visibility' &&
+			d &&
+			typeof d === 'object' &&
+			!Array.isArray(d) &&
+			typeof d.audit_id === 'number'
+		) {
+			const source = changes.get(d.audit_id);
+			if (source && source.order_id === e.order_id)
+				return historyLine(e, `${e.summary} · ${source.summary}`);
+		}
+		return historyLine(e, historyText(e));
+	});
 }
 
 function statusMove(e: AuditEntry): { from: number; to: number } | null {
@@ -153,22 +171,82 @@ export interface StatusItem {
 	who: string;
 	text: string;
 	statusId?: number;
+	hidden?: boolean;
+	canToggle?: boolean;
+	/** Исходная подпись перехода, если его предыдущий статус скрыт. */
+	fullText?: string;
+}
+
+// Сервер допускает только обычное редактирование с полными сведениями о статусах.
+// Дополнительные поля могут описывать оплату, выдачу или другую связанную операцию.
+function ordinaryChange(e: AuditEntry, statuses: Map<number, Status>, restoring: boolean) {
+	const d = e.details;
+	if (!d || typeof d !== 'object' || Array.isArray(d)) return false;
+	const regular = (kind: unknown) => kind === 'open' || kind === 'diagnostics' || kind === 'ready';
+	const valid = (id: unknown): id is number =>
+		typeof id === 'number' && Number.isSafeInteger(id) && id > 0;
+	return (
+		Object.keys(d).length === 7 &&
+		d.intent === 'edit' &&
+		d.from_issued === false &&
+		d.to_issued === false &&
+		regular(d.from_kind) &&
+		regular(d.to_kind) &&
+		valid(d.from) &&
+		valid(d.to) &&
+		d.from !== d.to &&
+		(restoring ||
+			(statuses.get(d.from)?.warranty_intake === false &&
+				statuses.get(d.to)?.warranty_intake === false))
+	);
+}
+
+function withoutSource(summary: string, target?: Status) {
+	// Сохраняем название на момент события и сведения о выдаче, которые идут после него.
+	const arrow = summary.lastIndexOf('» → «');
+	return arrow >= 0 ? summary.slice(arrow + '» → '.length) : (target?.name ?? 'Смена статуса');
 }
 
 /** Для «Статусы и сроки» берём фактическое время, порядок и авторы остаются из журнала. */
-export function statusTimeline(entries: readonly AuditEntry[], order: Order): StatusItem[] {
+export function statusTimeline(
+	entries: readonly AuditEntry[],
+	order: Order,
+	statuses: readonly Status[] = []
+): StatusItem[] {
 	const times = new Map(order.status_dates?.map((t) => [t.audit_id, t.at]));
+	const catalog = new Map(statuses.map((status) => [status.id, status]));
+	const loaded = Array.isArray(order.hidden_status_ids);
+	const hidden = new Set(loaded ? order.hidden_status_ids : []);
+	// Соседство определяют номера событий, даже если часы перевели или предыдущая
+	// страница журнала ещё не загружена. Гарантия и исправления дат эту цепочку не прерывают.
+	const changes = entries.filter(
+		(e) => e.order_id === order.id && e.action === 'order.status_changed'
+	);
+	const ids = [...new Set([...hidden, ...changes.map((e) => e.id)])].sort((a, b) => a - b);
+	const afterHidden = new Set(ids.filter((_, i) => i > 0 && hidden.has(ids[i - 1]!)));
+	const latest = ids.at(-1);
 	const result: StatusItem[] = [];
 	let receipt: AuditEntry | undefined;
 	for (const e of entries) {
 		if (e.order_id !== order.id) continue;
 		if (e.action === 'order.created') receipt = e;
 		else if (e.action === 'order.status_changed' || e.action === 'legacy.status') {
+			const statusId = statusMove(e)?.to;
+			const target = statusId === undefined ? undefined : catalog.get(statusId);
+			const mask = afterHidden.has(e.id);
+			const isHidden = hidden.has(e.id);
 			result.push({
-				...historyLine(e, e.summary),
+				...historyLine(e, mask ? withoutSource(e.summary, target) : e.summary),
+				...(mask && { fullText: e.summary }),
 				kind: 'status',
 				at: times.get(e.id) ?? e.at,
-				statusId: statusMove(e)?.to
+				statusId,
+				hidden: isHidden,
+				canToggle:
+					loaded &&
+					e.action === 'order.status_changed' &&
+					latest !== e.id &&
+					ordinaryChange(e, catalog, isHidden)
 			});
 		} else if (e.action === 'order.warranty_case') {
 			result.push({ ...historyLine(e, e.summary), kind: 'warranty' });

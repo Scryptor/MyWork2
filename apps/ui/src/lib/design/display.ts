@@ -5,11 +5,14 @@ export type Density = 'compact' | 'comfortable';
 export type UiScale = 0.9 | 1 | 1.1 | 1.25 | 1.5;
 export type ScalePref = 'auto' | UiScale;
 export type WidthBand = 'xs' | 'sm' | 'md' | 'lg' | 'xl';
+export const REQUIRED_BORDERS = ['amber', 'blue', 'violet', 'off'] as const;
+export type RequiredBorder = (typeof REQUIRED_BORDERS)[number];
 
 export interface Prefs {
 	theme: ThemePref;
 	scale: ScalePref;
 	density: Density;
+	requiredBorder: RequiredBorder;
 }
 
 /** Ascending. */
@@ -25,6 +28,7 @@ export interface DisplayEnv {
 export interface Display {
 	theme: 'light' | 'dark';
 	density: Density;
+	requiredBorder: RequiredBorder;
 	scale: UiScale;
 	layoutWidth: number;
 	band: WidthBand;
@@ -69,6 +73,7 @@ export function computeDisplay(p: Prefs, env: DisplayEnv): Display {
 	return {
 		theme: p.theme === 'system' ? (env.systemDark ? 'dark' : 'light') : p.theme,
 		density: p.density,
+		requiredBorder: p.requiredBorder,
 		scale,
 		layoutWidth,
 		band: bandForWidth(layoutWidth),
@@ -76,10 +81,11 @@ export function computeDisplay(p: Prefs, env: DisplayEnv): Display {
 	};
 }
 
-/** data-theme, data-density, data-width (= band), style --ui-scale. */
+/** The inline script in app.html applies the same attributes before the first render. */
 export function applyDisplay(d: Display, root: HTMLElement): void {
 	root.setAttribute('data-theme', d.theme);
 	root.setAttribute('data-density', d.density);
+	root.setAttribute('data-required-border', d.requiredBorder);
 	root.setAttribute('data-width', d.band);
 	root.style.setProperty('--ui-scale', String(d.scale));
 }

@@ -10,6 +10,123 @@ use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
 use serde_json::json;
 
 #[tokio::test]
+async fn serial_kind_can_change_alone_survives_omission_and_clears_with_number()
+-> Result<(), CoreError> {
+    use mw_core::SerialKind::{Imei, Sn};
+    for t in cores().await {
+        let c = &t.core;
+        let a = admin();
+        let order = c
+            .create_order(
+                &a,
+                NewOrder {
+                    serial: "001234567890123".into(),
+                    serial_kind: Some(Imei),
+                    ..sample_new_order()
+                },
+            )
+            .await?;
+        let edit = async |version, data| {
+            c.update_order(&a, order.id, version, serde_json::from_value(data).unwrap())
+                .await
+        };
+        let sn = edit(order.version, json!({"serial_kind":"sn"})).await?;
+        assert_eq!((sn.version, sn.serial_kind), (order.version + 1, Some(Sn)));
+        assert_eq!(sn.serial, order.serial);
+        assert!(sn.device.as_ref().unwrap().device_version > order.device.unwrap().device_version);
+        assert_eq!(
+            last_audit(c, order.id).await.details.unwrap()["changes"],
+            json!({"serial_kind":["imei","sn"]})
+        );
+        assert_eq!(sn, edit(order.version, json!({"serial_kind":"sn"})).await?);
+        let changed = edit(sn.version, json!({"serial":"000123456789012"})).await?;
+        assert_eq!(changed.serial_kind, Some(Sn));
+        let automatic = edit(changed.version, json!({"serial_kind":null})).await?;
+        assert_eq!(automatic.serial_kind, None);
+        assert_eq!(automatic.serial, changed.serial);
+        let imei = edit(automatic.version, json!({"serial_kind":"imei"})).await?;
+        assert_eq!(imei.serial_kind, Some(Imei));
+        let cleared = edit(imei.version, json!({"serial":"  "})).await?;
+        assert_eq!(cleared.serial, "");
+        assert_eq!(cleared.serial_kind, None);
+        assert_eq!(
+            cleared,
+            edit(cleared.version, json!({"serial_kind":"sn"})).await?
+        );
+        assert_eq!(cleared, c.get_order(&a, order.id).await?);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn visibility_requires_both_rights_a_later_transition_and_an_exclusive_patch()
+-> Result<(), CoreError> {
+    for t in cores().await {
+        let c = &t.core;
+        let a = admin();
+        let order = c.create_order(&a, sample_new_order()).await?;
+        let id = order.id;
+        t.clock.advance(Duration::minutes(20));
+        let second = c
+            .change_status(
+                &a,
+                id,
+                order.version,
+                status_id_by_name(c, "Согласовано").await,
+            )
+            .await?;
+        let audit_id = c.order_history(&a, id, Default::default()).await?.items[0].id;
+        let patch = OrderPatch {
+            status_visibility: Some(mw_core::StatusVisibilityPatch {
+                audit_id,
+                hidden: true,
+            }),
+            ..Default::default()
+        };
+        let other = c.create_order(&a, sample_new_order()).await?;
+        let ready = status_id_by_name(c, "Готов").await;
+        let other = c.change_status(&a, other.id, other.version, ready).await?;
+        for card in [&second, &other] {
+            assert_validation(
+                c.update_order(&a, card.id, card.version, patch.clone())
+                    .await,
+                &[("status_visibility", "invalid")],
+            );
+        }
+        // Перевод часов не меняет порядок переходов.
+        t.clock.advance(Duration::minutes(-10));
+        let third = c.change_status(&a, id, second.version, ready).await?;
+        for (have, missing) in [
+            (Permission::OrdersEdit, Permission::OrderDatesEdit),
+            (Permission::OrderDatesEdit, Permission::OrdersEdit),
+        ] {
+            assert!(
+                matches!(c.update_order(&actor_with(&[have]), id, third.version, patch.clone()).await,
+                Err(CoreError::Forbidden(p)) if p == missing)
+            );
+        }
+        let mixed = OrderPatch {
+            brand: Some(third.brand.clone()),
+            ..patch.clone()
+        };
+        assert_validation(
+            c.update_order(&a, id, third.version, mixed).await,
+            &[("status_visibility", "invalid")],
+        );
+        assert!(
+            matches!(c.update_order(&a, id, second.version, patch.clone()).await,
+            Err(CoreError::Conflict {current_version, ..}) if current_version == third.version)
+        );
+        assert_eq!(third, c.get_order(&a, id).await?);
+        assert_eq!(count_audit(c, "order.status_visibility").await, 0);
+        let hidden = c.update_order(&a, id, third.version, patch).await?;
+        assert!(hidden.status_dates.is_empty());
+        assert_eq!(hidden.version, third.version + 1);
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn card_and_status_times_are_read_from_one_version() -> Result<(), CoreError> {
     for t in cores().await {
         let c = &t.core;

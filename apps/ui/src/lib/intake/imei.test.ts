@@ -2,6 +2,13 @@
 import { expect, it } from 'vitest';
 import { compareDevice, imeiDigits, wrongCheckDigit } from './imei.js';
 
+it('проверяет цифры только для IMEI и пустого выбора, даже если S/N похож на IMEI', () => {
+	const numeric = '011245000000007';
+	expect(imeiDigits(numeric, 'sn')).toBe('');
+	expect(imeiDigits(numeric, 'imei')).toBe(numeric);
+	expect(imeiDigits(numeric, null)).toBe(numeric);
+});
+
 it('разбирает один номер без потери нулей и не принимает составной серийный номер', () => {
 	expect(imeiDigits(' 01 1245-00 ')).toBe('01124500');
 	expect(imeiDigits('3500 4084-')).toBe('35004084');

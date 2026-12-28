@@ -1,15 +1,14 @@
 <script lang="ts">
 	import type { DeviceSummary } from '$api/DeviceSummary';
 	import type { DeviceListQuery } from '$api/DeviceListQuery';
-	import { listDevices } from '#lib/api/devices.js';
-	import { errorReason } from '#lib/api/client.js';
-	import { createPagedList } from '#lib/app/paged-list.svelte.js';
 	import { formatDate } from '#lib/format/date.js';
 	import { deviceOf } from '#lib/orders/view.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import Button from '#lib/ui/Button.svelte';
 	import Section from '#lib/ui/Section.svelte';
 	import History from '@lucide/svelte/icons/history';
+	import { devicePages, deviceSerial } from './history.svelte.js';
+	import ClientDevicesDialog from './ClientDevicesDialog.svelte';
 
 	let {
 		title,
@@ -19,6 +18,7 @@
 		exclude,
 		locked = false,
 		onopen,
+		onopenorder,
 		onpick,
 		showEmpty = false
 	}: {
@@ -29,6 +29,8 @@
 		exclude?: string;
 		locked?: boolean;
 		onopen: (device: DeviceSummary) => void;
+		/** Из карточки или приёмки можно открыть полный список этого клиента. */
+		onopenorder?: (id: number) => void;
 		onpick?: (device: DeviceSummary) => void;
 		showEmpty?: boolean;
 	} = $props();
@@ -42,16 +44,7 @@
 	const results = $derived.by(() => {
 		// Внутри одного поиска оставляем карточки до ответа. Чужие устройства скрываем сразу.
 		void scope;
-		// Уникальная строка страницы определяется доступным заказом. У самого устройства строковый ключ.
-		return createPagedList<{ id: number; device: DeviceSummary }, DeviceListQuery>(
-			async (request, signal) => {
-				const page = await listDevices({ ...request, limit: 5 }, signal);
-				return {
-					total: page.total,
-					items: page.items.map((device) => ({ id: device.anchor_id, device }))
-				};
-			}
-		);
+		return devicePages(5);
 	});
 	$effect(() => {
 		const current = results;
@@ -71,22 +64,34 @@
 		return () => clearTimeout(timer);
 	});
 	const waiting = $derived(requested !== params);
+	const blocked = $derived(locked || waiting || results.loading);
+	let browsing = $state<number | null>(null);
+	$effect(() => {
+		if (browsing && browsing !== clientId) browsing = null;
+	});
 	const error = $derived(waiting ? null : results.error);
 	const more = $derived(!waiting && results.total > results.rows.length);
 	const cards = $derived(results.rows.filter((row) => row.device.id !== exclude));
 </script>
 
-{#if cards.length || error || showEmpty || more}
+{#if cards.length || error || showEmpty || more || (onopenorder && clientId)}
 	<div class="devices" class:matching={serialOnly}>
 		<Section {title} icon={History}>
+			{#snippet actions()}
+				{#if onopenorder && clientId}
+					<Button size="sm" disabled={locked} onclick={() => (browsing = clientId ?? null)}>
+						{t.all}{results.total ? ` (${results.total})` : ''}
+					</Button>
+				{/if}
+			{/snippet}
 			{#if cards.length}
 				<ul aria-label={title}>
 					{#each cards as { device: d } (d.id)}
 						<li>
-							<button class="entry" type="button" disabled={locked} onclick={() => onopen(d)}>
+							<button class="entry" type="button" disabled={blocked} onclick={() => onopen(d)}>
 								<strong>{deviceOf(d) || ru.intake.device}</strong>
 								{#if d.color || d.serial}<span
-										>{[d.color, d.serial].filter(Boolean).join(' · ')}</span
+										>{[d.color, deviceSerial(d)].filter(Boolean).join(' · ')}</span
 									>{/if}
 								<span class="num"
 									>№ {d.anchor_id} · {formatDate(d.received_at)} · {t.visits(d.visit_count)}</span
@@ -94,15 +99,23 @@
 								{#if query && d.previous_serials.length}<span>{t.prior(d.previous_serials)}</span
 									>{/if}
 							</button>
-							{#if d.open_order_id}<span class="open">{t.open(d.open_order_id)}</span>{/if}
-							{#each d.active_warranties as term (term.order_id)}
-								<span class="active"
-									>№ {term.order_id} · {ru.intake.warrantyUntil(formatDate(term.until))}</span
+							{#if d.open_order_id}
+								<span class="open"
+									>{!clientId || d.open_order_id === d.anchor_id
+										? t.open(d.open_order_id)
+										: t.hasOpenOrder}</span
 								>
+							{/if}
+							{#each d.active_warranties as term (term.order_id)}
+								<span class="active">
+									{#if !clientId || term.order_id === d.anchor_id}№ {term.order_id} ·
+									{/if}
+									{ru.intake.warrantyUntil(formatDate(term.until))}
+								</span>
 							{/each}
 							{#if onpick}
 								<div>
-									<Button size="sm" disabled={locked} onclick={() => onpick?.(d)}>{t.pick}</Button>
+									<Button size="sm" disabled={blocked} onclick={() => onpick?.(d)}>{t.pick}</Button>
 								</div>
 							{/if}
 						</li>
@@ -110,18 +123,28 @@
 				</ul>
 			{:else if waiting || results.loading}<span role="status">{ru.common.loading}</span>
 			{:else if showEmpty && !error}<span>Других устройств не найдено</span>{/if}
-			{#if error}<span role="alert">{errorReason(error)}</span>{/if}
+			{#if error}<span role="alert">{error}</span>{/if}
 			{#if error || more}
 				<Button
 					size="sm"
 					busy={results.loading}
 					onclick={() => (results.rows.length ? results.loadMore() : results.load(params))}
 				>
-					{error ? ru.common.retry : 'Ещё устройства'}
+					{error ? ru.common.retry : t.more}
 				</Button>
 			{/if}
 		</Section>
 	</div>
+{/if}
+
+{#if browsing && browsing === clientId && onopenorder}
+	<ClientDevicesDialog
+		{clientId}
+		{locked}
+		{onpick}
+		onopen={onopenorder}
+		onclose={() => (browsing = null)}
+	/>
 {/if}
 
 <style>
@@ -171,6 +194,10 @@
 	}
 	.entry:hover strong {
 		text-decoration: underline;
+	}
+	.entry:disabled {
+		cursor: default;
+		opacity: 0.6;
 	}
 	.open,
 	.active {

@@ -416,6 +416,7 @@ fn order_payment_routes() -> OpenApiRouter<AppState> {
 fn cash_routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(cash::book, cash::post_cash))
+        .routes(routes!(cash::opening))
         .routes(routes!(cash::book_xlsx))
         .routes(routes!(cash::warranty_refund))
 }

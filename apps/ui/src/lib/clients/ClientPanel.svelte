@@ -379,6 +379,7 @@
 				<DeviceList
 					title={ru.devices.clientDevices}
 					clientId={owner}
+					onopenorder={openOrder}
 					onopen={(d) => deviceWindow.open({ id: d.anchor_id, clientId: owner, onopen: openOrder })}
 					onpick={canIntake ? (device) => intake.open({ clientId: owner, device }) : undefined}
 				/>

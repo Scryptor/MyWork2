@@ -24,6 +24,8 @@
 					var pref = 'auto';
 					if (o.v === 2 && [0.9, 1, 1.1, 1.25, 1.5].indexOf(o.scale) >= 0) pref = o.scale;
 					var density = o.density === 'compact' ? 'compact' : 'comfortable';
+					var requiredBorder =
+						['blue', 'violet', 'off'].indexOf(o.requiredBorder) >= 0 ? o.requiredBorder : 'amber';
 					var dark = false;
 					try {
 						dark = window.matchMedia('(prefers-color-scheme: dark)').matches;
@@ -47,6 +49,7 @@
 					var root = document.documentElement;
 					root.setAttribute('data-theme', theme === 'system' ? (dark ? 'dark' : 'light') : theme);
 					root.setAttribute('data-density', density);
+					root.setAttribute('data-required-border', requiredBorder);
 					root.setAttribute('data-width', band);
 					root.style.setProperty('--ui-scale', String(scale));
 				} catch (e) {}

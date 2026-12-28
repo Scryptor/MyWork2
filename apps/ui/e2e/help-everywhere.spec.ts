@@ -36,7 +36,14 @@ test('the intake explains the IMEI lookup, the chips and the money', async ({ pa
 	const sheet = page.getByRole('dialog', { name: 'Новый заказ' });
 	await expect(sheet.getByRole('combobox', { name: 'Телефон', exact: true })).toBeFocused();
 
-	await expectHint(page, sheet, 'IMEI или серийный номер', 'Этот IMEI уже был');
+	await expectHint(
+		page,
+		sheet,
+		'IMEI или серийный номер',
+		'Этот IMEI уже был',
+		'Этот серийный номер уже был',
+		'Для S/N программа не предлагает модель'
+	);
 	await expectHint(page, sheet, 'Телефон', '+7');
 	await expectHint(page, sheet, 'Внешнее состояние', 'Настройки → Справочники → Состояние');
 	// Esc closed the hint only: the sheet and what is typed stay.

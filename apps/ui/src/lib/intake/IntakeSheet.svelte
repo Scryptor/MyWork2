@@ -240,6 +240,8 @@
 	let pending = $state<Record<ListKey, string>>({ completeness: '', condition: '' });
 	let submitError = $state<string | null>(null);
 	let deviceRevision = $state(0);
+	let deviceChoice = $state<ReturnType<typeof DeviceChoice>>();
+	const checkingSource = $derived(!!draft.device?.related_order_id && !deviceChoice?.sourceReady());
 	/** The draft as it was when `submitError` was shown: any edit since then hides it. */
 	let errorFor = '';
 	/**
@@ -776,7 +778,7 @@
 
 	/** «intake_required_fields»: the server also wants the brand and the model. */
 	const strict = $derived(app.settings.intake_required_fields);
-	const missing = $derived(missingRequired(draft, strict));
+	const missing = $derived(missingRequired(draft, strict, phoneDefault.country));
 	const badPhone = $derived(phoneIssue(draft, phoneDefault.country));
 	const wrong = $derived(MONEY_KEYS.filter((k) => wrongMoney[k]));
 	const unadded = $derived(LIST_KEYS.filter((k) => pending[k].trim() !== ''));
@@ -817,15 +819,21 @@
 				?.focus();
 			return;
 		}
+		if (checkingSource) {
+			attempted = true;
+			document.getElementById('intake-device-choice')?.scrollIntoView?.({ block: 'center' });
+			return;
+		}
 		if (draft.device && draft.needsSource) {
 			showError('Выберите исходный заказ для этого обращения');
 			document.getElementById('intake-device-source')?.focus();
 			return;
 		}
 		if (draft.device && draft.openDeviceOrder && !draft.device.confirm_open) {
-			showError(
-				`Подтвердите новый приём. По этому устройству открыт заказ № ${draft.openDeviceOrder}`
-			);
+			const number = deviceChoice?.ownOpenOrder(draft.openDeviceOrder)
+				? ` № ${draft.openDeviceOrder}`
+				: '';
+			showError(`Подтвердите новый приём. По этому устройству открыт заказ${number}`);
 			return;
 		}
 		if (
@@ -855,7 +863,7 @@
 		else flush();
 		const sent = JSON.stringify(draft);
 		const form = $state.snapshot(draft);
-		const request = toNewOrder(form, point, app.cashSupported);
+		const request = toNewOrder(form, point, app.cashSupported, app.serialKindSupported);
 		const epoch = sessionEpoch();
 		// Пока сохраняется этот заказ, сотрудник уже может открыть приём следующего.
 		const job = intakePrintJob(
@@ -1067,6 +1075,7 @@
 				><div class="client-step">
 					<ClientStep
 						bind:draft
+						missingContact={missing.includes('contact')}
 						defaultCountry={phoneDefault.country}
 						onaddphone={() => void phoneDefault.refresh()}
 						phoneError={attempted || !phoneDefault.country ? badPhone : undefined}
@@ -1134,6 +1143,7 @@
 						{/if}
 					{/snippet}
 					{#if draft.device}<DeviceChoice
+							bind:this={deviceChoice}
 							bind:draft
 							revision={deviceRevision}
 							onopen={openOrder}
@@ -1143,6 +1153,7 @@
 							id={FIELDS.deviceType}
 							label={t.deviceType}
 							required
+							missing={missing.includes('deviceType')}
 							items={typeItems}
 							bind:value={() => draft.deviceType, (v) => editDevice('deviceType', v)}
 							onblur={rememberDevice}
@@ -1153,6 +1164,7 @@
 							id={FIELDS.brand}
 							label={t.brand}
 							required={strict}
+							missing={missing.includes('brand')}
 							items={brandItems}
 							bind:value={() => draft.brand, (v) => editDevice('brand', v)}
 							onblur={rememberDevice}
@@ -1163,6 +1175,7 @@
 							id={FIELDS.model}
 							label={t.model}
 							required={strict}
+							missing={missing.includes('model')}
 							items={modelItems}
 							bind:value={() => draft.model, (v) => editDevice('model', v)}
 							onblur={rememberDevice}
@@ -1197,6 +1210,7 @@
 						{#key draft.key}
 							<ImeiField
 								bind:value={draft.serial}
+								bind:kind={draft.serialKind}
 								brand={draft.brand}
 								model={draft.model}
 								active={intake.isOpen && !intake.formLocked && app.can('orders_create')}
@@ -1268,6 +1282,7 @@
 							label={t.malfunction}
 							focusShortcut={workspaceKeys.value.malfunction}
 							required
+							missing={missing.includes('malfunction')}
 							bind:value={() => draft.malfunction, editMalfunction}
 							error={errors.malfunction}
 						/>
@@ -1376,12 +1391,13 @@
 			wrong={wrong.map((k) => MONEY_FIELDS[k].label)}
 			clientId={draft.clientId}
 			serial={draft.serial}
+			serialKind={app.serialKindSupported ? draft.serialKind : null}
 			locked={intake.formLocked}
 			onopen={openOrder}
 			onreuse={reuseDevice}
 			onpick={selectDevice}
 			selected={draft.device?.device_id}
-			needsSource={draft.needsSource}
+			needsSource={draft.needsSource || checkingSource}
 			needsConfirmation={!!draft.openDeviceOrder && !draft.device?.confirm_open}
 		/>
 	</div>
@@ -1478,6 +1494,9 @@
 	{/key}
 
 	{#snippet footer()}
+		{#if attempted && checkingSource}
+			<p class="failed" role="alert">Проверьте исходный заказ в истории устройства</p>
+		{/if}
 		{#if submitError}<p class="failed" role="alert">{submitError}</p>{/if}
 		{#if draft.acceptedAs !== null}
 			{@const id = draft.acceptedAs.id}

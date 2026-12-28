@@ -139,6 +139,67 @@ test('Обрыв после записи не удваивает доход, т�
 	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
 
+test('клавиатура открывает остаток пустого месяца, переход к заказу не меняет кассу', async ({
+	page,
+	api
+}) => {
+	const name = uniq('Платежи');
+	const id = await makePoint(api, name);
+	const other = uniq('Другая точка');
+	await makePoint(api, other);
+	const order = await createOrder(api, {
+		received_at: '2020-06-02T10:00:00',
+		service_point_id: id,
+		prepayment: 12345
+	});
+	await page.routeWebSocket('**/api/v1/orders/events*', () => {});
+	await page.route('**/api/v1/cash/opening?*', (route) => route.abort(), { times: 1 });
+	await page.goto(`/cash?p=${id}&period=custom&from=2020-07-01&to=2020-07-31`);
+	await expect(page.getByText('Нет операций за выбранный период')).toBeVisible();
+	const toggle = page.getByRole('button', { name: /^На начало/ });
+	await expect(toggle).toHaveAccessibleName(/123,45/);
+	await toggle.press('Enter');
+	const details = page.getByRole('region', { name: /^Из чего сложился остаток/ });
+	await details.getByRole('button', { name: 'Повторить' }).click();
+	await expect(details).toContainText('02.06.2020');
+	await expect(details).toContainText(name);
+	await expect(details).toContainText(/«Не указан».*способ оплаты/);
+	await expect(details).toContainText('+123,45');
+	await details.getByRole('button', { name: `Заказ № ${order.id}` }).click();
+	await expect(page.getByRole('dialog').last()).toBeVisible();
+	await page.keyboard.press('Escape');
+	await page.getByRole('button', { name: 'Начальный остаток' }).click();
+	await expect(page.getByRole('dialog', { name: 'Начальный остаток' })).toBeVisible();
+	await page.keyboard.press('Escape');
+	await page.getByRole('button', { name: 'Фильтры' }).click();
+	await choose(page, 'Способ оплаты', 'Карта');
+	await expect(page).toHaveURL(/method=card/);
+	await expect(details).toContainText('+123,45');
+	await page.setViewportSize({ width: 360, height: 740 });
+	await expect(details.getByRole('button', { name: `Заказ № ${order.id}` })).toBeVisible();
+	expect(await details.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+	await choose(page, 'Точка', other);
+	await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+	await expect(details).toBeHidden();
+	await toggle.press('Space');
+	await expect(details).toContainText('Нет операций, повлиявших на остаток');
+	expect((await read(api, id)).total).toBe(1);
+});
+
+test('на прежнем сервере работает сводка без запроса расшифровки', async ({ page }) => {
+	await signInAdmin(page);
+	await page.route('**/api/v1/server-info', async (route) => {
+		const response = await route.fetch();
+		const body = await response.json();
+		delete body.cash_opening;
+		await route.fulfill({ response, json: body });
+	});
+	await page.goto('/cash');
+	await expect(page.getByText('На начало', { exact: true })).toBeVisible();
+	await expect(page.getByRole('button', { name: /^На начало/ })).toHaveCount(0);
+	await expect(page.getByRole('button', { name: 'Начальный остаток' })).toBeVisible();
+});
+
 test('Сервер без поддержки кассы не получает новых запросов', async ({ page, api }) => {
 	const model = uniq('Старый сервер');
 	const service = await makePoint(api, uniq('Приёмка'));
@@ -513,6 +574,58 @@ test('обрыв дозагрузки сохраняет журнал и сво�
 	await expect(retry).toBeVisible();
 	await expect(summary).toBeHidden();
 	await expect(rows).toHaveCount(0);
+});
+
+test('вкладки кассы не прокручиваются по вертикали и показывают фокус целиком', async ({
+	page
+}) => {
+	await signInAdmin(page);
+	await page.evaluate(() => localStorage.setItem('mw.prefs', JSON.stringify({ v: 2, scale: 0.9 })));
+	await page.goto('/cash?p=all');
+	const list = page.getByRole('tablist');
+	const first = list.getByRole('tab', { name: 'Журнал' });
+	const last = list.getByRole('tab', { name: 'По сотрудникам' });
+	await expect(first).toHaveAttribute('aria-selected', 'true');
+	await page.evaluate(() => document.fonts.ready);
+	const overflow = () => list.evaluate((el) => el.scrollHeight - el.clientHeight);
+	expect.soft(await overflow()).toBeLessThanOrEqual(0);
+	await page.setViewportSize({ width: 390, height: 844 });
+	await expect(page.locator('html')).toHaveAttribute('data-width', 'xs');
+	await expect(page.locator('html')).toHaveCSS('font-size', '14.4px');
+	expect.soft(await overflow()).toBeLessThanOrEqual(0);
+	await expect(list).toHaveCSS('overflow-x', 'auto');
+	expect(await list.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeGreaterThan(0);
+	await first.focus();
+	const top = await list.evaluate((el) => el.getBoundingClientRect().top);
+	for (const [key, tab] of [
+		['End', last],
+		['Home', first]
+	] as const) {
+		await page.keyboard.press(key);
+		await expect(tab).toBeFocused();
+		await expect(tab).toHaveAttribute('aria-selected', 'true');
+		const state = await tab.evaluate((el) => {
+			const style = getComputedStyle(el);
+			const rect = el.getBoundingClientRect();
+			const viewport = el.closest('[role=tablist]')!.getBoundingClientRect();
+			return {
+				clipped: Math.max(viewport.left - rect.left, rect.right - viewport.right),
+				top: viewport.top,
+				underline: style.borderBottomColor,
+				line: parseFloat(style.borderBottomWidth),
+				outline: style.outlineStyle,
+				offset: parseFloat(style.outlineOffset),
+				width: parseFloat(style.outlineWidth)
+			};
+		});
+		expect.soft(state.clipped).toBeLessThanOrEqual(1);
+		expect.soft(Math.abs(state.top - top)).toBeLessThanOrEqual(1);
+		expect(state.underline).not.toBe('rgba(0, 0, 0, 0)');
+		expect(state.line).toBeGreaterThan(0);
+		expect(state.outline).toBe('solid');
+		expect(state.width).toBeGreaterThan(0);
+		expect.soft(state.offset).toBeLessThanOrEqual(-state.width);
+	}
 });
 
 test('Смена вкладки не перечитывает кассу', async ({ page }) => {

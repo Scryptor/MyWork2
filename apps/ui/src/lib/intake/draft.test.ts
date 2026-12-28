@@ -218,6 +218,42 @@ describe('emptyDraft', () => {
 });
 
 describe('toNewOrder', () => {
+	it('не классифицирует старый номер и игнорирует неизвестный тип в черновике', () => {
+		for (const serialKind of [undefined, 'unknown', 1]) {
+			const d = parseDraft(
+				JSON.stringify({ serial: '00123456', serialKind }),
+				SETTINGS,
+				STATUS_LIST
+			);
+			expect(d.serialKind).toBeNull();
+			expect(toNewOrder(d, null, false, true)).not.toHaveProperty('serial_kind');
+		}
+	});
+
+	it.each(['sn', 'imei'] as const)(
+		'хранит %s в черновике отдельно от номера и сверяет повтор',
+		(serialKind) => {
+			const d = filled({ serial: ' 00123456 ', serialKind });
+			const restored = parseDraft(JSON.stringify(d), SETTINGS, STATUS_LIST);
+			expect(restored).toEqual(d);
+			expect(toNewOrder(restored, null, false, true)).toMatchObject({
+				serial: '00123456',
+				serial_kind: serialKind
+			});
+			expect(toNewOrder(restored, null)).not.toHaveProperty('serial_kind');
+			const saved = { ...replayOf(d), serial_kind: serialKind };
+			expect(acceptedAnswer(restored, saved)).toBe('close');
+			const changed = { ...restored, serialKind: null };
+			expect(acceptedAnswer(changed, saved)).toBe('keep');
+			expect(acceptedAnswer({ ...changed, attempt: attemptOf(d) }, saved)).toBe('keep');
+			restored.serial = ' ';
+			expect(toNewOrder(restored, null, false, true)).not.toHaveProperty('serial_kind');
+			expect(parseDraft(JSON.stringify(restored), SETTINGS, STATUS_LIST).serialKind).toBe(
+				serialKind
+			);
+		}
+	);
+
 	it.each([
 		['Иванов иВАН иванович', 'Иванов Иван Иванович'],
 		[' сервис 24 ', 'сервис 24'],
@@ -373,6 +409,56 @@ describe('toNewOrder', () => {
 });
 
 describe('missingRequired', () => {
+	it('на сервере без поддержки стран отличает номер с выбором страны от местного без него', () => {
+		const restored = phoneDraft({ selected: 'RU', text: '21234' }, '');
+		const draft = filled({ phones: [restored] });
+		expect(phoneIssue(draft, undefined)?.message).toContain('обновите сервер');
+		expect(missingRequired(draft, false, undefined)).toEqual(['contact']);
+		expect(phoneIssue(draft, 'RU')).toBeUndefined();
+		expect(missingRequired(draft, false, 'RU')).toEqual([]);
+
+		const local = { phone: '21234', note: '' };
+		const legacy = filled({ phones: [local] });
+		expect(phoneIssue(legacy, undefined)).toBeUndefined();
+		expect(missingRequired(legacy, false, undefined)).toEqual([]);
+		const both = filled({ phones: [restored, local] });
+		expect(missingRequired(both, false, undefined)).toEqual([]);
+		expect(phoneIssue(both, undefined)?.index).toBe(0);
+		const chosen = { ...draft, clientId: 7 };
+		expect(missingRequired(chosen, false, undefined)).toEqual([]);
+		expect(phoneIssue(chosen, undefined)).toBeUndefined();
+	});
+
+	it.each([
+		{
+			reason: 'международный номер не дописан',
+			phone: phoneDraft({ selected: 'RU', text: '+37529' }, '')
+		},
+		{
+			reason: 'отклонена вставка',
+			phone: { phone: '21234', note: '', rejectedPaste: true as const }
+		},
+		{
+			reason: 'введённый и сохранённый номера различаются',
+			phone: { ...phoneDraft({ selected: 'RU', text: '21234' }, ''), phone: '21235' }
+		}
+	])('не засчитывает ошибочный контакт, если $reason', ({ phone }) => {
+		const draft = filled({ phones: [phone] });
+		expect(phoneIssue(draft, 'RU')?.index).toBe(0);
+		expect(missingRequired(draft, false, 'RU')).toEqual(['contact']);
+		expect(missingRequired({ ...draft, fullName: 'Анна' }, false, 'RU')).toEqual([]);
+		expect(missingRequired({ ...draft, clientId: 7 }, false, 'RU')).toEqual([]);
+		const local = phoneDraft({ selected: 'RU', text: '21234' }, '');
+		for (const phones of [
+			[phone, local],
+			[local, phone]
+		]) {
+			const other = { ...draft, phones };
+			expect(missingRequired(other, false, 'RU')).toEqual([]);
+			expect(phoneIssue(other, 'RU')?.index).toBe(phones.indexOf(phone));
+		}
+	});
+
 	it('requires a phone or a name, a device type and a malfunction', () => {
 		expect(missingRequired(empty()).map((k) => REQUIRED_LABELS[k])).toEqual([
 			'Телефон или ФИО',
@@ -1079,6 +1165,59 @@ it('восстанавливает выбор сохранения шаблон�
 });
 
 describe('повторный приём того же аппарата', () => {
+	it('помнит явный выбор чужой гарантии только для того же клиента, аппарата и заказа, без нового поля в запросе', () => {
+		const d = filled({ clientId: 7 });
+		applyDevice(d, device());
+		d.device = { ...d.device!, warranty: true, related_order_id: 16, related_version: 4 };
+		const request = toNewOrder(d, null);
+		d.confirmedSource = { clientId: 7, deviceId: device().id, orderId: 16 };
+		const restore = (fields: object) =>
+			parseDraft(JSON.stringify({ ...d, ...fields }), SETTINGS, STATUS_LIST);
+		const restored = restore({});
+		expect(restored.confirmedSource).toEqual(d.confirmedSource);
+		expect(toNewOrder(restored, null)).toEqual(request);
+		expect(restore({ clientId: 8 }).confirmedSource).toBeNull();
+		expect(
+			restore({ device: { ...d.device, device_id: '0'.repeat(32) } }).confirmedSource
+		).toBeNull();
+		expect(restore({ device: { ...d.device, related_order_id: 15 } }).confirmedSource).toBeNull();
+		expect(restore({ device: { ...d.device, warranty: false } }).confirmedSource).toBeNull();
+		expect(restore({ confirmedSource: true }).confirmedSource).toBeNull();
+		unlinkDevice(restored);
+		expect(restored.confirmedSource).toBeNull();
+		applyDevice(d, device());
+		expect(d.confirmedSource).toBeNull();
+	});
+
+	it('повтор после обрыва ответа и восстановления гарантии сохраняет ключ и снимок принятого заказа', () => {
+		const d = filled({ clientId: 7 });
+		applyDevice(d, device());
+		d.device!.warranty = true;
+		d.device!.related_order_id = 16;
+		d.device!.related_version = 4;
+		d.attempt = attemptOf(d);
+		const restored = parseDraft(JSON.stringify(d), SETTINGS, STATUS_LIST);
+		expect(toNewOrder(restored, null).request_key).toBe(d.key);
+		expect(acceptedAnswer(restored, replayOf(d))).toBe('close');
+		restored.device!.related_version = 5;
+		expect(acceptedAnswer(restored, replayOf(d))).toBe('keep');
+	});
+
+	it('передаёт тип номера в повтор и гарантию, снимает выбор при переходе к старому аппарату', () => {
+		const card = device({ serial: '00123000', serial_kind: 'sn' });
+		const d = withPrefill(empty(), { clientId: 15, device: card }, SETTINGS, STATUS_LIST);
+		expect(d.serialKind).toBe('sn');
+		d.device = { ...d.device!, related_order_id: 18, related_version: 2, warranty: true };
+		const restored = parseDraft(JSON.stringify(d), SETTINGS, STATUS_LIST);
+		expect(toNewOrder(restored, null, false, true)).toMatchObject({
+			serial: card.serial,
+			serial_kind: 'sn',
+			device: { warranty: true }
+		});
+		applyDevice(d, device({ serial_kind: undefined }));
+		expect(d.serialKind).toBeNull();
+	});
+
 	it('в новый заказ переходят только аппарат и клиент, связь сохраняется при перезагрузке', () => {
 		const card = {
 			...device(),

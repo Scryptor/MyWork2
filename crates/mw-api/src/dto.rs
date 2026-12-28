@@ -17,6 +17,18 @@ pub struct ServerInfo {
     #[serde(default)]
     #[schema(required = true)]
     pub cash_ledger: bool,
+    /// Расшифровка остатка на начало периода.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub cash_opening: bool,
+    /// Скрытие и восстановление промежуточных переходов в карточке заказа.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub status_visibility: bool,
+    /// Явный выбор IMEI или S/N при приёме и правке заказа.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub serial_kind: bool,
     /// Списание, возврат поставщику и закупка одной операцией вместе с кассой.
     #[serde(default)]
     #[schema(required = true)]

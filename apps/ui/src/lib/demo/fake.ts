@@ -439,6 +439,7 @@ export function makeOrders(count: number, seed = 1): OrderListItem[] {
 			brand,
 			model,
 			serial,
+			serial_kind: serial && device.serial !== 'none' ? device.serial : null,
 			malfunction: pick(rng, MALFUNCTIONS),
 			master,
 			// The fictional masters are users 1, 2, 3 in the order of `MASTERS`.

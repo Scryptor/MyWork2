@@ -8,6 +8,65 @@ const intake = (p: Page) => p.getByRole('dialog', { name: 'Новый заказ
 const openHistory = (p: Page) =>
 	p.getByRole('main').getByRole('button', { name: 'История устройства' }).click();
 
+test('все устройства одного клиента · поиск за первой страницей, история и повтор в приёмке', async ({
+	page,
+	request
+}) => {
+	const clientName = uniq('Заказчик');
+	const serial = uniq('00180');
+	const first = await createOrder(request, {
+		clientName,
+		serial,
+		serial_kind: 'sn',
+		model: uniq('Старшая'),
+		malfunction: uniq('Сбой')
+	});
+	const stranger = await createOrder(request, { serial, model: uniq('Чужой') });
+	for (let i = 0; i < 20; i++) {
+		await createOrder(request, { client: { existing: first.client_id }, model: uniq('Свежий') });
+	}
+	await page.goto(`/clients?client=${first.client_id}`);
+	const panel = page.getByRole('dialog', { name: clientName });
+	const all = panel.getByRole('button', { name: /Все устройства/ });
+	await expect(all).toContainText('21');
+	await all.click();
+	const dialog = page.getByRole('dialog', { name: 'Все устройства', exact: true });
+	const list = dialog.getByRole('list', { name: 'Устройства клиента' });
+	await expect(list.getByRole('listitem')).toHaveCount(20);
+	await expect(list).not.toContainText(first.model);
+	const search = dialog.getByRole('searchbox', { name: 'Поиск по устройствам' });
+	await expect(search).toBeFocused();
+	await search.fill(serial);
+	await expect(list.getByRole('listitem')).toHaveCount(1);
+	await expect(list).toContainText(first.model);
+	await expect(dialog).not.toContainText(stranger.model);
+	await expect(dialog.getByRole('button', { name: `№ ${first.id}`, exact: true })).toBeVisible();
+	await expect(dialog).toContainText(first.malfunction);
+	await search.fill(uniq('Нет такого'));
+	await expect(dialog).toContainText('Устройства не найдены');
+	await expect(dialog.getByRole('button', { name: 'Принять повторно' })).toHaveCount(0);
+	await page.keyboard.press('Escape');
+	await expect(dialog).toBeHidden();
+	await expect(all).toBeFocused();
+	await page.setViewportSize({ width: 390, height: 844 });
+	await panel.getByRole('button', { name: 'Новый заказ' }).click();
+	const sheet = intake(page);
+	await sheet.getByRole('button', { name: /Все устройства/ }).click();
+	await search.fill(`№ ${first.id}`);
+	await expect(dialog).toContainText(first.malfunction);
+	for (const section of [dialog, list, dialog.getByRole('region', { name: 'История ремонтов' })]) {
+		await expect.poll(() => section.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+	}
+	await dialog.getByRole('button', { name: 'Принять повторно' }).click();
+	await expect(dialog).toBeHidden();
+	await expect(sheet.getByRole('textbox', { name: 'IMEI или серийный номер' })).toHaveValue(serial);
+	await expect(sheet.getByRole('button', { name: 'S/N', exact: true })).toHaveAttribute(
+		'aria-pressed',
+		'true'
+	);
+	await expect(sheet.getByRole('checkbox', { name: /Создать ещё один заказ/ })).toBeVisible();
+});
+
 test('аппарат без IMEI · подтверждение второго заказа, новый дефект и отдельный черновик', async ({
 	page,
 	request

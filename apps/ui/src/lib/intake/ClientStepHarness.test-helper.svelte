@@ -2,7 +2,7 @@
 	import { untrack } from 'svelte';
 	import { Tooltip } from 'bits-ui';
 	import ClientStep from './ClientStep.svelte';
-	import { emptyDraft, toNewOrder } from './draft.js';
+	import { emptyDraft, missingRequired, toNewOrder } from './draft.js';
 
 	let {
 		phone = '',
@@ -50,7 +50,13 @@
 	});
 </script>
 
-<Tooltip.Provider
-	><ClientStep {defaultCountry} bind:draft sources={[]} errors={{}} /></Tooltip.Provider
->
+<Tooltip.Provider>
+	<ClientStep
+		{defaultCountry}
+		bind:draft
+		missingContact={missingRequired(draft, false, defaultCountry).includes('contact')}
+		sources={[]}
+		errors={{}}
+	/>
+</Tooltip.Provider>
 <output data-testid="client">{JSON.stringify(toNewOrder(draft, null).client)}</output>

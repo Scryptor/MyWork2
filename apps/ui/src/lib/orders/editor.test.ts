@@ -104,6 +104,91 @@ it('при споре название и этап передачи запчас
 });
 
 describe('createOrderEditor', () => {
+	const numbered = { serial: '000123', serial_kind: 'sn' } as const;
+	const empty = { serial: '', serial_kind: null };
+	const changed = { serial: '000456', serial_kind: 'sn' } as const;
+	const retyped = { serial: '000123', serial_kind: 'imei' } as const;
+	for (const { name, base, edit, remote } of [
+		{ name: 'очистка', base: numbered, edit: empty, remote: changed },
+		{ name: 'заполнение', base: empty, edit: numbered, remote: { ...changed, serial_kind: null } },
+		{ name: 'только тип', base: numbered, edit: { serial_kind: 'imei' }, remote: changed },
+		{ name: 'только номер', base: numbered, edit: { serial: '000456' }, remote: retyped }
+	] as const) {
+		it.each(['take', 'keep'] as const)(`спор о номере и типе, ${name} — %s`, async (choice) => {
+			const server = fakeServer(order(7, base));
+			const ed = createOrderEditor(server.current, { api: server.api, emit: vi.fn() });
+			server.elsewhere({ ...remote, color: 'Синий' });
+			if ('serial_kind' in edit) ed.autosave.edit('serial_kind', edit.serial_kind);
+			if ('serial' in edit) ed.autosave.edit('serial', edit.serial);
+			ed.autosave.edit('work_done', 'Замена');
+			expect(await ed.flush()).toBe(false);
+			await settle();
+			expect(ed.current).toMatchObject({ ...base, ...edit, color: 'Синий' });
+			expect(server.api.updateOrder).toHaveBeenLastCalledWith(7, 2, { work_done: 'Замена' });
+			expect(server.current).toMatchObject({ ...remote, version: 3 });
+			ed[choice]('serial');
+			expect(await ed.flush()).toBe(true);
+			const expected = choice === 'take' ? remote : { ...base, ...edit };
+			expect(server.current).toMatchObject({
+				...expected,
+				version: choice === 'take' ? 3 : 4,
+				color: 'Синий',
+				work_done: 'Замена'
+			});
+			expect(ed.current).toMatchObject(expected);
+			ed.dispose();
+		});
+	}
+
+	it('после потери ответа совпавшая пара не вызывает спора и повторной записи', async () => {
+		const server = fakeServer(order(7, empty));
+		const ed = createOrderEditor(server.current, { api: server.api, emit: vi.fn() });
+		ed.autosave.edit('serial', numbered.serial);
+		ed.autosave.edit('serial_kind', numbered.serial_kind);
+		server.elsewhere(numbered);
+		expect(await ed.flush()).toBe(true);
+		expect(ed.unsaved).toBe(false);
+		expect(server.current.version).toBe(2);
+		ed.dispose();
+	});
+
+	it('новая правка спорного номера сохраняет выбранный здесь тип, даже после ещё одного конфликта', async () => {
+		const server = fakeServer(order(7, numbered));
+		const ed = createOrderEditor(server.current, { api: server.api, emit: vi.fn() });
+		server.elsewhere(retyped);
+		ed.autosave.edit('serial', changed.serial);
+		expect(await ed.flush()).toBe(false);
+		server.elsewhere({ color: 'Серый' });
+		ed.autosave.edit('model', 'Другая');
+		expect(await ed.flush()).toBe(false);
+		await settle();
+		ed.autosave.edit('serial', '00789');
+		expect(await ed.flush()).toBe(true);
+		expect(server.current).toMatchObject({
+			serial: '00789',
+			serial_kind: 'sn',
+			color: 'Серый',
+			model: 'Другая'
+		});
+		ed.dispose();
+	});
+
+	it('разрешает конфликт типа номера и сохраняет возврат к автоматическому режиму', async () => {
+		const server = fakeServer(order(7, { serial: '00123000', serial_kind: null }));
+		const ed = createOrderEditor(server.current, { api: server.api, emit: vi.fn() });
+		server.elsewhere({ serial_kind: 'imei' });
+		ed.autosave.edit('serial_kind', 'sn');
+		expect(await ed.flush()).toBe(false);
+		expect(ed.conflicts.get('serial_kind')).toEqual({ mine: 'sn', theirs: 'imei' });
+		ed.keep('serial_kind');
+		expect(await ed.flush()).toBe(true);
+		expect(server.current).toMatchObject({ serial: '00123000', serial_kind: 'sn' });
+		ed.autosave.commit('serial_kind', null);
+		expect(await ed.flush()).toBe(true);
+		expect(server.api.updateOrder).toHaveBeenLastCalledWith(7, 3, { serial_kind: null });
+		ed.dispose();
+	});
+
 	it('свежая версия обновляет чистую панель, но не снимает проверку версии с набранного текста', async () => {
 		const server = fakeServer(order(7, { version: 1, model: 'A' }));
 		const ed = createOrderEditor(server.current, { api: server.api });

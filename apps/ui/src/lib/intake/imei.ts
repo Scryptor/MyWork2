@@ -1,8 +1,10 @@
 import type { TacDevice } from '$api/TacDevice';
+import type { SerialKind } from '$api/SerialKind';
 import { normalizeSearch } from '#lib/format/search.js';
 
 /** Допускаем последний дефис при наборе, пока не введены все 15 цифр. */
-export function imeiDigits(value: string): string {
+export function imeiDigits(value: string, kind: SerialKind | null = null): string {
+	if (kind === 'sn') return '';
 	const text = value.trim().replace(/[ \u00a0]/g, '');
 	if (!/^\d+(?:-\d+)*-?$/.test(text)) return '';
 	const digits = text.replaceAll('-', '');

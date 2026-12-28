@@ -4,6 +4,7 @@
 	import ClipboardList from '@lucide/svelte/icons/clipboard-list';
 	import History from '@lucide/svelte/icons/history';
 	import type { OrderListItem } from '$api/OrderListItem';
+	import type { SerialKind } from '$api/SerialKind';
 	import { errorMessage } from '#lib/api/client.js';
 	import { deviceWindow } from '#lib/devices/history.svelte.js';
 	import DeviceList from '#lib/devices/DeviceList.svelte';
@@ -31,6 +32,7 @@
 		phoneError,
 		clientId,
 		serial,
+		serialKind,
 		locked,
 		onopen,
 		onreuse,
@@ -45,6 +47,7 @@
 		phoneError?: string;
 		clientId: number | null;
 		serial: string;
+		serialKind?: SerialKind | null;
 		locked: boolean;
 		/** An order of the column was clicked. */
 		onopen: (id: number) => void;
@@ -99,7 +102,7 @@
 
 	{#if query}
 		<DeviceList
-			title={t.seenSerial}
+			title={serialKind === 'sn' ? t.seenSn : t.seenSerial}
 			{query}
 			serialOnly
 			{locked}
@@ -112,6 +115,7 @@
 		<DeviceList
 			title={ru.devices.clientDevices}
 			{clientId}
+			onopenorder={onopen}
 			{locked}
 			exclude={selected}
 			onopen={preview}

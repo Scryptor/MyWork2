@@ -2,6 +2,7 @@ use chrono::{NaiveDateTime, NaiveTime};
 use mw_db::entity::order;
 use mw_domain::money::{Money, PriceAdjustment};
 use mw_domain::payment::PaymentMethod;
+use mw_domain::serial::SerialKind;
 use mw_domain::warranty::{WarrantyTerm, WarrantyUnit, parse_warranty_term};
 use serde::{Deserialize, Serialize};
 
@@ -197,6 +198,10 @@ pub struct NewOrder {
     pub model: String,
     /// Серийный номер.
     pub serial: String,
+    /// Без явного типа применяется автоматическое распознавание.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub serial_kind: Option<SerialKind>,
     /// Цвет.
     pub color: String,
     /// Пароль устройства.
@@ -289,6 +294,16 @@ pub struct StatusDatePatch {
     pub at: NaiveDateTime,
 }
 
+/// Скрытие или восстановление промежуточного перехода в списке статусов.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS, utoipa::ToSchema,
+)]
+#[serde(deny_unknown_fields)]
+pub struct StatusVisibilityPatch {
+    pub audit_id: i64,
+    pub hidden: bool,
+}
+
 /// Название и этап передачи меняются вместе, в том числе при одновременной правке.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -332,6 +347,10 @@ pub struct OrderPatch {
     #[serde(default, deserialize_with = "crate::patch::present")]
     #[schema(nullable = false)]
     pub status_date: Option<StatusDatePatch>,
+    /// Передавать отдельно от других правок заказа.
+    #[serde(default, deserialize_with = "crate::patch::present")]
+    #[schema(nullable = false)]
+    pub status_visibility: Option<StatusVisibilityPatch>,
     /// Тип устройства.
     #[serde(default, deserialize_with = "crate::patch::present")]
     #[schema(nullable = false)]
@@ -348,6 +367,9 @@ pub struct OrderPatch {
     #[serde(default, deserialize_with = "crate::patch::present")]
     #[schema(nullable = false)]
     pub serial: Option<String>,
+    /// Пропуск сохраняет выбор, null возвращает автоматический режим.
+    #[serde(default, deserialize_with = "crate::patch::nullable")]
+    pub serial_kind: Option<Option<SerialKind>>,
     /// Цвет.
     #[serde(default, deserialize_with = "crate::patch::present")]
     #[schema(nullable = false)]
@@ -474,6 +496,10 @@ pub struct Order {
     #[serde(default)]
     #[schema(required = true)]
     pub status_dates: Vec<StatusDatePatch>,
+    /// Номера скрытых записей журнала. Полная история заказа не изменяется.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub hidden_status_ids: Vec<i64>,
     /// Кто принял устройство при последнем обращении.
     #[schema(required = true)]
     pub received_by: Option<crate::HandoffStamp>,
@@ -488,6 +514,9 @@ pub struct Order {
     pub model: String,
     /// Серийный номер.
     pub serial: String,
+    #[serde(default)]
+    #[schema(required = true)]
+    pub serial_kind: Option<SerialKind>,
     /// Цвет.
     pub color: String,
     /// Пароль устройства.
@@ -569,6 +598,14 @@ pub struct Order {
     pub outgoing_checklist_stamp: Option<ChecklistStamp>,
 }
 
+pub(super) fn serial_kind(value: Option<&str>) -> Option<SerialKind> {
+    value.and_then(|code| code.parse().ok())
+}
+
+pub(super) fn serial_kind_code(kind: Option<SerialKind>) -> Option<String> {
+    kind.map(|k| k.as_str().to_owned())
+}
+
 pub(super) fn storage_cell(m: &order::Model) -> Option<StockCellRef> {
     Some(StockCellRef {
         rack_id: m.storage_rack_id?,
@@ -602,12 +639,14 @@ impl From<order::Model> for Order {
             received_at: m.received_at,
             issued_at: m.issued_at,
             status_dates: Vec::new(),
+            hidden_status_ids: Vec::new(),
             received_by: None,
             issued_by: None,
             device_type: m.device_type,
             brand: m.brand,
             model: m.model,
             serial: m.serial,
+            serial_kind: serial_kind(m.serial_kind.as_deref()),
             color: m.color,
             device_password: m.device_password,
             device_pattern: m.device_pattern,
@@ -657,6 +696,7 @@ impl std::fmt::Debug for NewOrder {
             .field("brand", &self.brand)
             .field("model", &self.model)
             .field("serial", &self.serial)
+            .field("serial_kind", &self.serial_kind)
             .field("color", &self.color)
             .field("device_password", &"***")
             .field("device_pattern", &"***")
@@ -685,10 +725,12 @@ impl std::fmt::Debug for OrderPatch {
             .field("received_at", &self.received_at)
             .field("issued_at", &self.issued_at)
             .field("status_date", &self.status_date)
+            .field("status_visibility", &self.status_visibility)
             .field("device_type", &self.device_type)
             .field("brand", &self.brand)
             .field("model", &self.model)
             .field("serial", &self.serial)
+            .field("serial_kind", &self.serial_kind)
             .field("color", &self.color)
             .field(
                 "device_password",
@@ -731,10 +773,12 @@ impl std::fmt::Debug for Order {
             .field("received_at", &self.received_at)
             .field("issued_at", &self.issued_at)
             .field("status_dates", &self.status_dates)
+            .field("hidden_status_ids", &self.hidden_status_ids)
             .field("device_type", &self.device_type)
             .field("brand", &self.brand)
             .field("model", &self.model)
             .field("serial", &self.serial)
+            .field("serial_kind", &self.serial_kind)
             .field("color", &self.color)
             .field("device_password", &"***")
             .field("device_pattern", &"***")
@@ -832,6 +876,7 @@ mod tests {
             brand: "Nokia".into(),
             model: String::new(),
             serial: String::new(),
+            serial_kind: None,
             color: String::new(),
             device_password: password.into(),
             device_pattern: pattern.into(),

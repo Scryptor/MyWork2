@@ -3,12 +3,17 @@ import { Tooltip } from 'bits-ui';
 import { tick } from 'svelte';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { AppSettings } from '$api/AppSettings';
+import type { DeviceHistory } from '$api/DeviceHistory';
+import type { NewOrder } from '$api/NewOrder';
 import type { ServerInfo } from '$api/ServerInfo';
+import * as devices from '#lib/api/devices.js';
+import * as orders from '#lib/api/orders.js';
 import { serverClock } from '#lib/api/server-clock.svelte.js';
 import { setToken, clearToken } from '#lib/api/session.js';
 import { app } from '#lib/app/context.svelte.js';
-import { client, order, STATUSES, user } from '#lib/app/fixtures.test-helper.js';
+import { client, device, order, STATUSES, user } from '#lib/app/fixtures.test-helper.js';
 import { isMac } from '#lib/design/hotkeys.svelte.js';
+import { phoneDraft } from '#lib/format/phone-entry.js';
 import { printSettings, DEFAULT_PRINT_SETTINGS } from '#lib/print/settings.svelte.js';
 import { INTAKE_DRAFT_KEY, newDraftKey } from './draft.js';
 import { intake } from './intake.svelte.js';
@@ -22,6 +27,7 @@ afterEach(() => {
 	printSettings.set(DEFAULT_PRINT_SETTINGS);
 	localStorage.removeItem(INTAKE_DRAFT_KEY);
 	vi.unstubAllGlobals();
+	vi.restoreAllMocks();
 });
 
 async function openIntake(
@@ -29,26 +35,50 @@ async function openIntake(
 	ready = false,
 	showPartner = true,
 	partnerOrderNumber?: string,
-	fields: Record<string, unknown> = {}
+	fields: Record<string, unknown> = {},
+	{
+		serialKind = false,
+		defaultMaster = null as number | null,
+		assignMaster = false,
+		strict = false,
+		phoneCountry = undefined as string | undefined
+	} = {}
 ) {
 	serverClock.sync('2026-12-15T09:23:00', 'Europe/Moscow');
 	app.set({
-		server: {} as ServerInfo,
+		server: (serialKind ? { serial_kind: true } : {}) as ServerInfo,
 		me: user({
-			permissions: editable
-				? ['orders_create', 'cash', 'order_dates_edit']
-				: ['orders_create', 'cash']
+			permissions: [
+				'orders_create',
+				...(fields.device ? ['orders_edit' as const] : []),
+				'cash',
+				...(editable ? ['order_dates_edit' as const] : []),
+				...(assignMaster ? ['order_master_assign' as const] : [])
+			]
 		}),
 		statuses: STATUSES,
 		points: [],
 		settings: {
 			timezone: 'Europe/Moscow',
 			default_warranty: '',
+			intake_required_fields: strict,
+			phone_country: phoneCountry,
 			show_partner_order_number: showPartner,
-			default_master_user_id: null
+			default_master_user_id: defaultMaster
 		} as AppSettings
 	});
-	vi.stubGlobal('fetch', async () => Response.json([]));
+	vi.stubGlobal('fetch', async (url: string) => {
+		if (url === '/api/v1/settings') return Response.json({ phone_country: phoneCountry });
+		if (url === '/api/v1/masters' && defaultMaster)
+			return Response.json([
+				{ id: 1, display_name: 'Антон', active: true },
+				{ id: 2, display_name: 'Борис', active: true }
+			]);
+		if (url.startsWith('/api/v1/devices?')) return Response.json({ items: [], total: 0 });
+		if (url === '/api/v1/clients/7') return Response.json(client(7));
+		if (url.startsWith('/api/v1/orders?')) return Response.json({ items: [], total: 0 });
+		return Response.json([]);
+	});
 	localStorage.setItem(
 		INTAKE_DRAFT_KEY,
 		JSON.stringify({
@@ -63,6 +93,7 @@ async function openIntake(
 	);
 	render(IntakeSheet, {}, { wrapper: Tooltip.Provider });
 	intake.open();
+	if (fields.device) return screen.findByRole('textbox', { name: 'IMEI или серийный номер' });
 	return screen.findByRole('textbox', { name: 'Время оплаты' });
 }
 
@@ -72,6 +103,262 @@ const partner = { name: 'Номер заказа партнёра' };
 const serialInput = () => screen.getByRole('textbox', { name: 'IMEI или серийный номер' });
 const imeiInfo = { name: 'Сведения по IMEI' };
 const tacEndpoint = '/api/v1/devices/tac-lookup';
+
+it('на сервере без поддержки стран номер из черновика оставляет подсказку контакта и ошибку', async () => {
+	const phoneRow = phoneDraft({ selected: 'RU', text: '21234' }, '');
+	await openIntake(true, false, true, undefined, { phones: [phoneRow] });
+	const phone = screen.getByRole('combobox', { name: 'Телефон' });
+	const name = screen.getByRole('combobox', { name: 'ФИО' });
+	const summary = screen.getByRole('complementary', { name: 'Сводка' });
+	expect(phone).toHaveAttribute('aria-invalid', 'true');
+	expect(screen.getByText(/обновите сервер/)).toBeVisible();
+	expect(name.closest('.mw-box')).toHaveClass('missing');
+	expect(summary).toHaveTextContent('Телефон или ФИО');
+	await fireEvent.input(name, { target: { value: 'Анна' } });
+	expect(name.closest('.mw-box')).not.toHaveClass('missing');
+	expect(summary).not.toHaveTextContent('Телефон или ФИО');
+	expect(summary).toHaveTextContent('Проверьте номер телефона');
+	expect(phone).toHaveAttribute('aria-invalid', 'true');
+});
+
+it('недописанный международный номер сохраняет подсказку контакта в полях и сводке', async () => {
+	await openIntake(true, false, true, undefined, {}, { phoneCountry: 'RU' });
+	const phone = screen.getByRole('combobox', { name: 'Телефон' });
+	const name = screen.getByRole('combobox', { name: 'ФИО' });
+	const summary = screen.getByRole('complementary', { name: 'Сводка' });
+	await fireEvent.input(phone, { target: { value: '+37529' } });
+	expect(phone.closest('.mw-box')).toHaveClass('missing');
+	expect(name.closest('.mw-box')).toHaveClass('missing');
+	expect(summary).toHaveTextContent('Телефон или ФИО');
+	await fireEvent.input(name, { target: { value: 'Анна' } });
+	expect(name.closest('.mw-box')).not.toHaveClass('missing');
+	expect(summary).not.toHaveTextContent('Телефон или ФИО');
+	expect(summary).toHaveTextContent('Проверьте номер телефона');
+	await fireEvent.input(name, { target: { value: '' } });
+	await fireEvent.input(phone, { target: { value: '+375290000000' } });
+	expect(phone.closest('.mw-box')).not.toHaveClass('missing');
+	expect(name.closest('.mw-box')).not.toHaveClass('missing');
+	expect(summary).not.toHaveTextContent('Телефон или ФИО');
+	expect(summary).not.toHaveTextContent('Проверьте номер телефона');
+});
+
+it.each([true, false])(
+	'рамки при открытии и вводе следуют сводке, обязательность бренда и модели — %s',
+	async (strict) => {
+		await openIntake(true, false, true, undefined, {}, { strict });
+		const type = screen.getByRole('combobox', { name: /^Тип устройства/ });
+		const brand = screen.getByRole('combobox', { name: /^Бренд/ });
+		const model = screen.getByRole('combobox', { name: /^Модель/ });
+		const fault = screen.getByRole('textbox', { name: /^Неисправность/ });
+		const name = screen.getByRole('combobox', { name: 'ФИО' });
+		for (const input of [name, type, fault, brand, model, serialInput()]) {
+			const required =
+				[name, type, fault].includes(input) || (strict && [brand, model].includes(input));
+			expect(input.closest('.mw-box')?.classList.contains('missing')).toBe(required);
+			expect(input).not.toHaveAttribute('aria-invalid');
+		}
+		for (const input of [name, type, brand, model, fault]) {
+			await fireEvent.input(input, { target: { value: 'Тест' } });
+			expect(input.closest('.mw-box')).not.toHaveClass('missing');
+		}
+		await fireEvent.input(fault, { target: { value: '  ' } });
+		expect(fault.closest('.mw-box')).toHaveClass('missing');
+		await fireEvent.click(screen.getByRole('button', { name: /^Принять/ }));
+		expect(fault).toHaveAttribute('aria-invalid', 'true');
+		expect(screen.getByText('Опишите неисправность')).toBeVisible();
+	}
+);
+
+function sourceHistory(other_client: boolean): DeviceHistory {
+	return {
+		device: device(),
+		note: '',
+		visits: [
+			{
+				order_id: 16,
+				version: 4,
+				received_at: '2026-10-10T12:00:00',
+				issued_at: '2026-10-14T10:00:00',
+				status: 'Выдан',
+				other_client,
+				can_reference: true,
+				warranty_until: null,
+				warranty_state: null,
+				related_order_id: null,
+				details: null
+			}
+		]
+	};
+}
+
+async function restoreSource(warranty: boolean, fields: Record<string, unknown> = {}) {
+	const card = device();
+	printSettings.set({ onIntake: { act: false } });
+	return openIntake(true, true, true, undefined, {
+		clientId: 7,
+		prepayment: null,
+		deviceAnchor: card.anchor_id,
+		device: {
+			device_id: card.id,
+			device_version: card.version,
+			confirm_open: false,
+			related_order_id: 16,
+			related_version: 4,
+			warranty
+		},
+		...fields
+	});
+}
+
+it.each([true, false])(
+	'старый черновик не отправляет основание до ответа истории и при ошибке, гарантия — %s',
+	async (warranty) => {
+		const pending = Promise.withResolvers<DeviceHistory>();
+		vi.spyOn(devices, 'deviceHistory')
+			.mockReturnValueOnce(pending.promise)
+			.mockResolvedValue(sourceHistory(true));
+		const write = vi
+			.spyOn(orders, 'createOrder')
+			.mockResolvedValue({ order: order(7), replayed: false });
+		const field = await restoreSource(warranty);
+		await fireEvent.keyDown(field, { key: 'Enter', ctrlKey: !isMac(), metaKey: isMac() });
+		await waitFor(() => expect(intake.submitting).toBe(false));
+		expect(write).not.toHaveBeenCalled();
+		expect(screen.getByText('Проверьте исходный заказ в истории устройства')).toBeVisible();
+		pending.reject(new Error('Ошибка истории'));
+		const retry = await screen.findByRole('button', { name: 'Повторить' });
+		await fireEvent.click(screen.getByRole('button', { name: 'Ещё устройство' }));
+		await waitFor(() => expect(intake.submitting).toBe(false));
+		expect(write).not.toHaveBeenCalled();
+		await fireEvent.click(retry);
+		expect(await screen.findByRole('combobox', { name: /^Исходный заказ/ })).toHaveTextContent(
+			'Выберите ремонт'
+		);
+		await fireEvent.click(screen.getByRole('button', { name: /^Принять/ }));
+		expect(write).not.toHaveBeenCalled();
+	}
+);
+
+it.each([true, false])(
+	'восстановленное основание можно отправить после подтверждения истории, чужая гарантия — %s',
+	async (foreign) => {
+		const pending = Promise.withResolvers<DeviceHistory>();
+		vi.spyOn(devices, 'deviceHistory').mockReturnValue(pending.promise);
+		await restoreSource(
+			foreign,
+			foreign ? { confirmedSource: { clientId: 7, deviceId: device().id, orderId: 16 } } : {}
+		);
+		await fireEvent.click(screen.getByRole('button', { name: /^Принять/ }));
+		expect(screen.getByText('Проверьте исходный заказ в истории устройства')).toBeVisible();
+		pending.resolve(sourceHistory(foreign));
+		await screen.findByRole('combobox', { name: /^Исходный заказ/ });
+		expect(screen.queryByText('Проверьте исходный заказ в истории устройства')).toBeNull();
+		const body = await submitIntake();
+		expect(body.device).toMatchObject({
+			warranty: foreign,
+			related_order_id: 16,
+			related_version: 4
+		});
+		expect(body).not.toHaveProperty('confirmedSource');
+	}
+);
+
+it.each([true, false])(
+	'предупреждение и подтверждение повтора после перезапуска, открытый заказ другого клиента — %s',
+	async (foreign) => {
+		const history = sourceHistory(false);
+		history.device = device({ version: 3, open_order_id: 98 });
+		history.visits.push({
+			...history.visits[0]!,
+			order_id: 98,
+			other_client: foreign,
+			status: 'Принят',
+			issued_at: null,
+			can_reference: false
+		});
+		vi.spyOn(devices, 'deviceHistory').mockResolvedValue(history);
+		await restoreSource(false, { openDeviceOrder: 98 });
+		const refresh = await screen.findByRole('button', { name: 'Обновить привязку' });
+		const choice = screen.getByRole('region', { name: 'Выбранное устройство' });
+		expect(choice).toHaveTextContent(/открыт/i);
+		expect(choice.textContent?.includes('№ 98')).toBe(!foreign);
+		await fireEvent.click(refresh);
+		const check = screen.getByRole('checkbox', { name: /Создать ещё один заказ/ });
+		expect(check).not.toBeChecked();
+		expect(choice.textContent?.includes('№ 98')).toBe(!foreign);
+		await fireEvent.click(screen.getByRole('button', { name: /^Принять/ }));
+		const warning = await screen.findByText(/Подтвердите новый приём/);
+		expect(warning).toHaveTextContent(/открыт/i);
+		expect(warning.textContent?.includes('№ 98')).toBe(!foreign);
+		await fireEvent.click(check);
+		expect(check).toBeChecked();
+	}
+);
+
+it('после потери ответа и перезапуска возвращает уже созданную гарантию с тем же основанием и ключом', async () => {
+	const old = sourceHistory(true);
+	const current = { ...old, device: device({ version: 3, open_order_id: 19 }) };
+	vi.spyOn(devices, 'deviceHistory').mockResolvedValueOnce(old).mockResolvedValue(current);
+	const write = vi
+		.spyOn(orders, 'createOrder')
+		.mockRejectedValueOnce(new TypeError('Нет ответа'))
+		.mockResolvedValue({
+			order: order(19, { client_id: 7, received_at: '2026-12-14T19:50:00' }),
+			replayed: true
+		});
+	await restoreSource(true, {
+		key: newDraftKey(),
+		confirmedSource: { clientId: 7, deviceId: device().id, orderId: 16 }
+	});
+	const accept = () => fireEvent.click(screen.getByRole('button', { name: /^Принять/ }));
+	await screen.findByRole('combobox', { name: /^Исходный заказ/ });
+	await accept();
+	expect(await screen.findByRole('alert')).toHaveTextContent('второго заказа не будет');
+	await fireEvent.click(screen.getByRole('button', { name: 'Закрыть' }));
+	intake.open();
+	expect(await screen.findByRole('combobox', { name: /^Исходный заказ/ })).toHaveTextContent(
+		'Другой клиент · № 16'
+	);
+	await accept();
+	await waitFor(() => expect(intake.isOpen).toBe(false));
+	expect(write).toHaveBeenCalledTimes(2);
+	expect(write.mock.calls[1]![0]).toEqual(write.mock.calls[0]![0]);
+	expect(localStorage.getItem(INTAKE_DRAFT_KEY)).toBeNull();
+});
+
+async function submitIntake(): Promise<NewOrder> {
+	const submitted = vi.fn<(body: NewOrder) => void>();
+	vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+		if (url === '/api/v1/orders' && init?.method === 'POST') {
+			submitted(JSON.parse(String(init.body)));
+			return Response.json(order(7));
+		}
+		if (url.startsWith('/api/v1/devices?')) return Response.json({ items: [], total: 0 });
+		return Response.json([]);
+	});
+	printSettings.set({ onIntake: { act: false } });
+	await fireEvent.click(screen.getByRole('button', { name: /^Принять/ }));
+	await waitFor(() => expect(submitted).toHaveBeenCalledOnce());
+	return submitted.mock.calls[0]![0];
+}
+
+it.each([
+	{ defaultMaster: 1, assignMaster: false, shown: 'Антон', sent: 1 },
+	{ defaultMaster: 2, assignMaster: false, shown: 'Не выбран', sent: null },
+	{ defaultMaster: 2, assignMaster: true, shown: 'Борис', sent: 2 }
+])(
+	'подставляет допустимого мастера по умолчанию — $shown',
+	async ({ defaultMaster, assignMaster, shown, sent }) => {
+		await openIntake(true, true, true, undefined, {}, { defaultMaster, assignMaster });
+		const field = screen.getByRole('combobox', { name: 'Мастер' });
+		await waitFor(() => {
+			expect(field).toBeEnabled();
+			expect(field).toHaveTextContent(shown);
+		});
+		expect((await submitIntake()).master_user_id).toBe(sent);
+	}
+);
+
 const samsung = {
 	brand: 'Samsung',
 	model: 'Galaxy A56 5G',
@@ -86,6 +373,84 @@ function lookupResponse(lookup: (init: RequestInit) => Response | Promise<Respon
 		return Response.json([]);
 	});
 }
+
+it.each([true, false])(
+	'справка называет блоки поиска и объясняет доступные режимы номера, поддержка S/N — %s',
+	async (serialKind) => {
+		await openIntake(true, false, true, undefined, {}, { serialKind });
+		await fireEvent.click(
+			screen.getByRole('button', { name: 'Что такое «IMEI или серийный номер»' })
+		);
+		const help = await screen.findByRole('dialog', { name: 'IMEI или серийный номер' });
+		expect(help).toHaveTextContent('Этот IMEI уже был');
+		expect(help).toHaveTextContent('По первым восьми цифрам IMEI');
+		expect(help).toHaveTextContent('С пятого знака');
+		if (serialKind) {
+			expect(help).toHaveTextContent('Для S/N программа не предлагает модель');
+			expect(help).toHaveTextContent('Этот серийный номер уже был');
+		} else {
+			expect(help).not.toHaveTextContent('S/N');
+			expect(help).not.toHaveTextContent('Этот серийный номер уже был');
+		}
+	}
+);
+
+it('S/N отменяет запрос по TAC и не даёт опоздавшей подсказке изменить форму', async () => {
+	await openIntake(true, false, true, undefined, {}, { serialKind: true });
+	const pending = Promise.withResolvers<Response>();
+	const requests: RequestInit[] = [];
+	lookupResponse((init) => {
+		requests.push(init);
+		return requests.length === 1 ? pending.promise : Response.json({ devices: [samsung] });
+	});
+	const sn = screen.getByRole('button', { name: 'S/N', pressed: false });
+	const imei = screen.getByRole('button', { name: 'IMEI', pressed: false });
+	await fireEvent.input(serialInput(), { target: { value: '01124500' } });
+	await waitFor(() => expect(requests).toHaveLength(1));
+	await fireEvent.click(sn);
+	expect(requests[0]?.signal?.aborted).toBe(true);
+	expect(sn).toHaveAttribute('aria-pressed', 'true');
+	expect(serialInput()).toHaveValue('01124500');
+	pending.resolve(Response.json({ devices: [samsung] }));
+	await fireEvent.input(serialInput(), { target: { value: '350040840000007' } });
+	await new Promise((resolve) => setTimeout(resolve, 300));
+	expect(requests).toHaveLength(1);
+	expect(screen.queryByRole('dialog', imeiInfo)).toBeNull();
+	expect(screen.queryByRole('button', { name: 'Проверьте контрольную цифру IMEI' })).toBeNull();
+	await fireEvent.click(imei);
+	expect(sn).toHaveAttribute('aria-pressed', 'false');
+	expect(imei).toHaveAttribute('aria-pressed', 'true');
+	expect(
+		await screen.findByRole('button', { name: 'Проверьте контрольную цифру IMEI' })
+	).toBeVisible();
+	expect(requests).toHaveLength(2);
+	await fireEvent.input(serialInput(), { target: { value: '' } });
+	expect(imei).toHaveAttribute('aria-pressed', 'true');
+	await fireEvent.click(imei);
+	expect(imei).toHaveAttribute('aria-pressed', 'false');
+});
+
+it.each([false, true])(
+	'отправляет тип номера из черновика только при поддержке сервером — %s',
+	async (serialKind) => {
+		await openIntake(
+			true,
+			true,
+			true,
+			undefined,
+			{ serial: '000100', serialKind: 'sn' },
+			{ serialKind }
+		);
+		expect(serialInput()).toHaveValue('000100');
+		if (serialKind)
+			expect(screen.getByRole('button', { name: 'S/N', pressed: true })).toBeVisible();
+		else expect(screen.queryByRole('group', { name: 'Тип номера' })).toBeNull();
+		const body = await submitIntake();
+		expect(body.serial).toBe('000100');
+		if (serialKind) expect(body.serial_kind).toBe('sn');
+		else expect(body).not.toHaveProperty('serial_kind');
+	}
+);
 
 it('дополняет пустое поле только по согласию и сверяет ручную правку без нового запроса', async () => {
 	await openIntake();

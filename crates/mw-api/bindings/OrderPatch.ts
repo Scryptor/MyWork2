@@ -3,7 +3,9 @@ import type { Checklist } from "./Checklist";
 import type { ClientPartInfo } from "./ClientPartInfo";
 import type { Money } from "./Money";
 import type { PriceAdjustment } from "./PriceAdjustment";
+import type { SerialKind } from "./SerialKind";
 import type { StatusDatePatch } from "./StatusDatePatch";
+import type { StatusVisibilityPatch } from "./StatusVisibilityPatch";
 import type { StockCellRef } from "./StockCellRef";
 
 /**
@@ -44,6 +46,10 @@ issued_at?: string | null,
  */
 status_date?: StatusDatePatch, 
 /**
+ * Передавать отдельно от других правок заказа.
+ */
+status_visibility?: StatusVisibilityPatch, 
+/**
  * Тип устройства.
  */
 device_type?: string, 
@@ -59,6 +65,10 @@ model?: string,
  * Серийный номер.
  */
 serial?: string, 
+/**
+ * Пропуск сохраняет выбор, null возвращает автоматический режим.
+ */
+serial_kind?: SerialKind | null, 
 /**
  * Цвет.
  */

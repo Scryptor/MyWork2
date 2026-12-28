@@ -23,6 +23,7 @@
 		hint,
 		help,
 		error,
+		missing = false,
 		required = false,
 		disabled = false,
 		id
@@ -44,6 +45,7 @@
 		/** «Что это?»: an icon right of the label with an explanation. */
 		help?: string | readonly string[];
 		error?: string;
+		missing?: boolean;
 		required?: boolean;
 		disabled?: boolean;
 		id?: string;
@@ -134,7 +136,7 @@
 			}}
 			inputValue={text}
 		>
-			<div class="mw-box" class:invalid={f.invalid} class:disabled>
+			<div class="mw-box" class:missing class:invalid={f.invalid} class:disabled>
 				<Combobox.Input
 					id={f.id}
 					class="mw-input"

@@ -119,6 +119,43 @@ async fn tac_lookup_needs_intake_access_and_only_eight_digits() {
 }
 
 #[tokio::test]
+async fn serial_kind_accepts_only_known_codes_and_null_resets_to_automatic() {
+    for t in apis(Listen::Network).await {
+        let admin = t.admin_token().await;
+        let mut input = new_order("Тест", "", "Старт", "А");
+        input["serial"] = json!("001234567890123");
+        input["serial_kind"] = json!("sn");
+        let saved = create_order(&t, &admin, input.clone()).await;
+        assert_eq!(saved["serial_kind"], "sn");
+        let url = format!("/api/v1/orders/{}?version=1", saved["id"]);
+        let patch = async |value: Value| {
+            t.send(
+                Method::PATCH,
+                &url,
+                Some(&admin),
+                Some(json!({
+                    "serial_kind":value
+                })),
+            )
+            .await
+        };
+        input["serial_kind"] = json!("S/N");
+        assert_eq!(
+            t.send(Method::POST, "/api/v1/orders", Some(&admin), Some(input))
+                .await
+                .status,
+            400
+        );
+        assert_eq!(patch(json!("auto")).await.status, 400);
+        let reset = patch(Value::Null).await;
+        assert_eq!(reset.status, 200);
+        assert_eq!(reset.body["serial"], "001234567890123");
+        assert_eq!(reset.body.get("serial_kind"), Some(&Value::Null));
+        assert_eq!(reset.body["version"], 2);
+    }
+}
+
+#[tokio::test]
 async fn partner_order_number_round_trip_history_and_permissions() {
     for t in apis(Listen::Network).await {
         let admin = t.admin_token().await;
@@ -288,6 +325,41 @@ async fn manual_order_times_require_permission_and_preserve_history() {
             changes["changes"]["status_date"],
             json!([original["at"], at])
         );
+        let audit_id = &original["id"];
+        let change = json!({"status_visibility": {"audit_id":audit_id,"hidden":true}});
+        let visibility = async |token: &str, version: i64, data| {
+            t.send(
+                Method::PATCH,
+                &format!("{base}?version={version}"),
+                Some(token),
+                Some(data),
+            )
+            .await
+        };
+        assert_eq!(visibility(&admin, 3, change.clone()).await.status, 422);
+        let next = t
+            .send(
+                Method::POST,
+                &format!("{base}/status?version=3"),
+                Some(&admin),
+                Some(json!({"status_id":order["status_id"]})),
+            )
+            .await;
+        assert_eq!(next.status, 200);
+        assert_eq!(visibility(&clerk, 4, change.clone()).await.status, 403);
+        assert_eq!(visibility(&admin, 3, change.clone()).await.status, 409);
+        for data in [
+            json!({"status_visibility":null}),
+            json!({"status_visibility":{"audit_id":audit_id}}),
+            json!({"status_visibility":{"audit_id":audit_id, "hidden":true, "force":true}}),
+        ] {
+            assert_eq!(visibility(&admin, 4, data).await.status, 400);
+        }
+        let hidden = visibility(&admin, 4, change).await;
+        assert_eq!(hidden.status, 200, "{}", hidden.body);
+        assert_eq!(hidden.body["hidden_status_ids"], json!([audit_id]));
+        assert_eq!(hidden.body["status_dates"], r.body["status_dates"]);
+        assert_eq!(hidden.body["status_id"], order["status_id"]);
     }
 }
 

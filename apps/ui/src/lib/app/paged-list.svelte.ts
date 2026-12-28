@@ -49,7 +49,9 @@ export interface PagedList<Row, Q> {
 }
 
 export function createPagedList<Row extends { id: number }, Q extends Paged>(
-	fetchPage: (q: Q, signal?: AbortSignal) => Promise<Page<Row>>
+	fetchPage: (q: Q, signal?: AbortSignal) => Promise<Page<Row>>,
+	/** Проверка до удаления повторов. При несовместимых страницах повторяем с начала. */
+	validatePage?: (page: Page<Row>, previous?: Page<Row>) => ApiError | null
 ): PagedList<Row, Q> {
 	let rows = $state.raw<Row[]>([]);
 	let total = $state(0);
@@ -160,7 +162,12 @@ export function createPagedList<Row extends { id: number }, Q extends Paged>(
 				if (controller !== mine) return;
 				controller = null;
 				loading = false;
-				done(page);
+				const problem = validatePage?.(page, offset ? { items: rows, total } : undefined);
+				if (problem) {
+					rows = [];
+					total = 0;
+					error = problem;
+				} else done(page);
 				void refreshWhenIdle();
 			},
 			(e: unknown) => {

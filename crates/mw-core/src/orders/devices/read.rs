@@ -46,6 +46,9 @@ pub struct DeviceSummary {
     pub model: String,
     pub color: String,
     pub serial: String,
+    #[serde(default)]
+    #[schema(required = true)]
+    pub serial_kind: Option<crate::SerialKind>,
     pub previous_serials: Vec<String>,
     #[schema(required = true)]
     pub open_order_id: Option<i64>,
@@ -157,6 +160,7 @@ struct Row {
     model: String,
     color: String,
     serial: String,
+    serial_kind: Option<String>,
     kind: String,
     name: String,
     settlement_kind: String,
@@ -221,6 +225,7 @@ impl Visits {
             model: last.model.clone(),
             color: last.color.clone(),
             serial: last.serial.clone(),
+            serial_kind: crate::orders::types::serial_kind(last.serial_kind.as_deref()),
             previous_serials,
             open_order_id: self.rows.iter().find(|r| !r.issued()).map(|r| r.order_id),
             active_warranties: self
@@ -276,6 +281,7 @@ async fn load_rows(
         O::Model,
         O::Color,
         O::Serial,
+        O::SerialKind,
         O::SettlementKind,
         O::WarrantyDays,
         O::WarrantyMonths,

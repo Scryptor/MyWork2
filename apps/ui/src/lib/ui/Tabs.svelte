@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { Tabs } from 'bits-ui';
-	import type { Snippet } from 'svelte';
+	import { tick, type Snippet } from 'svelte';
 
 	let {
 		value = $bindable(),
@@ -20,12 +20,27 @@
 		hideList?: boolean;
 		class?: string;
 	} = $props();
+
+	// После выбора меняется ширина надписи. Браузер может оставить видимым лишь край вкладки.
+	async function revealTab(tab: HTMLElement) {
+		await tick();
+		const list = tab.parentElement;
+		if (!list || !tab.matches(':focus') || list.scrollWidth <= list.clientWidth) return;
+		const item = tab.getBoundingClientRect();
+		const view = list.getBoundingClientRect();
+		if (item.left < view.left) list.scrollLeft += Math.floor(item.left - view.left);
+		else if (item.right > view.right) list.scrollLeft += Math.ceil(item.right - view.right);
+	}
 </script>
 
 <Tabs.Root bind:value class={className}>
 	<Tabs.List class="mw-tabs-list" hidden={hideList || undefined}>
 		{#each items as item (item.value)}
-			<Tabs.Trigger value={item.value} class="mw-tab">
+			<Tabs.Trigger
+				value={item.value}
+				class="mw-tab"
+				onfocus={(e) => void revealTab(e.currentTarget)}
+			>
 				{item.label}
 				{#if item.count !== undefined}<span class="num mw-tab-count">{item.count}</span>{/if}
 			</Tabs.Trigger>
@@ -45,7 +60,7 @@
 	:global(.mw-tabs-list) {
 		display: flex;
 		gap: var(--space-1);
-		border-bottom: 1px solid var(--border);
+		box-shadow: inset 0 -1px var(--border);
 		overflow-x: auto;
 	}
 	:global(.mw-tabs-list[hidden]) {
@@ -59,7 +74,6 @@
 		padding: 0 var(--space-3);
 		border: 0;
 		border-bottom: 2px solid transparent;
-		margin-bottom: -1px;
 		background: transparent;
 		color: var(--text-2);
 		font: inherit;
@@ -68,6 +82,9 @@
 	}
 	:global(.mw-tab:hover) {
 		color: var(--text);
+	}
+	:global(.mw-tab:focus-visible) {
+		outline-offset: -4px;
 	}
 	:global(.mw-tab[data-state='active']) {
 		border-bottom-color: var(--accent);

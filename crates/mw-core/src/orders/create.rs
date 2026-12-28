@@ -299,6 +299,8 @@ impl Core {
             ClientRef::New(c) => insert_client(&tx, now, c).await?.id,
         };
         let prepayment = new.prepayment.kopecks();
+        let serial = trimmed(&new.serial);
+        let serial_kind = new.serial_kind.filter(|_| !serial.is_empty());
         let (warranty_text, warranty_days, warranty_months) = warranty_columns(&new.warranty);
         let inserted = order::ActiveModel {
             id: NotSet,
@@ -329,7 +331,8 @@ impl Core {
             device_type: Set(device_type),
             brand: Set(brand),
             model: Set(model),
-            serial: Set(trimmed(&new.serial)),
+            serial: Set(serial),
+            serial_kind: Set(super::types::serial_kind_code(serial_kind)),
             color: Set(trimmed(&new.color)),
             device_password: Set(trimmed(&new.device_password)),
             device_pattern: Set(device_pattern),

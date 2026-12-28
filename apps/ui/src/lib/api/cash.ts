@@ -1,6 +1,8 @@
 import type { CashBook } from '$api/CashBook';
 import type { CashCommand } from '$api/CashCommand';
 import type { CashFilter } from '$api/CashFilter';
+import type { CashOpening } from '$api/CashOpening';
+import type { CashOpeningQuery } from '$api/CashOpeningQuery';
 import type { WarrantyRefund } from '$api/WarrantyRefund';
 import type { CashPosted } from '$api/CashPosted';
 import { downloadExcel } from '#lib/platform/excel.js';
@@ -9,6 +11,8 @@ import { request, requestFile } from './client.js';
 
 export const cashBook = (query: CashFilter, signal?: AbortSignal) =>
 	request<CashBook>('GET', '/cash', { query, signal });
+export const cashOpening = (query: CashOpeningQuery, signal?: AbortSignal) =>
+	request<CashOpening>('GET', '/cash/opening', { query, signal });
 export const warrantyRefund = (id: number, signal?: AbortSignal) =>
 	request<WarrantyRefund>('GET', `/cash/warranty-refund/${id}`, { signal });
 export async function postCash(body: CashCommand): Promise<CashPosted> {
