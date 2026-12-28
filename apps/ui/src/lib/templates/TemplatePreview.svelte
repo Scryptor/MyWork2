@@ -31,7 +31,7 @@
 	import { layers } from '#lib/design/layers.svelte.js';
 	import { formatMm } from '#lib/print/settings.svelte.js';
 	import type { SheetDraft } from './sheet-draft.svelte.js';
-	import { blockAt } from './ops.js';
+	import { blockAt, type BlockPath } from './ops.js';
 	import { mm } from './sheet-move.js';
 	import { createSheetMotion, type OnSheetMove } from './sheet-motion.svelte.js';
 	import SheetActions from './SheetActions.svelte';
@@ -53,6 +53,7 @@
 		draft,
 		onmoved,
 		selected,
+		marginTarget,
 		enabled = true,
 		zoomable = false,
 		actions
@@ -69,6 +70,7 @@
 		onedit?: (region: EditorRegion, revision: number, page: number) => void;
 		inline?: InlineEdit | null;
 		selected?: SheetTarget | null;
+		marginTarget?: BlockPath | 'page';
 		draft?: SheetDraft | null;
 		onmoved?: OnSheetMove;
 		enabled?: boolean;
@@ -485,6 +487,7 @@
 									{page}
 									{selected}
 									template={frame.request.body.template}
+									{marginTarget}
 									revision={frame.request.revision}
 									enabled={enabled && fresh}
 									onselect={(region) => {

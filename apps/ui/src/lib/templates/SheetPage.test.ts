@@ -176,4 +176,13 @@ it('перенос показывает границы и знак на двух
 	expect(screen.queryByText('✓')).toBeNull();
 	expect(container.querySelector('svg .copy-boundary')).toBeNull();
 	expect(container.querySelectorAll('svg rect')).toHaveLength(2);
+	await rerender({ selected: null, marginTarget: 'page' });
+	expect(container.querySelectorAll('svg .copy-boundary')).toHaveLength(2);
+	expect(container.querySelectorAll('svg .column-boundary')).toHaveLength(0);
+	await rerender({ marginTarget: target.path });
+	expect(container.querySelectorAll('svg .column-boundary')).toHaveLength(4);
+	expect(container.querySelectorAll('svg .column-boundary.active')).toHaveLength(2);
+	expect(screen.queryByText('✓')).toBeNull();
+	await rerender({ marginTarget: undefined });
+	expect(container.querySelector('svg')).toBeNull();
 });

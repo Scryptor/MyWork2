@@ -1625,20 +1625,29 @@ test.describe('сенсорный экран редактора', () => {
 		const title = field.getByText('Акт выдачи после гарантии', { exact: true });
 		const reset = page.getByRole('button', { name: 'Сбросить к стандартному' });
 		const file = page.getByRole('button', { name: 'Файл', exact: true });
+		const margins = page.getByRole('button', { name: 'Отступы', exact: true });
 		const overflow = () => title.evaluate((el) => el.scrollWidth - el.clientWidth);
-		const rowOffset = async (control: Locator) =>
-			Math.abs((await control.boundingBox())!.y - (await reset.boundingBox())!.y);
-		expect(await rowOffset(field)).toBeLessThan(2);
-		expect(await overflow()).toBeLessThanOrEqual(1);
-		await page.setViewportSize({ width: 768, height: 820 });
-		await expect(page.getByRole('radiogroup', { name: 'Часть редактора' })).toBeVisible();
-		expect(await rowOffset(file)).toBeLessThan(2);
-		expect(await overflow()).toBeLessThanOrEqual(1);
-		await page.setViewportSize({ width: 320, height: 585 });
-		await expect.poll(async () => (await image.boundingBox())!.width).toBeLessThan(320);
-		expect(await rowOffset(file)).toBeLessThan(2);
-		expect(await overflow()).toBeLessThanOrEqual(1);
-		expect((await image.boundingBox())!.y).toBeLessThan(450);
+		const rowOffset = async (control: Locator) => {
+			const [box, anchor] = await Promise.all([control.boundingBox(), reset.boundingBox()]);
+			return box && anchor ? Math.abs(box.y - anchor.y) : Infinity;
+		};
+		for (const width of [1280, 1440, 1080, 1024, 900, 768, 600, 320]) {
+			await page.setViewportSize({ width, height: width === 320 ? 585 : 820 });
+			// Переход на значки заменяет кнопки в кадре после resize.
+			await page.evaluate(
+				() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
+			);
+			if (width >= 900) {
+				await expect.poll(() => rowOffset(field), { message: String(width) }).toBeLessThan(2);
+			} else {
+				await expect(page.getByRole('radiogroup', { name: 'Часть редактора' })).toBeVisible();
+			}
+			await expect.poll(() => rowOffset(file), { message: String(width) }).toBeLessThan(2);
+			await expect.poll(() => rowOffset(margins), { message: String(width) }).toBeLessThan(2);
+			await expect.poll(overflow).toBeLessThanOrEqual(1);
+		}
+		await expect.poll(async () => (await image.boundingBox())?.width ?? Infinity).toBeLessThan(320);
+		await expect.poll(async () => (await image.boundingBox())?.y ?? Infinity).toBeLessThan(450);
 		await file.tap();
 		await expect(page.getByRole('menuitem', { name: 'Загрузить из файла…' })).toBeVisible();
 		await page.keyboard.press('Escape');
@@ -1955,6 +1964,181 @@ test.describe('перемещение на листе', () => {
 		await expect(stored).toBeOK();
 		return model;
 	}
+
+	const margins = (page: Page) => page.getByRole('region', { name: 'Отступы', exact: true });
+	const marginToggle = (page: Page) => page.getByRole('button', { name: 'Отступы', exact: true });
+	const sheetTop = (page: Page) => margins(page).getByRole('textbox', { name: 'Сверху' });
+
+	test('отступы листа и кода видны на двух копиях, печать меняется только по галочке', async ({
+		page,
+		request
+	}) => {
+		const writes = await start(page);
+		const toggle = marginToggle(page);
+		const panel = margins(page);
+		const code = barcode(page);
+		const service = shown(page, /Штрихкод.*сервиса/);
+		const first = await position(code),
+			second = await position(service);
+		const printout = async (format: 'png' | 'pdf') => {
+			const response = await request.get('/api/v1/documents/' + kind + '?format=' + format);
+			await expect(response).toBeOK();
+			return response.body();
+		};
+		const [png, pdf] = await Promise.all([printout('png'), printout('pdf')]);
+		await toggle.click();
+		await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+		await expect(panel.getByRole('textbox')).toHaveCount(4);
+		await expect(figure(page).locator('svg .copy-boundary')).toHaveCount(2);
+		await toggle.click();
+		await expect(figure(page).locator('svg .copy-boundary')).toHaveCount(0);
+		await expect(save(page)).toBeHidden();
+		await code.click();
+		await toggle.click();
+		const x = panel.getByRole('textbox', { name: 'От левого края экземпляра' });
+		await expect(x).toHaveValue('78,5');
+		await x.fill('74,5');
+		await sheetTop(page).fill('7,5');
+		await expect(save(page)).toBeEnabled();
+		for (const [locator, where] of [
+			[code, first],
+			[service, second]
+		] as const) {
+			const draft = await position(locator);
+			expect(draft.x).toBeCloseTo(where.x - 4, 1);
+			expect(draft.y).toBeCloseTo(where.y + 1.5, 1);
+		}
+		expect((await printout('png')).equals(png)).toBe(true);
+		expect((await printout('pdf')).equals(pdf)).toBe(true);
+		expect(writes).toHaveLength(0);
+		await toggle.click();
+		await expect(panel).toBeHidden();
+		await expect(save(page)).toBeEnabled();
+		await save(page).click();
+		await expect(save(page)).toBeHidden();
+		expect(writes).toHaveLength(1);
+		expect(writes[0]!.page.margins_mm.top).toBe(7.5);
+		expect(allBlocks(writes[0]!).find((b) => b.body.type === 'barcode')?.print?.picture?.x_mm).toBe(
+			74.5
+		);
+		const changed = await printout('png');
+		expect(changed.equals(png)).toBe(false);
+		await page.reload();
+		expect((await position(code)).x).toBeCloseTo(first.x - 4, 1);
+		expect((await position(service)).y).toBeCloseTo(second.y + 1.5, 1);
+		await code.click();
+		await toggle.click();
+		await expect(sheetTop(page)).toHaveValue('7,5');
+		await expect(x).toHaveValue('74,5');
+		expect((await printout('png')).equals(changed)).toBe(true);
+		expect(writes).toHaveLength(1);
+	});
+
+	test('отступы без выделения на узком экране, ошибка, закрытие панели, Esc и подтверждение', async ({
+		page
+	}) => {
+		await page.setViewportSize({ width: 320, height: 680 });
+		const writes = await start(page);
+		const initial = await position(barcode(page));
+		const toggle = marginToggle(page);
+		await toggle.click();
+		const top = sheetTop(page);
+		await top.fill('8');
+		await expect(save(page)).toBeEnabled();
+		await top.fill('85');
+		await expect(save(page)).toBeDisabled();
+		await toggle.click();
+		await expect(save(page)).toBeDisabled();
+		await toggle.click();
+		await expect(top).toHaveValue('85');
+		await top.press('Escape');
+		await expect(save(page)).toBeHidden();
+		await expect(top).toHaveValue('6');
+		expect(await position(barcode(page))).toEqual(initial);
+		await top.fill('7,5');
+		await expect(save(page)).toBeEnabled();
+		expect(writes).toHaveLength(0);
+		await save(page).click();
+		await expect(save(page)).toBeHidden();
+		expect(writes).toHaveLength(1);
+		expect(writes[0]!.page.margins_mm.top).toBe(7.5);
+		await barcode(page).click();
+		await expect(margins(page).getByRole('textbox', { name: 'От верха участка' })).toBeVisible();
+		expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+			320
+		);
+	});
+
+	test('отступы переживают отказ в автосохранении и ждут отдельного подтверждения', async ({
+		page
+	}) => {
+		const writes = await start(page);
+		const values = () => writes.map((t) => t.page.margins_mm.top);
+		await marginToggle(page).click();
+		await page.getByRole('button', { name: 'Свойства', exact: true }).click();
+		const top = sheetTop(page);
+		const gate = Promise.withResolvers<void>();
+		await page.route(
+			'**/api/v1/document-templates/' + kind,
+			async (route) => {
+				await gate.promise;
+				await route.fulfill({
+					status: 403,
+					json: { code: 'forbidden', message: 'Нет права', fields: [] }
+				});
+			},
+			{ times: 1 }
+		);
+		try {
+			await props(page).getByRole('textbox', { name: 'Сверху' }).fill('7');
+			await expect.poll(values).toEqual([7]);
+			await top.fill('8,5');
+			await expect(save(page)).toBeDisabled();
+			await page.getByRole('link', { name: 'Документы и реквизиты' }).first().click();
+			const dialog = page.getByRole('dialog', { name: 'Сохранить правку листа?' });
+			await dialog.getByRole('button', { name: 'Остаться' }).click();
+			await expect(dialog).toBeHidden();
+		} finally {
+			gate.resolve();
+		}
+		const retry = page.getByRole('button', { name: 'Повторить сохранение', exact: true });
+		await expect(retry).toBeVisible();
+		await expect(top).toHaveValue('8,5');
+		await expect(save(page)).toBeDisabled();
+		expect(values()).toEqual([7]);
+		await retry.click();
+		await expect(save(page)).toBeEnabled();
+		expect(values()).toEqual([7, 7]);
+		await expect(top).toHaveValue('8,5');
+		await save(page).click();
+		await expect(save(page)).toBeHidden();
+		expect(values()).toEqual([7, 7, 8.5]);
+	});
+
+	test('отступы штрихкода в прежней колонке не меняют раскладку', async ({ page, request }) => {
+		const old = await oldHeader(request);
+		const writes = await start(page);
+		const code = barcode(page);
+		const base = await position(code);
+		await code.click();
+		await marginToggle(page).click();
+		const group = margins(page).getByRole('group', { name: /Штрихкод.*колонка 2/ });
+		await expect(figure(page).locator('svg .column-boundary.active')).toHaveCount(2);
+		await group.getByRole('textbox', { name: 'Справа' }).fill('2');
+		await group.getByRole('textbox', { name: 'Перед блоком' }).fill('1,5');
+		await expect(save(page)).toBeEnabled();
+		expect((await position(code)).x).toBeCloseTo(base.x - 2, 1);
+		expect((await position(code)).y).toBeCloseTo(base.y + 1.5, 1);
+		expect(writes).toHaveLength(0);
+		await save(page).click();
+		await expect(save(page)).toBeHidden();
+		const expected = structuredClone(old);
+		const block = allBlocks(expected).find((b) => b.body.type === 'barcode')!;
+		block.print = { band: false, keep_next: false, right_mm: 2, before_mm: 1.5 };
+		expect(writes).toEqual([expected]);
+		await page.reload();
+		expect((await position(code)).x).toBeCloseTo(base.x - 2, 1);
+	});
 
 	test('старая шапка показывает обе колонки и возвращает только отклонённое движение', async ({
 		page,

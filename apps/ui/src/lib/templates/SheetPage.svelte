@@ -4,7 +4,7 @@
 	import type { Template } from '$api/Template';
 	import { ru } from '#lib/i18n/ru.js';
 	import { blockLabel } from './editor.svelte.js';
-	import { blockAt } from './ops.js';
+	import { blockAt, type BlockPath } from './ops.js';
 	import { onDestroy } from 'svelte';
 	import { guideFor, selectedRegions, tableRegion, type SheetGuide } from './sheet-placement.js';
 	import type { Delta } from './sheet-move.js';
@@ -22,6 +22,7 @@
 		onhold,
 		oncancel,
 		guide = null,
+		marginTarget,
 		template,
 		selected = null,
 		alt = ru.templates.page
@@ -38,6 +39,7 @@
 		guide?: SheetGuide | null;
 		template?: Template;
 		selected?: SheetTarget | null;
+		marginTarget?: BlockPath | 'page';
 		alt?: string;
 	} = $props();
 
@@ -46,8 +48,11 @@
 	const regions = $derived(enabled ? sheetRegions(page, template) : []);
 	const highlights = $derived(selectedRegions(page, regions, selected));
 	const guides = $derived(guide ? guideFor(page, guide, template) : []);
+	const boundary = $derived(guide && guides.length ? guide.target.path : marginTarget);
 	const bounds = $derived(
-		template && guide && guides.length ? sheetBounds(template, page, guide.target.path) : []
+		template && boundary
+			? sheetBounds(template, page, boundary === 'page' ? undefined : boundary)
+			: []
 	);
 	const outlines = $derived(
 		guides.length ? guides : highlights.map((r) => ({ rect: r.rect_mm, line: undefined }))
@@ -209,7 +214,7 @@
 				onkeydown={(event) => edit(event, region)}
 			></button>
 		{/each}
-		{#if outlines.length}
+		{#if outlines.length || bounds.length}
 			<svg
 				aria-hidden="true"
 				class:invalid={guide?.invalid}
@@ -225,7 +230,7 @@
 					{#each columns as c, j (j)}
 						<path
 							class="column-boundary"
-							class:active={j === guide?.target.path[1]}
+							class:active={boundary !== 'page' && j === boundary?.[1]}
 							d="M{c.x} {c.y}h{c.width}v{c.height}h{-c.width}Z"
 							vector-effect="non-scaling-stroke"
 						/>

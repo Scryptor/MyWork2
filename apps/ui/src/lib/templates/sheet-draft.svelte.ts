@@ -34,7 +34,7 @@ type BlockEdit = {
 	  }
 );
 
-// Файл заменяет весь лист. В нём может не быть ни одного блока.
+// Для полей страницы и импорта файла не требуется ни одного блока.
 type Operation = {
 	baseVersion: number;
 	version: number;
@@ -42,7 +42,7 @@ type Operation = {
 } & (
 	| BlockEdit
 	| {
-			mode: 'file';
+			mode: 'file' | 'page';
 			path: null;
 			part: null;
 			originPath?: never;
@@ -68,6 +68,7 @@ function freeze<T>(value: T): T {
 export function createSheetDraft(editor: TemplateEditor) {
 	let operation = $state.raw<Operation | null>(null);
 	let starting = $state(false);
+	let previousSave = $state.raw<{ initial: Template } | null>(null);
 	let saving = $state(false);
 	let revision = $state(0);
 	let validatedRevision = $state<number | null>(null);
@@ -95,10 +96,79 @@ export function createSheetDraft(editor: TemplateEditor) {
 		decide('stay');
 		if (operation?.mode === 'terms') operation.contract.dispose();
 		operation = null;
+		previousSave = null;
 		starting = false;
 		conflict = null;
 		invalid.clear();
 		invalidate();
+	}
+
+	function snapshot(template: Template, version: number) {
+		return {
+			baseVersion: version,
+			version,
+			template: freeze(structuredClone(template)),
+			temporaryBand: null
+		};
+	}
+	function snapshotBlock(
+		template: Template,
+		version: number,
+		path: BlockPath,
+		part: SheetPart | null
+	) {
+		const base = snapshot(template, version);
+		const at = Object.freeze([...path]);
+		return { ...base, originPath: at, originBlock: blockAt(base.template, at)!, path: at, part };
+	}
+
+	// Число уже набрано, когда начинается правка. Удерживаем его в общей
+	// операции на время записи предыдущей версии, в том числе при уходе со страницы.
+	function beginMargins(path: BlockPath | null) {
+		if (!current() || !editor.canEdit || starting || saving || operation)
+			return Promise.resolve(false);
+		const initial = editor.template;
+		if (path && !blockAt(initial, path)) return Promise.resolve(false);
+		const part = sameValue(editor.selected, path) ? editor.selectedPart : null;
+		operation = path
+			? { ...snapshotBlock(initial, editor.version, path, part), mode: 'template' }
+			: { ...snapshot(initial, editor.version), mode: 'page', path: null, part: null };
+		previousSave = { initial };
+		invalidate();
+		return finishPreviousSave(false);
+	}
+	async function finishPreviousSave(retry: boolean) {
+		const before = previousSave;
+		if (!before || starting || !current() || !editor.canEdit) return false;
+		starting = true;
+		try {
+			// После отказа в доступе повтор возможен только по явной команде.
+			if (retry) editor.status.autosave.retry();
+			const ready = await editor.flush();
+			if (
+				!current() ||
+				!operation ||
+				previousSave !== before ||
+				!ready ||
+				editor.unsaved ||
+				!editor.canEdit
+			)
+				return false;
+			starting = false;
+			previousSave = null;
+			if (editor.template !== before.initial) {
+				conflict = { mode: 'template', version: editor.version, theirs: editor.template };
+				return false;
+			}
+			if (operation.version !== editor.version)
+				operation = { ...operation, baseVersion: editor.version, version: editor.version };
+			return true;
+		} catch (e) {
+			if (current() && previousSave === before) editor.refuse(e);
+			return false;
+		} finally {
+			if (previousSave === before) starting = false;
+		}
 	}
 
 	async function begin(
@@ -128,29 +198,19 @@ export function createSheetDraft(editor: TemplateEditor) {
 			// Ожидание относится к этой же отменяемой операции.
 			if (waitForInfo && (!(await waitForInfo()) || !ready() || version !== editor.version))
 				return false;
-			const snapshot = freeze(structuredClone(template));
-			const base = {
-				originPath: Object.freeze(at),
-				originBlock: blockAt(snapshot, at)!,
-				temporaryBand: null,
-				path: Object.freeze(at),
-				part,
-				baseVersion: version,
-				version,
-				template: snapshot
-			};
+			const block = snapshotBlock(template, version, at, part);
 			if (group) {
 				const initial = termsValue(group, await getSettings());
 				if (!ready() || version !== editor.version) return false;
 				operation = {
-					...base,
+					...block,
 					mode: 'terms',
 					group,
 					initial,
 					contract: createDocumentTerms(group, initial)
 				};
 			} else {
-				operation = { ...base, mode: 'template' };
+				operation = { ...block, mode: 'template' };
 			}
 			invalidate();
 			starting = false;
@@ -181,10 +241,7 @@ export function createSheetDraft(editor: TemplateEditor) {
 			mode: 'file',
 			path: null,
 			part: null,
-			temporaryBand: null,
-			baseVersion: editor.version,
-			version: editor.version,
-			template: freeze(structuredClone(template))
+			...snapshot(template, editor.version)
 		};
 		invalidate();
 		return true;
@@ -197,7 +254,13 @@ export function createSheetDraft(editor: TemplateEditor) {
 		part?: SheetPart | null,
 		temporaryBand = operation?.temporaryBand ?? null
 	) {
-		if (operation?.mode !== 'template' || !editable() || next.kind !== editor.kind) return;
+		if (!operation || !editable() || next.kind !== editor.kind) return;
+		if (operation.mode === 'page') {
+			operation = { ...operation, template: freeze(structuredClone(next)) };
+			invalidate();
+			return;
+		}
+		if (operation.mode !== 'template') return;
 		operation = {
 			...operation,
 			template: freeze(structuredClone(next)),
@@ -236,6 +299,7 @@ export function createSheetDraft(editor: TemplateEditor) {
 		current() &&
 		editor.canEdit &&
 		operation !== null &&
+		!previousSave &&
 		!saving &&
 		!conflict &&
 		!invalid.size &&
@@ -308,15 +372,15 @@ export function createSheetDraft(editor: TemplateEditor) {
 	async function leave(): Promise<boolean> {
 		if (!current() || question) return false;
 		if (saving) return writing ?? false;
-		if (starting) clear();
+		if (starting && !operation) clear();
 		if (!operation) return true;
-		const before = operation;
+		const before = revision;
 		let prompt!: Question;
 		const answer = await new Promise<Decision>((resolve) => {
 			prompt = { resolve };
 			question = prompt;
 		});
-		if (!current() || operation !== before) return false;
+		if (!current() || revision !== before) return false;
 		if (answer === 'stay') {
 			// Принудительная отмена тоже закрывает вопрос через stay, но меняет
 			// операцию. Отложенный ответ относится только к исходной правке.
@@ -339,7 +403,7 @@ export function createSheetDraft(editor: TemplateEditor) {
 		beforeSessionEnd: leave,
 		unsaved: () => !!operation,
 		flush: async () => {
-			if (starting) clear();
+			if (starting && !operation) clear();
 			return saving ? (writing ?? false) : !operation;
 		},
 		discard
@@ -436,6 +500,12 @@ export function createSheetDraft(editor: TemplateEditor) {
 			return true;
 		},
 		begin,
+		beginPage: () => beginMargins(null),
+		beginMargins,
+		get awaitingSave() {
+			return !!previousSave;
+		},
+		retrySave: () => finishPreviousSave(true),
 		previewFile,
 		stage,
 		stageTerms,

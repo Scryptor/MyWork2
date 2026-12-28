@@ -74,8 +74,8 @@ const denied = new ApiError(403, 'forbidden', 'Нет права', null);
 const invalid = new ApiError(422, 'validation', 'Ошибка', null);
 
 let ed: TemplateEditor;
-function open() {
-	let current = initial;
+function open(template: Template = original) {
+	let current = { ...initial, template };
 	const api = {
 		getTemplate: vi.fn(async () => current),
 		saveTemplate: vi.fn(async (_kind: DocumentKind, template: Template, version: number) => {
@@ -91,8 +91,8 @@ function open() {
 		})
 	};
 	const refreshAccess = vi.fn(async () => {});
-	ed = createTemplateEditor(initial, { api, termsInfo: info, refreshAccess });
-	ed.select([0]);
+	ed = createTemplateEditor(current, { api, termsInfo: info, refreshAccess });
+	ed.select(template.blocks.length ? [0] : 'page');
 	return {
 		api,
 		draft: ed.sheet!,
@@ -826,4 +826,96 @@ it('исходный блок принадлежит одной правке и 
 	expect(draft.originBlock).toEqual(original.blocks[0]);
 	draft.cancel();
 	expect(draft.originBlock).toBeUndefined();
+});
+
+it('поля пустой страницы сохраняются одним шагом после проверки без фиктивного блока', async () => {
+	const empty = { ...original, blocks: [] };
+	const { api, draft } = open(empty);
+	const updated = {
+		...empty,
+		page: { ...empty.page, margins_mm: { ...empty.page.margins_mm, top: 7.5, bottom: 3 } }
+	};
+	expect(await draft.beginPage()).toBe(true);
+	expect(draft.path).toBeNull();
+	draft.stage(updated);
+	await vi.advanceTimersByTimeAsync(1500);
+	expect(draft.template).toEqual(updated);
+	expect(ed.template).toEqual(empty);
+	expect(await draft.confirm()).toBe(false);
+	expect(api.saveTemplate).not.toHaveBeenCalled();
+	draft.cancel();
+	expect(draft.template).toEqual(empty);
+	expect(await draft.beginPage()).toBe(true);
+	draft.stage(updated);
+	draft.validate(draft.revision, true);
+	expect(await draft.confirm()).toBe(true);
+	expect(api.saveTemplate).toHaveBeenCalledExactlyOnceWith(kind, updated, initial.version);
+	expect(ed.selected).toBe('page');
+	ed.undo();
+	expect(ed.template).toEqual(empty);
+});
+
+it('ошибка ввода во время подготовки блокирует подтверждение до исправления', async () => {
+	const { draft } = open();
+	const pending = Promise.withResolvers<boolean>();
+	vi.spyOn(ed, 'flush').mockImplementationOnce(() => pending.promise);
+	const started = draft.beginPage();
+	const field = Symbol();
+	draft.invalidField(field, true);
+	pending.resolve(true);
+	expect(await started).toBe(true);
+	draft.validate(draft.revision, true);
+	expect(draft.canConfirm).toBe(false);
+	draft.invalidField(field, false);
+	expect(draft.canConfirm).toBe(true);
+});
+
+it('после возврата права сохранение предыдущей правки повторяет только явная команда', async () => {
+	const { api, draft, refreshAccess } = open();
+	api.saveTemplate.mockRejectedValueOnce(denied);
+	ed.edit(moved(2), 'typing');
+	const pending = draft.beginMargins([0]);
+	const next = {
+		...moved(2),
+		page: { ...original.page, margins_mm: { ...original.page.margins_mm, top: 8.5 } }
+	};
+	draft.stage(next);
+	expect(await pending).toBe(false);
+	await vi.advanceTimersByTimeAsync(2000);
+	expect(refreshAccess).toHaveBeenCalledOnce();
+	expect(ed.canEdit).toBe(true);
+	expect(api.saveTemplate).toHaveBeenCalledExactlyOnceWith(kind, moved(2), 4);
+	expect(draft.template).toEqual(next);
+	draft.validate(draft.revision, true);
+	expect(draft.canConfirm).toBe(false);
+	expect(await draft.retrySave()).toBe(true);
+	expect(api.saveTemplate).toHaveBeenCalledTimes(2);
+	expect(api.saveTemplate).toHaveBeenLastCalledWith(kind, moved(2), 4);
+	expect(draft.canConfirm).toBe(true);
+	expect(await draft.confirm()).toBe(true);
+	expect(api.saveTemplate).toHaveBeenCalledTimes(3);
+	expect(api.saveTemplate).toHaveBeenLastCalledWith(kind, next, 5);
+});
+
+it('ответ отменённой подготовки полей не включает подтверждение следующего черновика', async () => {
+	const { draft } = open();
+	const first = Promise.withResolvers<boolean>(),
+		second = Promise.withResolvers<boolean>();
+	vi.spyOn(ed, 'flush')
+		.mockImplementationOnce(() => first.promise)
+		.mockImplementationOnce(() => second.promise);
+	const previous = draft.beginPage();
+	draft.stage(moved(3));
+	draft.cancel();
+	const current = draft.beginMargins([0]);
+	draft.stage(moved(5));
+	draft.validate(draft.revision, true);
+	first.resolve(true);
+	expect(await previous).toBe(false);
+	expect(draft.starting).toBe(true);
+	expect(draft.canConfirm).toBe(false);
+	second.resolve(true);
+	expect(await current).toBe(true);
+	expect(draft.template).toEqual(moved(5));
+	expect(draft.canConfirm).toBe(true);
 });

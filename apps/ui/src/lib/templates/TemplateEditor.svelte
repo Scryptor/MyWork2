@@ -5,6 +5,7 @@
 	import { workspaceKeys, shortcutHint } from '#lib/design/workspace-keys.svelte.js';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import LayoutTemplate from '@lucide/svelte/icons/layout-template';
+	import Ruler from '@lucide/svelte/icons/ruler';
 	import PanelLeft from '@lucide/svelte/icons/panel-left';
 	import PanelRight from '@lucide/svelte/icons/panel-right';
 	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
@@ -57,6 +58,7 @@
 	import Switch from '#lib/ui/Switch.svelte';
 	import TermsButtons from './TermsButtons.svelte';
 	import Properties from './Properties.svelte';
+	import SheetMargins from './SheetMargins.svelte';
 	import TemplateFileMenu from './TemplateFileMenu.svelte';
 	import TemplatePreview from './TemplatePreview.svelte';
 	import { toast } from '#lib/ui/toast/toast.svelte.js';
@@ -133,10 +135,10 @@
 	const properties = $derived.by((): TemplateEditor => {
 		const draft = sheet;
 		if (draft?.mode === 'file') return { ...editor, template: draft.template, selectedPart: null };
-		if (!draft?.path || draft.mode !== 'template') return editor;
+		if (draft?.mode !== 'template' && draft?.mode !== 'page') return editor;
 		return {
 			...editor,
-			selected: draft.path,
+			selected: draft.path ?? 'page',
 			selectedPart: draft.selectedPart,
 			template: draft.template,
 			edit: (next, _field, part) => draft.stage(next, undefined, part)
@@ -233,6 +235,14 @@
 	// Диалог, меню или список могут исчезнуть раньше всплытия их же Esc.
 	// Запоминаем владельца при захвате, не меняя горячие клавиши других экранов.
 	let previewPane: HTMLElement;
+	let marginPane = $state<HTMLElement>();
+	let marginsOpen = $state(false);
+	const allowMargins = $derived(!!sheet && sheet.mode !== 'terms' && sheet.mode !== 'file');
+	const showMargins = $derived(marginsOpen && allowMargins);
+	function toggleMargins() {
+		marginsOpen = !marginsOpen;
+		if (marginsOpen && display.narrow) pane = 'preview';
+	}
 	$effect(() => {
 		const owned = new WeakSet<KeyboardEvent>();
 		function capture(e: KeyboardEvent) {
@@ -251,7 +261,9 @@
 			if (
 				isEditableTarget(e.target) &&
 				(!(e.target instanceof Element) ||
-					(!propertyPane.contains(e.target) && !previewPane.contains(e.target)))
+					(!propertyPane.contains(e.target) &&
+						!previewPane.contains(e.target) &&
+						!marginPane?.contains(e.target)))
 			)
 				return;
 			if (fileMenu?.cancelRead()) {
@@ -288,6 +300,11 @@
 	let propertiesOpen = $state(false);
 	const desktop = $derived(!!sheet && !display.narrow);
 	const compact = $derived(!!sheet && display.phone);
+	// Сначала сворачиваем менее частые команды. При ширине 1280 рядом
+	// с выпадающими списками появляется полное боковое меню приложения.
+	const iconReset = $derived(!!sheet && display.value.layoutWidth < 1440);
+	const iconPresets = $derived(!!sheet && display.value.layoutWidth < (desktop ? 1080 : 700));
+	const iconFile = $derived(compact || (desktop && display.value.band === 'md'));
 	const uid = $props.id();
 
 	function showProperties() {
@@ -584,14 +601,39 @@
 				<TemplateFileMenu
 					bind:this={fileMenu}
 					{editor}
-					{compact}
+					compact={iconFile}
 					{orderId}
 					onmisfit={(m) => (misfit = m)}
 				/>
+				{#if sheet}
+					{@const disabled = !allowMargins || !info || !fields}
+					<div class="margin-toggle">
+						{#if compact}
+							<IconButton
+								label={t.sheetMargins}
+								icon={Ruler}
+								variant="secondary"
+								aria-expanded={showMargins}
+								aria-controls={uid + '-margins'}
+								{disabled}
+								onclick={toggleMargins}
+							/>
+						{:else}
+							<Button
+								icon={Ruler}
+								iconEnd={ChevronDown}
+								aria-expanded={showMargins}
+								aria-controls={uid + '-margins'}
+								{disabled}
+								onclick={toggleMargins}>{t.sheetMargins}</Button
+							>
+						{/if}
+					</div>
+				{/if}
 				{#if presetItems.length > 0}
 					<DropdownMenu items={presetItems} label={t.presets}>
 						{#snippet trigger(props)}
-							{#if compact}
+							{#if iconPresets}
 								<IconButton
 									{...props}
 									label={t.presets}
@@ -604,7 +646,7 @@
 						{/snippet}
 					</DropdownMenu>
 				{/if}
-				{#if sheet && display.value.band !== 'xl'}
+				{#if iconReset}
 					<IconButton
 						label={t.reset}
 						icon={RotateCcw}
@@ -646,6 +688,22 @@
 			</Callout>
 		{/if}
 		{#if sheet}
+			<!-- При сворачивании не теряем введённое неверное число и запрет записи. -->
+			<div
+				id={uid + '-margins'}
+				bind:this={marginPane}
+				hidden={!showMargins}
+				inert={locked ||
+					sheet.saving ||
+					sheet.asking ||
+					!!sheet.conflict ||
+					!fields ||
+					(!info && !sheet.active)}
+			>
+				{#if showMargins || (allowMargins && sheet.active)}
+					<SheetMargins {editor} draft={sheet} />
+				{/if}
+			</div>
 			<SheetConfirmation draft={sheet} {orderId} {info} canEdit={editor.canEdit} />
 		{/if}
 		{#if editor.printWarning}
@@ -703,6 +761,7 @@
 				{kind}
 				template={shown}
 				draft={sheet}
+				marginTarget={showMargins ? (sheet?.path ?? editor.selected) : undefined}
 				onmoved={(...args) => blockList.movedOnSheet(...args)}
 				onselect={sheet ? selectRegion : undefined}
 				enabled={!locked && !busy && !!info && !!fields}
@@ -850,6 +909,10 @@
 	.panels {
 		margin-inline-start: auto;
 	}
+	.margin-toggle {
+		display: flex;
+	}
+	.margin-toggle :global([aria-expanded='true']),
 	.panels :global([aria-expanded='true']) {
 		background: var(--accent-soft);
 		border-color: var(--accent);
@@ -865,7 +928,8 @@
 	.compact .head {
 		gap: var(--space-2);
 	}
-	.desktop .actions {
+	.desktop .actions,
+	.compact .actions {
 		gap: var(--space-1-5);
 	}
 	.desktop .pick + .pick {
