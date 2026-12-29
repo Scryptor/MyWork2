@@ -127,14 +127,20 @@ export function sizeText(width: number, height: number) {
 }
 const spacing = (p: LabelProfile) =>
 	p.q_gap ? 'зазор ' + formatMm(p.q_gap) + ' мм' : 'без зазора';
+export function mediumName(width: number, height: number, mode: LabelMode) {
+	return sizeText(width, height) + ' · ' + (mode === 'D' ? 'термо' : 'риббон');
+}
+export function profileName(p: LabelProfile) {
+	return mediumName(p.width_mm, p.height_mm, p.mode) + ' · ' + spacing(p);
+}
 export function rollDetails(p: LabelProfile) {
 	return sizeText(p.width_mm, p.height_mm) + ' · ' + spacing(p);
 }
 export function rollTitle(p: LabelProfile) {
 	const dimensions = sizeText(p.width_mm, p.height_mm);
-	return p.name.includes(dimensions)
-		? p.name + ' · ' + spacing(p)
-		: p.name + ' · ' + rollDetails(p);
+	if (!p.name.includes(dimensions)) return p.name + ' · ' + rollDetails(p);
+	const suffix = ' · ' + spacing(p);
+	return p.name.endsWith(suffix) ? p.name : p.name + suffix;
 }
 export const pitch = (p: LabelProfile) => Math.round((p.height_mm + p.q_gap) * 1000) / 1000;
 
@@ -158,7 +164,7 @@ export function newRoll(
 		return null;
 	return {
 		id: 'roll-' + width + 'x' + height + '-' + gap + '-' + mode + '-' + dpi,
-		name: sizeText(width, height) + ' · ' + (mode === 'D' ? 'термо' : 'риббон'),
+		name: mediumName(width, height, mode),
 		width_mm: width,
 		height_mm: height,
 		q_length: Math.round(height),

@@ -346,3 +346,54 @@ async fn labels_import_of_conflicting_profile_is_idempotent() {
         assert!(review.rolls[0].duplicate);
     }
 }
+
+#[tokio::test]
+async fn labels_import_and_save_reject_a_shifted_barcode_just_like_preview() {
+    for t in cores().await {
+        let a = admin();
+        let core = t.core;
+        core.enable_labels(&a, true).await.unwrap();
+        let mut edit = template(true);
+        edit.spec = LabelSpec::new("barcode", json!({"kind":"code128","data":"0042"}));
+        edit.profile.x_shift = -200;
+        let preview = core
+            .preview_label(
+                &a,
+                LabelRequest {
+                    printer: None,
+                    profile: edit.profile.clone(),
+                    copies: 1,
+                    source: LabelSource::Form {
+                        spec: edit.spec.clone(),
+                    },
+                },
+            )
+            .await
+            .unwrap();
+        let reason = "После сдвига";
+        assert!(
+            preview.blockers.iter().any(|v| v.contains(reason)),
+            "{:?}",
+            preview.blockers
+        );
+        let incoming = LabelImportInput {
+            profiles: json!({"58x40-d":edit.profile}),
+            presets: json!([{"name":edit.name,"template":"barcode","profile":"58x40-d","values":edit.spec.values}]),
+            images: Default::default(),
+        };
+        let review = core.inspect_label_import(&a, incoming).await.unwrap();
+        let item = &review.templates[0];
+        let blocked = matches!(core.save_label_template(&a, edit.clone()).await, Err(CoreError::InUse(v)) if v.contains(reason));
+        assert_eq!(
+            (
+                item.issue.contains(reason),
+                item.template.is_none(),
+                blocked,
+                core.label_templates(&a).await.unwrap().len()
+            ),
+            (true, true, true, 0)
+        );
+        edit.profile.x_shift = 0;
+        core.save_label_template(&a, edit).await.unwrap();
+    }
+}

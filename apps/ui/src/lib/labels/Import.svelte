@@ -23,7 +23,8 @@
 		tokenFor
 	} from './import.js';
 	import { Station, failure } from './printers.svelte.js';
-	import { rollDetails } from './rolls.js';
+	import { pitch, rollDetails } from './rolls.js';
+	import { formatMm } from '#lib/print/settings.svelte.js';
 	import IconPicker from './IconPicker.svelte';
 	import ImageField from './ImageField.svelte';
 	import Stage from './Stage.svelte';
@@ -263,7 +264,8 @@
 									{rollDetails(p)} · {p.dpi} dpi · {p.mode === 'T' ? 'С риббоном' : 'Прямая печать'}
 								</div>
 								<div>
-									Шаг {p.q_length} мм, зазор {p.q_gap} мм. Окно {p.window_mm} мм, сдвиг {p.x_shift} /
+									Шаг подачи {formatMm(pitch(p))} мм. Длина в команде {p.q_length} мм. Окно {p.window_mm}
+									мм, сдвиг {p.x_shift} /
 									{p.y_shift} точек.
 								</div>
 								{#if p.notes}<div class="lbl-muted">{p.notes}</div>{/if}

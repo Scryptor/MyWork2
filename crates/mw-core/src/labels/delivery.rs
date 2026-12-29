@@ -155,7 +155,9 @@ impl Core {
                 .labels
                 .with(|m| m.jobs.get(&j.id).and_then(|d| d.claim.as_ref()) == Some(&claim.nonce))
         {
-            return Err(CoreError::Unauthenticated);
+            // Секрет рабочего места уже проверен executor(). Устаревшая выдача
+            // относится только к этому заданию и не отзывает сам принтер.
+            return Err(invalid(RECHECK));
         }
         Ok(())
     }

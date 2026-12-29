@@ -126,3 +126,55 @@ it('замена параметров в форме калибровки не д
 		false
 	);
 });
+
+it('ручное изменение вырубки сбрасывает старую калибровку и не мешает задать новые поправки', async () => {
+	const initial = {
+		...newRoll(58, 40, 2, 'D', 300)!,
+		x_shift: -12,
+		y_shift: 4,
+		window_mm: 60,
+		calibrated: 'Калибровка 58 × 40'
+	};
+	const onapply = vi.fn();
+	render(Profile, { initial, profiles: [initial], onapply, ondone: vi.fn() });
+	const change = (name: string, value: string) =>
+		fireEvent.input(screen.getByLabelText(name), { target: { value } });
+	await change('Ширина, мм', '43');
+	await change('Высота, мм', '15');
+	expect(screen.getByLabelText('Окно печати, мм')).toHaveValue('43');
+	expect(screen.getByLabelText('Длина в команде, мм')).toHaveValue('15');
+	expect(screen.getByLabelText('Сдвиг X, точек')).toHaveValue('0');
+	expect(screen.getByLabelText('Сдвиг Y, точек')).toHaveValue('0');
+	expect(screen.queryByText('Калибровка 58 × 40')).toBeNull();
+	await change('Сдвиг X, точек', '5');
+	await change('Окно печати, мм', '45');
+	await fireEvent.click(screen.getByRole('button', { name: 'Применить рулон' }));
+	expect(onapply).toHaveBeenCalledWith(
+		expect.objectContaining({
+			name: expect.stringContaining('43 × 15'),
+			width_mm: 43,
+			height_mm: 15,
+			q_length: 15,
+			q_gap: 2,
+			x_shift: 5,
+			y_shift: 0,
+			window_mm: 45,
+			calibrated: ''
+		}),
+		false
+	);
+});
+
+it('название нового профиля различает одинаковые размеры с разным зазором и бережёт своё имя', async () => {
+	const initial = newRoll(58, 40, 2, 'D', 300)!;
+	render(Profile, { initial, profiles: [initial], ondone: vi.fn() });
+	await pickStock();
+	const name = screen.getByLabelText('Название рулона');
+	const gap = screen.getByLabelText('Зазор, мм');
+	expect(name).toHaveValue('100 × 150 мм · термо · зазор 3 мм');
+	await fireEvent.input(gap, { target: { value: '0' } });
+	expect(name).toHaveValue('100 × 150 мм · термо · без зазора');
+	await fireEvent.input(name, { target: { value: 'Лента мастерской' } });
+	await fireEvent.input(gap, { target: { value: '2' } });
+	expect(name).toHaveValue('Лента мастерской');
+});

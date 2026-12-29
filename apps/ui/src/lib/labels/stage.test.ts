@@ -68,7 +68,8 @@ it('повтор клавиши не печатает, второе нажати
 	station.dispose();
 });
 it('шкаф даёт одну копию каждой выбранной ячейки, количество копий наклеек заказов не влияет', async () => {
-	vi.spyOn(api, 'labelPrinters').mockResolvedValue([printer]);
+	const tall = { ...paper, height_mm: 100 };
+	vi.spyOn(api, 'labelPrinters').mockResolvedValue([{ ...printer, profile: tall }]);
 	const pages = vi.spyOn(api, 'previewLabel').mockResolvedValue({
 		width: 58,
 		height: 40,
@@ -90,6 +91,8 @@ it('шкаф даёт одну копию каждой выбранной яче
 		station,
 		initialCopies: 5
 	});
+	const area = form.container.querySelector<HTMLElement>('.paper')!;
+	expect(Number(area.style.getPropertyValue('--aspect'))).toBeCloseTo(100 / 58);
 	await waitFor(() => expect(pages).toHaveBeenCalled());
 	expect(pages.mock.calls[0]?.[0]).toMatchObject({ source: { pages: '1,3' }, copies: 1 });
 	expect(screen.queryByText('Копий')).toBeNull();

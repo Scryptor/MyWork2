@@ -317,6 +317,59 @@ async fn label_queue_produces_selected_native_pages_and_stops_on_roll_or_order_c
         let preview = c.preview_label(&a, r.clone()).await.unwrap();
         assert_eq!(preview.total, 2);
         assert_eq!((preview.width, preview.height), (685, 472));
+        let item = c
+            .create_stock_item(
+                &a,
+                NewStockItem {
+                    name: "Деталь".into(),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        let mut formats = vec![];
+        for portrait in [false, true] {
+            for source in [
+                LabelSource::Orders {
+                    order_ids: vec![order.id],
+                    pages: String::new(),
+                    portrait,
+                },
+                LabelSource::Cells {
+                    rack_id: rack.id,
+                    shelf: Some(1),
+                    cell: Some(1),
+                    pages: String::new(),
+                    portrait,
+                },
+                LabelSource::Stock {
+                    item_id: item.id,
+                    place: None,
+                    price: None,
+                    portrait,
+                },
+            ] {
+                let mut tall = r.clone();
+                tall.printer = None;
+                tall.profile.height_mm = 100.;
+                tall.profile.q_length = 100;
+                tall.source = source;
+                let page = c.preview_label(&a, tall).await.unwrap();
+                assert!(page.blockers.is_empty(), "{:?}", page.blockers);
+                formats.push((page.width, page.height));
+            }
+        }
+        assert_eq!(
+            formats,
+            [
+                (1181, 685),
+                (1181, 685),
+                (1181, 685),
+                (685, 1181),
+                (685, 1181),
+                (685, 1181)
+            ]
+        );
         assert!(preview.blockers.is_empty(), "{:?}", preview.blockers);
         c.submit_label(&a, submission(&preview)).await.unwrap();
         let work = c.reserve_label_job(&key).await.unwrap().unwrap();
@@ -369,7 +422,17 @@ async fn label_queue_blocks_until_author_confirms_and_never_resumes_after_restar
         c.label_heartbeat(&key, LabelDeviceState::Ready)
             .await
             .unwrap();
-        assert!(c.start_label_job(&key, &work.claim).await.is_err());
+        // Разрешение задания истекло, сама привязка остаётся действительной.
+        assert!(matches!(
+            c.start_label_job(&key, &work.claim).await,
+            Err(CoreError::InUse(_))
+        ));
+        assert!(matches!(
+            c.finish_label_job(&key, &work.claim, LabelOutcome::Complete)
+                .await,
+            Err(CoreError::InUse(_))
+        ));
+        assert!(c.label_executor_enabled(&key).await.unwrap());
         assert!(c.reserve_label_job(&key).await.unwrap().is_none());
         assert_eq!(c.label_history(&a).await.unwrap()[0].status, "cancelled");
     }

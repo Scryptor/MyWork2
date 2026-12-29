@@ -54,12 +54,12 @@ impl Local {
         Ok(Self { client, base })
     }
 
-    async fn request<T: DeserializeOwned>(
+    async fn send(
         &self,
         auth: Credential<'_>,
         path: &'static str,
         data: Option<Vec<u8>>,
-    ) -> Result<T> {
+    ) -> Result<reqwest::Response> {
         let mut url = self.base.clone();
         url.set_path(&format!("/api/v1/{path}"));
         let mut req = if let Some(body) = data {
@@ -80,10 +80,49 @@ impl Local {
                 req = req.header(header::AUTHORIZATION, header);
             }
         }
-        let mut response = req.send().await.map_err(|_| UNAVAILABLE)?;
+        req.send().await.map_err(|_| UNAVAILABLE.into())
+    }
+
+    /// Разрешение конкретной передачи не является ключом подключения.
+    /// Старый сервер также мог вернуть 401 для отменённого задания.
+    pub async fn claim(
+        &self,
+        key: &str,
+        claim: &LabelClaim,
+        result: Option<LabelOutcome>,
+    ) -> Result<bool> {
+        let (path, body) = match result {
+            None => ("labels/executor/start", serde_json::to_vec(claim)),
+            Some(outcome) => (
+                "labels/executor/finish",
+                serde_json::to_vec(&json!({"claim":claim,"outcome":outcome})),
+            ),
+        };
+        let response = self
+            .send(
+                Credential::Executor(key),
+                path,
+                Some(body.map_err(|_| INVALID)?),
+            )
+            .await?;
+        match response.status() {
+            StatusCode::NO_CONTENT => Ok(true),
+            StatusCode::CONFLICT | StatusCode::NOT_FOUND | StatusCode::UNAUTHORIZED => Ok(false),
+            _ => Err(UNAVAILABLE.into()),
+        }
+    }
+
+    async fn request<T: DeserializeOwned>(
+        &self,
+        auth: Credential<'_>,
+        path: &'static str,
+        data: Option<Vec<u8>>,
+    ) -> Result<T> {
+        let executor = matches!(auth, Credential::Executor(_));
+        let mut response = self.send(auth, path, data).await?;
         let status = response.status();
         if status == StatusCode::UNAUTHORIZED {
-            return Err(if matches!(auth, Credential::Executor(_)) {
+            return Err(if executor {
                 REVOKED
             } else {
                 "Войдите в программу"

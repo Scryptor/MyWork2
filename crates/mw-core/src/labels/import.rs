@@ -181,7 +181,6 @@ impl Core {
         {
             known.insert(normalize_search(&t.name), (t.spec, t.profile));
         }
-        let today = self.now().date();
         for raw in presets {
             let name = raw["name"].as_str().unwrap_or_default().trim().to_owned();
             let mut row = LabelImportRow {
@@ -200,15 +199,7 @@ impl Core {
                         invalid("Профиль не найден. Добавьте settings.json или выберите рулон")
                     })?
                     .clone();
-                let source = spec.clone();
-                let p = self
-                    .render_gate
-                    .run(move || mw_thermal::prepare(&source, today))
-                    .await?
-                    .map_err(invalid)?;
-                for id in p.image_ids() {
-                    self.label_image_bytes(actor, &id).await?;
-                }
+                let p = self.check_label_template(actor, &spec, &profile).await?;
                 if spec.template == "serial"
                     && let Some(code) = &p.pages[0].code
                 {

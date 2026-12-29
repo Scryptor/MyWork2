@@ -73,6 +73,42 @@ impl Core {
             .collect()
     }
 
+    /// Импорт и сохранение проверяют все страницы с теми же поправками, что и предпросмотр.
+    /// Растры проверяем по одному, без добавления в очередь и кеш предпросмотра.
+    pub(super) async fn check_label_template(
+        &self,
+        actor: &Actor,
+        spec: &LabelSpec,
+        profile: &LabelProfile,
+    ) -> Result<mw_thermal::Prepared> {
+        if spec.template == "probe" {
+            return Err(invalid("Проба доступна в настройках принтера"));
+        }
+        let today = self.now().date();
+        let spec = spec.clone();
+        let prepared = self
+            .render_gate
+            .run(move || mw_thermal::prepare(&spec, today))
+            .await?
+            .map_err(invalid)?;
+        mw_thermal::check_batch(prepared.pages.len(), 1, profile).map_err(invalid)?;
+        let images = self.label_images(actor, &prepared.image_ids()).await?;
+        let profile = profile.clone();
+        self.render_gate
+            .run(move || {
+                for i in 0..prepared.pages.len() {
+                    let mut r = prepared.render(&profile, i, &images)?;
+                    render::checked_bitmap(&profile, &mut r)?;
+                    if let Some(w) = r.warnings.first() {
+                        return Err(format!("Этикетка №{} — {w}", i + 1));
+                    }
+                }
+                Ok::<_, String>(prepared)
+            })
+            .await?
+            .map_err(invalid)
+    }
+
     pub async fn save_label_template(
         &self,
         actor: &Actor,
@@ -84,32 +120,10 @@ impl Core {
         if name.is_empty() || name.chars().count() > 120 {
             return Err(invalid("Укажите имя макета до 120 знаков"));
         }
-        if input.spec.template == "probe" {
-            return Err(invalid("Проба доступна в настройках принтера"));
-        }
-        let today = self.now().date();
-        let spec = input.spec.clone();
-        let prepared = self
-            .render_gate
-            .run(move || mw_thermal::prepare(&spec, today))
+        let ids = self
+            .check_label_template(actor, &input.spec, &input.profile)
             .await?
-            .map_err(invalid)?;
-        let ids = prepared.image_ids();
-        let images = self.label_images(actor, &ids).await?;
-        let profile = input.profile.clone();
-        self.render_gate
-            .run(move || {
-                mw_thermal::check_batch(prepared.pages.len(), 1, &profile)?;
-                for i in 0..prepared.pages.len() {
-                    let r = prepared.render(&profile, i, &images)?;
-                    if let Some(w) = r.warnings.first() {
-                        return Err(w.clone());
-                    }
-                }
-                Ok::<_, String>(())
-            })
-            .await?
-            .map_err(invalid)?;
+            .image_ids();
         let (tx, actor) = self.label_write(actor, permissions).await?;
         let owner_id = if input.shared { -1 } else { owner(&actor) };
         let key = format!("{owner_id}:{}", normalize_search(name));

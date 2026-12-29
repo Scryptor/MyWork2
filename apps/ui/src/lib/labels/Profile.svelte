@@ -1,6 +1,6 @@
 <script lang="ts">
 	import RollPicker from './RollPicker.svelte';
-	import { modes, rollTitle, pitch, sizeText } from './rolls.js';
+	import { modes, rollTitle, mediumName, profileName, pitch, newRoll } from './rolls.js';
 	import { formatMm } from '#lib/print/settings.svelte.js';
 	import { untrack } from 'svelte';
 	import type { LabelProfile } from '$api/LabelProfile';
@@ -55,23 +55,59 @@
 		['darkness', 'Плотность', 0, 19],
 		['speed', 'Скорость', 2, 4]
 	] as const;
-	let revision = $state(0);
-	let suggested = '';
+	let profileRevision = $state(0);
+	let geometryRevision = $state(0);
+	let basis = untrack(() => ({ ...initial }));
+	function suggestedName(p: LabelProfile) {
+		return p.name === mediumName(p.width_mm, p.height_mm, p.mode) || p.name === profileName(p)
+			? p.name
+			: '';
+	}
+	let suggested = untrack(() => suggestedName(initial));
+	function controlsGeometry(key: (typeof fields)[number][0]) {
+		return key === 'width_mm' || key === 'height_mm' || key === 'q_gap';
+	}
+	function resetGeometry() {
+		const { width_mm, height_mm, q_gap, mode, dpi } = profile;
+		const fresh = newRoll(width_mm, height_mm, q_gap, mode, dpi);
+		if (
+			!fresh ||
+			(width_mm === basis.width_mm &&
+				height_mm === basis.height_mm &&
+				q_gap === basis.q_gap &&
+				mode === basis.mode &&
+				dpi === basis.dpi)
+		)
+			return;
+		base = null;
+		basis = fresh;
+		if (!profile.name.trim() || profile.name === suggested) {
+			suggested = onapply ? fresh.name : profileName(fresh);
+			profile.name = suggested;
+		}
+		if (onapply) profile.id = fresh.id;
+		profile.window_mm = fresh.window_mm;
+		profile.q_length = fresh.q_length;
+		profile.x_shift = profile.y_shift = 0;
+		profile.calibrated = '';
+		geometryRevision++;
+	}
+	function change(key: (typeof fields)[number][0], v: number | null) {
+		profile[key] = v ?? NaN;
+		if (controlsGeometry(key)) resetGeometry();
+		else if (v !== null) profile.calibrated = '';
+	}
 	function fill(p: LabelProfile) {
-		revision++;
+		profileRevision++;
+		basis = { ...p };
 		error = '';
 		if (onapply) {
+			suggested = suggestedName(p);
 			profile = { ...p };
 			return;
 		}
 		const name = profile.name.trim() && profile.name !== suggested ? profile.name : '';
-		suggested =
-			sizeText(p.width_mm, p.height_mm) +
-			' · ' +
-			(p.mode === 'D' ? 'термо' : 'риббон') +
-			' · ' +
-			p.q_gap +
-			' мм';
+		suggested = profileName(p);
 		profile = { ...p, id: profile.id, name: name || suggested };
 	}
 	const valid = $derived(
@@ -144,7 +180,10 @@
 			bind:value={
 				() => profile.mode,
 				(v) => {
-					if (v) profile.mode = v;
+					if (v) {
+						profile.mode = v;
+						resetGeometry();
+					}
 				}
 			}
 		/>
@@ -154,21 +193,24 @@
 			bind:value={
 				() => profile.dpi,
 				(v) => {
-					if (v) profile.dpi = v;
+					if (v) {
+						profile.dpi = v;
+						resetGeometry();
+					}
 				}
 			}
 		/>
 	</div>
-	{#key revision}
+	{#key profileRevision}
 		<div class="lbl-grid">
-			{#each fields as [k, label, min, max, integer] (k)}
+			{#each fields as [k, label, min, max, integer] (controlsGeometry(k) ? k : k + geometryRevision)}
 				<NumberField
 					{label}
 					{min}
 					{max}
 					{integer}
 					value={profile[k]}
-					onchange={(v) => (profile[k] = v ?? NaN)}
+					onchange={(v) => change(k, v)}
 				/>
 			{/each}
 			{#each optional as [k, label, min, max] (k)}

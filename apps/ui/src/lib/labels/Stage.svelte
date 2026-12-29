@@ -15,6 +15,7 @@
 	import Raster from './Raster.svelte';
 	import Receipt from './Receipt.svelte';
 	import { Preview } from './preview.svelte.js';
+	import { paperSize } from './forms.js';
 	import { sendSnapshot, failure, type Station } from './printers.svelte.js';
 	import { rollDetails } from './rolls.js';
 
@@ -57,9 +58,13 @@
 	let sentKey = $state('');
 	let live = true;
 	const probe = $derived(source.kind === 'form' && source.spec.template === 'probe');
-	const portrait = $derived(
-		source.kind === 'form' ? source.spec.values.orientation === 'portrait' : source.portrait
-	);
+	const layoutSize = $derived.by(() => {
+		if (source.kind !== 'form') return paperSize(station.paper, source.portrait);
+		const orientation = source.spec.values.orientation;
+		return orientation === 'landscape' || orientation === 'portrait'
+			? paperSize(station.paper, orientation === 'portrait')
+			: { width: station.paper.width_mm, height: station.paper.height_mm };
+	});
 	const key = $derived(
 		JSON.stringify({
 			source,
@@ -69,11 +74,7 @@
 		} satisfies LabelRequest)
 	);
 	const aspect = $derived(
-		view.page
-			? view.page.width / view.page.height
-			: portrait
-				? station.paper.height_mm / station.paper.width_mm
-				: station.paper.width_mm / station.paper.height_mm
+		view.page ? view.page.width / view.page.height : layoutSize.width / layoutSize.height
 	);
 	const current = $derived(previewKey === key && !invalid && !issue && !disabled);
 	const canPrint = $derived(

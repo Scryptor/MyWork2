@@ -219,12 +219,9 @@ impl Worker {
 
     async fn finish(&self, claim: &LabelClaim, outcome: LabelOutcome) -> Result<()> {
         self.api
-            .post(
-                &self.binding.secret,
-                "labels/executor/finish",
-                json!({"claim":claim,"outcome":outcome}),
-            )
-            .await
+            .claim(&self.binding.secret, claim, Some(outcome))
+            .await?;
+        Ok(())
     }
 
     // Пока принтер занят, сообщаем серверу о связи, не посылая новых команд принтеру.
@@ -265,9 +262,9 @@ impl Worker {
         if self.stop.is_cancelled() {
             return Err(STOPPED.into());
         }
-        self.api
-            .post::<()>(&self.binding.secret, "labels/executor/start", &claim)
-            .await?;
+        if !self.api.claim(&self.binding.secret, &claim, None).await? {
+            return Ok(());
+        }
         let outcome = self
             .monitor(self.io(move |device| Ok(transmit(device, &work, &pages))))
             .await
@@ -278,16 +275,18 @@ impl Worker {
         self.finish(&claim, outcome).await
     }
 
+    async fn enabled(&self) -> Result<bool> {
+        self.api
+            .post(&self.binding.secret, "labels/executor/enabled", ())
+            .await
+    }
+
     pub async fn tick(&self) -> Result<()> {
         let _guard = self.gate.lock().await;
         if self.stop.is_cancelled() {
             return Err(STOPPED.into());
         }
-        let enabled: bool = self
-            .api
-            .post(&self.binding.secret, "labels/executor/enabled", ())
-            .await?;
-        if !enabled {
+        if !self.enabled().await? {
             self.release().await;
             return Ok(());
         }
@@ -370,8 +369,13 @@ impl Worker {
             let delay = match self.tick().await {
                 Ok(()) => Duration::from_millis(1600),
                 Err(e) if e == REVOKED => {
-                    revoked = true;
-                    break;
+                    // Стирать ключ из системного хранилища можно только после
+                    // независимого отказа сервера на проверку самого подключения.
+                    if self.enabled().await.is_err_and(|reason| reason == REVOKED) {
+                        revoked = true;
+                        break;
+                    }
+                    Duration::from_secs(5)
                 }
                 Err(_) => {
                     self.release().await;

@@ -115,6 +115,24 @@ pub(super) struct Snapshot {
     warnings: Vec<String>,
 }
 
+pub(super) fn checked_bitmap(
+    profile: &LabelProfile,
+    rendered: &mut RenderedLabel,
+) -> mw_thermal::Result<Bitmap> {
+    let bitmap = mw_thermal::raster(profile, &rendered.image, rendered.rotated)?;
+    if bitmap.clipped {
+        rendered
+            .warnings
+            .push("После сдвига макет выходит за край. Проверьте поля и калибровку".into());
+    }
+    if bitmap.data.iter().all(|b| *b == 0) {
+        rendered
+            .warnings
+            .push("На этикетке нет печатных точек".into());
+    }
+    Ok(bitmap)
+}
+
 impl Snapshot {
     fn new(actor: &Actor, request: LabelRequest, stamp: String) -> Result<Self> {
         let size = encode(&request)?.len() + 1024;
@@ -132,17 +150,9 @@ impl Snapshot {
             warnings: vec![],
         })
     }
-    fn add(&mut self, rendered: RenderedLabel) -> Result<()> {
-        let bitmap = mw_thermal::raster(&self.request.profile, &rendered.image, rendered.rotated)
-            .map_err(invalid)?;
-        let mut issues = rendered.warnings;
-        if bitmap.clipped {
-            issues.push("После сдвига макет выходит за край. Проверьте поля и калибровку".into());
-        }
-        if bitmap.data.iter().all(|b| *b == 0) {
-            issues.push("На этикетке нет печатных точек".into());
-        }
-        for issue in issues {
+    fn add(&mut self, mut rendered: RenderedLabel) -> Result<()> {
+        let bitmap = checked_bitmap(&self.request.profile, &mut rendered).map_err(invalid)?;
+        for issue in rendered.warnings {
             if self.blockers.len() < 12 {
                 self.blockers
                     .push(format!("Этикетка №{} — {issue}", self.frames.len() + 1));
@@ -258,7 +268,7 @@ fn selected(pages: &str) -> Result<Option<PageSelection>> {
 
 fn options(profile: &LabelProfile, portrait: bool) -> (RenderOptions, DocumentOutput, bool) {
     let (w, h) = (profile.width_mm as f32, profile.height_mm as f32);
-    let rotated = portrait && w > h;
+    let rotated = if portrait { w > h } else { w < h };
     let dpi = u32::from(profile.dpi);
     (
         RenderOptions {
@@ -361,7 +371,7 @@ impl Core {
                 let spec = LabelSpec::new(
                     "barcode",
                     json!({"kind":"code128","data":item_id.to_string(),"caption":fields.join("\n"),
-                    "orientation":if portrait{"portrait"}else{"native"}}),
+                    "orientation":if portrait{"portrait"}else{"landscape"}}),
                 );
                 return self.form_snapshot(actor, s, spec).await;
             }

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { sizes, sizesFor, newRoll, pitch, rollDetails } from './rolls.js';
+import { sizes, sizesFor, newRoll, pitch, rollDetails, rollTitle } from './rolls.js';
 
 describe('Рулоны для шаблонов', () => {
 	it('в каталоге есть маленькие, складские и почтовые этикетки без повторов и неподдерживаемых размеров', () => {
@@ -66,6 +66,9 @@ describe('Рулоны для шаблонов', () => {
 		});
 		expect(rollDetails(p)).toBe('58 × 40 мм · зазор 3 мм');
 		expect(pitch(p)).toBe(43);
+		const title = '58 × 40 мм · термо · зазор 3 мм';
+		expect(rollTitle(p)).toBe(title);
+		expect(rollTitle({ ...p, name: title })).toBe(title);
 		const q = newRoll(58, 40, 2, 'D', 300)!;
 		expect(pitch(q)).toBe(42);
 		expect(q.id).not.toBe(p.id);

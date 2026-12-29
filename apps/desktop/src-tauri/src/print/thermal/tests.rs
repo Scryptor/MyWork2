@@ -126,7 +126,50 @@ async fn thermal_shared_emulator_runs_the_real_api_and_stops_after_revocation() 
             .with_attachments_dir(dir.path().to_path_buf());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
-        let app = mw_api::router(core.clone(), mw_api::ApiConfig::for_listen_addr(addr));
+        // На границе HTTP меняем состояние уже после reserve и до start.
+        enum Change {
+            Cancel(i64),
+            Edit(VersionedId),
+        }
+        let change = Arc::new(std::sync::Mutex::new(None));
+        let on_start = change.clone();
+        let server_core = core.clone();
+        let app = mw_api::router(core.clone(), mw_api::ApiConfig::for_listen_addr(addr)).layer(
+            axum::middleware::from_fn(
+                move |req: axum::extract::Request, next: axum::middleware::Next| {
+                    let c = server_core.clone();
+                    let action = req
+                        .uri()
+                        .path()
+                        .ends_with("/executor/start")
+                        .then(|| crate::locked(&on_start).take())
+                        .flatten();
+                    async move {
+                        let author = Actor::unrestricted("Без входа");
+                        match action {
+                            Some(Change::Cancel(id)) => {
+                                c.cancel_label_job(&author, id, "").await.unwrap();
+                            }
+                            Some(Change::Edit(order)) => {
+                                c.update_order(
+                                    &author,
+                                    order.id,
+                                    order.version,
+                                    mw_core::OrderPatch {
+                                        model: Some("Плата B".into()),
+                                        ..Default::default()
+                                    },
+                                )
+                                .await
+                                .unwrap();
+                            }
+                            None => {}
+                        }
+                        next.run(req).await
+                    }
+                },
+            ),
+        );
         let serving = tokio::spawn(async move {
             axum::serve(
                 listener,
@@ -217,6 +260,75 @@ async fn thermal_shared_emulator_runs_the_real_api_and_stops_after_revocation() 
             };
             r.copies = 1;
         }
+        let order = core
+            .create_order(
+                &a,
+                mw_core::NewOrder {
+                    client: mw_core::ClientRef::New(mw_core::NewClient {
+                        full_name: "Учебная мастерская".into(),
+                        phones: vec![mw_core::ClientPhone {
+                            phone: "79001111111".into(),
+                            ..Default::default()
+                        }],
+                        ..Default::default()
+                    }),
+                    device_type: "Блок".into(),
+                    brand: "Тест".into(),
+                    model: "Плата A".into(),
+                    malfunction: "Не включается".into(),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        let mut results = Vec::new();
+        for i in 0..2 {
+            let mut ids = vec![];
+            for j in 0..2 {
+                r.source = if j == 0 {
+                    LabelSource::Orders {
+                        order_ids: vec![order.id],
+                        pages: String::new(),
+                        portrait: false,
+                    }
+                } else {
+                    LabelSource::Form {
+                        spec: LabelSpec::new("text", json!({"text":"Следующее задание"})),
+                    }
+                };
+                let page = core.preview_label(&a, r.clone()).await.unwrap();
+                let job = core
+                    .submit_label(
+                        &a,
+                        LabelSubmission {
+                            token: page.token,
+                            request_key: format!("queued-{i}-{j}"),
+                            proof: None,
+                        },
+                    )
+                    .await
+                    .unwrap();
+                ids.push(job.id);
+            }
+            *crate::locked(&change) = Some(if i == 0 {
+                Change::Cancel(ids[0])
+            } else {
+                Change::Edit(VersionedId {
+                    id: order.id,
+                    version: order.version,
+                })
+            });
+            results.push(worker.tick().await);
+            assert_eq!(worker.emulated_counts(), Some((4 + i, 9 + i)));
+            let q = core.label_queue(&a, p.id).await.unwrap();
+            assert_eq!(q.len(), 1);
+            assert_eq!(q[0].id, ids[1]);
+            worker.tick().await.unwrap();
+            assert_eq!(worker.emulated_counts(), Some((5 + i, 10 + i)));
+            assert!(core.label_queue(&a, p.id).await.unwrap().is_empty());
+        }
+        // Ошибки tick выключают всё рабочее место в run, отказ от одной этикетки локален.
+        assert_eq!(results, vec![Ok(()), Ok(())]);
         let roll = LabelProfile::small();
         let ticket = core
             .label_service_ticket(
@@ -240,6 +352,11 @@ async fn thermal_shared_emulator_runs_the_real_api_and_stops_after_revocation() 
         };
         core.revoke_label_executor(&a, changed).await.unwrap();
         assert!(worker.tick().await.is_err());
+        assert!(
+            tokio::time::timeout(Duration::from_secs(5), worker.run())
+                .await
+                .unwrap()
+        );
         worker.close().await;
         assert!(worker.emulated_counts().is_none());
         serving.abort();

@@ -439,6 +439,17 @@ test.describe('перенос', () => {
 			await request.get(path + 'icons?query=soic8&offset=0&limit=3')
 		);
 		const buffer = Buffer.from(icons.find((i) => i.id === 'fx:soic8')!.png, 'base64');
+		const { profiles } = await ok<LabelCatalog>(await request.get(path + 'catalog'));
+		const roll = {
+			...profiles.find((p) => p.id === '43x15')!,
+			name: 'Рулон из мастерской',
+			q_gap: 4
+		};
+		await dialog.getByLabel('Рулоны · settings.json').setInputFiles({
+			name: 'settings.json',
+			buffer: Buffer.from(JSON.stringify({ profiles: { '43x15': roll } })),
+			mimeType: 'application/json'
+		});
 		await dialog.getByLabel('Шаблоны · presets.json').setInputFiles({
 			name: 'presets.json',
 			buffer: Buffer.from(JSON.stringify(data)),
@@ -455,6 +466,10 @@ test.describe('перенос', () => {
 		await expect(mark).toBeEnabled();
 		const preview = dialog.getByRole('region', { name: 'Предпросмотр этикетки' });
 		await expect(preview.getByText(/177 × 508/)).toBeVisible();
+		await expect(preview.getByText(/43 × 15 мм · зазор 4 мм/)).toBeVisible();
+		await dialog.getByRole('button', { name: 'Смотреть' }).last().click();
+		await expect(dialog.getByRole('heading', { name: roll.name })).toBeVisible();
+		await expect(dialog.getByText(/Шаг подачи 19 мм/)).toBeVisible();
 		const list = () =>
 			request.get(path + 'templates').then((r) => ok<{ name: string; shared: boolean }[]>(r));
 		expect((await list()).some((t) => t.name === name)).toBe(false);
@@ -469,6 +484,7 @@ test.describe('перенос', () => {
 		await page.getByRole('button', { name: 'Открыть', exact: true }).tap();
 		const editor = page.getByRole('region', { name: 'Предпросмотр этикетки' });
 		await expect(editor.getByText(/177 × 508/)).toBeVisible();
+		await expect(editor.getByText(/43 × 15 мм · зазор 4 мм/)).toBeVisible();
 		const pic = editor.getByRole('button', { name: /Слой 1 · / });
 		await pic.tap();
 		await expect(page.getByRole('heading', { name: /слой 1/i })).toBeVisible();
