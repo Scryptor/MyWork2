@@ -1,4 +1,7 @@
 <script lang="ts">
+	import RollPicker from './RollPicker.svelte';
+	import { modes, rollTitle, pitch, sizeText } from './rolls.js';
+	import { formatMm } from '#lib/print/settings.svelte.js';
 	import { untrack } from 'svelte';
 	import type { LabelProfile } from '$api/LabelProfile';
 	import type { LabelRoll } from '$api/LabelRoll';
@@ -52,10 +55,25 @@
 		['darkness', 'Плотность', 0, 19],
 		['speed', 'Скорость', 2, 4]
 	] as const;
-	const modes = [
-		{ value: 'D' as const, label: 'Прямая термопечать' },
-		{ value: 'T' as const, label: 'С риббоном' }
-	];
+	let revision = $state(0);
+	let suggested = '';
+	function fill(p: LabelProfile) {
+		revision++;
+		error = '';
+		if (onapply) {
+			profile = { ...p };
+			return;
+		}
+		const name = profile.name.trim() && profile.name !== suggested ? profile.name : '';
+		suggested =
+			sizeText(p.width_mm, p.height_mm) +
+			' · ' +
+			(p.mode === 'D' ? 'термо' : 'риббон') +
+			' · ' +
+			p.q_gap +
+			' мм';
+		profile = { ...p, id: profile.id, name: name || suggested };
+	}
 	const valid = $derived(
 		!!profile.name.trim() &&
 			fields.every(([k]) => Number.isFinite(profile[k])) &&
@@ -65,10 +83,7 @@
 	function copy(i: number | null) {
 		if (i === null) return;
 		base = i;
-		const p = profiles[i]!;
-		profile = onapply
-			? { ...p }
-			: { ...p, id: profile.id, name: profile.name || p.name + ' (копия)' };
+		fill(profiles[i]!);
 	}
 	async function submit() {
 		if (!current() || busy || saving || !valid) return;
@@ -101,11 +116,25 @@
 		void submit();
 	}}
 >
+	<div class="lbl-row">
+		<RollPicker
+			initial={profile}
+			setup
+			disabled={busy || saving}
+			onpick={(p) => {
+				base = null;
+				fill(p);
+			}}
+		/>
+		{#if Number.isFinite(pitch(profile))}
+			<span class="lbl-muted">Шаг подачи {formatMm(pitch(profile))} мм</span>
+		{/if}
+	</div>
 	<div class="lbl-grid">
 		<Select
 			label="Взять параметры из профиля"
 			placeholder="Выберите рулон"
-			items={profiles.map((p, value) => ({ value, label: p.name }))}
+			items={profiles.map((p, value) => ({ value, label: rollTitle(p) }))}
 			bind:value={() => base, copy}
 		/>
 		<TextInput label="Название рулона" maxlength={120} bind:value={profile.name} />
@@ -130,7 +159,7 @@
 			}
 		/>
 	</div>
-	{#key base}
+	{#key revision}
 		<div class="lbl-grid">
 			{#each fields as [k, label, min, max, integer] (k)}
 				<NumberField

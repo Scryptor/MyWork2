@@ -203,7 +203,10 @@ impl Prepared {
             let stroke = mm(0.23).max(1);
             let offset = mm(1.35);
             full.inset(offset)?.frame(&mut result.image, stroke);
-            pad = pad.max(offset + stroke + mm(0.9));
+            // Сохраняем базу измерения 1,35 мм. На узкой ленте уменьшаем
+            // только просвет между внутренним краем рамки и надписью.
+            let inner = w.min(h).saturating_sub(2 * (offset + stroke));
+            pad = pad.max(offset + stroke + mm(0.9).min(inner / 6));
         }
         let font = match v.s("font") {
             "" => "sans",
@@ -277,7 +280,18 @@ impl Prepared {
                 "probe" => {
                     text.align = "center";
                     text.weight = 1.4;
-                    lines.insert(1, p.name.clone());
+                    // Длинное имя профиля не должно заслонять номер пробы.
+                    // Введённые мастером текст и пометку сохраняем всегда.
+                    let mut with_name = lines.clone();
+                    with_name.insert(1, p.name.clone());
+                    let mut warnings = Vec::new();
+                    let label = text.fit(&with_name, (b.w, b.h), &mut warnings)?;
+                    if warnings.is_empty() {
+                        b.paste(&mut result.image, &label);
+                        lines.clear();
+                    } else if v.s("text") == "Проба" && b.w < mm(3.5) {
+                        lines[0] = (index + 1).to_string();
+                    }
                 }
                 "text" | "text_qr" | "icon_text" => text.weight = if text.bold { 1.35 } else { 1. },
                 "price" | "serial" => {

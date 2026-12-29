@@ -63,7 +63,12 @@
 	let live = true;
 	const spec = $derived(tab === 'editor' ? doc.spec : quick);
 	const editing = $derived(tab === 'editor' ? original : quickOriginal);
-	const dirty = $derived(tab === 'editor' ? doc.dirty : quickDirty);
+	function changedPaper(t: LabelTemplate | null) {
+		return !!t && !!station?.paperChanged(t.spec.template, t.profile);
+	}
+	const editorChanged = $derived(doc.dirty || changedPaper(original));
+	const quickChanged = $derived(quickDirty || changedPaper(quickOriginal));
+	const dirty = $derived(tab === 'editor' ? editorChanged : quickChanged);
 	const items = $derived([
 		{ value: 'quick', label: canPrint ? 'Быстрая печать' : 'Формы' },
 		{ value: 'editor', label: 'Редактор' },
@@ -71,7 +76,10 @@
 		...(canPrint ? [{ value: 'history', label: 'История' }] : []),
 		{ value: 'printers', label: 'Принтеры' }
 	]);
-	const pending = () => doc.dirty || quickDirty || [...drafts.values()].some((d) => d.dirty);
+	const pending = () =>
+		editorChanged ||
+		quickChanged ||
+		[...drafts.values()].some((d) => d.dirty || changedPaper(d.original));
 	const current = () => live && same();
 	function leave() {
 		if (!pending()) return Promise.resolve(true);
@@ -85,6 +93,7 @@
 		if (ok) {
 			doc.saved();
 			quickDirty = false;
+			original = quickOriginal = null;
 			drafts.clear();
 		}
 		leaving = false;
@@ -215,9 +224,13 @@
 	function pick(s: LabelSpec | null, from: LabelTemplate | null = null) {
 		const editor = !s || s.template === 'editor';
 		const op = () => (s ? openSpec(s, from, from?.profile) : void chip());
+		const cached = s ? drafts.get(s.template) : undefined;
 		if (
-			(editor && doc.value.layers.length) ||
-			(!editor && (quick?.template === s?.template ? quickDirty : drafts.get(s!.template)?.dirty))
+			(editor && (doc.value.layers.length || editorChanged)) ||
+			(!editor &&
+				(quick?.template === s?.template
+					? quickChanged
+					: cached && (cached.dirty || changedPaper(cached.original))))
 		)
 			protect('Открыть другой макет? Текущие изменения этой формы будут потеряны.', op);
 		else op();
@@ -235,6 +248,21 @@
 			protect('Очистить этикетку? Все её слои будут удалены из редактора.', op);
 		else op();
 	}
+	function chooseSize(p: LabelProfile, startBlank: boolean) {
+		const use = () => {
+			if (!station || !current()) return;
+			station.previewRoll(p);
+			if (startBlank) {
+				openSpec(editorSpec(blank(p.width_mm, p.height_mm)), null, p);
+			} else {
+				tab = 'quick';
+				resize(p);
+			}
+		};
+		if (startBlank && (doc.value.layers.length || editorChanged)) {
+			protect('Открыть пустой макет? Текущие слои редактора будут удалены.', use);
+		} else use();
+	}
 	function resize(p: LabelProfile) {
 		sampleRevision++;
 		if (tab === 'editor') {
@@ -246,6 +274,7 @@
 		}
 	}
 	function saved(v: LabelTemplate) {
+		station?.rememberPaper(v.spec.template);
 		if (tab === 'editor') {
 			original = v;
 			doc.saved();
@@ -353,6 +382,8 @@
 							{:else if pane === 'templates'}
 								<Templates
 									catalog={data}
+									paper={workplace.paper}
+									onpaper={chooseSize}
 									{manage}
 									onopen={(t) => pick(t.spec, t)}
 									onexample={(s) => pick(s)}

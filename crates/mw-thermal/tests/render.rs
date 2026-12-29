@@ -226,3 +226,53 @@ fn layer_order_hidden_layers_and_code_fields_are_preserved() {
     assert!(clean.warnings.is_empty());
     assert_eq!(clean.codes, ["МК-1"]);
 }
+
+#[test]
+fn narrow_roll_probe_keeps_the_frame_and_the_sequence_number() {
+    let probe = prepare(
+        &LabelSpec::new("probe", json!({"count":10})),
+        NaiveDate::MIN,
+    )
+    .unwrap();
+    for (width_mm, height_mm) in [
+        (5., 5.),
+        (5., 10.),
+        (10., 5.),
+        (9., 6.),
+        (8., 31.),
+        (7., 12.),
+        (12., 12.),
+    ] {
+        let p = LabelProfile {
+            width_mm,
+            height_mm,
+            q_length: height_mm as u16,
+            window_mm: width_mm as u16,
+            name: "Термоэтикетки · мелкие детали".into(),
+            ..LabelProfile::large()
+        };
+        let images = Images::new();
+        let mut results = vec![];
+        for n in [0, 9] {
+            let r = probe
+                .render(&p, n, &images)
+                .unwrap_or_else(|e| panic!("{width_mm} x {height_mm}: {e}"));
+            assert!(
+                r.warnings.is_empty(),
+                "{width_mm} x {height_mm}: {:?}",
+                r.warnings
+            );
+            let (w, h) = r.image.dimensions();
+            // При 300 dpi отступ 1,35 мм равен 16 точкам, толщина рамки — 3.
+            let dark = |x: u32, y: u32| r.image[(x, y)][0] < 150;
+            assert_eq!((0..w).find(|&x| dark(x, h / 2)), Some(16));
+            assert_eq!((0..w).rfind(|&x| dark(x, h / 2)), Some(w - 17));
+            assert_eq!((0..h).find(|&y| dark(w / 2, y)), Some(16));
+            assert_eq!((0..h).rfind(|&y| dark(w / 2, y)), Some(h - 17));
+            assert!((20..w - 20).any(|x| (20..h - 20).any(|y| dark(x, y))));
+            assert!(!raster(&p, &r.image, false).unwrap().clipped);
+            results.push(r.image);
+        }
+        assert_ne!(results[0], results[1]);
+    }
+}

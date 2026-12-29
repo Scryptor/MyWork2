@@ -1,4 +1,6 @@
 <script lang="ts">
+	import RollPicker from './RollPicker.svelte';
+	import { rollTitle } from './rolls.js';
 	import { untrack } from 'svelte';
 	import type { LabelPrinter } from '$api/LabelPrinter';
 	import type { LabelProfile } from '$api/LabelProfile';
@@ -26,6 +28,9 @@
 	let shared = $state(untrack(() => printer?.shared ?? false));
 	let emulator = $state(untrack(() => printer?.emulator ?? false));
 	let roll = $state(0);
+	let custom = $state.raw<LabelProfile>();
+	const choices = $derived(custom ? [...profiles, custom] : profiles);
+	const paper = $derived(choices[roll] ?? profiles[0]!);
 	let error = $state(''),
 		busy = $state(false);
 	const same = sessionGuard();
@@ -41,7 +46,7 @@
 				station,
 				shared,
 				emulator,
-				profile: printer?.profile ?? profiles[roll]!
+				profile: printer?.profile ?? paper
 			});
 			if (same()) onsaved(result);
 		} catch (e) {
@@ -66,9 +71,9 @@
 		{#if !printer}
 			<Select
 				label="Первый рулон"
-				items={profiles.map((p, value) => ({
+				items={choices.map((p, value) => ({
 					value,
-					label: p.name,
+					label: rollTitle(p),
 					disabled: !emulator && p.dpi !== 300
 				}))}
 				bind:value={() => roll, (v) => (roll = v ?? 0)}
@@ -76,13 +81,25 @@
 		{/if}
 	</div>
 	{#if !printer}
+		<div class="lbl-row">
+			<RollPicker
+				initial={paper}
+				setup
+				disabled={busy}
+				onpick={(p) => {
+					custom = p;
+					roll = profiles.length;
+				}}
+			/>
+			<span class="lbl-muted">{rollTitle(paper)}</span>
+		</div>
 		<Checkbox
 			label="Эмулятор без физической печати"
 			bind:checked={
 				() => emulator,
 				(v) => {
 					emulator = v;
-					if (!v) roll = 0;
+					if (!v && paper.dpi !== 300) roll = 0;
 					if (name === 'GoDEX GE330' || name === 'Тест печати')
 						name = v ? 'Тест печати' : 'GoDEX GE330';
 				}

@@ -9,7 +9,8 @@
 	import Callout from '#lib/ui/Callout.svelte';
 	import Select from '#lib/ui/Select.svelte';
 	import Switch from '#lib/ui/Switch.svelte';
-	import { availablePrinters, nameOf, dimensions, failure } from './printers.svelte.js';
+	import { availablePrinters, nameOf, failure } from './printers.svelte.js';
+	import { rollDetails } from './rolls.js';
 	import {
 		preferredThermal,
 		accountForLabels,
@@ -108,7 +109,7 @@
 						заново.</Callout
 					>
 				{/if}
-				<div class="state">{dimensions(selected.profile)} · {selected.status}</div>
+				<div class="state">{rollDetails(selected.profile)} · {selected.status}</div>
 				{#if isTauri()}
 					<Switch
 						label="Автопечать наклейки при приёме"

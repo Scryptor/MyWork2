@@ -22,7 +22,8 @@
 		readJson,
 		tokenFor
 	} from './import.js';
-	import { Station, dimensions, failure } from './printers.svelte.js';
+	import { Station, failure } from './printers.svelte.js';
+	import { rollDetails } from './rolls.js';
 	import IconPicker from './IconPicker.svelte';
 	import ImageField from './ImageField.svelte';
 	import Stage from './Stage.svelte';
@@ -242,7 +243,7 @@
 									{#if current.issue.includes('Профиль не найден')}
 										<Select
 											label="Заменить профиль"
-											items={catalog.profiles.map((p) => ({ value: p.id, label: dimensions(p) }))}
+											items={catalog.profiles.map((p) => ({ value: p.id, label: rollDetails(p) }))}
 											bind:value={
 												() => null,
 												(v) => {
@@ -259,7 +260,7 @@
 							{#if current.roll}
 								{@const p = current.roll.profile}
 								<div>
-									{dimensions(p)} · {p.dpi} dpi · {p.mode === 'T' ? 'С риббоном' : 'Прямая печать'}
+									{rollDetails(p)} · {p.dpi} dpi · {p.mode === 'T' ? 'С риббоном' : 'Прямая печать'}
 								</div>
 								<div>
 									Шаг {p.q_length} мм, зазор {p.q_gap} мм. Окно {p.window_mm} мм, сдвиг {p.x_shift} /

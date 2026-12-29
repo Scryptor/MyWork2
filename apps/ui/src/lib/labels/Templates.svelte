@@ -1,4 +1,6 @@
 <script lang="ts">
+	import type { LabelProfile } from '$api/LabelProfile';
+	import RollPicker from './RollPicker.svelte';
 	import Cpu from '@lucide/svelte/icons/cpu';
 	import CircuitBoard from '@lucide/svelte/icons/circuit-board';
 	import Cable from '@lucide/svelte/icons/cable';
@@ -19,9 +21,12 @@
 	import Callout from '#lib/ui/Callout.svelte';
 	import Import from './Import.svelte';
 	import { examples } from './forms.js';
-	import { failure, dimensions, versionOf } from './printers.svelte.js';
+	import { failure, versionOf } from './printers.svelte.js';
+	import { rollDetails } from './rolls.js';
 	let {
 		catalog,
+		paper,
+		onpaper,
 		manage,
 		onopen,
 		onexample,
@@ -29,6 +34,8 @@
 		onchanged
 	}: {
 		catalog: LabelCatalog;
+		paper: LabelProfile;
+		onpaper: (p: LabelProfile, blank: boolean) => void;
 		manage: boolean;
 		onopen: (v: LabelTemplate) => void;
 		onexample: (v: LabelSpec | null) => void;
@@ -45,7 +52,9 @@
 		query = $state(''),
 		error = $state('');
 	const visible = $derived(
-		templates.filter((t) => matchesQuery(t.name + ' ' + t.profile.name, query))
+		templates.filter((t) =>
+			matchesQuery(t.name + ' ' + t.profile.name + ' ' + rollDetails(t.profile), query)
+		)
 	);
 	async function refresh() {
 		error = '';
@@ -72,7 +81,12 @@
 
 <div class="lbl-flow">
 	<div class="lbl-row lbl-between">
-		<h2>Мои и общие шаблоны</h2>
+		<h2 class="lbl-fill">Мои и общие шаблоны</h2>
+		<RollPicker
+			initial={paper}
+			onpick={(p) => onpaper(p, false)}
+			onblank={(p) => onpaper(p, true)}
+		/>
 		{#if manage}<Button icon={FileInput} onclick={() => (importing = true)}>Из Термопринта</Button
 			>{/if}
 	</div>
@@ -88,7 +102,7 @@
 			{#each visible as t (t.id)}
 				<div class="lbl-line lbl-row">
 					<div class="lbl-fill">
-						<strong>{t.name}</strong> · {dimensions(t.profile)}
+						<strong>{t.name}</strong> · {rollDetails(t.profile)}
 						<div class="lbl-muted">
 							{t.shared ? 'Общий' : 'Личный'} · версия {t.version} · {formatFull(t.updated_at)}
 						</div>

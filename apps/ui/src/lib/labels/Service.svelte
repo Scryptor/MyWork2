@@ -10,7 +10,8 @@
 	import { confirmLabelInspection } from '#lib/api/labels.js';
 	import { sessionGuard } from '#lib/orders/write-context.js';
 	import { toast } from '#lib/ui/toast/toast.svelte.js';
-	import { type Config, failure, service, proof, dimensions } from './printers.svelte.js';
+	import { type Config, failure, service, proof } from './printers.svelte.js';
+	import { rollDetails } from './rolls.js';
 	import NumberField from './NumberField.svelte';
 	import Profile from './Profile.svelte';
 	import Calibration from './Calibration.svelte';
@@ -66,7 +67,7 @@
 			? 'Принтер протянет одну этикетку.'
 			: action?.kind === 'apply'
 				? 'Убедитесь, что установлен рулон ' +
-					dimensions(action.profile) +
+					rollDetails(action.profile) +
 					(action.profile.mode === 'T' ? ' с риббоном.' : ' для прямой термопечати.') +
 					(action.profile.q_gap
 						? ' При настройке датчика принтер может протянуть несколько этикеток.'

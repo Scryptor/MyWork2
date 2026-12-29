@@ -1,10 +1,12 @@
 <script lang="ts">
+	import RollPicker from './RollPicker.svelte';
 	import Refresh from '@lucide/svelte/icons/refresh-cw';
 	import type { LabelProfile } from '$api/LabelProfile';
 	import Select from '#lib/ui/Select.svelte';
 	import Button from '#lib/ui/Button.svelte';
 	import Callout from '#lib/ui/Callout.svelte';
-	import { type Station, dimensions, nameOf, sameRoll } from './printers.svelte.js';
+	import { type Station, nameOf, sameRoll } from './printers.svelte.js';
+	import { rollDetails, rollTitle } from './rolls.js';
 	let {
 		station,
 		profiles,
@@ -47,7 +49,7 @@
 	</div>
 	{#if printer}
 		<div class="state" class:warn={!station.ready || printer.status !== 'Готов'}>
-			<span>{dimensions(printer.profile)}</span>
+			<span>{rollDetails(printer.profile)}</span>
 			<strong>{printer.status}</strong>
 		</div>
 	{:else}
@@ -56,7 +58,7 @@
 				label="Рулон для макета"
 				items={papers.map((p, value) => ({
 					value,
-					label: p.name.includes('×') ? p.name : p.name + ' · ' + dimensions(p)
+					label: rollTitle(p)
 				}))}
 				bind:value={
 					() => papers.findIndex((p) => sameRoll(p, station.paper)),
@@ -69,6 +71,16 @@
 				}
 			/>
 		</div>
+	{/if}
+	{#if allowOffline}
+		<RollPicker
+			compact
+			initial={station.paper}
+			onpick={(p) => {
+				station.previewRoll(p);
+				onchange?.(p);
+			}}
+		/>
 	{/if}
 	<Button
 		variant="ghost"
@@ -84,8 +96,8 @@
 	>
 {:else if printer && station.stale}
 	<Callout tone="warning">
-		{#if dimensions(station.paper) !== dimensions(printer.profile)}
-			Рулон изменён. Было {dimensions(station.paper)}, теперь {dimensions(printer.profile)}.
+		{#if rollDetails(station.paper) !== rollDetails(printer.profile)}
+			Рулон изменён. Было {rollDetails(station.paper)}, теперь {rollDetails(printer.profile)}.
 		{:else}Параметры принтера изменились. Проверьте макет ещё раз.{/if}
 		<Button
 			size="sm"

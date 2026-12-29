@@ -16,7 +16,8 @@
 	import Badge from '#lib/ui/Badge.svelte';
 	import Callout from '#lib/ui/Callout.svelte';
 	import ConfirmDialog from '#lib/ui/ConfirmDialog.svelte';
-	import { type Station, nameOf, failure, versionOf, dimensions } from './printers.svelte.js';
+	import { type Station, nameOf, failure, versionOf } from './printers.svelte.js';
+	import { rollDetails } from './rolls.js';
 	import PrinterEdit from './PrinterEdit.svelte';
 	import Profile from './Profile.svelte';
 	import Connect from './Connect.svelte';
@@ -126,7 +127,7 @@
 				<div class="lbl-fill">
 					<strong>{nameOf(p)}</strong>
 					<div class="lbl-muted">
-						{dimensions(p.profile)} · {p.profile.dpi} dpi · {p.profile.mode === 'T'
+						{rollDetails(p.profile)} · {p.profile.dpi} dpi · {p.profile.mode === 'T'
 							? 'С риббоном'
 							: 'Термобумага'}
 					</div>
@@ -229,7 +230,7 @@
 				<div class="lbl-fill">
 					<strong>{p.name}</strong> <span class="lbl-muted">{entry ? '' : ' · Встроенный'}</span>
 					<div class="lbl-muted">
-						{dimensions(p)} · {p.dpi} dpi · зазор {p.q_gap} мм · сдвиг {p.x_shift} / {p.y_shift} тч.
+						{rollDetails(p)} · {p.dpi} dpi · сдвиг {p.x_shift} / {p.y_shift} тч.
 					</div>
 				</div>
 				{#if manage && entry}

@@ -9,6 +9,7 @@ import {
 } from '@playwright/test';
 import type { LabelCatalog } from '$api/LabelCatalog';
 import type { LabelPrinter } from '$api/LabelPrinter';
+import type { LabelTemplate } from '$api/LabelTemplate';
 import type { LabelWork } from '$api/LabelWork';
 import type { StockItem } from '$api/StockItem';
 import { ownOrigin } from './support/fresh';
@@ -475,4 +476,118 @@ test.describe('перенос', () => {
 		await expect(page.getByRole('textbox', { name: 'Надпись' })).toHaveValue('NE555');
 		await fits(page);
 	});
+});
+
+test('типовой рулон из шаблонов сохраняет зазор и шаг независимо от принтера', async ({
+	page,
+	request
+}) => {
+	await toggle(request);
+	await emulator(request, 'Размеры');
+	const printer = async () =>
+		(await ok<LabelPrinter[]>(await request.get(path + 'printers'))).find(
+			(p) => p.name === 'Размеры'
+		)!;
+	const before = await printer();
+	await page.goto('/labels');
+	await choose(page, 'Термопринтер', 'Размеры');
+	const text = page.getByRole('textbox', { name: 'Текст', exact: true });
+	await text.fill('ATmega328P');
+	const templates = page.getByRole('tab', { name: 'Шаблоны' });
+	await templates.click();
+	const sizes = page.getByRole('button', { name: 'Размеры этикеток' });
+	await expect(sizes).toBeVisible();
+	await sizes.click();
+	const picker = page.getByRole('dialog', { name: 'Размер этикетки и зазор' });
+	const search = picker.getByRole('searchbox', { name: 'Поиск размера' });
+	await expect(picker).toBeVisible();
+	await shot(page, 'sizes');
+	await search.fill('43 х 25');
+	await picker.getByRole('button', { name: '43 × 25 мм', exact: true }).click();
+	const gap = picker.getByRole('textbox', { name: 'Зазор, мм' });
+	await gap.fill('2,5');
+	await expect(gap).toHaveAttribute('aria-invalid', 'true');
+	const use = picker.getByRole('button', { name: 'Для быстрой печати' });
+	await expect(use).toBeDisabled();
+	await picker.getByRole('button', { name: '3 мм', exact: true }).click();
+	await expect(gap).toHaveValue('3');
+	await expect(picker.getByText('Шаг подачи 28 мм', { exact: true })).toBeVisible();
+	await use.click();
+	await expect(picker).toBeHidden();
+	await expect(text).toHaveValue('ATmega328P');
+	await expect(page.getByRole('combobox', { name: 'Термопринтер' })).toHaveText(
+		/Только предпросмотр/
+	);
+	const stage = page.getByRole('region', { name: 'Предпросмотр этикетки' });
+	await expect(stage.getByText(/43 × 25 мм · зазор 3 мм/)).toBeVisible();
+	await expect(stage.getByRole('img')).toBeVisible();
+	await page.getByRole('button', { name: 'Сохранить шаблон', exact: true }).click();
+	const save = page.getByRole('dialog', { name: 'Сохранить шаблон' });
+	const name = 'Кассета 43 × 25';
+	await save.getByRole('textbox', { name: 'Название шаблона' }).fill(name);
+	await save.getByRole('button', { name: 'Сохранить', exact: true }).click();
+	await expect(save).toBeHidden();
+	const saved = (await ok<LabelTemplate[]>(await request.get(path + 'templates'))).find(
+		(t) => t.name === name
+	)!;
+	expect(saved.profile).toMatchObject({
+		width_mm: 43,
+		height_mm: 25,
+		q_length: 25,
+		q_gap: 3,
+		window_mm: 43
+	});
+	await page.reload();
+	await templates.click();
+	const card = page.locator('.lbl-line').filter({ hasText: name });
+	await expect(card).toContainText('43 × 25 мм · зазор 3 мм');
+	await card.getByRole('button', { name: 'Открыть' }).click();
+	await expect(stage.getByText(/43 × 25 мм · зазор 3 мм/)).toBeVisible();
+	await expect(text).toHaveValue('ATmega328P');
+	expect(await printer()).toMatchObject({
+		profile: before.profile,
+		version: before.version,
+		pending: before.pending
+	});
+	await page.setViewportSize({ width: 360, height: 780 });
+	await templates.click();
+	await sizes.click();
+	await search.fill('100x150');
+	await picker.getByRole('button', { name: '100 × 150 мм', exact: true }).click();
+	await expect(picker.getByText('Шаг подачи 153 мм', { exact: true })).toBeVisible();
+	expect(await picker.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+	await fits(page);
+	await shot(page, 'sizes-phone');
+	await picker.getByRole('button', { name: 'Пустой макет' }).click();
+	await expect(page.getByRole('tab', { name: 'Редактор' })).toHaveAttribute(
+		'aria-selected',
+		'true'
+	);
+	await expect(stage.getByText(/100 × 150 мм · зазор 3 мм/)).toBeVisible();
+	await fits(page);
+
+	// Правка только зазора тоже меняет сохранённый шаблон. Защита нужна и из соседней вкладки.
+	await page.setViewportSize({ width: 1440, height: 900 });
+	await page.getByRole('tab', { name: 'Быстрая печать' }).click();
+	await expect(stage.getByText(/43 × 25 мм · зазор 3 мм/)).toBeVisible();
+	await sizes.click();
+	await picker.getByRole('button', { name: '2 мм', exact: true }).click();
+	await picker.getByRole('button', { name: 'Выбрать размер' }).click();
+	await expect(stage.getByText(/43 × 25 мм · зазор 2 мм/)).toBeVisible();
+	await templates.click();
+	await page.getByRole('link', { name: /^Заказы/ }).click();
+	const leave = page.getByRole('alertdialog', { name: 'Уйти без сохранения?' });
+	await expect(leave).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(leave).toBeHidden();
+	await page.getByRole('tab', { name: 'Быстрая печать' }).click();
+	await page.getByRole('button', { name: 'Сохранить шаблон', exact: true }).click();
+	const edit = page.getByRole('dialog', { name: 'Сохранить изменения' });
+	await edit.getByRole('button', { name: 'Обновить шаблон' }).click();
+	await expect(edit).toBeHidden();
+	const updated = (await ok<LabelTemplate[]>(await request.get(path + 'templates'))).find(
+		(t) => t.name === name
+	)!;
+	expect(updated.profile).toMatchObject({ width_mm: 43, height_mm: 25, q_length: 25, q_gap: 2 });
+	expect(updated.version).toBe(saved.version + 1);
 });

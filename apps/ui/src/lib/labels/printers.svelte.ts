@@ -20,11 +20,9 @@ import { desktopCommand } from '#lib/platform/app.js';
 import { isTauri } from '#lib/platform/tauri.js';
 import { sessionGuard } from '#lib/orders/write-context.js';
 import { readStorage, writeStorage } from '#lib/design/storage.js';
-import { formatMm } from '#lib/print/settings.svelte.js';
 
 export const versionOf = ({ id, version }: VersionedId) => ({ id, version });
-export const dimensions = (p: LabelProfile) =>
-	formatMm(p.width_mm) + ' × ' + formatMm(p.height_mm) + ' мм';
+
 export const nameOf = (p: LabelPrinter) =>
 	(p.emulator ? 'Эмулятор · ' : '') + p.name + ' · ' + p.station;
 export const failure = (e: unknown) =>
@@ -179,6 +177,10 @@ export class Station {
 		if (remember && this.#key) writeStorage(this.#key, String(id));
 		this.acceptRoll();
 	}
+	previewRoll(p: LabelProfile) {
+		this.choose(0, false);
+		this.usePaper(p);
+	}
 	usePaper(p: LabelProfile) {
 		this.paper = p;
 		this.#revision = this.selected?.version ?? null;
@@ -186,6 +188,10 @@ export class Station {
 	/** Переход в соседнюю форму не изменяет размер и не принимает новую ревизию устройства. */
 	rememberPaper(form: string) {
 		this.#media.set(form, { id: this.id, version: this.#revision, paper: this.paper });
+	}
+	paperChanged(form: string, original: LabelProfile) {
+		const saved = this.#media.get(form);
+		return !!saved && !sameRoll(saved.paper, original);
 	}
 	recallPaper(form: string) {
 		const saved = this.#media.get(form);

@@ -11,7 +11,8 @@
 	import Checkbox from '#lib/ui/Checkbox.svelte';
 	import Button from '#lib/ui/Button.svelte';
 	import Callout from '#lib/ui/Callout.svelte';
-	import { failure, dimensions } from './printers.svelte.js';
+	import { failure } from './printers.svelte.js';
+	import { rollDetails } from './rolls.js';
 	let {
 		spec,
 		profile,
@@ -92,7 +93,7 @@
 			label="Название шаблона"
 			bind:value={name}
 			maxlength={120}
-			hint={dimensions(profile)}
+			hint={rollDetails(profile)}
 		/>
 		{#if original && (!original.shared || manage)}<Checkbox
 				label="Сохранить отдельную копию"

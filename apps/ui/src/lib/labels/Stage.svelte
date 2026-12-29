@@ -15,7 +15,8 @@
 	import Raster from './Raster.svelte';
 	import Receipt from './Receipt.svelte';
 	import { Preview } from './preview.svelte.js';
-	import { dimensions, sendSnapshot, failure, type Station } from './printers.svelte.js';
+	import { sendSnapshot, failure, type Station } from './printers.svelte.js';
+	import { rollDetails } from './rolls.js';
 
 	let {
 		station,
@@ -160,7 +161,7 @@
 	<div class="bar">
 		<strong>Предпросмотр</strong>
 		<span class="num"
-			>{dimensions(station.paper)}{page
+			>{rollDetails(station.paper)}{page
 				? ' · ' + page.width + ' × ' + page.height + ' тч.'
 				: ''}</span
 		>
