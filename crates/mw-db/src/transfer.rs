@@ -348,6 +348,11 @@ impl Table {
 
 /// Данные мастерской перенесены, но подключение к устройству и право отправки не переносятся.
 pub async fn reset_label_queue(tx: &DatabaseTransaction) -> Result<(), DbErr> {
+    reset_label_queue_in(tx).await
+}
+
+/// Миграции получают транзакцию через SchemaManager.
+pub(crate) async fn reset_label_queue_in(tx: &impl ConnectionTrait) -> Result<(), DbErr> {
     use label_job::Column as J;
     use label_printer::Column as P;
     use sea_orm::{ColumnTrait, ExprTrait, QueryFilter, QuerySelect, QueryTrait};

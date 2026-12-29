@@ -143,6 +143,9 @@ test('a new base opens the first run; «Начать с пустой базы» 
 	await expect(page).toHaveURL(/\/orders$/);
 	await expect(page.getByText(/Примите первое устройство \(N\)/)).toBeVisible();
 
+	const sections = page.getByRole('navigation', { name: 'Разделы', exact: true });
+	await expect(sections.getByRole('link', { name: 'Этикетки', exact: true })).toBeVisible();
+
 	// What the form set: the name, the point (the default one too) and the masters.
 	const settings = (await (await request.get('/api/v1/settings')).json()) as AppSettings;
 	expect(settings.firm_name).toBe(name);

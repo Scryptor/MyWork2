@@ -46,7 +46,16 @@ async fn labels_api_contract() {
             .create_user_with("worker", &[Permission::LabelsPrint])
             .await;
         let tech = t.login("worker").await;
-        assert_eq!(t.get(state, Some(&admin)).await.body["enabled"], false);
+        let initial = t.get(state, Some(&admin)).await.body;
+        assert_eq!(initial["enabled"], true);
+        assert_eq!(t.get(catalog, Some(&tech)).await.status, 200);
+        let off = json!({"enabled":false});
+        assert_eq!(
+            t.send(Method::PUT, state, Some(&admin), Some(off))
+                .await
+                .status,
+            200
+        );
         assert_eq!(t.get(catalog, Some(&tech)).await.status, 409);
         let on = json!({"enabled":true});
         assert_eq!(
@@ -61,7 +70,8 @@ async fn labels_api_contract() {
                 .status,
             200
         );
-        let scope = t.get(state, Some(&tech)).await.body["scope"].clone();
+        assert_eq!(t.get(state, Some(&tech)).await.body, initial);
+        let scope = initial["scope"].clone();
         assert_eq!(scope.as_str().unwrap().len(), 64);
         assert_eq!(
             t.send(

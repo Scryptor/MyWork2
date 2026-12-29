@@ -36,7 +36,7 @@ use serde_json::json;
 pub use templates::*;
 
 type Result<T> = std::result::Result<T, CoreError>;
-const KEY: &str = "thermal_labels_enabled";
+pub(crate) const ENABLED_KEY: &str = "thermal_labels_enabled";
 const SCOPE: &str = "thermal_labels_scope";
 pub(crate) const USE: &[Permission] = &[Permission::LabelsPrint, Permission::LabelsManage];
 pub(crate) const MANAGE: &[Permission] = &[Permission::LabelsManage];
@@ -53,6 +53,12 @@ async fn scope(db: &impl ConnectionTrait) -> Result<String> {
         .one(db)
         .await?
         .map_or_else(|| Ok(String::new()), |s| decode(&s.value))
+}
+
+pub(crate) async fn assign_scope(db: &impl ConnectionTrait) -> Result<String> {
+    let scope = crate::auth::sessions::new_token()?;
+    crate::settings::put(db, SCOPE, &json!(scope)).await?;
+    Ok(scope)
 }
 
 pub(crate) fn owner(actor: &Actor) -> i64 {
@@ -75,7 +81,7 @@ fn invalid(reason: impl Into<String>) -> CoreError {
 }
 
 async fn enabled(db: &impl ConnectionTrait) -> Result<bool> {
-    Ok(setting::Entity::find_by_id(KEY)
+    Ok(setting::Entity::find_by_id(ENABLED_KEY)
         .one(db)
         .await?
         .is_some_and(|s| s.value == "true"))
@@ -148,11 +154,10 @@ impl Core {
         actor.require(Permission::SettingsManage)?;
         let mut scope = scope(&tx).await?;
         if on && scope.is_empty() {
-            scope = crate::auth::sessions::new_token()?;
-            crate::settings::put(&tx, SCOPE, &json!(scope)).await?;
+            scope = assign_scope(&tx).await?;
         }
         if enabled(&tx).await? != on {
-            crate::settings::put(&tx, KEY, &json!(on)).await?;
+            crate::settings::put(&tx, ENABLED_KEY, &json!(on)).await?;
             if !on {
                 use label_job::Column as J;
                 label_job::Entity::update_many()

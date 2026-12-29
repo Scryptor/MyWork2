@@ -417,7 +417,16 @@ pub(crate) async fn check_remote_worker(
     let api = http::Local::new(url).unwrap();
     let owner = core.authenticate(manager).await.unwrap();
     let employee = core.authenticate(operator).await.unwrap();
-    assert!(api.management(manager).await.is_err());
+    api.management(manager).await.unwrap();
+    assert_eq!(
+        api.management(operator).await.unwrap_err(),
+        "Требуется право управления этикетками"
+    );
+    core.enable_labels(&owner, false).await.unwrap();
+    assert_eq!(
+        api.management(manager).await.unwrap_err(),
+        "Раздел «Этикетки» выключен"
+    );
     core.enable_labels(&owner, true).await.unwrap();
     let printer = core
         .save_label_printer(

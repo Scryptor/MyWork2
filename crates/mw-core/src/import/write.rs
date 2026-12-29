@@ -409,9 +409,12 @@ async fn wipe(conn: &impl ConnectionTrait) -> Result<(), CoreError> {
     stock_rack::Entity::delete_many().exec(conn).await?;
     service_point::Entity::delete_many().exec(conn).await?;
     setting::Entity::delete_many()
-        .filter(setting::Column::Key.ne("timezone"))
+        .filter(setting::Column::Key.is_not_in(["timezone", crate::labels::ENABLED_KEY]))
         .exec(conn)
         .await?;
+    // После импорта тот же номер сотрудника может принадлежать другому человеку.
+    // Его личный принтер и автопечать должны выбираться заново.
+    crate::labels::assign_scope(conn).await?;
     Ok(())
 }
 
@@ -929,6 +932,7 @@ impl Core {
                     }
                 };
                 self.commit_with_settings(tx, Some(loaded)).await?;
+                self.clear_label_runtime();
                 Ok((summary, guard))
             }
             Err(e) => {
@@ -960,6 +964,8 @@ impl Core {
         {
             self.backup_before_import(tx, backup_dir, attachments_dir)
                 .await?;
+            // Новый состав сотрудников не наследует доступ к устройству и задания прежней базы.
+            mw_db::transfer::reset_label_queue(tx).await?;
         }
         let timezone = settings::load(tx).await?.timezone;
         wipe(tx).await?;

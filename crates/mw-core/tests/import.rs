@@ -1096,6 +1096,10 @@ async fn replace_mode_backs_up_both_backends_to_sqlite_before_wiping() {
             .await
             .unwrap();
         make_board_content(&core).await;
+        let labels = core.label_state(&admin()).await.unwrap();
+        assert!(labels.enabled);
+        assert_eq!(labels.scope.len(), 64);
+        core.enable_labels(&admin(), false).await.unwrap();
         let backup = dir.path().join("backups").join("before");
         core.import_bundle(
             &admin(),
@@ -1109,6 +1113,14 @@ async fn replace_mode_backs_up_both_backends_to_sqlite_before_wiping() {
         .unwrap();
         let snapshot = file_sqlite_core(&backup.join("mywork.db")).await;
         assert_eq!(snapshot.import_target_state().await.unwrap().orders, 4);
+        assert_eq!(
+            snapshot.label_state(&admin()).await.unwrap().scope,
+            labels.scope
+        );
+        let replaced = core.label_state(&admin()).await.unwrap();
+        assert!(!replaced.enabled);
+        assert_eq!(replaced.scope.len(), 64);
+        assert_ne!(replaced.scope, labels.scope);
         assert_eq!(
             snapshot.stock_categories(&admin()).await.unwrap(),
             original_tree

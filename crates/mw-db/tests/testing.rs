@@ -32,6 +32,18 @@ async fn seed_rows(
     )
 }
 
+// Случайный идентификатор мастерской проверяем отдельно от воспроизводимых стартовых данных.
+fn take_label_scope(settings: &mut [setting::Model]) -> String {
+    let row = settings
+        .iter_mut()
+        .find(|s| s.key == "thermal_labels_scope")
+        .unwrap();
+    let scope: String = serde_json::from_str(&row.value).unwrap();
+    assert_eq!(hex::decode(&scope).unwrap().len(), 32);
+    row.value.clear();
+    scope
+}
+
 #[tokio::test]
 async fn test_databases_match_fresh_migrations_and_are_independent() {
     let first = all_backends().await;
@@ -63,9 +75,14 @@ async fn test_databases_match_fresh_migrations_and_are_independent() {
         mw_db::migrate(&reference).await.unwrap();
         mw_db::transfer::check_schema(&copy).await.unwrap();
         let original = &first.iter().find(|(kind, _)| *kind == label).unwrap().1;
-        let expected = seed_rows(&reference).await;
-        assert_ne!(seed_rows(original).await, expected, "{label}");
-        assert_eq!(seed_rows(&copy).await, expected, "{label}");
+        let mut expected = seed_rows(&reference).await;
+        let mut changed = seed_rows(original).await;
+        let mut copied = seed_rows(&copy).await;
+        let fresh_scope = take_label_scope(&mut expected.2);
+        assert_ne!(take_label_scope(&mut copied.2), fresh_scope, "{label}");
+        take_label_scope(&mut changed.2);
+        assert_ne!(changed, expected, "{label}");
+        assert_eq!(copied, expected, "{label}");
     }
 }
 

@@ -39,21 +39,21 @@ async fn labels_permissions_and_versions() {
             PermissionSet::all(),
         );
         let user = tech(insert_user_row(&core, "printer", role, true).await);
-        assert!(!core.label_state(&admin).await.unwrap().enabled);
-        assert!(core.label_templates(&admin).await.is_err());
+        let initial = core.label_state(&admin).await.unwrap();
+        assert!(initial.enabled);
+        assert_eq!(initial.scope.len(), 64);
+        assert!(core.label_templates(&user).await.unwrap().is_empty());
         assert!(matches!(
-            core.enable_labels(&user, true).await,
+            core.enable_labels(&user, false).await,
             Err(CoreError::Forbidden(Permission::SettingsManage))
         ));
-        assert!(!core.label_state(&admin).await.unwrap().enabled);
-        let scope = core.enable_labels(&admin, true).await.unwrap().scope;
-        assert_eq!(scope.len(), 64);
-        assert_eq!(core.label_state(&user).await.unwrap().scope, scope);
-        assert_eq!(
-            core.enable_labels(&admin, false).await.unwrap().scope,
-            scope
-        );
-        assert_eq!(core.enable_labels(&admin, true).await.unwrap().scope, scope);
+        assert_eq!(core.label_state(&user).await.unwrap(), initial);
+        let off = core.enable_labels(&admin, false).await.unwrap();
+        assert!(!off.enabled);
+        assert_eq!(off.scope, initial.scope);
+        assert_eq!(core.label_state(&user).await.unwrap(), off);
+        assert!(core.label_templates(&admin).await.is_err());
+        assert_eq!(core.enable_labels(&admin, true).await.unwrap(), initial);
         assert!(matches!(
             core.label_templates(&user_actor(9)).await,
             Err(CoreError::Forbidden(_))

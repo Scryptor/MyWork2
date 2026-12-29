@@ -22,8 +22,13 @@ impl Core {
                 .await?;
         }
         tx.commit().await?;
-        self.labels.with(|m| *m = Default::default());
+        self.clear_label_runtime();
         Ok(())
+    }
+
+    /// Предпросмотры, растры и разрешения действуют только для прежнего состава сотрудников.
+    pub(crate) fn clear_label_runtime(&self) {
+        self.labels.with(|m| *m = Default::default());
     }
 
     pub(super) async fn interrupt_label(

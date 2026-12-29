@@ -140,6 +140,62 @@ async fn label_queue_single_delivery() {
 }
 
 #[tokio::test]
+async fn legacy_replacement_does_not_carry_print_access_into_the_new_workshop() {
+    for t in cores().await {
+        let dir = tempfile::tempdir().unwrap();
+        let c = if t.core.database_kind() == mw_core::DatabaseKind::Sqlite {
+            file_sqlite_core(&dir.path().join("mywork.db")).await
+        } else {
+            t.core
+        };
+        let a = admin();
+        let (p, key) = paired(&c, &a, true).await;
+        let preview = c.preview_label(&a, request(&p)).await.unwrap();
+        let job = c.submit_label(&a, submission(&preview)).await.unwrap();
+        let draft = c.preview_label(&a, request(&p)).await.unwrap();
+
+        // Отказ до замены сохраняет доступ и черновик.
+        assert_validation(
+            c.import_bundle(&a, sample_bundle(), mw_core::ImportMode::IntoEmpty)
+                .await,
+            &[("database", "not_empty")],
+        );
+        assert!(c.label_executor_enabled(&key).await.unwrap());
+        c.label_preview_page(&a, &draft.token, 1).await.unwrap();
+
+        c.import_bundle(
+            &a,
+            sample_bundle(),
+            mw_core::ImportMode::Replace {
+                backup_dir: dir.path().join("before"),
+                attachments_dir: dir.path().join("attachments"),
+            },
+        )
+        .await
+        .unwrap();
+        assert!(c.label_state(&a).await.unwrap().enabled);
+        let printers = c.label_printers(&a).await.unwrap();
+        assert_eq!(printers.len(), 1);
+        assert_eq!(printers[0].profile, p.profile);
+        assert!(!printers[0].shared && !printers[0].paired);
+        assert!(matches!(
+            c.label_executor_enabled(&key).await,
+            Err(CoreError::Unauthenticated)
+        ));
+        let stored = label_job::Entity::find_by_id(job.id)
+            .one(c.db())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.status, "cancelled");
+        assert!(matches!(
+            c.label_preview_page(&a, &draft.token, 1).await,
+            Err(CoreError::InUse(_))
+        ));
+    }
+}
+
+#[tokio::test]
 async fn label_queue_private_requires_single_use_presence_and_no_retry_after_disconnect() {
     for t in cores().await {
         let c = t.core;
