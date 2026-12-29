@@ -364,7 +364,7 @@ test('обе страницы мобильной камеры учитывают
 test('отдельные базы редактора распределяются между исполнителями, общие помощники включают всех потребителей', () => {
   const editor = repo.specs.filter((file) => file.startsWith('template-'));
   assert.equal(editor.length, 3);
-  assert.deepEqual(plan('apps/ui/e2e/support/templates.ts').browsers, editor);
+  assert.deepEqual(plan('apps/ui/e2e/support/templates.ts').browsers, ['layout-editor.spec.ts', ...editor]);
   for (const files of [repo.specs, plan(ui('lib/templates/SheetPage.svelte')).browsers]) {
     const groups = batches(files);
     assert.equal(groups.filter((g) => g.some((f) => editor.includes(f))).length, editor.length);
