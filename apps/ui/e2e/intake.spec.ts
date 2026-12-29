@@ -748,6 +748,10 @@ test('fault badges and the description stay in sync through acceptance', async (
 	await expect(badge('Не включается')).toBeVisible();
 	await prepaymentOf(page).focus();
 	await expect(badge('Не включается')).toBeVisible();
+	// Подсказка склада над полем может сдвинуть кнопки между нажатием и отпусканием мыши.
+	await expect(
+		sheetOf(page).getByText(/^(На складе нет позиций для этой модели|Совместимые запчасти · )/)
+	).toBeVisible();
 	await badge('Не включается').click();
 	await expect(field).toHaveValue('Не включается');
 	await badge('Нет звука').click();
