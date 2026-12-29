@@ -2,10 +2,10 @@
 #![allow(clippy::unwrap_used)]
 
 use mw_db::{
-    entity::{label_binding, label_printer, setting},
+    entity::{label_binding, label_job, label_printer, label_template, setting},
     testing::all_backends_up_to,
 };
-use sea_orm::{ConnectionTrait, DatabaseConnection, EntityTrait, Set};
+use sea_orm::{ConnectionTrait, DatabaseConnection, EntityTrait, PaginatorTrait, Set};
 
 const RELEASE_3_1_0: u32 = 60;
 const ENABLED: &str = "thermal_labels_enabled";
@@ -18,6 +18,53 @@ async fn stored(db: &DatabaseConnection, key: &str) -> String {
         .unwrap()
         .unwrap_or_else(|| panic!("Отсутствует настройка {key}"))
         .value
+}
+
+#[tokio::test]
+async fn upgrade_isolates_labels_only_after_an_unconfigured_legacy_replacement() {
+    for (replaced, configured, printer, expected) in [
+        (true, false, false, (0, 0)),
+        (true, false, true, (0, 0)),
+        (true, true, true, (2, 1)),
+        (false, false, false, (2, 0)),
+    ] {
+        for (backend, db) in all_backends_up_to(RELEASE_3_1_0).await {
+            // Личный и общий макеты можно сохранить и до подключения принтера.
+            db.execute_unprepared(
+                "INSERT INTO label_templates (name,name_key,owner_id,shared,profile,spec,version,updated_at)
+                 VALUES ('Плата','0:плата',0,FALSE,'{}','{}',1,'2026-12-29 13:00:00'),
+                        ('Плата','-1:плата',-1,TRUE,'{}','{}',1,'2026-12-29 13:00:00');",
+            ).await.unwrap();
+            if printer {
+                db.execute_unprepared(
+                    "INSERT INTO label_printers (id,name,station,shared,emulator,profile,version,paused,pending,retired)
+                     VALUES (1,'Проба','Стол',TRUE,FALSE,'{}',2,FALSE,'',FALSE);
+                     INSERT INTO label_jobs (request_key,fingerprint,owner_id,author_name,printer_id,printer_name,printer_version,local,profile,request,digest,count,status,reason,created_at,modified_utc,hidden)
+                     VALUES ('test','',0,'',1,'',2,FALSE,'{}','{}','',1,'complete','','2026-12-29 13:00:00',1,FALSE);",
+                ).await.unwrap();
+            }
+            if replaced {
+                db.execute_unprepared(
+                    "INSERT INTO legacy_imports (imported_at,source_path,mode,report)
+                     VALUES ('2026-12-29 14:00:00','','replace','{}');",
+                )
+                .await
+                .unwrap();
+            }
+            if configured {
+                db.execute_unprepared(
+                    "INSERT INTO settings (key,value) VALUES ('thermal_labels_enabled','true');",
+                )
+                .await
+                .unwrap();
+            }
+            mw_db::migrate(&db).await.unwrap();
+            assert_eq!(stored(&db, ENABLED).await, "true");
+            let templates = label_template::Entity::find().count(&db).await.unwrap();
+            let jobs = label_job::Entity::find().count(&db).await.unwrap();
+            assert_eq!((templates, jobs), expected, "{backend}");
+        }
+    }
 }
 
 #[tokio::test]

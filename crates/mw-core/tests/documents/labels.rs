@@ -17,7 +17,7 @@ fn tech(id: i64) -> Actor {
     )
 }
 
-fn template(shared: bool) -> LabelTemplateEdit {
+pub(super) fn template(shared: bool) -> LabelTemplateEdit {
     LabelTemplateEdit {
         id: None,
         version: 0,

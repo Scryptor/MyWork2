@@ -964,8 +964,7 @@ impl Core {
         {
             self.backup_before_import(tx, backup_dir, attachments_dir)
                 .await?;
-            // Новый состав сотрудников не наследует доступ к устройству и задания прежней базы.
-            mw_db::transfer::reset_label_queue(tx).await?;
+            mw_db::transfer::reset_replaced_labels(tx).await?;
         }
         let timezone = settings::load(tx).await?.timezone;
         wipe(tx).await?;

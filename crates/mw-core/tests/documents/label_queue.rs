@@ -1,5 +1,8 @@
 #![allow(clippy::unwrap_used)]
-use crate::{common::*, labels::printer};
+use crate::{
+    common::*,
+    labels::{png, printer, template},
+};
 use chrono::Duration;
 use mw_core::{
     Actor, Core, CoreError, NewStockItem, NewStockRack, StockItemPatch, VersionedId, labels::*,
@@ -148,10 +151,18 @@ async fn legacy_replacement_does_not_carry_print_access_into_the_new_workshop() 
         } else {
             t.core
         };
+        let c = c.with_attachments_dir(dir.path().into());
         let a = admin();
+        assert!(c.is_open_mode().await.unwrap());
         let (p, key) = paired(&c, &a, true).await;
+        c.save_label_template(&a, template(false)).await.unwrap();
+        let image = c.upload_label_image(&a, png()).await.unwrap().id;
+        let mut shared = template(true);
+        shared.spec = LabelSpec::new("image", json!({"image": image}));
+        c.save_label_template(&a, shared).await.unwrap();
         let preview = c.preview_label(&a, request(&p)).await.unwrap();
-        let job = c.submit_label(&a, submission(&preview)).await.unwrap();
+        let input = submission(&preview);
+        let job = c.submit_label(&a, input.clone()).await.unwrap();
         let draft = c.preview_label(&a, request(&p)).await.unwrap();
 
         // Отказ до замены сохраняет доступ и черновик.
@@ -163,11 +174,19 @@ async fn legacy_replacement_does_not_carry_print_access_into_the_new_workshop() 
         assert!(c.label_executor_enabled(&key).await.unwrap());
         c.label_preview_page(&a, &draft.token, 1).await.unwrap();
 
+        assert_eq!(c.label_templates(&a).await.unwrap().len(), 2);
+        assert_eq!(c.label_history(&a).await.unwrap()[0].id, job.id);
+
+        // В обеих мастерских «Без входа» получает один и тот же номер владельца.
+        let mut bundle = sample_bundle();
+        bundle.users.clear();
+        bundle.legacy_rows.clear();
+        let backup = dir.path().join("before");
         c.import_bundle(
             &a,
-            sample_bundle(),
+            bundle,
             mw_core::ImportMode::Replace {
-                backup_dir: dir.path().join("before"),
+                backup_dir: backup.clone(),
                 attachments_dir: dir.path().join("attachments"),
             },
         )
@@ -182,12 +201,36 @@ async fn legacy_replacement_does_not_carry_print_access_into_the_new_workshop() 
             c.label_executor_enabled(&key).await,
             Err(CoreError::Unauthenticated)
         ));
-        let stored = label_job::Entity::find_by_id(job.id)
-            .one(c.db())
+        assert!(c.is_open_mode().await.unwrap());
+        let templates = c.label_templates(&a).await.unwrap();
+        let history = c.label_history(&a).await.unwrap();
+        assert_eq!(
+            (
+                templates.iter().filter(|t| !t.shared).count(),
+                templates.iter().filter(|t| t.shared).count(),
+                history.len()
+            ),
+            (0, 0, 0)
+        );
+        assert!(matches!(
+            c.repeat_label(&a, job.id).await,
+            Err(CoreError::NotFound { id, .. }) if id == job.id
+        ));
+        assert!(matches!(
+            c.submit_label(&a, input).await,
+            Err(CoreError::InUse(_))
+        ));
+        assert!(c.label_queue(&a, p.id).await.unwrap().is_empty());
+        assert_eq!(label_job::Entity::find().count(c.db()).await.unwrap(), 0);
+        c.save_label_template(&a, template(false)).await.unwrap();
+        c.save_label_template(&a, template(true)).await.unwrap();
+
+        let saved = file_sqlite_core(&backup.join("mywork.db"))
             .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(stored.status, "cancelled");
+            .with_attachments_dir(backup);
+        assert_eq!(saved.label_templates(&a).await.unwrap().len(), 2);
+        assert_eq!(saved.label_history(&a).await.unwrap()[0].id, job.id);
+        assert!(saved.label_image_bytes(&a, &image).await.is_ok());
         assert!(matches!(
             c.label_preview_page(&a, &draft.token, 1).await,
             Err(CoreError::InUse(_))

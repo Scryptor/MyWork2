@@ -346,6 +346,20 @@ impl Table {
     }
 }
 
+/// Полная замена базы после создания резервной копии. Профиль рулона остаётся на месте.
+pub async fn reset_replaced_labels(tx: &DatabaseTransaction) -> Result<(), DbErr> {
+    reset_label_queue(tx).await?;
+    clear_replaced_label_content(tx).await
+}
+
+/// В режиме «Без входа» номер владельца всегда 0. Общие макеты тоже принадлежат прежней
+/// мастерской, а их изображения удаляются вместе с вложениями при замене базы.
+pub(crate) async fn clear_replaced_label_content(tx: &impl ConnectionTrait) -> Result<(), DbErr> {
+    label_template::Entity::delete_many().exec(tx).await?;
+    label_job::Entity::delete_many().exec(tx).await?;
+    Ok(())
+}
+
 /// Данные мастерской перенесены, но подключение к устройству и право отправки не переносятся.
 pub async fn reset_label_queue(tx: &DatabaseTransaction) -> Result<(), DbErr> {
     reset_label_queue_in(tx).await

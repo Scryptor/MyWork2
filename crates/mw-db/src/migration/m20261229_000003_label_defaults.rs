@@ -26,8 +26,21 @@ impl MigrationTrait for Migration {
         keys.column(Alias::new("key"))
             .from(Alias::new("settings"))
             .and_where(Expr::col(Alias::new("key")).is_in([ENABLED, SCOPE]));
-        if db.query_one(&printers).await?.is_some() && db.query_one(&keys).await?.is_none() {
-            crate::transfer::reset_label_queue_in(db).await?;
+        if db.query_one(&keys).await?.is_none() {
+            if db.query_one(&printers).await?.is_some() {
+                crate::transfer::reset_label_queue_in(db).await?;
+            }
+            // Отсутствие ключей само по себе не доказывает замену. Без записи
+            // о полной замене с резервной копией макеты и историю сохраняем.
+            let mut replaced = Query::select();
+            replaced
+                .column(Alias::new("id"))
+                .from(Alias::new("legacy_imports"))
+                .and_where(Expr::col(Alias::new("mode")).eq("replace"))
+                .limit(1);
+            if db.query_one(&replaced).await?.is_some() {
+                crate::transfer::clear_replaced_label_content(db).await?;
+            }
         }
 
         let mut bytes = [0; 32];
