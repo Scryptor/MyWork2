@@ -180,8 +180,11 @@ test.describe('Платежи с входом', () => {
 
 	test('payments are taken, issued with the rest and survive a second issue', async ({
 		page,
-		admin
+		admin,
+		browserName
 	}) => {
+		// В WebKit две выдачи, возврат в работу и сверка в карточке могут занять больше 30 секунд.
+		if (browserName === 'webkit' && process.env.CI) test.setTimeout(60_000);
 		const model = uniq('Модель');
 		const { id } = await createOrder(admin, {
 			model,

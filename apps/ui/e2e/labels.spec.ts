@@ -121,9 +121,8 @@ test('выключатель мастерской, быстрая печать �
 	await field.fill('NE555P\nТаймер · DIP-8');
 	const send = page.getByRole('button', { name: 'В эмулятор', exact: true });
 	await expect(send).toBeEnabled();
-	await expect(
-		page.getByRole('region', { name: 'Предпросмотр этикетки' }).getByRole('img')
-	).toBeVisible();
+	const preview = page.getByRole('region', { name: 'Предпросмотр этикетки' });
+	await expect(preview.getByRole('img')).toBeVisible();
 	await fits(page);
 	await shot(page, 'quick');
 	const sent = page.waitForResponse(
@@ -134,7 +133,7 @@ test('выключатель мастерской, быстрая печать �
 	expect((await sent).ok()).toBe(true);
 	await printer.finish(1, 1, 'unknown');
 	await expect(
-		page.getByText('Результат неизвестен. Проверьте ленту', { exact: true })
+		preview.getByText('Результат неизвестен. Проверьте ленту', { exact: true })
 	).toBeVisible();
 	await expect(send).toBeDisabled();
 	await page.getByRole('tab', { name: 'История' }).click();
