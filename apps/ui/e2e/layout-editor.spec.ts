@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { ScreenCase } from './support/layout';
+import { previewTimeout } from './support/templates';
 import {
 	banner,
 	layoutCases,
@@ -17,7 +18,9 @@ async function templateEditorScenes(
 	idleRevision: IdleRevision
 ) {
 	await page.goto('/templates/intake_act');
-	await expect(page.getByRole('region', { name: 'Превью' }).getByRole('img').first()).toBeVisible();
+	await expect(page.getByRole('region', { name: 'Превью' }).getByRole('img').first()).toBeVisible({
+		timeout: previewTimeout
+	});
 	await scene(page, c, 'template-editor-preview', bars, idleRevision);
 	const segments = page.getByRole('radiogroup', { name: 'Часть редактора' });
 	const narrow = (await segments.count()) > 0;
