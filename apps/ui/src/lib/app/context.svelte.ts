@@ -8,6 +8,8 @@ import { untrack } from 'svelte';
 import { me, serverInfoWithHeaders } from '#lib/api/auth.js';
 import { getSettings, listServicePoints, listStatuses } from '#lib/api/catalogs.js';
 import { serverClock } from '#lib/api/server-clock.svelte.js';
+import { labelState, enableLabels } from '#lib/api/labels.js';
+import { errorReason } from '#lib/api/client.js';
 import { onSessionReset } from '#lib/app/session-reset.js';
 import { setCurrencySymbol } from '#lib/format/currency.svelte.js';
 import { readStorage, removeStorage, writeStorage } from '#lib/design/storage.js';
@@ -46,6 +48,10 @@ class AppContext {
 	#catalogRevision = 0;
 	#statusCheck?: { revision: number; ids: Set<number> };
 	#meRevision = 0;
+	#labelRevision = 0;
+	#enabled = $state<boolean | null>(null);
+	#labelError = $state('');
+	#labelScope = $state('');
 	#data = $state.raw<AppData | null>(null);
 	#point = $state<number | null>(null);
 	#statuses = $derived(new Map((this.#data?.statuses ?? []).map((s) => [s.id, s])));
@@ -56,6 +62,7 @@ class AppContext {
 	}
 
 	set(data: AppData): void {
+		this.#resetLabels();
 		this.#catalogRevision++;
 		this.#meRevision++;
 		this.#data = data;
@@ -65,6 +72,7 @@ class AppContext {
 
 	/** The user signed out: the next one loads their own data (`set`); the point on disk is per device. */
 	reset(): void {
+		this.#resetLabels();
 		this.#catalogRevision++;
 		this.#meRevision++;
 		this.#data = null;
@@ -77,6 +85,52 @@ class AppContext {
 	}
 	get cashSupported(): boolean {
 		return this.#data?.server?.cash_ledger === true;
+	}
+	#resetLabels() {
+		this.#labelRevision++;
+		this.#enabled = null;
+		this.#labelScope = '';
+		this.#labelError = '';
+	}
+	get labelsSupported() {
+		return this.#data?.server?.thermal_labels === true;
+	}
+	get labelsEnabled() {
+		return this.labelsSupported && this.#enabled === true;
+	}
+	get labelsLoaded() {
+		return this.#enabled !== null;
+	}
+	get labelsError() {
+		return this.#labelError;
+	}
+	get labelScope() {
+		return this.#labelScope;
+	}
+	get labelUser() {
+		return this.#data ? (this.#data.me.user_id ?? 0) : null;
+	}
+	get usesLabels() {
+		return (
+			this.labelsSupported &&
+			(this.can('labels_print') || this.can('labels_manage') || this.can('settings_manage'))
+		);
+	}
+	async refreshLabels(enabled?: boolean) {
+		if (!this.usesLabels) {
+			this.#resetLabels();
+			return;
+		}
+		const rev = ++this.#labelRevision;
+		try {
+			const next = await (enabled === undefined ? labelState() : enableLabels({ enabled }));
+			if (rev !== this.#labelRevision) return;
+			this.#enabled = next.enabled === true;
+			this.#labelScope = next.scope ?? '';
+			this.#labelError = '';
+		} catch (e) {
+			if (rev === this.#labelRevision) this.#labelError = errorReason(e);
+		}
 	}
 	get cashOpeningSupported(): boolean {
 		return this.cashSupported && this.#data?.server?.cash_opening === true;

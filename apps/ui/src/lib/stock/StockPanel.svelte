@@ -2,6 +2,9 @@
      history and «Удалить позицию». Without the right to edit it only reads. Which position is open lives
      in the address of «Склад». -->
 <script lang="ts">
+	import Tag from '@lucide/svelte/icons/tag';
+	import { canUseThermal } from '#lib/labels/routing.svelte.js';
+	import { openStockLabel } from '#lib/print/print.svelte.js';
 	import Copy from '@lucide/svelte/icons/copy';
 	import Ellipsis from '@lucide/svelte/icons/ellipsis';
 	import MapPin from '@lucide/svelte/icons/map-pin';
@@ -331,6 +334,10 @@
 		onclose();
 	}
 
+	async function label() {
+		const ed = editor;
+		if (ed && (await saved(ed)) && ed === editor) openStockLabel(ed.item.id);
+	}
 	const menu = $derived.by(() => {
 		const actions: MenuItem[] = [];
 		if (canCopy) actions.push({ label: t.entry.copy, icon: Copy, onselect: () => void copy() });
@@ -347,6 +354,12 @@
 
 <SlideOver grouped bind:open={() => itemId !== null, (v) => !v && void close()} {title}>
 	{#snippet actions()}
+		{#if item && editor && canUseThermal() && app.can('stock_view')}<IconButton
+				label="Этикетка"
+				icon={Tag}
+				variant="ghost"
+				onclick={() => void label()}
+			/>{/if}
 		{#if item && menu.length}
 			<DropdownMenu items={menu} label={ru.order.moreActions}>
 				{#snippet trigger(props)}

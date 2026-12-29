@@ -30,3 +30,16 @@ it('приём разрешает открыть клиентов, раздел�
 		'/assignments'
 	]);
 });
+it('добавляет этикетки рядом со складом только после включения и с правами', () => {
+	const names = (perms: Permission[], enabled: boolean) =>
+		programSections((p) => perms.includes(p), true, enabled).map((s) => s.id);
+	expect(names(['labels_manage'], false)).toEqual(['orders']);
+	expect(names(['stock_view'], true)).toEqual(['orders', 'stock']);
+	expect(names(['labels_manage'], true)).toEqual(['orders', 'labels']);
+	expect(names(['labels_print', 'stock_view', 'cash_view'], true)).toEqual([
+		'orders',
+		'stock',
+		'labels',
+		'cash'
+	]);
+});

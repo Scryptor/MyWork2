@@ -25,7 +25,7 @@ use axum::body::Bytes;
 use axum::extract::DefaultBodyLimit;
 use axum::middleware::from_fn;
 use utoipa::openapi::schema::AdditionalProperties;
-use utoipa::openapi::security::{HttpAuthScheme, HttpBuilder, SecurityScheme};
+use utoipa::openapi::security::{ApiKey, ApiKeyValue, HttpAuthScheme, HttpBuilder, SecurityScheme};
 use utoipa::openapi::{ContentBuilder, InfoBuilder, OpenApi, RefOr, ResponseBuilder, Schema};
 use utoipa::{Modify, OpenApi as _, ToSchema};
 
@@ -107,6 +107,9 @@ HTTP API учёта сервисного центра MyWork 3.
 для проверки всего списка (`POST /stock/load/preview`) разрешено до 16 МиБ JSON. \
 Запись (`POST /stock/load/apply`) принимает до 500 строк и 1 МиБ за запрос.
 
+**Этикетки.** Изображения (`POST /labels/images`) и фото проб (`POST /labels/measure`) принимаются как `application/octet-stream` до 10 МиБ.
+Маршруты `/labels/executor/` предназначены для привязанного приложения. Оно использует отдельный ключ в заголовке `Authorization: Label <ключ>`.
+
 **Ошибки.** Любая ошибка — JSON `ErrorBody` с полями `code`, `message` (по-русски), `fields`, \
 `current_version`, `permission`, `retry_after_secs`, `diagnostics` (ошибки своего Typst-кода шаблона \
 со строкой и знаком; у остальных ошибок пусто). Коды: `bad_request` (400, 405, 413 — превышен предел тела запроса, 415), \
@@ -130,6 +133,13 @@ impl Modify for CommonDoc {
             "bearer",
             SecurityScheme::Http(HttpBuilder::new().scheme(HttpAuthScheme::Bearer).build()),
         );
+        components.add_security_scheme(
+            "label_executor",
+            SecurityScheme::ApiKey(ApiKey::Header(ApiKeyValue::with_description(
+                "Authorization",
+                "Label и ключ привязанного рабочего места через пробел",
+            ))),
+        );
         let mut schemas: Vec<(String, RefOr<Schema>)> = Vec::new();
         ErrorBody::schemas(&mut schemas);
         schemas.push((
@@ -144,6 +154,9 @@ impl Modify for CommonDoc {
         // У вариантов с собственными полями разрешаем только эти поля.
         for name in [
             "DiagnosticDecision",
+            "LabelPurpose",
+            "LabelSource",
+            "LabelService",
             "DiagnosticOrder",
             "StockOperation",
             "StockLoadOfferChoice",

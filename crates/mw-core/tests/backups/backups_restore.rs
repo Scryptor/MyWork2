@@ -1662,3 +1662,64 @@ async fn act_terms_restore_before_migration_fills_only_missing_contract() -> Res
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn restored_label_printer_requires_new_pairing_before_accepting_work() {
+    use mw_core::{
+        VersionedId,
+        labels::{LabelDeviceState, LabelPrinterEdit},
+    };
+    use mw_domain::labels::LabelProfile;
+    for env in envs().await.into_iter().filter(Env::sqlite) {
+        let (core, db) = env.open().await;
+        let a = admin();
+        core.enable_labels(&a, true).await.unwrap();
+        let printer = core
+            .save_label_printer(
+                &a,
+                LabelPrinterEdit {
+                    id: None,
+                    version: 0,
+                    name: "Проба".into(),
+                    station: "Стол".into(),
+                    shared: true,
+                    emulator: true,
+                    profile: LabelProfile::large(),
+                },
+            )
+            .await
+            .unwrap();
+        let id = VersionedId {
+            id: printer.id,
+            version: printer.version,
+        };
+        let ticket = core.label_pair_ticket(&a, id.clone()).await.unwrap();
+        let key = "b".repeat(64);
+        core.pair_label_executor(&ticket, &"d".repeat(64), &key)
+            .await
+            .unwrap();
+        core.label_heartbeat(&key, LabelDeviceState::Ready)
+            .await
+            .unwrap();
+        let copy = core.create_backup(&a, BackupKind::Manual).await.unwrap();
+        core.request_restore(&a, &copy.name).await.unwrap();
+        close(core, db).await;
+        assert!(apply_pending_restore(&env.data).await.unwrap().unwrap().ok);
+        let (core, db) = env.open().await;
+        core.clear_restored_sessions().await.unwrap();
+        let restored = core.label_printers(&a).await.unwrap().remove(0);
+        assert_eq!(restored.profile, printer.profile);
+        assert!(!restored.paired && !restored.shared && !restored.online);
+        assert!(core.label_pair_ticket(&a, id).await.is_err());
+        assert!(matches!(
+            core.label_heartbeat(&key, LabelDeviceState::Ready).await,
+            Err(CoreError::Unauthenticated)
+        ));
+        core.clear_restored_sessions().await.unwrap();
+        assert_eq!(
+            core.label_printers(&a).await.unwrap()[0].version,
+            restored.version
+        );
+        close(core, db).await;
+    }
+}

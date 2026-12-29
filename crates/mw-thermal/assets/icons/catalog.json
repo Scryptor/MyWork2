@@ -1,0 +1,971 @@
+{
+ "groups": [
+  {
+   "id": "components",
+   "name": "Электроника",
+   "icons": [
+    "fx:el_ic",
+    "fx:soic8",
+    "fx:pcb",
+    "fx:usb_c",
+    "fx:el_resistor",
+    "fx:el_pot",
+    "fx:el_capacitor",
+    "fx:el_electrolytic",
+    "fx:el_inductor",
+    "fx:el_crystal",
+    "fx:el_fuse",
+    "fx:el_diode",
+    "fx:el_zener",
+    "fx:el_led",
+    "fx:el_npn",
+    "fx:el_pnp",
+    "fx:el_mosfet",
+    "fx:el_regulator",
+    "fx:el_switch"
+   ]
+  },
+  {
+   "id": "fasteners",
+   "name": "Метизы",
+   "icons": [
+    "fx:hex_bolt",
+    "fx:hex_bolt_partial",
+    "fx:socket_cap",
+    "fx:countersunk",
+    "fx:button_head",
+    "fx:pan_head",
+    "fx:set_screw",
+    "fx:wood_screw",
+    "fx:lag_screw",
+    "fx:drywall_screw",
+    "fx:self_drilling",
+    "fx:eye_screw",
+    "fx:hex_nut",
+    "fx:hex_nut_side",
+    "fx:lock_nut",
+    "fx:flange_nut",
+    "fx:cap_nut",
+    "fx:wing_nut",
+    "fx:washer",
+    "fx:large_washer",
+    "fx:spring_washer",
+    "fx:rivet",
+    "fx:dowel",
+    "fx:threaded_rod",
+    "fx:nail",
+    "fx:cotter_pin",
+    "fx:standoff",
+    "fx:cable_tie"
+   ]
+  },
+  {
+   "id": "drives",
+   "name": "Шлицы",
+   "icons": [
+    "fx:drive_hex",
+    "fx:drive_ph",
+    "fx:drive_pz",
+    "fx:drive_torx",
+    "fx:drive_slot",
+    "fx:drive_square",
+    "fx:drive_hexhead"
+   ]
+  },
+  {
+   "id": "tools",
+   "name": "Инструмент",
+   "icons": [
+    "fx:socket",
+    "fx:socket_deep",
+    "fx:impact_socket",
+    "fx:impact_socket_deep",
+    "fx:wrench",
+    "fx:hex_key",
+    "fx:tap",
+    "fx:die",
+    "fx:tap_die",
+    "fx:drill_bit",
+    "ti:hammer",
+    "ti:hammer-drill",
+    "ti:tool",
+    "ti:tools",
+    "ti:wave-saw-tool",
+    "ti:ruler",
+    "ti:ruler-measure",
+    "ti:ruler-2",
+    "ti:ruler-3",
+    "ti:axe",
+    "ti:shovel",
+    "ti:scissors",
+    "ti:needle",
+    "ti:needle-thread",
+    "ti:brush",
+    "ti:paint",
+    "ti:bucket",
+    "ti:bucket-droplet",
+    "ti:spray",
+    "ti:magnet",
+    "ti:paperclip",
+    "ti:pin"
+   ]
+  },
+  {
+   "id": "radio",
+   "name": "Радиодетали",
+   "icons": [
+    "fx:el_resistor",
+    "fx:el_pot",
+    "fx:el_capacitor",
+    "fx:el_electrolytic",
+    "fx:el_inductor",
+    "fx:el_crystal",
+    "fx:el_fuse",
+    "fx:el_diode",
+    "fx:el_zener",
+    "fx:el_led",
+    "fx:el_npn",
+    "fx:el_pnp",
+    "fx:el_mosfet",
+    "fx:el_ic",
+    "fx:el_regulator",
+    "fx:el_switch"
+   ]
+  },
+  {
+   "id": "electric",
+   "name": "Электрика",
+   "icons": [
+    "ti:bolt",
+    "ti:plug",
+    "ti:plug-connected",
+    "ti:outlet",
+    "ti:power",
+    "ti:bulb",
+    "ti:battery",
+    "ti:battery-charging",
+    "ti:solar-panel",
+    "ti:circuit-resistor",
+    "ti:circuit-capacitor",
+    "ti:circuit-capacitor-polarized",
+    "ti:circuit-diode",
+    "ti:circuit-inductor",
+    "ti:circuit-switch-open",
+    "ti:circuit-ground",
+    "ti:circuit-battery",
+    "ti:cpu",
+    "ti:cpu-2",
+    "ti:usb",
+    "ti:antenna",
+    "ti:wifi",
+    "ti:temperature",
+    "ti:gauge"
+   ]
+  },
+  {
+   "id": "hazards",
+   "name": "Опасность",
+   "icons": [
+    "fx:ghs_flame",
+    "fx:ghs_oxidizer",
+    "fx:ghs_explosive",
+    "fx:ghs_gas",
+    "fx:ghs_corrosive",
+    "fx:ghs_toxic",
+    "fx:ghs_harmful",
+    "fx:ghs_health",
+    "fx:ghs_environment",
+    "ti:alert-triangle",
+    "ti:flame",
+    "ti:skull",
+    "ti:biohazard",
+    "ti:radioactive",
+    "ti:fire-extinguisher",
+    "ti:first-aid-kit",
+    "ti:mask"
+   ]
+  },
+  {
+   "id": "home",
+   "name": "Дом и хозяйство",
+   "icons": [
+    "ti:home",
+    "ti:tools-kitchen",
+    "ti:tools-kitchen-2",
+    "ti:bath",
+    "ti:bed",
+    "ti:lamp",
+    "ti:lamp-2",
+    "ti:key",
+    "ti:lock",
+    "ti:hanger",
+    "ti:box",
+    "ti:package",
+    "ti:archive",
+    "ti:basket",
+    "ti:bottle",
+    "ti:droplet",
+    "ti:flame",
+    "ti:snowflake",
+    "ti:plant",
+    "ti:plant-2",
+    "ti:leaf",
+    "ti:garden-cart",
+    "ti:first-aid-kit",
+    "ti:pill",
+    "ti:candle",
+    "ti:gift",
+    "ti:shirt",
+    "ti:sock",
+    "ti:car",
+    "ti:bike"
+   ]
+  },
+  {
+   "id": "signs",
+   "name": "Знаки",
+   "icons": [
+    "ti:alert-triangle",
+    "ti:info-circle",
+    "ti:question-mark",
+    "ti:check",
+    "ti:x",
+    "ti:star",
+    "ti:heart",
+    "ti:recycle",
+    "ti:trash",
+    "ti:arrow-up",
+    "ti:arrow-down",
+    "ti:arrow-left",
+    "ti:arrow-right",
+    "ti:tag",
+    "ti:barcode",
+    "ti:qrcode",
+    "ti:hexagon",
+    "ti:circle",
+    "ti:square",
+    "ti:triangle"
+   ]
+  }
+ ],
+ "ru": {
+  "гайка": [
+   "ti:nut"
+  ],
+  "молоток": [
+   "ti:hammer"
+  ],
+  "перфоратор": [
+   "ti:hammer-drill"
+  ],
+  "дрель": [
+   "ti:hammer-drill"
+  ],
+  "инструмент": [
+   "ti:tool",
+   "ti:tools"
+  ],
+  "пила": [
+   "ti:wave-saw-tool"
+  ],
+  "линейка": [
+   "ti:ruler",
+   "ti:ruler-2",
+   "ti:ruler-3"
+  ],
+  "рулетка": [
+   "ti:ruler-measure"
+  ],
+  "топор": [
+   "ti:axe"
+  ],
+  "лопата": [
+   "ti:shovel"
+  ],
+  "ножницы": [
+   "ti:scissors"
+  ],
+  "игла": [
+   "ti:needle",
+   "ti:needle-thread"
+  ],
+  "нитки": [
+   "ti:needle-thread"
+  ],
+  "кисть": [
+   "ti:brush"
+  ],
+  "краска": [
+   "ti:paint",
+   "ti:bucket",
+   "ti:spray"
+  ],
+  "ведро": [
+   "ti:bucket"
+  ],
+  "магнит": [
+   "ti:magnet"
+  ],
+  "скрепка": [
+   "ti:paperclip"
+  ],
+  "булавка": [
+   "ti:pin"
+  ],
+  "электричество": [
+   "ti:bolt",
+   "ti:plug"
+  ],
+  "молния": [
+   "ti:bolt"
+  ],
+  "вилка": [
+   "ti:plug"
+  ],
+  "розетка": [
+   "ti:outlet"
+  ],
+  "питание": [
+   "ti:power",
+   "ti:plug"
+  ],
+  "лампа": [
+   "ti:bulb",
+   "ti:lamp",
+   "ti:lamp-2"
+  ],
+  "лампочка": [
+   "ti:bulb"
+  ],
+  "батарейка": [
+   "ti:battery"
+  ],
+  "аккумулятор": [
+   "ti:battery",
+   "ti:battery-charging"
+  ],
+  "солнечная панель": [
+   "ti:solar-panel"
+  ],
+  "резистор": [
+   "ti:circuit-resistor"
+  ],
+  "конденсатор": [
+   "ti:circuit-capacitor",
+   "ti:circuit-capacitor-polarized"
+  ],
+  "диод": [
+   "ti:circuit-diode"
+  ],
+  "дроссель": [
+   "ti:circuit-inductor"
+  ],
+  "катушка": [
+   "ti:circuit-inductor"
+  ],
+  "выключатель": [
+   "ti:circuit-switch-open"
+  ],
+  "кнопка": [
+   "ti:circuit-switch-open"
+  ],
+  "заземление": [
+   "ti:circuit-ground"
+  ],
+  "микросхема": [
+   "ti:cpu",
+   "ti:cpu-2"
+  ],
+  "процессор": [
+   "ti:cpu"
+  ],
+  "usb": [
+   "ti:usb"
+  ],
+  "антенна": [
+   "ti:antenna"
+  ],
+  "wifi": [
+   "ti:wifi"
+  ],
+  "температура": [
+   "ti:temperature"
+  ],
+  "датчик": [
+   "ti:gauge",
+   "ti:temperature"
+  ],
+  "дом": [
+   "ti:home"
+  ],
+  "кухня": [
+   "ti:tools-kitchen",
+   "ti:tools-kitchen-2"
+  ],
+  "ванная": [
+   "ti:bath"
+  ],
+  "спальня": [
+   "ti:bed"
+  ],
+  "ключ": [
+   "ti:key"
+  ],
+  "замок": [
+   "ti:lock"
+  ],
+  "вешалка": [
+   "ti:hanger"
+  ],
+  "коробка": [
+   "ti:box",
+   "ti:package"
+  ],
+  "посылка": [
+   "ti:package"
+  ],
+  "архив": [
+   "ti:archive"
+  ],
+  "корзина": [
+   "ti:basket"
+  ],
+  "бутылка": [
+   "ti:bottle"
+  ],
+  "вода": [
+   "ti:droplet"
+  ],
+  "огонь": [
+   "ti:flame"
+  ],
+  "холод": [
+   "ti:snowflake"
+  ],
+  "растение": [
+   "ti:plant",
+   "ti:plant-2",
+   "ti:leaf"
+  ],
+  "семена": [
+   "ti:plant",
+   "ti:leaf"
+  ],
+  "сад": [
+   "ti:garden-cart",
+   "ti:plant"
+  ],
+  "аптечка": [
+   "ti:first-aid-kit"
+  ],
+  "лекарства": [
+   "ti:pill",
+   "ti:first-aid-kit"
+  ],
+  "свеча": [
+   "ti:candle"
+  ],
+  "подарок": [
+   "ti:gift"
+  ],
+  "одежда": [
+   "ti:shirt",
+   "ti:sock"
+  ],
+  "носки": [
+   "ti:sock"
+  ],
+  "машина": [
+   "ti:car"
+  ],
+  "авто": [
+   "ti:car"
+  ],
+  "велосипед": [
+   "ti:bike"
+  ],
+  "внимание": [
+   "ti:alert-triangle"
+  ],
+  "осторожно": [
+   "ti:alert-triangle"
+  ],
+  "информация": [
+   "ti:info-circle"
+  ],
+  "вопрос": [
+   "ti:question-mark"
+  ],
+  "галочка": [
+   "ti:check"
+  ],
+  "крестик": [
+   "ti:x"
+  ],
+  "звезда": [
+   "ti:star"
+  ],
+  "сердце": [
+   "ti:heart"
+  ],
+  "переработка": [
+   "ti:recycle"
+  ],
+  "мусор": [
+   "ti:trash"
+  ],
+  "стрелка": [
+   "ti:arrow-up",
+   "ti:arrow-right"
+  ],
+  "ярлык": [
+   "ti:tag"
+  ],
+  "штрихкод": [
+   "ti:barcode"
+  ],
+  "qr": [
+   "ti:qrcode"
+  ]
+ },
+ "pictograms": {
+  "hex_bolt": {
+   "title": "Болт с шестигранной головкой",
+   "group": "Болты и винты",
+   "aspect": 2.0,
+   "keywords": "болт шестигранный полная резьба DIN 933 ISO 4017 bolt hex"
+  },
+  "hex_bolt_partial": {
+   "title": "Болт с неполной резьбой",
+   "group": "Болты и винты",
+   "aspect": 2.0,
+   "keywords": "болт шестигранный неполная резьба DIN 931 ISO 4014 bolt hex partial thread"
+  },
+  "socket_cap": {
+   "title": "Винт с внутренним шестигранником",
+   "group": "Болты и винты",
+   "aspect": 2.0,
+   "keywords": "винт шестигранник цилиндрическая головка DIN 912 ISO 4762 socket cap imbus"
+  },
+  "countersunk": {
+   "title": "Винт с потайной головкой",
+   "group": "Болты и винты",
+   "aspect": 2.0,
+   "keywords": "винт потай потайной DIN 7991 965 ISO 10642 countersunk"
+  },
+  "button_head": {
+   "title": "Винт с полукруглой головкой",
+   "group": "Болты и винты",
+   "aspect": 2.0,
+   "keywords": "винт полукруглый полусфера ISO 7380 button"
+  },
+  "pan_head": {
+   "title": "Винт с цилиндрической головкой",
+   "group": "Болты и винты",
+   "aspect": 2.0,
+   "keywords": "винт цилиндрическая головка крест DIN 7985 84 ISO 7045 pan"
+  },
+  "set_screw": {
+   "title": "Установочный винт",
+   "group": "Болты и винты",
+   "aspect": 2.0,
+   "keywords": "установочный винт без головки DIN 913 914 916 grub set"
+  },
+  "wood_screw": {
+   "title": "Саморез по дереву",
+   "group": "Саморезы и шурупы",
+   "aspect": 2.0,
+   "keywords": "саморез шуруп по дереву конфирмат wood screw"
+  },
+  "lag_screw": {
+   "title": "Шуруп-глухарь под ключ",
+   "group": "Саморезы и шурупы",
+   "aspect": 2.0,
+   "keywords": "глухарь шуруп шестигранная головка под ключ DIN 571 lag screw"
+  },
+  "drywall_screw": {
+   "title": "Саморез по гипсокартону",
+   "group": "Саморезы и шурупы",
+   "aspect": 2.0,
+   "keywords": "саморез гкл гипсокартон по металлу drywall"
+  },
+  "self_drilling": {
+   "title": "Саморез со сверлом",
+   "group": "Саморезы и шурупы",
+   "aspect": 2.0,
+   "keywords": "саморез сверло кровельный пресс-шайба DIN 7504 self drilling"
+  },
+  "eye_screw": {
+   "title": "Шуруп-кольцо",
+   "group": "Саморезы и шурупы",
+   "aspect": 2.0,
+   "keywords": "шуруп кольцо рым eye screw"
+  },
+  "hex_nut": {
+   "title": "Гайка шестигранная",
+   "group": "Гайки",
+   "aspect": 1.0,
+   "keywords": "гайка шестигранная DIN 934 ISO 4032 nut"
+  },
+  "hex_nut_side": {
+   "title": "Гайка (вид сбоку)",
+   "group": "Гайки",
+   "aspect": 1.3,
+   "keywords": "гайка сбоку nut"
+  },
+  "lock_nut": {
+   "title": "Гайка с нейлоновым кольцом",
+   "group": "Гайки",
+   "aspect": 1.4,
+   "keywords": "гайка самоконтрящаяся нейлон стопорная DIN 985 lock nylon"
+  },
+  "flange_nut": {
+   "title": "Гайка с фланцем",
+   "group": "Гайки",
+   "aspect": 1.0,
+   "keywords": "гайка фланец DIN 6923 flange"
+  },
+  "cap_nut": {
+   "title": "Гайка колпачковая",
+   "group": "Гайки",
+   "aspect": 1.3,
+   "keywords": "гайка колпачковая глухая DIN 1587 cap acorn"
+  },
+  "wing_nut": {
+   "title": "Гайка-барашек",
+   "group": "Гайки",
+   "aspect": 1.4,
+   "keywords": "гайка барашковая барашек DIN 315 wing"
+  },
+  "washer": {
+   "title": "Шайба плоская",
+   "group": "Шайбы",
+   "aspect": 1.0,
+   "keywords": "шайба плоская DIN 125 ISO 7089 washer"
+  },
+  "large_washer": {
+   "title": "Шайба увеличенная",
+   "group": "Шайбы",
+   "aspect": 1.0,
+   "keywords": "шайба увеличенная кузовная DIN 9021 440 fender"
+  },
+  "spring_washer": {
+   "title": "Шайба пружинная (гровер)",
+   "group": "Шайбы",
+   "aspect": 1.0,
+   "keywords": "гровер шайба пружинная DIN 127 spring lock"
+  },
+  "rivet": {
+   "title": "Заклёпка вытяжная",
+   "group": "Прочий крепёж",
+   "aspect": 2.0,
+   "keywords": "заклепка заклёпка вытяжная DIN 7337 rivet"
+  },
+  "dowel": {
+   "title": "Дюбель",
+   "group": "Прочий крепёж",
+   "aspect": 2.0,
+   "keywords": "дюбель распорный пластиковый dowel plug"
+  },
+  "threaded_rod": {
+   "title": "Шпилька резьбовая",
+   "group": "Прочий крепёж",
+   "aspect": 2.4,
+   "keywords": "шпилька резьбовая DIN 975 rod"
+  },
+  "nail": {
+   "title": "Гвоздь",
+   "group": "Прочий крепёж",
+   "aspect": 2.4,
+   "keywords": "гвоздь nail"
+  },
+  "cotter_pin": {
+   "title": "Шплинт",
+   "group": "Прочий крепёж",
+   "aspect": 2.4,
+   "keywords": "шплинт DIN 94 cotter pin"
+  },
+  "standoff": {
+   "title": "Стойка шестигранная",
+   "group": "Прочий крепёж",
+   "aspect": 2.0,
+   "keywords": "стойка латунная шестигранная для плат standoff"
+  },
+  "cable_tie": {
+   "title": "Стяжка кабельная",
+   "group": "Прочий крепёж",
+   "aspect": 2.4,
+   "keywords": "стяжка хомут кабельный cable tie"
+  },
+  "drive_hex": {
+   "title": "Шлиц: внутренний шестигранник",
+   "group": "Шлицы",
+   "aspect": 1.0,
+   "keywords": "шестигранник hex imbus шлиц"
+  },
+  "drive_ph": {
+   "title": "Шлиц: крест PH",
+   "group": "Шлицы",
+   "aspect": 1.0,
+   "keywords": "крест phillips ph шлиц"
+  },
+  "drive_pz": {
+   "title": "Шлиц: крест PZ",
+   "group": "Шлицы",
+   "aspect": 1.0,
+   "keywords": "крест pozidriv pz шлиц"
+  },
+  "drive_torx": {
+   "title": "Шлиц: Torx",
+   "group": "Шлицы",
+   "aspect": 1.0,
+   "keywords": "torx звёздочка звездочка tx шлиц"
+  },
+  "drive_slot": {
+   "title": "Шлиц: прямой",
+   "group": "Шлицы",
+   "aspect": 1.0,
+   "keywords": "прямой шлиц slot минус"
+  },
+  "drive_square": {
+   "title": "Шлиц: квадрат",
+   "group": "Шлицы",
+   "aspect": 1.0,
+   "keywords": "квадрат robertson шлиц"
+  },
+  "drive_hexhead": {
+   "title": "Под ключ (наружный шестигранник)",
+   "group": "Шлицы",
+   "aspect": 1.0,
+   "keywords": "ключ наружный шестигранник hex head"
+  },
+  "socket": {
+   "title": "Головка торцевая",
+   "group": "Инструмент",
+   "aspect": 1.8,
+   "keywords": "головка торцевая socket трещотка"
+  },
+  "socket_deep": {
+   "title": "Головка удлинённая",
+   "group": "Инструмент",
+   "aspect": 2.4,
+   "keywords": "головка удлиненная глубокая deep socket"
+  },
+  "impact_socket": {
+   "title": "Головка ударная",
+   "group": "Инструмент",
+   "aspect": 1.8,
+   "keywords": "головка ударная гайковерт impact socket"
+  },
+  "impact_socket_deep": {
+   "title": "Головка ударная удлинённая",
+   "group": "Инструмент",
+   "aspect": 2.4,
+   "keywords": "головка ударная удлиненная глубокая гайковерт impact deep"
+  },
+  "wrench": {
+   "title": "Ключ комбинированный",
+   "group": "Инструмент",
+   "aspect": 3.0,
+   "keywords": "ключ гаечный рожковый накидной wrench spanner"
+  },
+  "hex_key": {
+   "title": "Шестигранник (имбус)",
+   "group": "Инструмент",
+   "aspect": 1.8,
+   "keywords": "шестигранник имбус ключ hex key allen"
+  },
+  "tap": {
+   "title": "Метчик",
+   "group": "Инструмент",
+   "aspect": 2.8,
+   "keywords": "метчик резьба tap"
+  },
+  "die": {
+   "title": "Плашка",
+   "group": "Инструмент",
+   "aspect": 1.0,
+   "keywords": "плашка резьба die"
+  },
+  "tap_die": {
+   "title": "Метчик и плашка",
+   "group": "Инструмент",
+   "aspect": 2.4,
+   "keywords": "метчик плашка набор резьба tap die"
+  },
+  "drill_bit": {
+   "title": "Сверло",
+   "group": "Инструмент",
+   "aspect": 3.0,
+   "keywords": "сверло по металлу дереву drill bit"
+  },
+  "el_resistor": {
+   "title": "Резистор",
+   "group": "Радиодетали",
+   "aspect": 2.4,
+   "keywords": "резистор сопротивление resistor"
+  },
+  "el_pot": {
+   "title": "Потенциометр",
+   "group": "Радиодетали",
+   "aspect": 2.4,
+   "keywords": "потенциометр переменный подстроечный резистор pot"
+  },
+  "el_capacitor": {
+   "title": "Конденсатор",
+   "group": "Радиодетали",
+   "aspect": 2.4,
+   "keywords": "конденсатор керамический capacitor"
+  },
+  "el_electrolytic": {
+   "title": "Конденсатор электролитический",
+   "group": "Радиодетали",
+   "aspect": 2.4,
+   "keywords": "конденсатор электролит электролитический полярный capacitor"
+  },
+  "el_inductor": {
+   "title": "Дроссель",
+   "group": "Радиодетали",
+   "aspect": 2.4,
+   "keywords": "дроссель катушка индуктивность inductor"
+  },
+  "el_crystal": {
+   "title": "Кварц",
+   "group": "Радиодетали",
+   "aspect": 2.4,
+   "keywords": "кварц резонатор crystal"
+  },
+  "el_fuse": {
+   "title": "Предохранитель",
+   "group": "Радиодетали",
+   "aspect": 2.4,
+   "keywords": "предохранитель fuse"
+  },
+  "el_diode": {
+   "title": "Диод",
+   "group": "Радиодетали",
+   "aspect": 2.4,
+   "keywords": "диод diode"
+  },
+  "el_zener": {
+   "title": "Стабилитрон",
+   "group": "Радиодетали",
+   "aspect": 2.4,
+   "keywords": "стабилитрон zener"
+  },
+  "el_led": {
+   "title": "Светодиод",
+   "group": "Радиодетали",
+   "aspect": 2.4,
+   "keywords": "светодиод led"
+  },
+  "el_npn": {
+   "title": "Транзистор NPN",
+   "group": "Радиодетали",
+   "aspect": 1.3,
+   "keywords": "транзистор npn биполярный transistor"
+  },
+  "el_pnp": {
+   "title": "Транзистор PNP",
+   "group": "Радиодетали",
+   "aspect": 1.3,
+   "keywords": "транзистор pnp биполярный transistor"
+  },
+  "el_mosfet": {
+   "title": "Полевой транзистор",
+   "group": "Радиодетали",
+   "aspect": 1.3,
+   "keywords": "полевой транзистор mosfet"
+  },
+  "el_ic": {
+   "title": "Микросхема",
+   "group": "Радиодетали",
+   "aspect": 2.0,
+   "keywords": "микросхема чип ic dip чип микросхема DIP-8 IC"
+  },
+  "el_regulator": {
+   "title": "Стабилизатор",
+   "group": "Радиодетали",
+   "aspect": 2.0,
+   "keywords": "стабилизатор напряжения регулятор 7805"
+  },
+  "el_switch": {
+   "title": "Кнопка",
+   "group": "Радиодетали",
+   "aspect": 2.4,
+   "keywords": "кнопка переключатель тактовая switch button"
+  },
+  "ghs_flame": {
+   "title": "Огнеопасно",
+   "group": "Опасные вещества",
+   "aspect": 1.0,
+   "keywords": "огнеопасно горючее пламя ghs02 flammable"
+  },
+  "ghs_oxidizer": {
+   "title": "Окислитель",
+   "group": "Опасные вещества",
+   "aspect": 1.0,
+   "keywords": "окислитель ghs03 oxidizer"
+  },
+  "ghs_explosive": {
+   "title": "Взрывоопасно",
+   "group": "Опасные вещества",
+   "aspect": 1.0,
+   "keywords": "взрывоопасно взрыв ghs01 explosive"
+  },
+  "ghs_gas": {
+   "title": "Газ под давлением",
+   "group": "Опасные вещества",
+   "aspect": 1.0,
+   "keywords": "газ баллон давление ghs04 gas"
+  },
+  "ghs_corrosive": {
+   "title": "Едкое вещество",
+   "group": "Опасные вещества",
+   "aspect": 1.0,
+   "keywords": "едкое кислота щёлочь коррозия ghs05 corrosive"
+  },
+  "ghs_toxic": {
+   "title": "Токсично",
+   "group": "Опасные вещества",
+   "aspect": 1.0,
+   "keywords": "токсично яд череп ghs06 toxic"
+  },
+  "ghs_harmful": {
+   "title": "Вредно / раздражает",
+   "group": "Опасные вещества",
+   "aspect": 1.0,
+   "keywords": "вредно раздражает внимание ghs07 harmful"
+  },
+  "ghs_health": {
+   "title": "Опасно для здоровья",
+   "group": "Опасные вещества",
+   "aspect": 1.0,
+   "keywords": "опасно для здоровья ghs08 health"
+  },
+  "ghs_environment": {
+   "title": "Опасно для природы",
+   "group": "Опасные вещества",
+   "aspect": 1.0,
+   "keywords": "опасно для окружающей среды природы рыба ghs09 environment"
+  },
+  "pcb": {
+   "title": "Печатная плата",
+   "group": "Радиодетали",
+   "aspect": 1.32,
+   "keywords": "плата дорожки pcb board"
+  },
+  "soic8": {
+   "title": "Микросхема SOIC-8",
+   "group": "Радиодетали",
+   "aspect": 1.37,
+   "keywords": "ключ микросхема корпус SOIC-8 чип SMD"
+  },
+  "usb_c": {
+   "title": "Гнездо USB-C",
+   "group": "Радиодетали",
+   "aspect": 2.1,
+   "keywords": "разъём гнездо кабель usb-c type c"
+  }
+ }
+}

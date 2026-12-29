@@ -275,3 +275,5 @@ mod tests {
         );
     }
 }
+
+pub(crate) mod thermal;

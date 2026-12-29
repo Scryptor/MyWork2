@@ -522,6 +522,25 @@ impl Core {
         actor: &Actor,
         req: DocumentBatchRequest,
     ) -> Result<DocumentFile, CoreError> {
+        self.export_order_batch(actor, req, DocumentOutput::Pdf, None)
+            .await
+    }
+
+    pub(crate) async fn export_order_batch(
+        &self,
+        actor: &Actor,
+        req: DocumentBatchRequest,
+        output: DocumentOutput,
+        pages: Option<PageSelection>,
+    ) -> Result<DocumentFile, CoreError> {
+        if let DocumentOutput::Png { dpi } = output
+            && !RASTER_DPI.contains(&dpi)
+        {
+            return Err(CoreError::Validation(vec![FieldError::new(
+                "dpi",
+                "out_of_range",
+            )]));
+        }
         let DocumentBatchRequest {
             kind,
             order_ids,
@@ -558,10 +577,10 @@ impl Core {
             options,
             logo: self.firm_logo_png().await,
             docs,
-            output: JobOutput::Pdf,
+            output: output.into(),
             include_regions: false,
             limits: job_limits(MAX_BATCH_PAGES),
-            pages: None,
+            pages,
         };
         self.print_job(job, source).await
     }

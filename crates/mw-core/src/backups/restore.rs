@@ -475,6 +475,7 @@ impl Core {
         mw_db::entity::session::Entity::delete_many()
             .exec(&tx)
             .await?;
+        mw_db::transfer::reset_label_queue(&tx).await?;
         tx.commit().await?;
         std::fs::remove_file(&marker)
             .map_err(|e| io_err("не удалось убрать отметку сброса сеансов", &marker, e))

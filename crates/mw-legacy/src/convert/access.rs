@@ -111,6 +111,8 @@ fn group_permissions(
         set.insert(Permission::OrderMasterAssign);
         set.insert(Permission::CashView);
         set.insert(Permission::CashManage);
+        set.insert(Permission::LabelsPrint);
+        set.insert(Permission::LabelsManage);
     }
     set
 }

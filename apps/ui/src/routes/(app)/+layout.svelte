@@ -43,6 +43,7 @@
 	import ChangePasswordDialog from '#lib/app/ChangePasswordDialog.svelte';
 	import { app } from '#lib/app/context.svelte.js';
 	import { programSections, savedViewHref } from '#lib/app/sections.js';
+	import Tags from '@lucide/svelte/icons/tags';
 	import { savedViews } from '#lib/orders/saved-views.svelte.js';
 	import { loginPath } from '#lib/app/login.js';
 	import { clearLoginNotices, queueLoginNotice, queueExpiryNotice } from '#lib/app/login-notice.js';
@@ -312,7 +313,26 @@
 	const searching = $derived(paletteQuery.trim() !== '' && current === null);
 
 	const THEME_ICONS = { light: Sun, dark: Moon, system: Monitor } as const;
+	$effect(() => {
+		if (!app.usesLabels) return;
+		const refresh = () => {
+			if (document.visibilityState === 'visible') void app.refreshLabels();
+		};
+		untrack(() => void app.refreshLabels());
+		document.addEventListener('visibilitychange', refresh);
+		return () => document.removeEventListener('visibilitychange', refresh);
+	});
 	const commands = $derived<CommandItem[]>([
+		...(app.labelsEnabled && (app.can('labels_print') || app.can('labels_manage'))
+			? [
+					{
+						id: 'cmd:labels',
+						label: ru.app.labels,
+						icon: Tags,
+						keywords: ['термопечать', 'термопринтер', 'наклейки', 'GoDEX']
+					}
+				]
+			: []),
 		...(canIntake
 			? [
 					{
@@ -381,6 +401,7 @@
 		if (kind === 'stock') return void openScreen(resolve(stockItemHref(Number(value))));
 		const [command, arg] = value.split(':');
 		if (command === 'intake') intake.open();
+		else if (command === 'labels') void openScreen(resolve('labels'));
 		else if (command === 'scan') scannerOpen = true;
 		else if (command === 'blankAct') void printDocument('blank_intake_act', {});
 		else if (command === 'theme') prefs.set({ theme: arg as ThemePref });
@@ -475,7 +496,9 @@
 	let helpOpen = $state(false);
 
 	let moreOpen = $state(false);
-	const sections = $derived(programSections((p) => app.can(p), app.cashSupported));
+	const sections = $derived(
+		programSections((p) => app.can(p), app.cashSupported, app.labelsEnabled)
+	);
 	const inBottom = (item: NavItem) => item.id === 'orders' || item.id === 'clients';
 	const BOTTOM = $derived<NavItem[]>([
 		...sections.filter(inBottom),
@@ -545,7 +568,26 @@
 	<UpdateNotices />
 
 	<IntakeSheet />
-	<DocumentPreview request={preview.current} onclose={() => preview.close()} />
+	{#if preview.current?.thermal}
+		{#key preview.current}
+			{@const current = preview.current}
+			{#await import('#lib/labels/ThermalDialog.svelte') then view}
+				<view.default
+					job={current.thermal!}
+					code={current.target.code}
+					copies={current.copies}
+					onclose={() => preview.close()}
+					onstandard={() => preview.standard()}
+				/>
+			{:catch}
+				<Dialog open title="Этикетка" onclose={() => preview.close()}
+					>Не удалось открыть предпросмотр. Обновите страницу и попробуйте снова.</Dialog
+				>
+			{/await}
+		{/key}
+	{:else}
+		<DocumentPreview request={preview.current} onclose={() => preview.close()} />
+	{/if}
 
 	<CommandPalette
 		bind:open={paletteOpen}

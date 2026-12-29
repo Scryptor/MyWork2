@@ -22,6 +22,40 @@ greek, greek-ext, latin, latin-ext и vietnamese в формате WOFF2.
 Дополнительные шрифты из операционной системы и папки пользователя
 устанавливаются отдельно.
 
+Этикетки
+--------
+
+В термопечати доступны 26 гарнитур. Для Ubuntu и Ubuntu Condensed
+действует Ubuntu Font Licence, для остальных — SIL Open Font License.
+Тексты лицензий и уведомления авторов в NOTICES.txt перечислены ниже.
+
+  PT Sans, PT Sans Narrow, PT Serif, PT Mono — T589
+  Golos Text — T590
+  Onest — T591
+  Roboto — T592
+  Roboto Condensed — T593
+  Open Sans — T594
+  Inter — T595
+  Montserrat — T596
+  Manrope — T597
+  Jost — T598
+  Rubik — T599
+  Comfortaa — T600
+  Ubuntu — T601
+  PT Sans Caption — T589
+  Fira Sans Condensed — T602
+  Ubuntu Condensed — T601
+  Oswald — T603
+  Yanone Kaffeesatz — T604
+  Exo 2 — T605
+  Play — T606
+  Russo One — T607
+  Unbounded — T608
+  JetBrains Mono — T609
+
+Пиктограммы Tabler Icons — Paweł Kuna, MIT. Текст в NOTICES.txt под
+номером T610.
+
 Справочник моделей по IMEI
 --------------------------
 
@@ -51,8 +85,8 @@ Apache-2.0 приведены в NOTICES.txt под номерами T581 и T00
 Состав перечней
 ---------------
 
-RUST.txt содержит 674 сочетания имени и версии, включая компоненты MyWork.
-Из них 669 относятся к программе для компьютера и 464 к серверу. Многие
+RUST.txt содержит 683 сочетания имени и версии, включая компоненты MyWork.
+Из них 678 относятся к программе для компьютера и 468 к серверу. Многие
 пакеты общие. Учитываются обычные зависимости Cargo для Windows, macOS
 и Linux на x86_64 и ARM64. Зависимости только для разработки и сборки,
 а также процедурные макросы исключены. Для конкретной сборки используйте

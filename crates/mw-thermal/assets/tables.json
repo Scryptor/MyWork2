@@ -1,0 +1,738 @@
+{
+ "parts": {
+  "resistor": {
+   "name": "Резистор",
+   "short": "Резистор",
+   "symbol": "el_resistor",
+   "unit": "Ом",
+   "group": "Пассивные"
+  },
+  "pot": {
+   "name": "Потенциометр / подстроечный",
+   "short": "Потенциометр",
+   "symbol": "el_pot",
+   "unit": "Ом",
+   "group": "Пассивные"
+  },
+  "capacitor": {
+   "name": "Конденсатор керамический / плёночный",
+   "short": "Конденсатор",
+   "symbol": "el_capacitor",
+   "unit": "Ф",
+   "group": "Пассивные"
+  },
+  "electrolytic": {
+   "name": "Конденсатор электролитический",
+   "short": "Электролит",
+   "symbol": "el_electrolytic",
+   "unit": "Ф",
+   "group": "Пассивные"
+  },
+  "inductor": {
+   "name": "Дроссель / индуктивность",
+   "short": "Дроссель",
+   "symbol": "el_inductor",
+   "unit": "Гн",
+   "group": "Пассивные"
+  },
+  "crystal": {
+   "name": "Кварцевый резонатор",
+   "short": "Кварц",
+   "symbol": "el_crystal",
+   "unit": "Гц",
+   "group": "Пассивные"
+  },
+  "fuse": {
+   "name": "Предохранитель",
+   "short": "Предохранитель",
+   "symbol": "el_fuse",
+   "unit": "А",
+   "group": "Пассивные"
+  },
+  "diode": {
+   "name": "Диод",
+   "short": "Диод",
+   "symbol": "el_diode",
+   "unit": null,
+   "group": "Полупроводники"
+  },
+  "zener": {
+   "name": "Стабилитрон",
+   "short": "Стабилитрон",
+   "symbol": "el_zener",
+   "unit": "В",
+   "group": "Полупроводники"
+  },
+  "led": {
+   "name": "Светодиод",
+   "short": "Светодиод",
+   "symbol": "el_led",
+   "unit": null,
+   "group": "Полупроводники"
+  },
+  "npn": {
+   "name": "Транзистор NPN",
+   "short": "Транзистор NPN",
+   "symbol": "el_npn",
+   "unit": null,
+   "group": "Полупроводники"
+  },
+  "pnp": {
+   "name": "Транзистор PNP",
+   "short": "Транзистор PNP",
+   "symbol": "el_pnp",
+   "unit": null,
+   "group": "Полупроводники"
+  },
+  "mosfet": {
+   "name": "Полевой транзистор (MOSFET)",
+   "short": "MOSFET",
+   "symbol": "el_mosfet",
+   "unit": null,
+   "group": "Полупроводники"
+  },
+  "ic": {
+   "name": "Микросхема",
+   "short": "Микросхема",
+   "symbol": "el_ic",
+   "unit": null,
+   "group": "Полупроводники"
+  },
+  "regulator": {
+   "name": "Стабилизатор напряжения",
+   "short": "Стабилизатор",
+   "symbol": "el_regulator",
+   "unit": null,
+   "group": "Полупроводники"
+  },
+  "switch": {
+   "name": "Кнопка / переключатель",
+   "short": "Кнопка",
+   "symbol": "el_switch",
+   "unit": null,
+   "group": "Прочее"
+  }
+ },
+ "series": {
+  "E3": [
+   1.0,
+   2.2,
+   4.7
+  ],
+  "E6": [
+   1.0,
+   1.5,
+   2.2,
+   3.3,
+   4.7,
+   6.8
+  ],
+  "E12": [
+   1.0,
+   1.2,
+   1.5,
+   1.8,
+   2.2,
+   2.7,
+   3.3,
+   3.9,
+   4.7,
+   5.6,
+   6.8,
+   8.2
+  ],
+  "E24": [
+   1.0,
+   1.1,
+   1.2,
+   1.3,
+   1.5,
+   1.6,
+   1.8,
+   2.0,
+   2.2,
+   2.4,
+   2.7,
+   3.0,
+   3.3,
+   3.6,
+   3.9,
+   4.3,
+   4.7,
+   5.1,
+   5.6,
+   6.2,
+   6.8,
+   7.5,
+   8.2,
+   9.1
+  ]
+ },
+ "scale": {
+  "Ом": [
+   [
+    1000000.0,
+    "МОм"
+   ],
+   [
+    1000.0,
+    "кОм"
+   ],
+   [
+    1,
+    "Ом"
+   ]
+  ],
+  "Ф": [
+   [
+    1,
+    "Ф"
+   ],
+   [
+    1e-06,
+    "мкФ"
+   ],
+   [
+    1e-09,
+    "нФ"
+   ],
+   [
+    1e-12,
+    "пФ"
+   ]
+  ],
+  "Гн": [
+   [
+    1,
+    "Гн"
+   ],
+   [
+    0.001,
+    "мГн"
+   ],
+   [
+    1e-06,
+    "мкГн"
+   ],
+   [
+    1e-09,
+    "нГн"
+   ]
+  ],
+  "Гц": [
+   [
+    1000000000.0,
+    "ГГц"
+   ],
+   [
+    1000000.0,
+    "МГц"
+   ],
+   [
+    1000.0,
+    "кГц"
+   ],
+   [
+    1,
+    "Гц"
+   ]
+  ],
+  "А": [
+   [
+    1,
+    "А"
+   ],
+   [
+    0.001,
+    "мА"
+   ],
+   [
+    1e-06,
+    "мкА"
+   ]
+  ],
+  "В": [
+   [
+    1000.0,
+    "кВ"
+   ],
+   [
+    1,
+    "В"
+   ],
+   [
+    0.001,
+    "мВ"
+   ]
+  ]
+ },
+ "fasteners": {
+  "bolt_hex": {
+   "name": "Болт шестигранный",
+   "short": "Болт",
+   "pictogram": "hex_bolt",
+   "standard": "DIN 933",
+   "threaded": true,
+   "drive": "drive_hexhead"
+  },
+  "bolt_hex_partial": {
+   "name": "Болт с неполной резьбой",
+   "short": "Болт",
+   "pictogram": "hex_bolt_partial",
+   "standard": "DIN 931",
+   "threaded": true,
+   "drive": "drive_hexhead"
+  },
+  "screw_socket": {
+   "name": "Винт с внутренним шестигранником",
+   "short": "Винт",
+   "pictogram": "socket_cap",
+   "standard": "DIN 912",
+   "threaded": true,
+   "drive": "drive_hex"
+  },
+  "screw_csk_hex": {
+   "name": "Винт потайной под шестигранник",
+   "short": "Винт потай",
+   "pictogram": "countersunk",
+   "standard": "DIN 7991",
+   "threaded": true,
+   "drive": "drive_hex"
+  },
+  "screw_csk_ph": {
+   "name": "Винт потайной под крест",
+   "short": "Винт потай",
+   "pictogram": "countersunk",
+   "standard": "DIN 965",
+   "threaded": true,
+   "drive": "drive_ph"
+  },
+  "screw_button": {
+   "name": "Винт с полукруглой головкой",
+   "short": "Винт",
+   "pictogram": "button_head",
+   "standard": "ISO 7380",
+   "threaded": true,
+   "drive": "drive_hex"
+  },
+  "screw_pan": {
+   "name": "Винт с цилиндрической головкой",
+   "short": "Винт",
+   "pictogram": "pan_head",
+   "standard": "DIN 7985",
+   "threaded": true,
+   "drive": "drive_ph"
+  },
+  "screw_set": {
+   "name": "Установочный винт",
+   "short": "Винт устан.",
+   "pictogram": "set_screw",
+   "standard": "DIN 913",
+   "threaded": true,
+   "drive": "drive_hex"
+  },
+  "wood_screw": {
+   "name": "Саморез по дереву",
+   "short": "Саморез",
+   "pictogram": "wood_screw",
+   "standard": "",
+   "threaded": false,
+   "drive": "drive_pz"
+  },
+  "lag_screw": {
+   "name": "Шуруп-глухарь под ключ",
+   "short": "Глухарь",
+   "pictogram": "lag_screw",
+   "standard": "DIN 571",
+   "threaded": false,
+   "drive": "drive_hexhead"
+  },
+  "drywall_screw": {
+   "name": "Саморез по гипсокартону",
+   "short": "Саморез ГКЛ",
+   "pictogram": "drywall_screw",
+   "standard": "",
+   "threaded": false,
+   "drive": "drive_ph"
+  },
+  "self_drilling": {
+   "name": "Саморез со сверлом",
+   "short": "Саморез",
+   "pictogram": "self_drilling",
+   "standard": "DIN 7504",
+   "threaded": false,
+   "drive": "drive_ph"
+  },
+  "eye_screw": {
+   "name": "Шуруп-кольцо",
+   "short": "Шуруп-кольцо",
+   "pictogram": "eye_screw",
+   "standard": "",
+   "threaded": false,
+   "drive": ""
+  },
+  "nut": {
+   "name": "Гайка",
+   "short": "Гайка",
+   "pictogram": "hex_nut",
+   "standard": "DIN 934",
+   "threaded": true,
+   "drive": ""
+  },
+  "nut_lock": {
+   "name": "Гайка с нейлоновым кольцом",
+   "short": "Гайка стоп.",
+   "pictogram": "lock_nut",
+   "standard": "DIN 985",
+   "threaded": true,
+   "drive": ""
+  },
+  "nut_flange": {
+   "name": "Гайка с фланцем",
+   "short": "Гайка фланц.",
+   "pictogram": "flange_nut",
+   "standard": "DIN 6923",
+   "threaded": true,
+   "drive": ""
+  },
+  "nut_cap": {
+   "name": "Гайка колпачковая",
+   "short": "Гайка колп.",
+   "pictogram": "cap_nut",
+   "standard": "DIN 1587",
+   "threaded": true,
+   "drive": ""
+  },
+  "nut_wing": {
+   "name": "Гайка-барашек",
+   "short": "Барашек",
+   "pictogram": "wing_nut",
+   "standard": "DIN 315",
+   "threaded": true,
+   "drive": ""
+  },
+  "washer": {
+   "name": "Шайба плоская",
+   "short": "Шайба",
+   "pictogram": "washer",
+   "standard": "DIN 125",
+   "threaded": true,
+   "drive": ""
+  },
+  "washer_large": {
+   "name": "Шайба увеличенная",
+   "short": "Шайба увел.",
+   "pictogram": "large_washer",
+   "standard": "DIN 9021",
+   "threaded": true,
+   "drive": ""
+  },
+  "washer_spring": {
+   "name": "Шайба пружинная (гровер)",
+   "short": "Гровер",
+   "pictogram": "spring_washer",
+   "standard": "DIN 127",
+   "threaded": true,
+   "drive": ""
+  },
+  "rivet": {
+   "name": "Заклёпка вытяжная",
+   "short": "Заклёпка",
+   "pictogram": "rivet",
+   "standard": "DIN 7337",
+   "threaded": false,
+   "drive": ""
+  },
+  "dowel": {
+   "name": "Дюбель",
+   "short": "Дюбель",
+   "pictogram": "dowel",
+   "standard": "",
+   "threaded": false,
+   "drive": ""
+  },
+  "rod": {
+   "name": "Шпилька резьбовая",
+   "short": "Шпилька",
+   "pictogram": "threaded_rod",
+   "standard": "DIN 975",
+   "threaded": true,
+   "drive": ""
+  },
+  "nail": {
+   "name": "Гвоздь",
+   "short": "Гвоздь",
+   "pictogram": "nail",
+   "standard": "",
+   "threaded": false,
+   "drive": ""
+  },
+  "cotter": {
+   "name": "Шплинт",
+   "short": "Шплинт",
+   "pictogram": "cotter_pin",
+   "standard": "DIN 94",
+   "threaded": false,
+   "drive": ""
+  },
+  "standoff": {
+   "name": "Стойка для плат",
+   "short": "Стойка",
+   "pictogram": "standoff",
+   "standard": "",
+   "threaded": true,
+   "drive": ""
+  },
+  "cable_tie": {
+   "name": "Стяжка кабельная",
+   "short": "Стяжка",
+   "pictogram": "cable_tie",
+   "standard": "",
+   "threaded": false,
+   "drive": ""
+  }
+ },
+ "tools": {
+  "socket": {
+   "name": "Головка торцевая",
+   "short": "головка",
+   "pictogram": "socket",
+   "ref": "bolt",
+   "drive": true
+  },
+  "deep": {
+   "name": "Головка удлинённая",
+   "short": "удлинённая",
+   "pictogram": "socket_deep",
+   "ref": "bolt",
+   "drive": true
+  },
+  "impact": {
+   "name": "Головка ударная",
+   "short": "ударная",
+   "pictogram": "impact_socket",
+   "ref": "bolt",
+   "drive": true
+  },
+  "impact_deep": {
+   "name": "Головка ударная удлинённая",
+   "short": "ударная удлинённая",
+   "pictogram": "impact_socket_deep",
+   "ref": "bolt",
+   "drive": true
+  },
+  "wrench": {
+   "name": "Ключ комбинированный",
+   "short": "ключ",
+   "pictogram": "wrench",
+   "ref": "bolt",
+   "drive": false
+  },
+  "hex_key": {
+   "name": "Шестигранник (имбус)",
+   "short": "шестигранник",
+   "pictogram": "hex_key",
+   "ref": "912",
+   "drive": false
+  }
+ },
+ "bolts": {
+  "5.5": "M3",
+  "7": "M4",
+  "8": "M5",
+  "10": "M6",
+  "13": "M8",
+  "16": "M10 ISO",
+  "17": "M10 DIN",
+  "18": "M12 ISO",
+  "19": "M12 DIN",
+  "21": "M14 ISO",
+  "22": "M14 DIN",
+  "24": "M16",
+  "27": "M18",
+  "30": "M20",
+  "32": "M22 DIN",
+  "34": "M22 ISO",
+  "36": "M24",
+  "41": "M27",
+  "46": "M30"
+ },
+ "hex": {
+  "1.5": "M2",
+  "2": "M2,5",
+  "2.5": "M3",
+  "3": "M4",
+  "4": "M5",
+  "5": "M6",
+  "6": "M8",
+  "8": "M10",
+  "10": "M12",
+  "12": "M14",
+  "14": "M16",
+  "17": "M20",
+  "19": "M24"
+ },
+ "pipe": {
+  "1/16": [
+   28,
+   6.8
+  ],
+  "1/8": [
+   28,
+   8.8
+  ],
+  "1/4": [
+   19,
+   11.8
+  ],
+  "3/8": [
+   19,
+   15.25
+  ],
+  "1/2": [
+   14,
+   19.0
+  ],
+  "5/8": [
+   14,
+   21.0
+  ],
+  "3/4": [
+   14,
+   24.5
+  ],
+  "7/8": [
+   14,
+   28.25
+  ],
+  "1": [
+   11,
+   30.75
+  ]
+ },
+ "metric": {
+  "1": [
+   0.25,
+   0.75
+  ],
+  "1.2": [
+   0.25,
+   0.95
+  ],
+  "1.4": [
+   0.3,
+   1.1
+  ],
+  "1.6": [
+   0.35,
+   1.25
+  ],
+  "1.8": [
+   0.35,
+   1.45
+  ],
+  "2": [
+   0.4,
+   1.6
+  ],
+  "2.5": [
+   0.45,
+   2.05
+  ],
+  "3": [
+   0.5,
+   2.5
+  ],
+  "3.5": [
+   0.6,
+   2.9
+  ],
+  "4": [
+   0.7,
+   3.3
+  ],
+  "5": [
+   0.8,
+   4.2
+  ],
+  "6": [
+   1.0,
+   5.0
+  ],
+  "7": [
+   1.0,
+   6.0
+  ],
+  "8": [
+   1.25,
+   6.8
+  ],
+  "10": [
+   1.5,
+   8.5
+  ],
+  "12": [
+   1.75,
+   10.2
+  ],
+  "14": [
+   2.0,
+   12.0
+  ],
+  "16": [
+   2.0,
+   14.0
+  ],
+  "18": [
+   2.5,
+   15.5
+  ],
+  "20": [
+   2.5,
+   17.5
+  ],
+  "22": [
+   2.5,
+   19.5
+  ],
+  "24": [
+   3.0,
+   21.0
+  ],
+  "27": [
+   3.0,
+   24.0
+  ],
+  "30": [
+   3.5,
+   26.5
+  ],
+  "33": [
+   3.5,
+   29.5
+  ],
+  "36": [
+   4.0,
+   32.0
+  ]
+ },
+ "first": [
+  1,
+  1.2,
+  1.6,
+  2,
+  2.5,
+  3,
+  4,
+  5,
+  6,
+  8,
+  10,
+  12,
+  16,
+  20,
+  24,
+  30,
+  36
+ ]
+}

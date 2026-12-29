@@ -115,6 +115,7 @@ describe('resetSession', () => {
 				stock_catalog: true,
 				warranty_refund: true,
 				stock_entry_purchase: true,
+				thermal_labels: false,
 				auth_required: true,
 				has_users: true,
 				setup_required: false,

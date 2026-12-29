@@ -200,6 +200,7 @@ pub async fn backup(
         .args([
             "--format=custom",
             "--exclude-table-data=*.sessions",
+            "--exclude-table-data=*.label_bindings",
             "--file",
         ])
         .arg(dir.join(DUMP))
@@ -257,7 +258,7 @@ pub async fn restore(address: &str, data: &Path, copy: &Path) -> io::Result<u64>
     check_destination(data)?;
     let copy = copy.canonicalize()?;
     let (expected, scope) = verify_copy(&copy)?;
-    let _tx = preflight(address, true).await?;
+    let tx = preflight(address, true).await?;
     let stage = super::private_tempdir(data, ".pg-restore-")?;
     let staged_files = stage.path().join("attachments");
     copy_package(&copy.join("attachments"), &staged_files)?;
@@ -292,5 +293,26 @@ pub async fn restore(address: &str, data: &Path, copy: &Path) -> io::Result<u64>
             "pg_restore не смог восстановить базу. Проверьте копию и повторите в новой пустой папке",
         ));
     }
+    reset_restored_queue(tx).await?;
     Ok(expected.missing_attachments)
+}
+
+async fn reset_restored_queue(tx: DatabaseTransaction) -> io::Result<()> {
+    // В копии от предыдущей версии таблиц печати ещё нет. Миграции выполнит сервер.
+    let failure = |_| Error::other("Не удалось остановить восстановленную очередь этикеток");
+    let present = tx
+        .query_one_raw(Statement::from_string(
+            DatabaseBackend::Postgres,
+            "SELECT to_regclass('label_jobs') IS NOT NULL",
+        ))
+        .await
+        .map_err(failure)?
+        .and_then(|row| row.try_get_by_index::<bool>(0).ok())
+        .ok_or_else(|| Error::other("Не удалось проверить очередь этикеток"))?;
+    if present {
+        mw_db::transfer::reset_label_queue(&tx)
+            .await
+            .map_err(failure)?;
+    }
+    tx.commit().await.map_err(failure)
 }

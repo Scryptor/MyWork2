@@ -47,6 +47,7 @@ axum@0.8.9 | MIT | все | все | T056
 axum-core@0.5.6 | MIT | все | все | T054
 axum-extra@0.12.6 | MIT | все | все | T055
 az@1.3.0 | MIT/Apache-2.0 | все | все | T046, T057, T058
+barcoders@2.0.0 | MIT OR Apache-2.0 | все | все | T038, T582
 base16ct@1.0.0 | Apache-2.0 OR MIT | все | — | T042, T530
 base64@0.22.1 | MIT OR Apache-2.0 | все | все | T046, T059
 base64@0.23.1 | MIT OR Apache-2.0 | все | все | T046, T060
@@ -137,6 +138,7 @@ curve25519-dalek@5.1.0 | BSD-3-Clause | все | — | T541, T542, T543
 dashmap@6.2.1 | MIT | все | — | T544
 data-encoding@2.11.1 | MIT | все | все | T127
 data-url@0.3.2 | MIT OR Apache-2.0 | все | все | T046, T128
+datamatrix@0.4.1 | Apache-2.0 OR MIT | все | все | T040, T583
 dbus@0.9.12 | Apache-2.0/MIT | L64 LA64 | — | T129, T130
 dbus-secret-service@4.2.1 | MIT OR Apache-2.0 | L64 LA64 | — | T046, T545, T546
 der@0.8.3 | Apache-2.0 OR MIT | все | — | T042, T100, T547
@@ -179,6 +181,7 @@ fearless_simd@1.2.0 | Apache-2.0 OR MIT | все | все | T018, T166, T168
 ff@0.14.0 | MIT/Apache-2.0 | все | — | T046, T552
 field-offset@0.3.8 | MIT OR Apache-2.0 | L64 LA64 | — | T018, T169
 filetime@0.2.30 | MIT/Apache-2.0 | M64 MA64 | — | T046, T086
+flagset@0.4.7 | Apache-2.0 | все | все | T040, T584
 flate2@1.1.11 | MIT OR Apache-2.0 | все | все | T046, T170, T171
 float-cmp@0.9.0 | MIT | все | все | T172, T173
 flume@0.12.0 | Apache-2.0/MIT | все | все | T174, T031
@@ -290,6 +293,7 @@ infer@0.19.0 | MIT | все | все | T233
 infer@0.22.0 | MIT | все | — | T233
 inout@0.1.4 | MIT OR Apache-2.0 | L64 LA64 | — | T042, T555
 inout@0.2.6 | MIT OR Apache-2.0 | все | — | T042, T556
+io-kit-sys@0.5.0 | MIT OR Apache-2.0 | M64 MA64 | — | T585, T586
 ipnet@2.12.2 | MIT OR Apache-2.0 | все | — | T235, T236
 is-docker@0.2.0 | MIT | L64 LA64 | — | T237
 is-wsl@0.4.0 | MIT | L64 LA64 | — | T237, T238
@@ -324,6 +328,7 @@ lipsum@0.9.1 | MIT | все | все | T259
 litemap@0.8.3 | Unicode-3.0 | все | все | T225
 lock_api@0.4.14 | MIT OR Apache-2.0 | все | все | T046, T260, T261
 log@0.4.35 | MIT OR Apache-2.0 | все | все | T046, T070, T262
+mach2@0.5.0 | BSD-2-Clause OR MIT OR Apache-2.0 | M64 MA64 | — | T018, T587, T588
 matchers@0.2.0 | MIT | все | все | T266
 matchit@0.8.4 | MIT AND BSD-3-Clause | все | все | T267, T268
 md-5@0.11.0 | MIT OR Apache-2.0 | все | все | T042, T269
@@ -341,15 +346,16 @@ mio@1.2.4 | MIT | все | все | T281
 moxcms@0.8.1 | BSD-3-Clause OR Apache-2.0 | все | все | T282, T283
 muda@0.20.0 | Apache-2.0 OR MIT | все | — | T046, T285, T286, T287
 mutate_once@0.1.2 | BSD-2-Clause | все | все | T288, T289
-mw-api@3.0.0 | — | все | все | LICENSE.txt
-mw-core@3.0.0 | — | все | все | LICENSE.txt
-mw-db@3.0.0 | — | все | все | LICENSE.txt
-mw-desktop@3.0.0 | — | все | — | LICENSE.txt
-mw-docs@3.0.0 | — | все | все | LICENSE.txt
-mw-domain@3.0.0 | — | все | все | LICENSE.txt
-mw-legacy@3.0.0 | — | все | все | LICENSE.txt
+mw-api@3.0.5 | — | все | все | LICENSE.txt
+mw-core@3.0.5 | — | все | все | LICENSE.txt
+mw-db@3.0.5 | — | все | все | LICENSE.txt
+mw-desktop@3.0.5 | — | все | — | LICENSE.txt
+mw-docs@3.0.5 | — | все | все | LICENSE.txt
+mw-domain@3.0.5 | — | все | все | LICENSE.txt
+mw-legacy@3.0.5 | — | все | все | LICENSE.txt
 mw-pc-diagnostics@0.2.0 | — | все | все | LICENSE.txt
-mw-server@3.0.0 | — | все | все | LICENSE.txt
+mw-server@3.0.5 | — | все | все | LICENSE.txt
+mw-thermal@3.0.5 | — | все | все | LICENSE.txt
 nix@0.31.3 | MIT | M64 MA64 L64 LA64 | M64 MA64 | T291
 nom@7.1.3 | MIT | все | — | T562
 nu-ansi-term@0.50.3 | MIT | все | все | T292
@@ -361,6 +367,9 @@ num-integer@0.1.47 | MIT OR Apache-2.0 | все | все | T046, T070, T293
 num-iter@0.1.46 | MIT OR Apache-2.0 | L64 LA64 | — | T046, T070, T293
 num-rational@0.4.2 | MIT OR Apache-2.0 | L64 LA64 | — | T046, T070, T293
 num-traits@0.2.19 | MIT OR Apache-2.0 | все | все | T046, T070, T293
+nusb@0.2.11 | Apache-2.0 OR MIT | все | — | T031, T040
+  Авторы по данным пакета — Kevin Mehall
+  Проект — https://github.com/kevinmehall/nusb
 objc2@0.6.5 | MIT | M64 MA64 | — | T008
   Авторы по данным пакета — Mads Marquart
   Проект — https://github.com/madsmtm/objc2
@@ -729,6 +738,7 @@ windows-collections@0.3.2 | MIT OR Apache-2.0 | W64 WA64 | W64 WA64 | T502, T023
 windows-core@0.62.2 | MIT OR Apache-2.0 | W64 WA64 | W64 WA64 | T502, T023
 windows-future@0.3.2 | MIT OR Apache-2.0 | W64 WA64 | W64 WA64 | T502, T023
 windows-link@0.2.1 | MIT OR Apache-2.0 | W64 WA64 | W64 WA64 | T502, T023
+windows-link@0.101.0 | MIT OR Apache-2.0 | W64 WA64 | — | T023, T502
 windows-numerics@0.3.1 | MIT OR Apache-2.0 | W64 WA64 | W64 WA64 | T502, T023
 windows-result@0.4.1 | MIT OR Apache-2.0 | W64 WA64 | W64 WA64 | T502, T023
 windows-strings@0.5.1 | MIT OR Apache-2.0 | W64 WA64 | W64 WA64 | T502, T023
@@ -736,6 +746,7 @@ windows-sys@0.52.0 | MIT OR Apache-2.0 | WA64 | WA64 | T502, T023
 windows-sys@0.59.0 | MIT OR Apache-2.0 | W64 WA64 | — | T502, T023
 windows-sys@0.60.2 | MIT OR Apache-2.0 | W64 WA64 | — | T502, T023
 windows-sys@0.61.2 | MIT OR Apache-2.0 | W64 WA64 | W64 WA64 | T502, T023
+windows-sys@0.101.0 | MIT OR Apache-2.0 | W64 WA64 | — | T023, T502
 windows-targets@0.52.6 | MIT OR Apache-2.0 | W64 WA64 | WA64 | T502, T023
 windows-targets@0.53.5 | MIT OR Apache-2.0 | W64 WA64 | — | T502, T023
 windows-threading@0.2.1 | MIT OR Apache-2.0 | W64 WA64 | W64 WA64 | T502, T023

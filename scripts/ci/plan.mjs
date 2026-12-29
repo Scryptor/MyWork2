@@ -4,6 +4,10 @@ import { dictionaryChange, browserPages, flows, pageTests } from './ui.mjs';
 
 // Специализированные обработчики. Для остальных серверных правок проверяем весь интерфейс.
 const scopedServerFlows = [
+  [
+    /^crates\/mw-(?:thermal\/|api\/src\/routes\/labels\.rs|core\/src\/(?:labels\/|attachments\/labels\.rs)|domain\/src\/labels\.rs)/,
+    'labels print bulk-print stock-map intake settings-readonly'
+  ],
   [/^crates\/mw-api\/src\/routes\/exports\.rs$/, 'exports'],
   [/^crates\/mw-core\/src\/export\//, 'exports cash reports stock-operations'],
   [/^crates\/mw-api\/src\/routes\/backups\.rs$/, 'backups settings settings-readonly updates'],
@@ -253,7 +257,7 @@ export function makePlan(repo, changes, { before, after = repo.read } = {}) {
         add(
           flows(
             repo,
-            'print bulk-print template-* login layout-editor layout-settings settings settings-* intake order-dates order-panel stock-map checklists'
+            'labels print bulk-print template-* login layout-editor layout-settings settings settings-* intake order-dates order-panel stock-map checklists'
           )
         );
       } else if (path === 'crates/mw-api/src/routes/logo.rs' || path.endsWith('/src/attachments/logo.rs')) {

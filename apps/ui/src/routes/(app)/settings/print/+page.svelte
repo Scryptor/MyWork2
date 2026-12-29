@@ -4,6 +4,9 @@
      prints the calibration label with them (in a browser: its preview). -->
 <script lang="ts">
 	import Printer from '@lucide/svelte/icons/printer';
+	import LabelRouting from '#lib/labels/LabelRouting.svelte';
+	import { preferredThermal, canUseThermal } from '#lib/labels/routing.svelte.js';
+	import LabelSettings from '#lib/labels/LabelSettings.svelte';
 	import { onMount } from 'svelte';
 	import { ru } from '#lib/i18n/ru.js';
 	import {
@@ -204,13 +207,21 @@
 		notNumber: t.notWhole
 	});
 
+	const thermal = $derived(preferredThermal());
 	const DPIS = PRINTER_DPIS.map((value) => ({ value, label: String(value) }));
 </script>
 
 <h1 class="title">{ru.settings.print}</h1>
 
+<LabelSettings />
+<LabelRouting />
+
 {#if !direct}
-	<Callout tone="info" title={t.browserTitle}>{t.browserText}</Callout>
+	<Callout tone="info" title={canUseThermal() ? 'Печать из браузера' : t.browserTitle}
+		>{canUseThermal()
+			? 'Акты и обычные наклейки можно сохранить в PDF. Для прямой печати этикеток выберите общий термопринтер.'
+			: t.browserText}</Callout
+	>
 {/if}
 
 <Card>
@@ -228,13 +239,13 @@
 						() => printSettings.onIntake.act, (act) => printSettings.set({ onIntake: { act } })
 					}
 				/>
-				<Switch
-					label={t.documents.sticker}
-					bind:checked={
-						() => printSettings.onIntake.sticker,
-						(sticker) => printSettings.set({ onIntake: { sticker } })
-					}
-				/>
+				{#if !thermal}<Switch
+						label={t.documents.sticker}
+						bind:checked={
+							() => printSettings.onIntake.sticker,
+							(sticker) => printSettings.set({ onIntake: { sticker } })
+						}
+					/>{/if}
 			</div>
 		</div>
 		{#if direct}
@@ -253,7 +264,7 @@
 				</div>
 				<div class="cell wide">
 					<Select
-						label={t.labelPrinter}
+						label={thermal ? 'Принтер обычных наклеек' : t.labelPrinter}
 						help={help.labelPrinter}
 						items={printerItems(printSettings.labelPrinter)}
 						bind:value={
@@ -266,7 +277,7 @@
 		{/if}
 		<div class="field">
 			<span class="head">
-				<span class="label">{t.labelSize}</span>
+				<span class="label">{thermal ? 'Размер обычной наклейки и PDF' : t.labelSize}</span>
 				<HelpHint title={t.labelSize} text={help.labelSize} />
 			</span>
 			<SegmentedControl label={t.labelSize} options={SIZES} bind:value={() => size, chooseSize} />

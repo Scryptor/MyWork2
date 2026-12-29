@@ -71,6 +71,7 @@ pub struct Core {
     pub(crate) order_updates: tokio::sync::watch::Sender<()>,
     pub(crate) stock_changes: tokio::sync::watch::Sender<()>,
     pub(crate) mobile: Arc<crate::mobile::MobileAccess>,
+    pub(crate) labels: Arc<crate::labels::Runtime>,
     /// Общая для локального окна и сетевого хоста граница замены базы.
     replacement: Arc<tokio::sync::RwLock<()>>,
     /// Порядок обновления кэша настроек (см. `Core::commit_with_settings`).
@@ -124,6 +125,7 @@ impl Core {
             order_updates: tokio::sync::watch::Sender::new(()),
             stock_changes: tokio::sync::watch::Sender::new(()),
             mobile: Arc::default(),
+            labels: Arc::default(),
             replacement: Arc::default(),
             settings_gate: Arc::new(tokio::sync::Mutex::new(())),
             backups_on: false,

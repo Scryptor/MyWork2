@@ -50,6 +50,7 @@ pub fn data_dir_for(
 
 /// Работающий встроенный сервер.
 pub struct Running {
+    pub(crate) thermal: Arc<crate::print::thermal::Registry>,
     /// Адрес для окна: `http://127.0.0.1:<порт>/`.
     pub url: String,
     pub(crate) network: Arc<Network>,
@@ -62,6 +63,7 @@ impl Running {
     /// Штатная остановка: новые запросы не принимаются, начатое (перенос файлов, запись импорта)
     /// доходит до конца или отменяется (`Server::serve` ждёт до 30 с), база закрывается.
     pub async fn shutdown(self) -> Result<(), ServerError> {
+        self.thermal.shutdown().await;
         self.network.stop().await;
         // Сервер, уже завершившийся сам, сигнал не ждёт: ошибку отправки не к чему применить.
         let _ = self.stop.send(());
@@ -101,6 +103,11 @@ pub async fn start(data_dir: &Path, ui_dir: &Path) -> Result<Running, ServerErro
             network::relay::serve(listener, &ui, peer, stopped, mw_api::REQUEST_TIMEOUT).await
         });
         return Ok(Running {
+            thermal: crate::print::thermal::Registry::start(
+                &format!("http://{addr}/"),
+                data_dir,
+                profile,
+            ),
             url: format!("http://{addr}/"),
             network,
             profile,
@@ -127,6 +134,7 @@ pub async fn start(data_dir: &Path, ui_dir: &Path) -> Result<Running, ServerErro
         let _ = stopped.await;
     }));
     Ok(Running {
+        thermal: crate::print::thermal::Registry::start(&format!("http://{addr}/"), data_dir, None),
         url: format!("http://{addr}/"),
         network,
         profile: None,

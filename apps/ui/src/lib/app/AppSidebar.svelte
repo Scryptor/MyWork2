@@ -79,13 +79,15 @@
 
 	const sections = $derived<NavSection[]>([
 		{
-			items: programSections((p) => app.can(p), app.cashSupported).map((item) => {
-				if (item.id === 'orders')
-					return { ...item, count: currentOrderCount(summary.current, app.statuses) };
-				if (item.id === 'stock' && stockCount.restock !== null && stockCount.restock > 0)
-					return { ...item, count: stockCount.restock };
-				return item;
-			})
+			items: programSections((p) => app.can(p), app.cashSupported, app.labelsEnabled).map(
+				(item) => {
+					if (item.id === 'orders')
+						return { ...item, count: currentOrderCount(summary.current, app.statuses) };
+					if (item.id === 'stock' && stockCount.restock !== null && stockCount.restock > 0)
+						return { ...item, count: stockCount.restock };
+					return item;
+				}
+			)
 		},
 		...(counts === null
 			? []
@@ -116,6 +118,7 @@
 	const active = $derived.by(() => {
 		if (page.url.pathname === CLIENTS) return 'clients';
 		if (page.url.pathname === STOCK) return 'stock';
+		if (page.url.pathname === resolve('labels')) return 'labels';
 		if (page.url.pathname === REPORTS) return 'reports';
 		if (page.url.pathname === CASH) return 'cash';
 		if (page.url.pathname === ASSIGNMENTS) return 'assignments';

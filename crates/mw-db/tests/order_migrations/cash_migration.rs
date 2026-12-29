@@ -95,7 +95,8 @@ async fn existing_payments_enter_the_book_once_and_only_admin_gains_access() {
         for permission in ["cash_view", "cash_manage", "future"] {
             assert!(admin.permissions.contains(permission));
         }
-        assert_eq!(admin.version, 6);
+        // Ещё одна версия у полной роли при выдаче прав на этикетки.
+        assert_eq!(admin.version, 7);
         let cashier = role::Entity::find_by_id(roles[1])
             .one(&db)
             .await

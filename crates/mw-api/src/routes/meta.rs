@@ -23,6 +23,7 @@ pub(super) async fn server_info(
 ) -> Result<Json<ServerInfo>, ApiError> {
     let open_mode = state.core.is_open_mode().await?;
     Ok(Json(ServerInfo {
+        thermal_labels: true,
         cash_ledger: true,
         cash_opening: true,
         status_visibility: true,

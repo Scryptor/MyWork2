@@ -26,6 +26,8 @@ export function freshOrigin(kind: FreshKind, browserName: string): string {
 // Servers that are set up (no `--fresh`, no `--admin`: open mode) but belong to one spec each, for what is the
 // firm's own and one per base, and so cannot be shared by the two engines running at the same time.
 export const OWN_PORTS = {
+	/** Включение раздела и очередь общего термопринтера принадлежат мастерской. */
+	labels: { chromium: 4222, webkit: 4223 },
 	/** Своя страна по умолчанию для каждого браузера. */
 	phoneCountries: { chromium: 4212, webkit: 4213 },
 	firmSettings: { chromium: 4208, webkit: 4209 },

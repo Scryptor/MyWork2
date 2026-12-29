@@ -21,6 +21,7 @@ mod documents;
 mod exports;
 pub(crate) mod folders;
 mod headers;
+pub(crate) mod labels;
 mod legacy_import;
 mod logo;
 mod meta;
@@ -70,6 +71,11 @@ pub(crate) fn api_routes() -> OpenApiRouter<AppState> {
         order_event_routes,
         order_payment_routes,
         document_routes,
+        label_catalog_routes,
+        label_upload_routes,
+        label_job_routes,
+        label_printer_routes,
+        label_executor_routes,
         report_routes,
         cash_routes,
         export_routes,
@@ -508,4 +514,73 @@ fn backup_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(backups::request_restore, backups::cancel_restore))
         .routes(routes!(backups::choose_legacy_backup))
         .routes(routes!(backups::delete_backup))
+}
+
+#[inline(never)]
+fn label_catalog_routes() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .routes(routes!(labels::label_state, labels::enable_labels))
+        .routes(routes!(labels::label_catalog))
+        .routes(routes!(labels::label_icons))
+        .routes(routes!(labels::label_example))
+        .routes(routes!(labels::inspect_label_import))
+        .routes(routes!(
+            labels::label_templates,
+            labels::save_label_template
+        ))
+        .routes(routes!(labels::delete_label_template))
+        .routes(routes!(labels::label_rolls, labels::save_label_roll))
+        .routes(routes!(labels::delete_label_roll))
+}
+
+#[inline(never)]
+fn label_upload_routes() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .routes(routes!(labels::upload_label_image))
+        .routes(routes!(labels::measure_label_photo))
+        .layer(DefaultBodyLimit::max(mw_core::labels::LABEL_UPLOAD_BYTES))
+}
+
+#[inline(never)]
+fn label_job_routes() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .routes(routes!(
+            labels::label_image_bytes,
+            labels::discard_label_image
+        ))
+        .routes(routes!(labels::preview_label))
+        .routes(routes!(labels::label_preview_page))
+        .routes(routes!(labels::submit_label))
+        .routes(routes!(labels::label_history, labels::clear_label_history))
+        .routes(routes!(labels::repeat_label))
+        .routes(routes!(labels::cancel_label_job))
+        .routes(routes!(labels::resume_label_job))
+        .routes(routes!(labels::label_queue))
+}
+
+#[inline(never)]
+fn label_printer_routes() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .routes(routes!(labels::label_printers, labels::save_label_printer))
+        .routes(routes!(labels::delete_label_printer))
+        .routes(routes!(labels::label_pair_ticket))
+        .routes(routes!(labels::revoke_label_executor))
+        .routes(routes!(labels::label_challenge))
+        .routes(routes!(labels::local_label_printer))
+        .routes(routes!(labels::confirm_label_inspection))
+        .routes(routes!(labels::label_service_ticket))
+}
+
+#[inline(never)]
+fn label_executor_routes() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .routes(routes!(labels::pair_label_executor))
+        .routes(routes!(labels::label_executor_enabled))
+        .routes(routes!(labels::label_heartbeat))
+        .routes(routes!(labels::prove_label_presence))
+        .routes(routes!(labels::reserve_label_job))
+        .routes(routes!(labels::start_label_job))
+        .routes(routes!(labels::finish_label_job))
+        .routes(routes!(labels::begin_label_service))
+        .routes(routes!(labels::finish_label_service))
 }

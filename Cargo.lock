@@ -498,6 +498,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "be5eb007b7cacc6c660343e96f650fedf4b5a77512399eb952ca6642cf8d13f7"
 
 [[package]]
+name = "barcoders"
+version = "2.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a3826fb6e98ec72c0c0db8c9a40af4932d16793021027469857e84c1b50a1e8f"
+
+[[package]]
 name = "base64"
 version = "0.22.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1207,6 +1213,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "be1e0bca6c3637f992fc1cc7cbc52a78c1ef6db076dbf1059c4323d6a2048376"
 
 [[package]]
+name = "datamatrix"
+version = "0.4.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d1a8c379011e820125c0106245edc8cbe6f7fcc14dc33eebbe7daf762ecf7e08"
+dependencies = [
+ "arrayvec",
+ "flagset",
+]
+
+[[package]]
 name = "debug_unsafe"
 version = "0.1.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1439,6 +1455,12 @@ name = "find-msvc-tools"
 version = "0.1.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1c66915cc5391097de7a2b0b972e8505aa33c0df401fd3a6811dbdb32881ba48"
+
+[[package]]
+name = "flagset"
+version = "0.4.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b7ac824320a75a52197e8f2d787f6a38b6718bb6897a35142d749af3c0e8f4fe"
 
 [[package]]
 name = "flate2"
@@ -2823,6 +2845,7 @@ name = "mw-core"
 version = "3.0.5"
 dependencies = [
  "argon2",
+ "base64 0.22.1",
  "calamine",
  "chrono",
  "chrono-tz",
@@ -2838,6 +2861,7 @@ dependencies = [
  "mw-docs",
  "mw-domain",
  "mw-pc-diagnostics",
+ "mw-thermal",
  "percent-encoding",
  "quick-xml 0.42.0",
  "rust_xlsxwriter",
@@ -2983,6 +3007,27 @@ dependencies = [
  "tracing-subscriber",
  "url",
  "zip",
+]
+
+[[package]]
+name = "mw-thermal"
+version = "3.0.5"
+dependencies = [
+ "barcoders",
+ "chrono",
+ "datamatrix",
+ "image",
+ "mw-domain",
+ "qrcode",
+ "regex",
+ "rqrr",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tiny-skia",
+ "ts-rs",
+ "ttf-parser",
+ "utoipa",
 ]
 
 [[package]]

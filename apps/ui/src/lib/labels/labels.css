@@ -1,0 +1,93 @@
+/* Общие правила рабочего места и диалога печати из карточки. */
+.mw-labels {
+	font-size: var(--text-md);
+	color: var(--text);
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+.mw-labels .lbl-flow {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-3);
+	min-width: 0;
+}
+.mw-labels .lbl-row {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: var(--space-2);
+	min-width: 0;
+}
+.mw-labels .lbl-row > * {
+	max-width: 100%;
+}
+.mw-labels .lbl-between {
+	justify-content: space-between;
+}
+.mw-labels .lbl-fill {
+	flex: 1 1 11rem;
+	min-width: 0;
+}
+.mw-labels .lbl-grid {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+	align-items: start;
+	gap: var(--space-3);
+	min-width: 0;
+}
+.mw-labels .lbl-spread {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) minmax(0, 1.04fr);
+	align-items: start;
+	gap: var(--space-6);
+}
+.mw-labels .lbl-spread > * {
+	min-width: 0;
+}
+.mw-labels .lbl-muted {
+	color: var(--text-3);
+	font-size: var(--text-sm);
+}
+.mw-labels .lbl-sub {
+	font-weight: 600;
+	color: var(--text-2);
+	font-size: var(--text-sm);
+}
+.mw-labels .lbl-panel {
+	border: 1px solid var(--border);
+	background: var(--surface);
+	border-radius: var(--radius-lg);
+	padding: var(--space-4);
+	min-width: 0;
+}
+.mw-labels .lbl-line {
+	padding-block: var(--space-3);
+	border-bottom: 1px solid var(--border);
+}
+.mw-labels .lbl-line:last-child {
+	border-bottom: 0;
+}
+.mw-labels .lbl-error {
+	color: var(--danger-text);
+}
+.mw-labels h2,
+.mw-labels h3 {
+	margin: 0;
+	font-size: var(--text-lg);
+	line-height: var(--leading-tight);
+	font-weight: 600;
+}
+.mw-labels h3 {
+	font-size: var(--text-md);
+}
+[data-width='xs'] .mw-labels .lbl-spread,
+[data-width='sm'] .mw-labels .lbl-spread {
+	grid-template-columns: minmax(0, 1fr);
+	gap: var(--space-4);
+}
+[data-width='xs'] .mw-labels .lbl-panel {
+	padding: var(--space-3);
+}
+[data-width='xs'] .mw-labels .lbl-row {
+	gap: var(--space-1-5);
+}

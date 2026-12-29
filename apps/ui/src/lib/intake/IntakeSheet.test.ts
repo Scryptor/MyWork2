@@ -7,6 +7,12 @@ import type { DeviceHistory } from '$api/DeviceHistory';
 import type { NewOrder } from '$api/NewOrder';
 import type { ServerInfo } from '$api/ServerInfo';
 import * as devices from '#lib/api/devices.js';
+import { mockIPC } from '@tauri-apps/api/mocks';
+import { leaveDesktop } from '#lib/platform/fake-desktop.js';
+import type { LabelPrinter } from '$api/LabelPrinter';
+import * as labelApi from '#lib/api/labels.js';
+import * as printing from '#lib/print/print.svelte.js';
+import { rememberRoute } from '#lib/labels/routing.svelte.js';
 import * as orders from '#lib/api/orders.js';
 import { serverClock } from '#lib/api/server-clock.svelte.js';
 import { setToken, clearToken } from '#lib/api/session.js';
@@ -38,6 +44,7 @@ async function openIntake(
 	partnerOrderNumber?: string,
 	fields: Record<string, unknown> = {},
 	{
+		thermal = false,
 		serialKind = false,
 		defaultMaster = null as number | null,
 		assignMaster = false,
@@ -47,10 +54,11 @@ async function openIntake(
 ) {
 	serverClock.sync('2026-12-15T09:23:00', 'Europe/Moscow');
 	app.set({
-		server: (serialKind ? { serial_kind: true } : {}) as ServerInfo,
+		server: { thermal_labels: thermal, serial_kind: serialKind } as ServerInfo,
 		me: user({
 			permissions: [
 				'orders_create',
+				...(thermal ? ['labels_print' as const] : []),
 				...(fields.device ? ['orders_edit' as const] : []),
 				'cash',
 				...(editable ? ['order_dates_edit' as const] : []),
@@ -1035,6 +1043,58 @@ it.each([false, true])(
 			else expect(deleted).toEqual(['Нет звука']);
 		} finally {
 			spy.mockRestore();
+		}
+	}
+);
+it.each([
+	{ auto: true, replayed: false, sticker: true },
+	{ auto: false, replayed: false, sticker: false },
+	{ auto: true, replayed: true, sticker: false }
+])(
+	'термопринтер при приёме, согласие $auto, восстановление $replayed',
+	async ({ auto, replayed, sticker }) => {
+		const account = { scope: 'one', user: 1 };
+		try {
+			await openIntake(true, true, true, undefined, { key: newDraftKey() }, { thermal: true });
+			mockIPC(() => []);
+			vi.spyOn(labelApi, 'labelState').mockResolvedValue({ enabled: true, scope: account.scope });
+			await app.refreshLabels();
+			printSettings.set({ onIntake: { act: false, sticker: true }, labelCopies: 2 });
+			const printer = { id: 3, version: 5 } as LabelPrinter;
+			rememberRoute(account, printer, auto);
+			await tick();
+			const print = vi.spyOn(printing, 'printDocuments').mockResolvedValue();
+			const answer = Promise.withResolvers<Response>();
+			const sent = vi.fn();
+			vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+				if (url === '/api/v1/orders' && init?.method === 'POST') {
+					sent();
+					return answer.promise;
+				}
+				return Response.json([]);
+			});
+			await fireEvent.click(screen.getByRole('button', { name: /^Принять/ }));
+			await waitFor(() => expect(sent).toHaveBeenCalledOnce());
+			rememberRoute(account, { ...printer, id: 5 }, true);
+			printSettings.set({ labelCopies: 4 });
+			answer.resolve(
+				Response.json(order(7), { headers: replayed ? { 'X-MW-Replayed': '1' } : {} })
+			);
+			await waitFor(() => expect(intake.submitting).toBe(false));
+			await tick();
+			if (replayed) expect(print).not.toHaveBeenCalled();
+			else if (sticker)
+				expect(print).toHaveBeenCalledWith(
+					['sticker'],
+					expect.objectContaining({ orderId: 7 }),
+					expect.objectContaining({
+						thermal: { ...account, id: 3, version: 5, automatic: true, copies: 2 }
+					})
+				);
+			else expect(print.mock.calls.flatMap(([kinds]) => kinds)).not.toContain('sticker');
+		} finally {
+			rememberRoute(account, null, false);
+			leaveDesktop();
 		}
 	}
 );

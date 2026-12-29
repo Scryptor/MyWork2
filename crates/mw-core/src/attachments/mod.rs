@@ -5,6 +5,7 @@ mod clients;
 pub mod diagnostics;
 mod drafts;
 mod folders;
+pub(crate) mod labels;
 pub(crate) use folders::FolderIndex;
 pub use folders::{OrderFile, OrderUpload};
 mod logo;
@@ -202,7 +203,7 @@ impl Core {
         let m = attachment::Entity::find_by_id(id)
             .one(&self.db)
             .await?
-            .filter(|m| m.kind != LOGO_KIND)
+            .filter(|m| m.kind != LOGO_KIND && m.kind != labels::KIND)
             .ok_or_else(not_found)?;
         if m.client_id.is_some() {
             actor.require(Permission::ClientsView)?;
@@ -298,7 +299,7 @@ impl Core {
         let current = attachment::Entity::find_by_id(id)
             .one(&tx)
             .await?
-            .filter(|m| m.kind != LOGO_KIND)
+            .filter(|m| m.kind != LOGO_KIND && m.kind != labels::KIND)
             .ok_or(CoreError::NotFound { entity: ENTITY, id })?;
         require_edit(actor, &current)?;
         if let Some(order_id) = current.order_id {
@@ -352,7 +353,7 @@ impl Core {
         let current = attachment::Entity::find_by_id(id)
             .one(&tx)
             .await?
-            .filter(|m| m.kind != LOGO_KIND)
+            .filter(|m| m.kind != LOGO_KIND && m.kind != labels::KIND)
             .ok_or(CoreError::NotFound { entity: ENTITY, id })?;
         require_edit(actor, &current)?;
         if let Some(order_id) = current.order_id {

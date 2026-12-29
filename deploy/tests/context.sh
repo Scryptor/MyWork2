@@ -10,6 +10,8 @@ COPY . /
 DOCKER
 tar -tf "$tmp/context.tar" > "$tmp/files"
 for path in Cargo.lock crates/mw-server/src/main.rs crates/mw-legacy/examples/make_fixture.rs apps/ui/src/app.html deploy/start.sh \
+    crates/mw-thermal/assets/forms.json crates/mw-thermal/assets/tables.json crates/mw-thermal/assets/icons/paths.json \
+    crates/mw-thermal/assets/fonts/golos-Regular.ttf crates/mw-thermal/assets/fonts/fonts.json crates/mw-thermal/assets/icons/tabler-icons.ttf \
     apps/pc-diagnostics/Cargo.toml apps/pc-diagnostics/src/lib.rs apps/pc-diagnostics/src/report/archive.rs \
     apps/pc-diagnostics/data/keyboard.csv apps/pc-diagnostics/packaging/probe-win-x64.txt; do
     grep -Fxq "$path" "$tmp/files" || { echo "Не попал в сборку файл $path" >&2; exit 1; }

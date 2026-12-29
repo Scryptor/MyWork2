@@ -23,6 +23,7 @@ mod export;
 mod gate;
 pub mod health;
 mod import;
+pub mod labels;
 mod legacy_templates;
 mod master_rates;
 mod mobile;

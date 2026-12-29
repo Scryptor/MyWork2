@@ -1305,3 +1305,45 @@ it('открывает новый предпросмотр по свежей в�
 	expect(target.checklistVersion).toBe(6);
 	preview.reset();
 });
+
+describe('Наклейки на термопринтере', () => {
+	it('явный выбор требует подтверждения. Обычная калибровка и акт идут системному принтеру', async () => {
+		const plan = { scope: 'first', user: 7, id: 15, version: 5, automatic: false };
+		await printDocuments(['intake_act', 'sticker'], { orderId: 55 }, { thermal: plan });
+		expect(platform.printPdf).toHaveBeenCalledTimes(1);
+		expect(preview.current?.thermal?.source).toEqual({
+			kind: 'orders',
+			order_ids: [55],
+			pages: '',
+			portrait: false
+		});
+		preview.close();
+		await printDocument('calibration', {}, { thermal: plan });
+		expect(platform.printPdf).toHaveBeenCalledTimes(2);
+		expect(preview.current).toBeNull();
+	});
+});
+it('переход из обычного просмотра на термопринтер сохраняет страницы, выбор заказа и очередь печати', () => {
+	const plan = { scope: 'one', user: 1, id: 2, version: 4, automatic: true };
+	const target = { rackId: 17 };
+	openPreview('cell_sticker', target);
+	openPreview('intake_act', { orderId: 14, checklist: 'intake' });
+	preview.thermal('cell_sticker', target, plan, '1,3');
+	expect(preview.current?.thermal?.source).toEqual({
+		kind: 'cells',
+		rack_id: 17,
+		shelf: null,
+		cell: null,
+		portrait: false,
+		pages: '1,3'
+	});
+	preview.standard();
+	expect(preview.current).toMatchObject({
+		standard: true,
+		kind: 'cell_sticker',
+		target: { rackId: 17 }
+	});
+	expect(preview.current?.thermal).toBeUndefined();
+	preview.close();
+	expect(preview.current?.target.checklist).toBe('intake');
+});

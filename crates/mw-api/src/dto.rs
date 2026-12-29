@@ -63,6 +63,10 @@ pub struct ServerInfo {
     #[serde(default)]
     #[schema(required = true)]
     pub warranty_refund: bool,
+    // Сервер поддерживает термопечать. Включение проверяется отдельно для мастерской.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub thermal_labels: bool,
 }
 
 /// Вход в программу.

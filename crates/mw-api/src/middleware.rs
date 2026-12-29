@@ -296,7 +296,11 @@ fn upload_route(method: &Method, path: &str) -> bool {
     }
     if matches!(
         path,
-        "/api/v1/mobile/photos" | "/api/v1/stock/load/read" | "/api/v1/diagnostics/import"
+        "/api/v1/mobile/photos"
+            | "/api/v1/stock/load/read"
+            | "/api/v1/diagnostics/import"
+            | "/api/v1/labels/images"
+            | "/api/v1/labels/measure"
     ) {
         return true;
     }

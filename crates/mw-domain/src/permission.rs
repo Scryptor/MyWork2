@@ -28,11 +28,13 @@ code_enum! {
         Cash => "cash",
         CashView => "cash_view",
         CashManage => "cash_manage",
+        LabelsPrint => "labels_print",
+        LabelsManage => "labels_manage",
     }
 }
 
 impl Permission {
-    pub const ALL: [Permission; 23] = [
+    pub const ALL: [Permission; 25] = [
         Self::OrdersCreate,
         Self::OrdersEdit,
         Self::OrdersDelete,
@@ -56,6 +58,8 @@ impl Permission {
         Self::Cash,
         Self::CashView,
         Self::CashManage,
+        Self::LabelsPrint,
+        Self::LabelsManage,
     ];
 
     pub fn label_ru(self) -> &'static str {
@@ -83,6 +87,8 @@ impl Permission {
             Self::Cash => "Касса",
             Self::CashView => "Просмотр кассы",
             Self::CashManage => "Управление кассой",
+            Self::LabelsPrint => "Печать этикеток",
+            Self::LabelsManage => "Управление этикетками и принтерами",
         }
     }
 }
@@ -146,7 +152,7 @@ mod tests {
             serde_json::to_string(&set).unwrap(),
             r#"["orders_create","users_manage"]"#
         );
-        assert_eq!(PermissionSet::all().iter().count(), 23);
+        assert_eq!(PermissionSet::all().iter().count(), 25);
         let reader = PermissionSet::from_codes(["cash_view"]);
         assert!(reader.contains("cash_view".parse().unwrap()));
         assert!(!reader.contains("cash_manage".parse().unwrap()));

@@ -244,6 +244,11 @@ fn parameters_match_their_paths() {
                                 required && matches!(name, "device_type" | "brand" | "model"),
                                 "{at}: для подбора шаблона нужен параметр {name}"
                             );
+                        } else if path == "/api/v1/labels/measure" {
+                            assert!(
+                                required && matches!(name, "id" | "version" | "rotate"),
+                                "{at}: нужны принтер, версия и угол"
+                            );
                         } else if path == "/api/v1/orders/frequent-works" {
                             assert!(required && name == "device_type", "{at}: нужен тип техники");
                         } else if path == "/api/v1/diagnostics/{id}/series" {
@@ -292,8 +297,51 @@ fn documented_operations_match_the_api_map() {
             }
         }
     }
-    assert_eq!(ops.len(), 222, "{ops:#?}");
+    assert_eq!(ops.len(), 265, "{ops:#?}");
     for expected in [
+        "GET /api/v1/labels/state",
+        "PUT /api/v1/labels/state",
+        "GET /api/v1/labels/catalog",
+        "GET /api/v1/labels/icons",
+        "POST /api/v1/labels/example",
+        "POST /api/v1/labels/import",
+        "GET /api/v1/labels/templates",
+        "POST /api/v1/labels/templates",
+        "DELETE /api/v1/labels/templates/{id}",
+        "GET /api/v1/labels/rolls",
+        "POST /api/v1/labels/rolls",
+        "DELETE /api/v1/labels/rolls/{id}",
+        "POST /api/v1/labels/images",
+        "POST /api/v1/labels/measure",
+        "GET /api/v1/labels/images/{id}",
+        "DELETE /api/v1/labels/images/{id}",
+        "POST /api/v1/labels/preview",
+        "POST /api/v1/labels/preview/page",
+        "POST /api/v1/labels/jobs",
+        "GET /api/v1/labels/history",
+        "DELETE /api/v1/labels/history",
+        "POST /api/v1/labels/jobs/repeat",
+        "POST /api/v1/labels/jobs/cancel",
+        "POST /api/v1/labels/jobs/resume",
+        "POST /api/v1/labels/queue",
+        "GET /api/v1/labels/printers",
+        "POST /api/v1/labels/printers",
+        "DELETE /api/v1/labels/printers/{id}",
+        "POST /api/v1/labels/pair",
+        "POST /api/v1/labels/revoke",
+        "POST /api/v1/labels/challenge",
+        "POST /api/v1/labels/local",
+        "POST /api/v1/labels/inspect",
+        "POST /api/v1/labels/service",
+        "POST /api/v1/labels/executor/pair",
+        "POST /api/v1/labels/executor/enabled",
+        "POST /api/v1/labels/executor/heartbeat",
+        "POST /api/v1/labels/executor/prove",
+        "POST /api/v1/labels/executor/reserve",
+        "POST /api/v1/labels/executor/start",
+        "POST /api/v1/labels/executor/finish",
+        "POST /api/v1/labels/executor/service",
+        "POST /api/v1/labels/executor/confirm",
         "POST /api/v1/stock/catalog/search",
         "GET /api/v1/stock/catalog/suppliers",
         "PATCH /api/v1/stock/catalog/{id}",

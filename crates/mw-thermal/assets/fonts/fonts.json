@@ -1,0 +1,262 @@
+[
+ {
+  "id": "sans",
+  "name": "PT Sans",
+  "regular": "PT_Sans-Web-Regular.ttf",
+  "bold": "PT_Sans-Web-Bold.ttf",
+  "category": "sans",
+  "license": "OFL (ParaType)",
+  "licence_file": "OFL.txt",
+  "lacks": "⌀←→↑↓"
+ },
+ {
+  "id": "narrow",
+  "name": "PT Sans Narrow",
+  "regular": "PT_Sans-Narrow-Web-Regular.ttf",
+  "bold": "PT_Sans-Narrow-Web-Bold.ttf",
+  "category": "narrow",
+  "license": "OFL (ParaType)",
+  "licence_file": "OFL.txt",
+  "lacks": "⌀←→↑↓"
+ },
+ {
+  "id": "serif",
+  "name": "PT Serif",
+  "regular": "PT_Serif-Web-Regular.ttf",
+  "bold": "PT_Serif-Web-Bold.ttf",
+  "category": "serif",
+  "license": "OFL (ParaType)",
+  "licence_file": "OFL.txt",
+  "lacks": "⌀←→↑↓"
+ },
+ {
+  "id": "mono",
+  "name": "PT Mono",
+  "regular": "PTM55FT.ttf",
+  "bold": "PTM55FT.ttf",
+  "category": "mono",
+  "license": "OFL (ParaType)",
+  "licence_file": "OFL.txt",
+  "lacks": "⌀"
+ },
+ {
+  "id": "golos",
+  "name": "Golos Text",
+  "regular": "golos-Regular.ttf",
+  "bold": "golos-Bold.ttf",
+  "category": "sans",
+  "license": "OFL",
+  "licence_file": "licenses/golos.txt",
+  "lacks": "⌀"
+ },
+ {
+  "id": "onest",
+  "name": "Onest",
+  "regular": "onest-Regular.ttf",
+  "bold": "onest-Bold.ttf",
+  "category": "sans",
+  "license": "OFL",
+  "licence_file": "licenses/onest.txt",
+  "lacks": "⌀"
+ },
+ {
+  "id": "roboto",
+  "name": "Roboto",
+  "regular": "roboto-Regular.ttf",
+  "bold": "roboto-Bold.ttf",
+  "category": "sans",
+  "license": "OFL",
+  "licence_file": "licenses/roboto.txt",
+  "lacks": "⌀←→↑↓"
+ },
+ {
+  "id": "robotocondensed",
+  "name": "Roboto Condensed",
+  "regular": "robotocondensed-Regular.ttf",
+  "bold": "robotocondensed-Bold.ttf",
+  "category": "narrow",
+  "license": "OFL",
+  "licence_file": "licenses/robotocondensed.txt",
+  "lacks": "⌀←→↑↓"
+ },
+ {
+  "id": "opensans",
+  "name": "Open Sans",
+  "regular": "opensans-Regular.ttf",
+  "bold": "opensans-Bold.ttf",
+  "category": "sans",
+  "license": "OFL",
+  "licence_file": "licenses/opensans.txt",
+  "lacks": "₽⌀←→↑↓"
+ },
+ {
+  "id": "inter",
+  "name": "Inter",
+  "regular": "inter-Regular.ttf",
+  "bold": "inter-Bold.ttf",
+  "category": "sans",
+  "license": "OFL",
+  "licence_file": "licenses/inter.txt",
+  "lacks": "⌀"
+ },
+ {
+  "id": "montserrat",
+  "name": "Montserrat",
+  "regular": "montserrat-Regular.ttf",
+  "bold": "montserrat-Bold.ttf",
+  "category": "sans",
+  "license": "OFL",
+  "licence_file": "licenses/montserrat.txt",
+  "lacks": "⌀"
+ },
+ {
+  "id": "manrope",
+  "name": "Manrope",
+  "regular": "manrope-Regular.ttf",
+  "bold": "manrope-Bold.ttf",
+  "category": "sans",
+  "license": "OFL",
+  "licence_file": "licenses/manrope.txt",
+  "lacks": "⌀"
+ },
+ {
+  "id": "jost",
+  "name": "Jost",
+  "regular": "jost-Regular.ttf",
+  "bold": "jost-Bold.ttf",
+  "category": "sans",
+  "license": "OFL",
+  "licence_file": "licenses/jost.txt",
+  "lacks": "№⌀←→↑↓"
+ },
+ {
+  "id": "rubik",
+  "name": "Rubik",
+  "regular": "rubik-Regular.ttf",
+  "bold": "rubik-Bold.ttf",
+  "category": "rounded",
+  "license": "OFL",
+  "licence_file": "licenses/rubik.txt",
+  "lacks": "⌀←→↑↓"
+ },
+ {
+  "id": "comfortaa",
+  "name": "Comfortaa",
+  "regular": "comfortaa-Regular.ttf",
+  "bold": "comfortaa-Bold.ttf",
+  "category": "rounded",
+  "license": "OFL",
+  "licence_file": "licenses/comfortaa.txt",
+  "lacks": "⌀"
+ },
+ {
+  "id": "ubuntu",
+  "name": "Ubuntu",
+  "regular": "ubuntu-Regular.ttf",
+  "bold": "ubuntu-Bold.ttf",
+  "category": "sans",
+  "license": "UFL",
+  "licence_file": "licenses/ubuntu.txt",
+  "lacks": "₽⌀←→↑↓"
+ },
+ {
+  "id": "ptsanscaption",
+  "name": "PT Sans Caption",
+  "regular": "ptsanscaption-Regular.ttf",
+  "bold": "ptsanscaption-Bold.ttf",
+  "category": "sans",
+  "license": "OFL",
+  "licence_file": "licenses/ptsanscaption.txt",
+  "lacks": "⌀←→↑↓"
+ },
+ {
+  "id": "firacondensed",
+  "name": "Fira Sans Condensed",
+  "regular": "firacondensed-Regular.ttf",
+  "bold": "firacondensed-Bold.ttf",
+  "category": "narrow",
+  "license": "OFL",
+  "licence_file": "licenses/firacondensed.txt",
+  "lacks": "⌀"
+ },
+ {
+  "id": "ubuntucondensed",
+  "name": "Ubuntu Condensed",
+  "regular": "ubuntucondensed-Regular.ttf",
+  "bold": "ubuntucondensed-Regular.ttf",
+  "category": "narrow",
+  "license": "UFL",
+  "licence_file": "licenses/ubuntucondensed.txt",
+  "lacks": "₽⌀←→↑↓"
+ },
+ {
+  "id": "oswald",
+  "name": "Oswald",
+  "regular": "oswald-Regular.ttf",
+  "bold": "oswald-Bold.ttf",
+  "category": "narrow",
+  "license": "OFL",
+  "licence_file": "licenses/oswald.txt",
+  "lacks": "⌀←→↑↓"
+ },
+ {
+  "id": "yanone",
+  "name": "Yanone Kaffeesatz",
+  "regular": "yanone-Regular.ttf",
+  "bold": "yanone-Bold.ttf",
+  "category": "narrow",
+  "license": "OFL",
+  "licence_file": "licenses/yanone.txt",
+  "lacks": "₽⌀←→↑↓"
+ },
+ {
+  "id": "exo2",
+  "name": "Exo 2",
+  "regular": "exo2-Regular.ttf",
+  "bold": "exo2-Bold.ttf",
+  "category": "display",
+  "license": "OFL",
+  "licence_file": "licenses/exo2.txt",
+  "lacks": "⌀←→↑↓"
+ },
+ {
+  "id": "play",
+  "name": "Play",
+  "regular": "play-Regular.ttf",
+  "bold": "play-Bold.ttf",
+  "category": "display",
+  "license": "OFL",
+  "licence_file": "licenses/play.txt",
+  "lacks": "⌀←→↑↓"
+ },
+ {
+  "id": "russoone",
+  "name": "Russo One",
+  "regular": "russoone-Regular.ttf",
+  "bold": "russoone-Regular.ttf",
+  "category": "display",
+  "license": "OFL",
+  "licence_file": "licenses/russoone.txt",
+  "lacks": "₽⌀←→↑↓"
+ },
+ {
+  "id": "unbounded",
+  "name": "Unbounded",
+  "regular": "unbounded-Regular.ttf",
+  "bold": "unbounded-Bold.ttf",
+  "category": "display",
+  "license": "OFL",
+  "licence_file": "licenses/unbounded.txt",
+  "lacks": "⌀"
+ },
+ {
+  "id": "jetbrainsmono",
+  "name": "JetBrains Mono",
+  "regular": "jetbrainsmono-Regular.ttf",
+  "bold": "jetbrainsmono-Bold.ttf",
+  "category": "mono",
+  "license": "OFL",
+  "licence_file": "licenses/jetbrainsmono.txt",
+  "lacks": "⌀"
+ }
+]

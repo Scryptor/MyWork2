@@ -18,6 +18,7 @@ const info = (over: Partial<ServerInfo> = {}): ServerInfo => ({
 	stock_catalog: true,
 	warranty_refund: true,
 	stock_entry_purchase: true,
+	thermal_labels: false,
 	auth_required: false,
 	has_users: false,
 	setup_required: false,

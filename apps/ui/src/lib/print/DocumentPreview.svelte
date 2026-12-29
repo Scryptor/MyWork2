@@ -26,12 +26,14 @@
 	import Sheet from '#lib/ui/Sheet.svelte';
 	import Skeleton from '#lib/ui/Skeleton.svelte';
 	import { freeUrls, pageSelection, pageUrls } from './pages.js';
+	import { preferredThermal, documentSource } from '#lib/labels/routing.svelte.js';
 	import { canPrintDirectly } from './platform.js';
 	import {
 		documentName,
 		documentTitle,
 		isLabel,
 		printTarget,
+		preview,
 		previewPages,
 		printDocument,
 		savePdf,
@@ -74,6 +76,9 @@
 		if (r) untrack(() => (kind = r.kind));
 	});
 	const kinds = $derived(request?.kinds ?? []);
+	const plan = $derived(
+		request && !request.standard && documentSource(kind, request.target) ? preferredThermal() : null
+	);
 	const kindItems = $derived(kinds.map((k) => ({ value: k, label: documentName(k) })));
 
 	const exactIntake = $derived(kind === 'intake_act' && request?.target.intakeCopies !== undefined);
@@ -203,10 +208,16 @@
 
 	function printShown() {
 		const r = request;
-		if (!r || !print || unavailable) return;
+		if (!r || unavailable) return;
+		if (plan) {
+			preview.thermal(kind, shown?.target ?? r.target, plan, selection ?? '');
+			return;
+		}
+		if (!print) return;
 		const k = kind;
 		const pages = selection;
 		const options: PrintOptions = { noPreview: true };
+		if (r.standard) options.thermal = null;
 		if (pages !== null) options.pages = pages;
 		if (act && !exactIntake && copies !== printTarget(k).copies) options.copies = copies;
 		const target = shown?.target ?? r.target;
@@ -315,13 +326,13 @@
 		<Button icon={Download} busy={saving} disabled={unavailable} onclick={() => void saveShown()}
 			>{t.savePdf}</Button
 		>
-		{#if print}
+		{#if print || plan}
 			<Button
 				variant="primary"
 				icon={Printer}
 				{...shortcutHint(workspaceKeys.value.printAct)}
 				disabled={unavailable}
-				onclick={printShown}>{t.printButton}</Button
+				onclick={printShown}>{plan ? 'На термопринтер' : t.printButton}</Button
 			>
 		{/if}
 	{/snippet}

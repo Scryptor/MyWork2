@@ -9,6 +9,8 @@
 !crates/mw-legacy/examples/make_fixture.rs
 !crates/mw-docs/fonts/
 !crates/mw-docs/fonts/**
+!crates/mw-thermal/assets/
+!crates/mw-thermal/assets/**
 !crates/mw-api/bindings/
 !crates/mw-api/bindings/**
 !apps/pc-diagnostics/Cargo.toml

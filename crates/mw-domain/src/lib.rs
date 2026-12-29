@@ -59,6 +59,7 @@ pub mod document_regions;
 pub mod document_template;
 pub mod documents;
 pub mod issue;
+pub mod labels;
 pub mod links;
 pub mod money;
 pub mod pages;

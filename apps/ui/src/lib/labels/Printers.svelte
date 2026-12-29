@@ -1,0 +1,265 @@
+<script lang="ts">
+	import { onMount } from 'svelte';
+	import Plus from '@lucide/svelte/icons/plus';
+	import type { LabelPrinter } from '$api/LabelPrinter';
+	import type { LabelCatalog } from '$api/LabelCatalog';
+	import type { LabelRoll } from '$api/LabelRoll';
+	import {
+		deleteLabelPrinter,
+		deleteLabelRoll,
+		labelRolls,
+		revokeLabelExecutor
+	} from '#lib/api/labels.js';
+	import { sessionGuard } from '#lib/orders/write-context.js';
+	import { isTauri } from '#lib/platform/tauri.js';
+	import Button from '#lib/ui/Button.svelte';
+	import Badge from '#lib/ui/Badge.svelte';
+	import Callout from '#lib/ui/Callout.svelte';
+	import ConfirmDialog from '#lib/ui/ConfirmDialog.svelte';
+	import { type Station, nameOf, failure, versionOf, dimensions } from './printers.svelte.js';
+	import PrinterEdit from './PrinterEdit.svelte';
+	import Profile from './Profile.svelte';
+	import Connect from './Connect.svelte';
+	import Service from './Service.svelte';
+	import History from './History.svelte';
+	let {
+		station,
+		catalog,
+		manage,
+		onchanged,
+		onprobe
+	}: {
+		station: Station;
+		catalog: LabelCatalog;
+		manage: boolean;
+		onchanged: () => void;
+		onprobe: (p: LabelPrinter) => void;
+	} = $props();
+	const same = sessionGuard();
+	const desktop = isTauri();
+	let rolls = $state.raw<LabelRoll[]>([]);
+	let editing = $state.raw<LabelPrinter | null | undefined>(undefined),
+		roll = $state.raw<LabelRoll | null | undefined>(undefined);
+	let expanded = $state<number | null>(null),
+		error = $state('');
+	let confirmation = $state.raw<{
+		title: string;
+		description: string;
+		run: () => Promise<unknown>;
+	} | null>(null);
+	function lastSeen(age: number) {
+		if (age < 60) return 'Связь ' + age + ' с назад';
+		if (age < 3600) return 'Связь ' + Math.floor(age / 60) + ' мин назад';
+		if (age < 86400) return 'Связь ' + Math.floor(age / 3600) + ' ч назад';
+		return 'Связь ' + Math.floor(age / 86400) + ' дн. назад';
+	}
+	const profiles = $derived([...catalog.profiles, ...rolls.map((r) => r.profile)]);
+	async function readRolls() {
+		try {
+			rolls = await labelRolls();
+		} catch (e) {
+			error = failure(e);
+		}
+	}
+	onMount(() => {
+		void readRolls();
+	});
+	async function refresh() {
+		if (same()) await station.refresh();
+	}
+	async function saved(p: LabelPrinter) {
+		editing = undefined;
+		expanded = p.id;
+		await refresh();
+	}
+	function closeProfile() {
+		roll = undefined;
+		void readRolls();
+		onchanged();
+	}
+	async function apply() {
+		if (!confirmation || !same()) return;
+		error = '';
+		try {
+			await confirmation.run();
+			if (same()) {
+				await refresh();
+				await readRolls();
+				onchanged();
+			}
+		} catch (e) {
+			error = failure(e);
+		}
+	}
+</script>
+
+<div class="lbl-flow">
+	<div class="lbl-row lbl-between">
+		<h2>Термопринтеры</h2>
+		<div class="lbl-row">
+			<Button size="sm" onclick={() => void refresh()}>Обновить</Button>
+			{#if manage && editing === undefined}
+				<Button icon={Plus} variant="primary" onclick={() => (editing = null)}
+					>Добавить принтер</Button
+				>
+			{/if}
+		</div>
+	</div>
+	{#if error || station.error}<Callout tone="danger">{error || station.error}</Callout>{/if}
+	{#if manage && !desktop}<Callout tone="info"
+			>В браузере можно работать с общими принтерами. Для подключения USB, сетевого принтера или
+			эмулятора откройте этот раздел в программе для компьютера.</Callout
+		>{/if}
+	{#if manage && editing !== undefined}
+		{#key editing?.id}
+			<PrinterEdit
+				printer={editing}
+				{profiles}
+				onsaved={(p) => void saved(p)}
+				oncancel={() => (editing = undefined)}
+			/>{/key}
+	{/if}
+	{#each station.list.all as p (p.id)}
+		{@const local = station.list.local.includes(p.id)}
+		<div class="lbl-line lbl-flow">
+			<div class="lbl-row">
+				<div class="lbl-fill">
+					<strong>{nameOf(p)}</strong>
+					<div class="lbl-muted">
+						{dimensions(p.profile)} · {p.profile.dpi} dpi · {p.profile.mode === 'T'
+							? 'С риббоном'
+							: 'Термобумага'}
+					</div>
+				</div>
+				<div class="lbl-fill">
+					<Badge
+						tone={p.online && !p.pending && !p.paused && p.status === 'Готов'
+							? 'success'
+							: 'warning'}>{p.status}</Badge
+					>
+					<div class="lbl-muted">
+						{p.shared ? 'Общий доступ' : 'Только на месте'}{local ? ' · На этом компьютере' : ''}
+					</div>
+					{#if p.last_seen_seconds != null}<div class="lbl-muted">
+							{lastSeen(p.last_seen_seconds)}
+						</div>{/if}
+				</div>
+				{#if local || p.shared}
+					<Button
+						size="sm"
+						disabled={station.id === p.id && !station.stale}
+						onclick={() => station.choose(p.id)}
+						>{station.id === p.id && !station.stale ? 'Выбран' : 'Выбрать'}</Button
+					>
+				{/if}
+				{#if manage}<Button size="sm" onclick={() => (expanded = expanded === p.id ? null : p.id)}
+						>{expanded === p.id ? 'Свернуть' : 'Управление'}</Button
+					>{/if}
+			</div>
+			{#if expanded === p.id && manage}
+				<div class="lbl-row">
+					<Button size="sm" onclick={() => (editing = p)}>Имя и общий доступ</Button>
+					{#if p.paired}
+						<Button
+							size="sm"
+							onclick={() =>
+								(confirmation = {
+									title: 'Отозвать подключение?',
+									description:
+										'Компьютер перестанет получать задания. Ожидающие задания будут сняты.',
+									run: () => revokeLabelExecutor(versionOf(p))
+								})}>Отозвать привязку</Button
+						>
+					{/if}
+					<Button
+						size="sm"
+						variant="ghost"
+						onclick={() =>
+							(confirmation = {
+								title: 'Удалить «' + p.name + '»?',
+								description:
+									'MyWork отключит принтер и снимет ожидающие задания. История сохранится.',
+								run: () => deleteLabelPrinter(versionOf(p))
+							})}>Удалить принтер</Button
+					>
+				</div>
+				{#if p.emulator}<div class="lbl-muted">
+						Эмулятор проверяет протокол без передачи данных оборудованию.
+					</div>{/if}
+				{#if !p.paired && desktop}
+					<Connect printer={p} ondone={() => void refresh()} />
+				{:else if p.paired && local}
+					{#key p.version}<Service printer={p} {profiles} onchange={refresh} {onprobe} />{/key}
+				{:else if p.paired}
+					<div class="lbl-muted">
+						Настройка и пробная печать доступны на привязанном компьютере.
+					</div>
+				{/if}
+				<History {station} printerId={p.id} />
+			{/if}
+		</div>
+	{:else}{#if editing === undefined}
+			<div class="lbl-muted">
+				{manage
+					? 'Добавьте GoDEX GE330 или эмулятор для проверки без бумаги.'
+					: 'Пока нет доступных принтеров. Попросите ответственного сотрудника включить общий доступ.'}
+			</div>{/if}
+	{/each}
+	<div class="lbl-row lbl-between">
+		<h2>Профили рулонов</h2>
+		{#if manage && roll === undefined}<Button size="sm" icon={Plus} onclick={() => (roll = null)}
+				>Новый профиль</Button
+			>{/if}
+	</div>
+	<div class="lbl-muted">
+		Здесь хранятся образцы. Установленный рулон меняется в управлении подключённым принтером.
+	</div>
+	{#if manage && roll !== undefined}
+		{#key roll?.id}<Profile
+				initial={roll?.profile ?? catalog.profiles[0]!}
+				original={roll ?? undefined}
+				{profiles}
+				ondone={closeProfile}
+			/>{/key}
+	{/if}
+	<div>
+		{#each profiles as p, i (i)}
+			{@const entry = rolls[i - catalog.profiles.length]}
+			<div class="lbl-row lbl-line">
+				<div class="lbl-fill">
+					<strong>{p.name}</strong> <span class="lbl-muted">{entry ? '' : ' · Встроенный'}</span>
+					<div class="lbl-muted">
+						{dimensions(p)} · {p.dpi} dpi · зазор {p.q_gap} мм · сдвиг {p.x_shift} / {p.y_shift} тч.
+					</div>
+				</div>
+				{#if manage && entry}
+					<Button size="sm" onclick={() => (roll = entry)}>Править</Button>
+					<Button
+						size="sm"
+						variant="ghost"
+						onclick={() =>
+							(confirmation = {
+								title: 'Удалить профиль «' + p.name + '»?',
+								description: 'Уже установленные рулоны и сохранённые макеты не изменятся.',
+								run: () => deleteLabelRoll(versionOf(entry))
+							})}>Удалить</Button
+					>
+				{/if}
+			</div>
+		{/each}
+	</div>
+</div>
+{#if confirmation}
+	<ConfirmDialog
+		bind:open={
+			() => !!confirmation,
+			(v) => {
+				if (!v) confirmation = null;
+			}
+		}
+		title={confirmation.title}
+		description={confirmation.description}
+		confirmLabel="Подтвердить"
+		onconfirm={apply}
+	/>
+{/if}

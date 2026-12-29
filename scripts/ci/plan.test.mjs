@@ -549,6 +549,7 @@ test('отдельный заголовок настройки печати пр
   const page = plan(ui('routes/(app)/settings/print/+page.svelte'));
   assert.deepEqual(p.browsers, page.browsers);
   assert.deepEqual(p.browsers, [
+    'labels.spec.ts',
     'layout-settings.spec.ts',
     'print.spec.ts',
     'settings-documents.spec.ts',
@@ -582,4 +583,26 @@ test('динамический выбор поля и передача цело�
     'alias',
     'passed'
   ]);
+});
+test('вкладка этикеток, заказ, карта, приём и выбор принтера запускают проверку термопечати', () => {
+  for (const file of [
+    'routes/(app)/labels/+page.svelte',
+    'routes/(app)/settings/print/+page.svelte',
+    'routes/(app)/orders/+page.svelte',
+    'lib/intake/IntakeSheet.svelte',
+    'lib/stock/StockPanel.svelte',
+    'lib/labels/ThermalDialog.svelte'
+  ])
+    assert.ok(plan(ui(file)).browsers.includes('labels.spec.ts'), file);
+  for (const file of [
+    'crates/mw-core/src/labels/queue.rs',
+    'crates/mw-thermal/src/lib.rs',
+    'crates/mw-core/src/documents.rs',
+    'crates/mw-api/src/routes/labels.rs'
+  ]) {
+    const p = plan(file);
+    assert.ok(p.rust && p.browsers.includes('labels.spec.ts'), file);
+  }
+  const labels = plan(ui('routes/(app)/labels/+page.svelte'));
+  assert.ok(!labels.browsers.includes('stock-load.spec.ts'));
 });

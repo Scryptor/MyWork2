@@ -154,14 +154,17 @@ test('each right has a hint that says what it allows now, and Esc closes it', as
 	await page.goto('/settings/roles');
 	await page.getByRole('button', { name: 'Изменить: Мастер' }).click();
 	const dialog = page.getByRole('dialog', { name: 'Роль', exact: true });
-	await expect(dialog.getByRole('button', { name: /^Что такое «/ })).toHaveCount(23);
-	for (const name of ['Просмотр кассы', 'Управление кассой']) {
+	await expect(dialog.getByRole('button', { name: /^Что такое «/ })).toHaveCount(25);
+	for (const [name, detail] of [
+		['Просмотр кассы', 'по всем точкам'],
+		['Управление кассой', 'возврата клиенту'],
+		['Печать этикеток', 'личные макеты'],
+		['Управление этикетками и принтерами', 'печатать пробы']
+	] as const) {
 		await expect(dialog.getByRole('checkbox', { name, exact: true })).not.toBeChecked();
 		await dialog.getByRole('button', { name: `Что такое «${name}»` }).click();
 		const help = page.getByRole('dialog', { name, exact: true });
-		await expect(help).toContainText(
-			name === 'Просмотр кассы' ? 'по всем точкам' : 'возврата клиенту'
-		);
+		await expect(help).toContainText(detail);
 		await page.keyboard.press('Escape');
 		await expect(help).toBeHidden();
 	}

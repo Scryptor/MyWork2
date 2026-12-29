@@ -73,11 +73,17 @@ export async function desktopCommand<T = void>(command: string, args?: InvokeArg
 	const attempt = independentAttempts.has(command) ? (form ?? supportId()) : undefined;
 	const token = getToken();
 	const event = networkFailures.get(command) ?? (command.startsWith('vps_') ? 'vpsFailed' : null);
+	const thermal = command.startsWith('thermal_');
 	const def = event && eventLabel(event);
 	const section = def?.section ?? 'app';
 	function record(failed: boolean, value: unknown) {
 		if (!current() || getToken() !== token) return;
 		try {
+			// Даже успешный ответ может быть одноразовым разрешением или списком USB-устройств.
+			if (thermal) {
+				if (failed) trace('app', command + ' · ошибка термопечати', true);
+				return;
+			}
 			const outcome = (!failed && value && typeof value === 'object' ? value : {}) as Record<
 				string,
 				unknown
@@ -143,7 +149,8 @@ export async function desktopCommand<T = void>(command: string, args?: InvokeArg
 		}
 	}
 	// Пока загружается мост, сотрудник может смениться. Проверяем до отправки задания.
-	const canSend = command === 'print_pdf' || command === 'print_pages' ? sessionGuard() : null;
+	const canSend =
+		thermal || command === 'print_pdf' || command === 'print_pages' ? sessionGuard() : null;
 	const { invoke } = await import('@tauri-apps/api/core');
 	if (canSend && !canSend()) throw new DOMException('', 'AbortError');
 	try {

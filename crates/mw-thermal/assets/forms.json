@@ -1,0 +1,2268 @@
+[
+ {
+  "id": "text",
+  "name": "Текст",
+  "description": "Строки текста, размер подбирается сам",
+  "fields": [
+   {
+    "name": "text",
+    "label": "Текст",
+    "type": "textarea",
+    "default": "",
+    "help": "Каждая строка — отдельная строка",
+    "placeholder": "Кабели USB-C"
+   },
+   {
+    "name": "font",
+    "label": "Шрифт",
+    "type": "select",
+    "default": "sans"
+   },
+   {
+    "name": "bold_first",
+    "label": "Первая строка жирная",
+    "type": "checkbox",
+    "default": true
+   },
+   {
+    "name": "align",
+    "label": "Выравнивание",
+    "type": "select",
+    "default": "left",
+    "options": [
+     [
+      "left",
+      "Слева"
+     ],
+     [
+      "center",
+      "По центру"
+     ],
+     [
+      "right",
+      "Справа"
+     ]
+    ]
+   },
+   {
+    "name": "frame",
+    "label": "Рамка",
+    "type": "checkbox",
+    "default": false
+   },
+   {
+    "name": "margin_mm",
+    "label": "Поля, мм",
+    "type": "number",
+    "default": 1,
+    "min": 0,
+    "max": 8,
+    "step": 0.1
+   }
+  ],
+  "multi": false,
+  "icon": "ti:letter-t",
+  "group": "Текст и коды",
+  "version": 1
+ },
+ {
+  "id": "editor",
+  "name": "Редактор",
+  "description": "Текст и изображения",
+  "fields": [
+   {
+    "name": "layout",
+    "label": "Макет",
+    "type": "layout",
+    "default": null
+   }
+  ],
+  "multi": false,
+  "icon": "ti:edit",
+  "group": "Текст и коды",
+  "version": 1
+ },
+ {
+  "id": "text_qr",
+  "name": "Текст + код",
+  "description": "Текст с QR-кодом или DataMatrix",
+  "fields": [
+   {
+    "name": "text",
+    "label": "Текст",
+    "type": "textarea",
+    "default": "Плата питания\nRev. B"
+   },
+   {
+    "name": "code",
+    "label": "Код",
+    "type": "select",
+    "default": "qr",
+    "options": [
+     [
+      "qr",
+      "QR-код"
+     ],
+     [
+      "datamatrix",
+      "DataMatrix"
+     ],
+     [
+      "gs1",
+      "GS1 DataMatrix («Честный знак»)"
+     ]
+    ]
+   },
+   {
+    "name": "data",
+    "label": "Данные кода",
+    "type": "text",
+    "default": "PCB-B-0042"
+   },
+   {
+    "name": "font",
+    "label": "Шрифт",
+    "type": "select",
+    "default": "sans"
+   },
+   {
+    "name": "bold_first",
+    "label": "Первая строка жирная",
+    "type": "checkbox",
+    "default": true
+   },
+   {
+    "name": "frame",
+    "label": "Рамка",
+    "type": "checkbox",
+    "default": true
+   }
+  ],
+  "multi": false,
+  "icon": "ti:qrcode",
+  "group": "Текст и коды",
+  "version": 1
+ },
+ {
+  "id": "barcode",
+  "name": "Штрихкод",
+  "description": "Code 128, EAN-13 и другие линейные коды",
+  "fields": [
+   {
+    "name": "kind",
+    "label": "Тип",
+    "type": "select",
+    "default": "code128",
+    "options": [
+     [
+      "code128",
+      "Code 128"
+     ],
+     [
+      "ean13",
+      "EAN-13"
+     ],
+     [
+      "ean8",
+      "EAN-8"
+     ],
+     [
+      "upca",
+      "UPC-A"
+     ],
+     [
+      "code39",
+      "Code 39"
+     ],
+     [
+      "itf",
+      "ITF (2 из 5)"
+     ]
+    ]
+   },
+   {
+    "name": "data",
+    "label": "Данные",
+    "type": "text",
+    "default": "MW-0042",
+    "help": "EAN-13: 12 цифр, контрольная добавится сама"
+   },
+   {
+    "name": "caption",
+    "label": "Подпись сверху",
+    "type": "textarea",
+    "default": ""
+   },
+   {
+    "name": "show_text",
+    "label": "Цифры под штрихкодом",
+    "type": "checkbox",
+    "default": true
+   },
+   {
+    "name": "font",
+    "label": "Шрифт",
+    "type": "select",
+    "default": "sans"
+   }
+  ],
+  "multi": false,
+  "icon": "ti:barcode",
+  "group": "Текст и коды",
+  "version": 1
+ },
+ {
+  "id": "price",
+  "name": "Ценник",
+  "description": "Название, крупная цена, штрихкод по желанию",
+  "fields": [
+   {
+    "name": "title",
+    "label": "Название товара",
+    "type": "textarea",
+    "default": "Разъём USB-C"
+   },
+   {
+    "name": "price",
+    "label": "Цена",
+    "type": "text",
+    "default": "150"
+   },
+   {
+    "name": "currency",
+    "label": "Валюта",
+    "type": "text",
+    "default": "₽"
+   },
+   {
+    "name": "unit",
+    "label": "Единица",
+    "type": "text",
+    "default": "шт."
+   },
+   {
+    "name": "barcode_kind",
+    "label": "Штрихкод",
+    "type": "select",
+    "default": "none",
+    "options": [
+     [
+      "none",
+      "Нет"
+     ],
+     [
+      "ean13",
+      "EAN-13"
+     ],
+     [
+      "code128",
+      "Code 128"
+     ]
+    ]
+   },
+   {
+    "name": "barcode",
+    "label": "Данные штрихкода",
+    "type": "text",
+    "default": ""
+   },
+   {
+    "name": "font",
+    "label": "Шрифт",
+    "type": "select",
+    "default": "sans"
+   },
+   {
+    "name": "frame",
+    "label": "Рамка",
+    "type": "checkbox",
+    "default": false
+   }
+  ],
+  "multi": false,
+  "icon": "ti:tag",
+  "group": "Текст и коды",
+  "version": 1
+ },
+ {
+  "id": "code2d",
+  "name": "QR / DataMatrix",
+  "description": "Крупный 2D-код с подписью; GS1 DataMatrix для «Честного знака»",
+  "fields": [
+   {
+    "name": "kind",
+    "label": "Тип кода",
+    "type": "select",
+    "default": "qr",
+    "options": [
+     [
+      "qr",
+      "QR-код"
+     ],
+     [
+      "datamatrix",
+      "DataMatrix"
+     ],
+     [
+      "gs1",
+      "GS1 DataMatrix («Честный знак»)"
+     ]
+    ]
+   },
+   {
+    "name": "data",
+    "label": "Данные",
+    "type": "textarea",
+    "default": "NE555-DIP8-A12",
+    "help": "GS1: разделитель групп — <GS>"
+   },
+   {
+    "name": "caption",
+    "label": "Подпись",
+    "type": "textarea",
+    "default": "Ячейка A-12"
+   },
+   {
+    "name": "font",
+    "label": "Шрифт",
+    "type": "select",
+    "default": "sans"
+   },
+   {
+    "name": "frame",
+    "label": "Рамка",
+    "type": "checkbox",
+    "default": false
+   }
+  ],
+  "multi": false,
+  "icon": "ti:qrcode",
+  "group": "Текст и коды",
+  "version": 1
+ },
+ {
+  "id": "serial",
+  "name": "Нумерация",
+  "description": "Серия этикеток с растущим номером — уходит одним заданием",
+  "fields": [
+   {
+    "name": "prefix",
+    "label": "Префикс",
+    "type": "text",
+    "default": "№ "
+   },
+   {
+    "name": "start",
+    "label": "Начать с",
+    "type": "number",
+    "default": 1,
+    "integer": true
+   },
+   {
+    "name": "count",
+    "label": "Сколько этикеток",
+    "type": "number",
+    "default": 10,
+    "integer": true,
+    "min": 1,
+    "max": 500
+   },
+   {
+    "name": "step",
+    "label": "Шаг",
+    "type": "number",
+    "default": 1,
+    "integer": true
+   },
+   {
+    "name": "digits",
+    "label": "Цифр (ведущие нули)",
+    "type": "number",
+    "default": 4,
+    "integer": true,
+    "min": 0,
+    "max": 12
+   },
+   {
+    "name": "suffix",
+    "label": "Суффикс",
+    "type": "text",
+    "default": ""
+   },
+   {
+    "name": "code",
+    "label": "Код",
+    "type": "select",
+    "default": "code128",
+    "options": [
+     [
+      "none",
+      "Без кода"
+     ],
+     [
+      "code128",
+      "Code 128"
+     ],
+     [
+      "qr",
+      "QR-код"
+     ],
+     [
+      "datamatrix",
+      "DataMatrix"
+     ]
+    ]
+   },
+   {
+    "name": "code_source",
+    "label": "Что записать в код",
+    "type": "select",
+    "default": "number",
+    "options": [
+     [
+      "number",
+      "Только номер"
+     ],
+     [
+      "full",
+      "Весь текст"
+     ]
+    ]
+   },
+   {
+    "name": "caption",
+    "label": "Подпись",
+    "type": "text",
+    "default": ""
+   },
+   {
+    "name": "font",
+    "label": "Шрифт",
+    "type": "select",
+    "default": "sans"
+   }
+  ],
+  "multi": true,
+  "icon": "ti:list-numbers",
+  "group": "Текст и коды",
+  "version": 1
+ },
+ {
+  "id": "image",
+  "name": "Картинка",
+  "description": "Логотип или фото (PNG/JPG), с растрированием",
+  "fields": [
+   {
+    "name": "image",
+    "label": "Файл",
+    "type": "image",
+    "default": ""
+   },
+   {
+    "name": "fit",
+    "label": "Вписать",
+    "type": "select",
+    "default": "contain",
+    "options": [
+     [
+      "contain",
+      "Целиком"
+     ],
+     [
+      "cover",
+      "Заполнить (с обрезкой)"
+     ],
+     [
+      "stretch",
+      "Растянуть"
+     ]
+    ]
+   },
+   {
+    "name": "dither",
+    "label": "Растрирование (для фото)",
+    "type": "checkbox",
+    "default": true
+   },
+   {
+    "name": "threshold",
+    "label": "Порог чёрного",
+    "type": "range",
+    "default": 128,
+    "min": 1,
+    "max": 254,
+    "step": 1,
+    "integer": true
+   },
+   {
+    "name": "invert",
+    "label": "Инвертировать",
+    "type": "checkbox",
+    "default": false
+   },
+   {
+    "name": "rotate",
+    "label": "Повернуть по часовой",
+    "type": "select",
+    "default": "0",
+    "options": [
+     [
+      "0",
+      "0°"
+     ],
+     [
+      "90",
+      "90°"
+     ],
+     [
+      "180",
+      "180°"
+     ],
+     [
+      "270",
+      "270°"
+     ]
+    ]
+   },
+   {
+    "name": "margin_mm",
+    "label": "Поля, мм",
+    "type": "number",
+    "default": 0.5,
+    "min": 0,
+    "max": 5,
+    "step": 0.1
+   }
+  ],
+  "multi": false,
+  "icon": "ti:photo",
+  "group": "Текст и коды",
+  "version": 1
+ },
+ {
+  "id": "icon_text",
+  "name": "Иконка + текст",
+  "description": "Ящики и полки: значок слева, подпись справа",
+  "fields": [
+   {
+    "name": "icon",
+    "label": "Иконка",
+    "type": "icon",
+    "default": "fx:usb_c"
+   },
+   {
+    "name": "text",
+    "label": "Текст",
+    "type": "textarea",
+    "default": "USB-C\n16 контактов"
+   },
+   {
+    "name": "font",
+    "label": "Шрифт",
+    "type": "select",
+    "default": "sans"
+   },
+   {
+    "name": "bold_first",
+    "label": "Первая строка жирная",
+    "type": "checkbox",
+    "default": true
+   },
+   {
+    "name": "align",
+    "label": "Выравнивание",
+    "type": "select",
+    "default": "left",
+    "options": [
+     [
+      "left",
+      "Слева"
+     ],
+     [
+      "center",
+      "По центру"
+     ],
+     [
+      "right",
+      "Справа"
+     ]
+    ]
+   },
+   {
+    "name": "frame",
+    "label": "Рамка",
+    "type": "checkbox",
+    "default": false
+   }
+  ],
+  "multi": false,
+  "icon": "ti:icons",
+  "group": "Ящики и органайзеры",
+  "version": 1
+ },
+ {
+  "id": "fastener",
+  "name": "Метиз",
+  "description": "Ящик с крепежом: пиктограмма, размер M6×20, стандарт, материал",
+  "fields": [
+   {
+    "name": "kind",
+    "label": "Тип метиза",
+    "type": "select",
+    "default": "screw_socket",
+    "options": [
+     [
+      "bolt_hex",
+      "Болт шестигранный",
+      {
+       "icon": "fx:hex_bolt",
+       "hint": "DIN 933",
+       "group": "Болты и винты"
+      }
+     ],
+     [
+      "bolt_hex_partial",
+      "Болт с неполной резьбой",
+      {
+       "icon": "fx:hex_bolt_partial",
+       "hint": "DIN 931",
+       "group": "Болты и винты"
+      }
+     ],
+     [
+      "screw_socket",
+      "Винт с внутренним шестигранником",
+      {
+       "icon": "fx:socket_cap",
+       "hint": "DIN 912",
+       "group": "Болты и винты"
+      }
+     ],
+     [
+      "screw_csk_hex",
+      "Винт потайной под шестигранник",
+      {
+       "icon": "fx:countersunk",
+       "hint": "DIN 7991",
+       "group": "Болты и винты"
+      }
+     ],
+     [
+      "screw_csk_ph",
+      "Винт потайной под крест",
+      {
+       "icon": "fx:countersunk",
+       "hint": "DIN 965",
+       "group": "Болты и винты"
+      }
+     ],
+     [
+      "screw_button",
+      "Винт с полукруглой головкой",
+      {
+       "icon": "fx:button_head",
+       "hint": "ISO 7380",
+       "group": "Болты и винты"
+      }
+     ],
+     [
+      "screw_pan",
+      "Винт с цилиндрической головкой",
+      {
+       "icon": "fx:pan_head",
+       "hint": "DIN 7985",
+       "group": "Болты и винты"
+      }
+     ],
+     [
+      "screw_set",
+      "Установочный винт",
+      {
+       "icon": "fx:set_screw",
+       "hint": "DIN 913",
+       "group": "Болты и винты"
+      }
+     ],
+     [
+      "wood_screw",
+      "Саморез по дереву",
+      {
+       "icon": "fx:wood_screw",
+       "hint": "",
+       "group": "Саморезы и шурупы"
+      }
+     ],
+     [
+      "lag_screw",
+      "Шуруп-глухарь под ключ",
+      {
+       "icon": "fx:lag_screw",
+       "hint": "DIN 571",
+       "group": "Саморезы и шурупы"
+      }
+     ],
+     [
+      "drywall_screw",
+      "Саморез по гипсокартону",
+      {
+       "icon": "fx:drywall_screw",
+       "hint": "",
+       "group": "Саморезы и шурупы"
+      }
+     ],
+     [
+      "self_drilling",
+      "Саморез со сверлом",
+      {
+       "icon": "fx:self_drilling",
+       "hint": "DIN 7504",
+       "group": "Саморезы и шурупы"
+      }
+     ],
+     [
+      "eye_screw",
+      "Шуруп-кольцо",
+      {
+       "icon": "fx:eye_screw",
+       "hint": "",
+       "group": "Саморезы и шурупы"
+      }
+     ],
+     [
+      "nut",
+      "Гайка",
+      {
+       "icon": "fx:hex_nut",
+       "hint": "DIN 934",
+       "group": "Гайки"
+      }
+     ],
+     [
+      "nut_lock",
+      "Гайка с нейлоновым кольцом",
+      {
+       "icon": "fx:lock_nut",
+       "hint": "DIN 985",
+       "group": "Гайки"
+      }
+     ],
+     [
+      "nut_flange",
+      "Гайка с фланцем",
+      {
+       "icon": "fx:flange_nut",
+       "hint": "DIN 6923",
+       "group": "Гайки"
+      }
+     ],
+     [
+      "nut_cap",
+      "Гайка колпачковая",
+      {
+       "icon": "fx:cap_nut",
+       "hint": "DIN 1587",
+       "group": "Гайки"
+      }
+     ],
+     [
+      "nut_wing",
+      "Гайка-барашек",
+      {
+       "icon": "fx:wing_nut",
+       "hint": "DIN 315",
+       "group": "Гайки"
+      }
+     ],
+     [
+      "washer",
+      "Шайба плоская",
+      {
+       "icon": "fx:washer",
+       "hint": "DIN 125",
+       "group": "Шайбы"
+      }
+     ],
+     [
+      "washer_large",
+      "Шайба увеличенная",
+      {
+       "icon": "fx:large_washer",
+       "hint": "DIN 9021",
+       "group": "Шайбы"
+      }
+     ],
+     [
+      "washer_spring",
+      "Шайба пружинная (гровер)",
+      {
+       "icon": "fx:spring_washer",
+       "hint": "DIN 127",
+       "group": "Шайбы"
+      }
+     ],
+     [
+      "rivet",
+      "Заклёпка вытяжная",
+      {
+       "icon": "fx:rivet",
+       "hint": "DIN 7337",
+       "group": "Прочий крепёж"
+      }
+     ],
+     [
+      "dowel",
+      "Дюбель",
+      {
+       "icon": "fx:dowel",
+       "hint": "",
+       "group": "Прочий крепёж"
+      }
+     ],
+     [
+      "rod",
+      "Шпилька резьбовая",
+      {
+       "icon": "fx:threaded_rod",
+       "hint": "DIN 975",
+       "group": "Прочий крепёж"
+      }
+     ],
+     [
+      "nail",
+      "Гвоздь",
+      {
+       "icon": "fx:nail",
+       "hint": "",
+       "group": "Прочий крепёж"
+      }
+     ],
+     [
+      "cotter",
+      "Шплинт",
+      {
+       "icon": "fx:cotter_pin",
+       "hint": "DIN 94",
+       "group": "Прочий крепёж"
+      }
+     ],
+     [
+      "standoff",
+      "Стойка для плат",
+      {
+       "icon": "fx:standoff",
+       "hint": "",
+       "group": "Прочий крепёж"
+      }
+     ],
+     [
+      "cable_tie",
+      "Стяжка кабельная",
+      {
+       "icon": "fx:cable_tie",
+       "hint": "",
+       "group": "Прочий крепёж"
+      }
+     ]
+    ],
+    "resets": [
+     "drive"
+    ]
+   },
+   {
+    "name": "size",
+    "label": "Размер",
+    "type": "text",
+    "default": "M6×20",
+    "help": "Можно писать 6x20: у болтов и гаек будет M6×20, у саморезов и гвоздей — 6×20"
+   },
+   {
+    "name": "standard",
+    "label": "Стандарт",
+    "type": "text",
+    "default": "",
+    "placeholder": "по типу метиза",
+    "help": "Пусто — стандарт по типу: DIN 912, DIN 934…"
+   },
+   {
+    "name": "material",
+    "label": "Материал / класс",
+    "type": "text",
+    "default": "",
+    "suggest": [
+     "оцинк.",
+     "нерж. A2",
+     "нерж. A4",
+     "8.8",
+     "10.9",
+     "12.9",
+     "латунь",
+     "чёрный",
+     "жёлтый цинк",
+     "медь",
+     "алюминий",
+     "нейлон"
+    ]
+   },
+   {
+    "name": "note",
+    "label": "Пометка",
+    "type": "text",
+    "default": "",
+    "help": "Например: ячейка 12, 100 шт."
+   },
+   {
+    "name": "show_icon",
+    "label": "Пиктограмма",
+    "type": "checkbox",
+    "default": true
+   },
+   {
+    "name": "drive",
+    "label": "Шлиц",
+    "type": "select",
+    "default": "auto",
+    "options": [
+     [
+      "auto",
+      "По типу метиза",
+      {}
+     ],
+     [
+      "drive_pz",
+      "Крест Pozidriv",
+      {
+       "icon": "fx:drive_pz",
+       "hint": "PZ"
+      }
+     ],
+     [
+      "drive_ph",
+      "Крест Phillips",
+      {
+       "icon": "fx:drive_ph",
+       "hint": "PH"
+      }
+     ],
+     [
+      "drive_torx",
+      "Звёздочка Torx",
+      {
+       "icon": "fx:drive_torx",
+       "hint": "TX"
+      }
+     ],
+     [
+      "drive_hex",
+      "Внутренний шестигранник",
+      {
+       "icon": "fx:drive_hex",
+       "hint": "HEX"
+      }
+     ],
+     [
+      "drive_hexhead",
+      "Под ключ (шестигранная головка)",
+      {
+       "icon": "fx:drive_hexhead",
+       "hint": ""
+      }
+     ],
+     [
+      "drive_square",
+      "Квадрат",
+      {
+       "icon": "fx:drive_square",
+       "hint": "SQ"
+      }
+     ],
+     [
+      "drive_slot",
+      "Прямой шлиц",
+      {
+       "icon": "fx:drive_slot",
+       "hint": "SL"
+      }
+     ],
+     [
+      "none",
+      "Без значка",
+      {}
+     ]
+    ],
+    "help": "Значок под рисунком. У одного типа бывают разные шлицы — выберите свой"
+   },
+   {
+    "name": "show_title",
+    "label": "Название типа (Винт, Гайка…)",
+    "type": "checkbox",
+    "default": true
+   },
+   {
+    "name": "font",
+    "label": "Шрифт",
+    "type": "select",
+    "default": "robotocondensed"
+   },
+   {
+    "name": "frame",
+    "label": "Рамка",
+    "type": "checkbox",
+    "default": false
+   }
+  ],
+  "multi": false,
+  "icon": "fx:socket_cap",
+  "group": "Ящики и органайзеры",
+  "version": 1
+ },
+ {
+  "id": "fastener_set",
+  "name": "Набор метизов",
+  "description": "Целый органайзер за раз: строка «M4: 6 8 10» — три этикетки",
+  "fields": [
+   {
+    "name": "kind",
+    "label": "Тип метиза",
+    "type": "select",
+    "default": "screw_socket",
+    "options": [
+     [
+      "bolt_hex",
+      "Болт шестигранный",
+      {
+       "icon": "fx:hex_bolt",
+       "hint": "DIN 933",
+       "group": "Болты и винты"
+      }
+     ],
+     [
+      "bolt_hex_partial",
+      "Болт с неполной резьбой",
+      {
+       "icon": "fx:hex_bolt_partial",
+       "hint": "DIN 931",
+       "group": "Болты и винты"
+      }
+     ],
+     [
+      "screw_socket",
+      "Винт с внутренним шестигранником",
+      {
+       "icon": "fx:socket_cap",
+       "hint": "DIN 912",
+       "group": "Болты и винты"
+      }
+     ],
+     [
+      "screw_csk_hex",
+      "Винт потайной под шестигранник",
+      {
+       "icon": "fx:countersunk",
+       "hint": "DIN 7991",
+       "group": "Болты и винты"
+      }
+     ],
+     [
+      "screw_csk_ph",
+      "Винт потайной под крест",
+      {
+       "icon": "fx:countersunk",
+       "hint": "DIN 965",
+       "group": "Болты и винты"
+      }
+     ],
+     [
+      "screw_button",
+      "Винт с полукруглой головкой",
+      {
+       "icon": "fx:button_head",
+       "hint": "ISO 7380",
+       "group": "Болты и винты"
+      }
+     ],
+     [
+      "screw_pan",
+      "Винт с цилиндрической головкой",
+      {
+       "icon": "fx:pan_head",
+       "hint": "DIN 7985",
+       "group": "Болты и винты"
+      }
+     ],
+     [
+      "screw_set",
+      "Установочный винт",
+      {
+       "icon": "fx:set_screw",
+       "hint": "DIN 913",
+       "group": "Болты и винты"
+      }
+     ],
+     [
+      "wood_screw",
+      "Саморез по дереву",
+      {
+       "icon": "fx:wood_screw",
+       "hint": "",
+       "group": "Саморезы и шурупы"
+      }
+     ],
+     [
+      "lag_screw",
+      "Шуруп-глухарь под ключ",
+      {
+       "icon": "fx:lag_screw",
+       "hint": "DIN 571",
+       "group": "Саморезы и шурупы"
+      }
+     ],
+     [
+      "drywall_screw",
+      "Саморез по гипсокартону",
+      {
+       "icon": "fx:drywall_screw",
+       "hint": "",
+       "group": "Саморезы и шурупы"
+      }
+     ],
+     [
+      "self_drilling",
+      "Саморез со сверлом",
+      {
+       "icon": "fx:self_drilling",
+       "hint": "DIN 7504",
+       "group": "Саморезы и шурупы"
+      }
+     ],
+     [
+      "eye_screw",
+      "Шуруп-кольцо",
+      {
+       "icon": "fx:eye_screw",
+       "hint": "",
+       "group": "Саморезы и шурупы"
+      }
+     ],
+     [
+      "nut",
+      "Гайка",
+      {
+       "icon": "fx:hex_nut",
+       "hint": "DIN 934",
+       "group": "Гайки"
+      }
+     ],
+     [
+      "nut_lock",
+      "Гайка с нейлоновым кольцом",
+      {
+       "icon": "fx:lock_nut",
+       "hint": "DIN 985",
+       "group": "Гайки"
+      }
+     ],
+     [
+      "nut_flange",
+      "Гайка с фланцем",
+      {
+       "icon": "fx:flange_nut",
+       "hint": "DIN 6923",
+       "group": "Гайки"
+      }
+     ],
+     [
+      "nut_cap",
+      "Гайка колпачковая",
+      {
+       "icon": "fx:cap_nut",
+       "hint": "DIN 1587",
+       "group": "Гайки"
+      }
+     ],
+     [
+      "nut_wing",
+      "Гайка-барашек",
+      {
+       "icon": "fx:wing_nut",
+       "hint": "DIN 315",
+       "group": "Гайки"
+      }
+     ],
+     [
+      "washer",
+      "Шайба плоская",
+      {
+       "icon": "fx:washer",
+       "hint": "DIN 125",
+       "group": "Шайбы"
+      }
+     ],
+     [
+      "washer_large",
+      "Шайба увеличенная",
+      {
+       "icon": "fx:large_washer",
+       "hint": "DIN 9021",
+       "group": "Шайбы"
+      }
+     ],
+     [
+      "washer_spring",
+      "Шайба пружинная (гровер)",
+      {
+       "icon": "fx:spring_washer",
+       "hint": "DIN 127",
+       "group": "Шайбы"
+      }
+     ],
+     [
+      "rivet",
+      "Заклёпка вытяжная",
+      {
+       "icon": "fx:rivet",
+       "hint": "DIN 7337",
+       "group": "Прочий крепёж"
+      }
+     ],
+     [
+      "dowel",
+      "Дюбель",
+      {
+       "icon": "fx:dowel",
+       "hint": "",
+       "group": "Прочий крепёж"
+      }
+     ],
+     [
+      "rod",
+      "Шпилька резьбовая",
+      {
+       "icon": "fx:threaded_rod",
+       "hint": "DIN 975",
+       "group": "Прочий крепёж"
+      }
+     ],
+     [
+      "nail",
+      "Гвоздь",
+      {
+       "icon": "fx:nail",
+       "hint": "",
+       "group": "Прочий крепёж"
+      }
+     ],
+     [
+      "cotter",
+      "Шплинт",
+      {
+       "icon": "fx:cotter_pin",
+       "hint": "DIN 94",
+       "group": "Прочий крепёж"
+      }
+     ],
+     [
+      "standoff",
+      "Стойка для плат",
+      {
+       "icon": "fx:standoff",
+       "hint": "",
+       "group": "Прочий крепёж"
+      }
+     ],
+     [
+      "cable_tie",
+      "Стяжка кабельная",
+      {
+       "icon": "fx:cable_tie",
+       "hint": "",
+       "group": "Прочий крепёж"
+      }
+     ]
+    ],
+    "resets": [
+     "drive"
+    ]
+   },
+   {
+    "name": "sizes",
+    "label": "Размеры",
+    "type": "textarea",
+    "default": "M4: 6 8 10 12 16 20\nM5: 10 16 20",
+    "help": "«M4: 6 8 10» — длины для одного диаметра; «M3×6, M3×8» — списком; «M4×10; DIN 7985; A2; ячейка 12» — со своими данными"
+   },
+   {
+    "name": "standard",
+    "label": "Стандарт",
+    "type": "text",
+    "default": "",
+    "placeholder": "по типу метиза",
+    "help": "Пусто — стандарт по типу: DIN 912, DIN 934…"
+   },
+   {
+    "name": "material",
+    "label": "Материал / класс",
+    "type": "text",
+    "default": "",
+    "suggest": [
+     "оцинк.",
+     "нерж. A2",
+     "нерж. A4",
+     "8.8",
+     "10.9",
+     "12.9",
+     "латунь",
+     "чёрный",
+     "жёлтый цинк",
+     "медь",
+     "алюминий",
+     "нейлон"
+    ]
+   },
+   {
+    "name": "note",
+    "label": "Пометка",
+    "type": "text",
+    "default": "",
+    "help": "Например: ячейка 12, 100 шт."
+   },
+   {
+    "name": "show_icon",
+    "label": "Пиктограмма",
+    "type": "checkbox",
+    "default": true
+   },
+   {
+    "name": "drive",
+    "label": "Шлиц",
+    "type": "select",
+    "default": "auto",
+    "options": [
+     [
+      "auto",
+      "По типу метиза",
+      {}
+     ],
+     [
+      "drive_pz",
+      "Крест Pozidriv",
+      {
+       "icon": "fx:drive_pz",
+       "hint": "PZ"
+      }
+     ],
+     [
+      "drive_ph",
+      "Крест Phillips",
+      {
+       "icon": "fx:drive_ph",
+       "hint": "PH"
+      }
+     ],
+     [
+      "drive_torx",
+      "Звёздочка Torx",
+      {
+       "icon": "fx:drive_torx",
+       "hint": "TX"
+      }
+     ],
+     [
+      "drive_hex",
+      "Внутренний шестигранник",
+      {
+       "icon": "fx:drive_hex",
+       "hint": "HEX"
+      }
+     ],
+     [
+      "drive_hexhead",
+      "Под ключ (шестигранная головка)",
+      {
+       "icon": "fx:drive_hexhead",
+       "hint": ""
+      }
+     ],
+     [
+      "drive_square",
+      "Квадрат",
+      {
+       "icon": "fx:drive_square",
+       "hint": "SQ"
+      }
+     ],
+     [
+      "drive_slot",
+      "Прямой шлиц",
+      {
+       "icon": "fx:drive_slot",
+       "hint": "SL"
+      }
+     ],
+     [
+      "none",
+      "Без значка",
+      {}
+     ]
+    ],
+    "help": "Значок под рисунком. У одного типа бывают разные шлицы — выберите свой"
+   },
+   {
+    "name": "show_title",
+    "label": "Название типа (Винт, Гайка…)",
+    "type": "checkbox",
+    "default": true
+   },
+   {
+    "name": "font",
+    "label": "Шрифт",
+    "type": "select",
+    "default": "robotocondensed"
+   },
+   {
+    "name": "frame",
+    "label": "Рамка",
+    "type": "checkbox",
+    "default": false
+   }
+  ],
+  "multi": true,
+  "icon": "ti:stack-2",
+  "group": "Ящики и органайзеры",
+  "version": 1
+ },
+ {
+  "id": "electronics",
+  "name": "Радиодетали",
+  "description": "Номиналы 4k7, 100n, 104 → подписи с кодами SMD и значками ГОСТ",
+  "fields": [
+   {
+    "name": "kind",
+    "label": "Деталь",
+    "type": "select",
+    "default": "resistor",
+    "options": [
+     [
+      "resistor",
+      "Резистор",
+      {
+       "icon": "fx:el_resistor",
+       "group": "Пассивные"
+      }
+     ],
+     [
+      "pot",
+      "Потенциометр / подстроечный",
+      {
+       "icon": "fx:el_pot",
+       "group": "Пассивные"
+      }
+     ],
+     [
+      "capacitor",
+      "Конденсатор керамический / плёночный",
+      {
+       "icon": "fx:el_capacitor",
+       "group": "Пассивные"
+      }
+     ],
+     [
+      "electrolytic",
+      "Конденсатор электролитический",
+      {
+       "icon": "fx:el_electrolytic",
+       "group": "Пассивные"
+      }
+     ],
+     [
+      "inductor",
+      "Дроссель / индуктивность",
+      {
+       "icon": "fx:el_inductor",
+       "group": "Пассивные"
+      }
+     ],
+     [
+      "crystal",
+      "Кварцевый резонатор",
+      {
+       "icon": "fx:el_crystal",
+       "group": "Пассивные"
+      }
+     ],
+     [
+      "fuse",
+      "Предохранитель",
+      {
+       "icon": "fx:el_fuse",
+       "group": "Пассивные"
+      }
+     ],
+     [
+      "diode",
+      "Диод",
+      {
+       "icon": "fx:el_diode",
+       "group": "Полупроводники"
+      }
+     ],
+     [
+      "zener",
+      "Стабилитрон",
+      {
+       "icon": "fx:el_zener",
+       "group": "Полупроводники"
+      }
+     ],
+     [
+      "led",
+      "Светодиод",
+      {
+       "icon": "fx:el_led",
+       "group": "Полупроводники"
+      }
+     ],
+     [
+      "npn",
+      "Транзистор NPN",
+      {
+       "icon": "fx:el_npn",
+       "group": "Полупроводники"
+      }
+     ],
+     [
+      "pnp",
+      "Транзистор PNP",
+      {
+       "icon": "fx:el_pnp",
+       "group": "Полупроводники"
+      }
+     ],
+     [
+      "mosfet",
+      "Полевой транзистор (MOSFET)",
+      {
+       "icon": "fx:el_mosfet",
+       "group": "Полупроводники"
+      }
+     ],
+     [
+      "ic",
+      "Микросхема",
+      {
+       "icon": "fx:el_ic",
+       "group": "Полупроводники"
+      }
+     ],
+     [
+      "regulator",
+      "Стабилизатор напряжения",
+      {
+       "icon": "fx:el_regulator",
+       "group": "Полупроводники"
+      }
+     ],
+     [
+      "switch",
+      "Кнопка / переключатель",
+      {
+       "icon": "fx:el_switch",
+       "group": "Прочее"
+      }
+     ]
+    ]
+   },
+   {
+    "name": "values",
+    "label": "Номиналы",
+    "type": "textarea",
+    "default": "100 1k 4k7 10k 100k",
+    "help": "4k7, 100n, 0.1u, 104, 10u/25V — через пробел. «E12: 1k–10k» — весь ряд. «100n; 0805; X7R» — со своим корпусом и пометкой. Транзисторы и микросхемы — через запятую или с новой строки"
+   },
+   {
+    "name": "package",
+    "label": "Корпус",
+    "type": "text",
+    "default": "",
+    "suggest": [
+     "0402",
+     "0603",
+     "0805",
+     "1206",
+     "2512",
+     "SOT-23",
+     "SOD-123",
+     "SMA",
+     "TO-92",
+     "TO-220",
+     "DO-41",
+     "DIP-8",
+     "SOIC-8",
+     "выводной"
+    ],
+    "placeholder": "0805, TO-92…"
+   },
+   {
+    "name": "note",
+    "label": "Пометка",
+    "type": "text",
+    "default": ""
+   },
+   {
+    "name": "show_symbol",
+    "label": "Условное обозначение",
+    "type": "checkbox",
+    "default": true
+   },
+   {
+    "name": "show_codes",
+    "label": "Коды и эквиваленты (472, 0,1 мкФ = 104)",
+    "type": "checkbox",
+    "default": true
+   },
+   {
+    "name": "show_title",
+    "label": "Название детали",
+    "type": "checkbox",
+    "default": true
+   },
+   {
+    "name": "font",
+    "label": "Шрифт",
+    "type": "select",
+    "default": "robotocondensed"
+   },
+   {
+    "name": "frame",
+    "label": "Рамка",
+    "type": "checkbox",
+    "default": false
+   }
+  ],
+  "multi": true,
+  "icon": "fx:el_resistor",
+  "group": "Ящики и органайзеры",
+  "version": 1
+ },
+ {
+  "id": "threads",
+  "name": "Метчики и резьба",
+  "description": "M6 → шаг и сверло под резьбу сами; мелкий шаг, трубная G1/4",
+  "fields": [
+   {
+    "name": "tool",
+    "label": "Инструмент",
+    "type": "select",
+    "default": "tap",
+    "options": [
+     [
+      "tap",
+      "Метчик",
+      {
+       "icon": "fx:tap"
+      }
+     ],
+     [
+      "die",
+      "Плашка",
+      {
+       "icon": "fx:die"
+      }
+     ],
+     [
+      "pair",
+      "Метчик и плашка",
+      {
+       "icon": "fx:tap_die"
+      }
+     ]
+    ]
+   },
+   {
+    "name": "sizes",
+    "label": "Резьбы",
+    "type": "textarea",
+    "default": "M3 M4 M5 M6 M8 M10 M12",
+    "help": "«M3–M12» — весь ряд, «M8×1» — мелкий шаг, «G1/4» — трубная (пневмофитинги)"
+   },
+   {
+    "name": "show_drill",
+    "label": "Сверло под резьбу",
+    "type": "checkbox",
+    "default": true
+   },
+   {
+    "name": "show_icon",
+    "label": "Рисунок",
+    "type": "checkbox",
+    "default": true
+   },
+   {
+    "name": "note",
+    "label": "Пометка",
+    "type": "text",
+    "default": ""
+   },
+   {
+    "name": "font",
+    "label": "Шрифт",
+    "type": "select",
+    "default": "robotocondensed"
+   },
+   {
+    "name": "frame",
+    "label": "Рамка",
+    "type": "checkbox",
+    "default": false
+   }
+  ],
+  "multi": true,
+  "icon": "fx:tap",
+  "group": "Ящики и органайзеры",
+  "version": 1
+ },
+ {
+  "id": "sockets",
+  "name": "Головки и ключи",
+  "description": "Размер крупно, квадрат 1/2″, ударная или нет и под какой болт",
+  "fields": [
+   {
+    "name": "tool",
+    "label": "Инструмент",
+    "type": "select",
+    "default": "impact",
+    "options": [
+     [
+      "socket",
+      "Головка торцевая",
+      {
+       "icon": "fx:socket"
+      }
+     ],
+     [
+      "deep",
+      "Головка удлинённая",
+      {
+       "icon": "fx:socket_deep"
+      }
+     ],
+     [
+      "impact",
+      "Головка ударная",
+      {
+       "icon": "fx:impact_socket"
+      }
+     ],
+     [
+      "impact_deep",
+      "Головка ударная удлинённая",
+      {
+       "icon": "fx:impact_socket_deep"
+      }
+     ],
+     [
+      "wrench",
+      "Ключ комбинированный",
+      {
+       "icon": "fx:wrench"
+      }
+     ],
+     [
+      "hex_key",
+      "Шестигранник (имбус)",
+      {
+       "icon": "fx:hex_key"
+      }
+     ]
+    ]
+   },
+   {
+    "name": "sizes",
+    "label": "Размеры",
+    "type": "textarea",
+    "default": "10 13 17 19 21 22 24",
+    "help": "«8–19» — все подряд, «10 13 17» — списком; дюймовые: 1/2\" 9/16\""
+   },
+   {
+    "name": "drive",
+    "label": "Квадрат",
+    "type": "select",
+    "default": "1/2",
+    "options": [
+     [
+      "1/4",
+      "1/4″"
+     ],
+     [
+      "3/8",
+      "3/8″"
+     ],
+     [
+      "1/2",
+      "1/2″"
+     ],
+     [
+      "3/4",
+      "3/4″"
+     ],
+     [
+      "1",
+      "1″"
+     ],
+     [
+      "none",
+      "без квадрата"
+     ]
+    ]
+   },
+   {
+    "name": "show_ref",
+    "label": "Под какой болт или винт (17 → M10 DIN)",
+    "type": "checkbox",
+    "default": true
+   },
+   {
+    "name": "show_icon",
+    "label": "Рисунок",
+    "type": "checkbox",
+    "default": true
+   },
+   {
+    "name": "note",
+    "label": "Пометка",
+    "type": "text",
+    "default": ""
+   },
+   {
+    "name": "font",
+    "label": "Шрифт",
+    "type": "select",
+    "default": "robotocondensed"
+   },
+   {
+    "name": "frame",
+    "label": "Рамка",
+    "type": "checkbox",
+    "default": false
+   }
+  ],
+  "multi": true,
+  "icon": "fx:impact_socket",
+  "group": "Ящики и органайзеры",
+  "version": 1
+ },
+ {
+  "id": "series",
+  "name": "Размерный ряд",
+  "description": "Свёрла, биты, шкурка, шестигранники: «1–10 шаг 0,5» → этикетка на каждый",
+  "fields": [
+   {
+    "name": "values",
+    "label": "Значения",
+    "type": "textarea",
+    "default": "2 2,5 3 3,5 4 5 6 8 10",
+    "help": "«1–10 шаг 0,5» — ряд, «3 4 5 6» — списком, «P60 P80 P120», «PH1 PH2 T25» — как написано"
+   },
+   {
+    "name": "prefix",
+    "label": "Перед значением",
+    "type": "text",
+    "default": "Ø",
+    "placeholder": "Ø, P, M…",
+    "suggest": [
+     "Ø",
+     "P",
+     "M",
+     "PH",
+     "PZ",
+     "T",
+     "SW"
+    ]
+   },
+   {
+    "name": "unit",
+    "label": "После значения",
+    "type": "text",
+    "default": "",
+    "placeholder": "мм"
+   },
+   {
+    "name": "caption",
+    "label": "Подпись",
+    "type": "text",
+    "default": "Сверло по металлу",
+    "suggest": [
+     "Сверло по металлу",
+     "Сверло по дереву",
+     "Сверло по бетону",
+     "Сверло Форстнера",
+     "Перовое сверло",
+     "Фреза",
+     "Бита",
+     "Шкурка",
+     "Круг шлифовальный",
+     "Шестигранник",
+     "Зенкер",
+     "Коронка"
+    ]
+   },
+   {
+    "name": "note",
+    "label": "Пометка",
+    "type": "text",
+    "default": ""
+   },
+   {
+    "name": "icon",
+    "label": "Иконка",
+    "type": "icon",
+    "default": "fx:drill_bit"
+   },
+   {
+    "name": "font",
+    "label": "Шрифт",
+    "type": "select",
+    "default": "robotocondensed"
+   },
+   {
+    "name": "frame",
+    "label": "Рамка",
+    "type": "checkbox",
+    "default": false
+   }
+  ],
+  "multi": true,
+  "icon": "fx:drill_bit",
+  "group": "Ящики и органайзеры",
+  "version": 1
+ },
+ {
+  "id": "maintenance",
+  "name": "Обслуживание",
+  "description": "Что сделано, когда и когда в следующий раз: масло, фильтр, смазка",
+  "fields": [
+   {
+    "name": "icon",
+    "label": "Иконка",
+    "type": "icon",
+    "default": "ti:tool"
+   },
+   {
+    "name": "object",
+    "label": "Что обслуживали",
+    "type": "text",
+    "default": "Компрессор",
+    "suggest": [
+     "Компрессор",
+     "Гайковёрт",
+     "Пневмоинструмент",
+     "Паяльная станция",
+     "Фильтр-влагоотделитель",
+     "Огнетушитель",
+     "Автомобиль",
+     "Станок"
+    ]
+   },
+   {
+    "name": "task",
+    "label": "Работа",
+    "type": "text",
+    "default": "Замена масла",
+    "suggest": [
+     "Замена масла",
+     "Смазка",
+     "Слив конденсата",
+     "Замена фильтра",
+     "Проверка",
+     "Замена жала",
+     "Калибровка",
+     "Заточка"
+    ]
+   },
+   {
+    "name": "done",
+    "label": "Когда сделано",
+    "type": "date",
+    "default": "",
+    "help": "Пусто — сегодня"
+   },
+   {
+    "name": "every",
+    "label": "Повторять через",
+    "type": "number",
+    "default": 12,
+    "min": 0,
+    "step": 1,
+    "integer": true,
+    "help": "0 — не печатать следующую дату"
+   },
+   {
+    "name": "unit",
+    "label": "Единица",
+    "type": "select",
+    "default": "months",
+    "options": [
+     [
+      "months",
+      "месяцев"
+     ],
+     [
+      "weeks",
+      "недель"
+     ],
+     [
+      "days",
+      "дней"
+     ],
+     [
+      "years",
+      "лет"
+     ],
+     [
+      "hours",
+      "моточасов"
+     ],
+     [
+      "km",
+      "км"
+     ],
+     [
+      "none",
+      "без повтора"
+     ]
+    ]
+   },
+   {
+    "name": "note",
+    "label": "Пометка",
+    "type": "text",
+    "default": "",
+    "placeholder": "масло SAE 30, 0,5 л"
+   },
+   {
+    "name": "font",
+    "label": "Шрифт",
+    "type": "select",
+    "default": "robotocondensed"
+   },
+   {
+    "name": "frame",
+    "label": "Рамка",
+    "type": "checkbox",
+    "default": false
+   }
+  ],
+  "multi": false,
+  "icon": "ti:calendar-check",
+  "group": "Мастерская",
+  "version": 1
+ },
+ {
+  "id": "chemicals",
+  "name": "Химия и жидкости",
+  "description": "Растворители, флюс, масла: знаки опасности, дата вскрытия и срок",
+  "fields": [
+   {
+    "name": "name",
+    "label": "Название",
+    "type": "text",
+    "default": "Изопропиловый спирт"
+   },
+   {
+    "name": "note",
+    "label": "Состав / назначение",
+    "type": "text",
+    "default": "ИПС 99,7 % — отмывка плат"
+   },
+   {
+    "name": "hazards",
+    "label": "Знаки опасности",
+    "type": "multi",
+    "default": [
+     "flammable",
+     "harmful"
+    ],
+    "options": [
+     [
+      "flammable",
+      "Огнеопасно",
+      {
+       "icon": "fx:ghs_flame"
+      }
+     ],
+     [
+      "oxidizer",
+      "Окислитель",
+      {
+       "icon": "fx:ghs_oxidizer"
+      }
+     ],
+     [
+      "explosive",
+      "Взрывоопасно",
+      {
+       "icon": "fx:ghs_explosive"
+      }
+     ],
+     [
+      "gas",
+      "Газ под давлением",
+      {
+       "icon": "fx:ghs_gas"
+      }
+     ],
+     [
+      "corrosive",
+      "Едкое",
+      {
+       "icon": "fx:ghs_corrosive"
+      }
+     ],
+     [
+      "toxic",
+      "Токсично",
+      {
+       "icon": "fx:ghs_toxic"
+      }
+     ],
+     [
+      "harmful",
+      "Вредно / раздражает",
+      {
+       "icon": "fx:ghs_harmful"
+      }
+     ],
+     [
+      "health",
+      "Опасно для здоровья",
+      {
+       "icon": "fx:ghs_health"
+      }
+     ],
+     [
+      "environment",
+      "Опасно для природы",
+      {
+       "icon": "fx:ghs_environment"
+      }
+     ]
+    ]
+   },
+   {
+    "name": "show_date",
+    "label": "Дата вскрытия",
+    "type": "checkbox",
+    "default": true
+   },
+   {
+    "name": "opened",
+    "label": "Вскрыто / разлито",
+    "type": "date",
+    "default": "",
+    "help": "Пусто — сегодня"
+   },
+   {
+    "name": "shelf",
+    "label": "Годен после вскрытия, мес.",
+    "type": "number",
+    "default": 0,
+    "min": 0,
+    "step": 1,
+    "integer": true,
+    "help": "0 — не печатать «годен до»"
+   },
+   {
+    "name": "font",
+    "label": "Шрифт",
+    "type": "select",
+    "default": "robotocondensed"
+   },
+   {
+    "name": "frame",
+    "label": "Рамка",
+    "type": "checkbox",
+    "default": false
+   }
+  ],
+  "multi": false,
+  "icon": "fx:ghs_flame",
+  "group": "Мастерская",
+  "version": 1
+ },
+ {
+  "id": "cable_flag",
+  "name": "Кабельный флажок",
+  "description": "Обернуть вокруг провода и склеить: надпись видна с обеих сторон",
+  "fields": [
+   {
+    "name": "text",
+    "label": "Надпись",
+    "type": "textarea",
+    "default": "USB-C\nСтенд 2"
+   },
+   {
+    "name": "diameter",
+    "label": "Диаметр кабеля, мм",
+    "type": "number",
+    "default": 5,
+    "min": 1,
+    "max": 20,
+    "step": 0.5,
+    "help": "Середина этикетки уйдёт на обмотку (π·d), края склеятся во флажок"
+   },
+   {
+    "name": "bold_first",
+    "label": "Первая строка жирная",
+    "type": "checkbox",
+    "default": true
+   },
+   {
+    "name": "marks",
+    "label": "Метки сгиба",
+    "type": "checkbox",
+    "default": true
+   },
+   {
+    "name": "font",
+    "label": "Шрифт",
+    "type": "select",
+    "default": "robotocondensed"
+   }
+  ],
+  "multi": false,
+  "icon": "ti:plug",
+  "group": "Мастерская",
+  "version": 1
+ },
+ {
+  "id": "probe",
+  "name": "Калибровочная проба",
+  "description": "Рамка в 1,35 мм от краёв — по фото проб сервер считает сдвиг",
+  "fields": [
+   {
+    "name": "text",
+    "label": "Надпись",
+    "type": "text",
+    "default": "Проба"
+   },
+   {
+    "name": "note",
+    "label": "Пометка",
+    "type": "text",
+    "default": ""
+   },
+   {
+    "name": "count",
+    "label": "Число проб",
+    "type": "number",
+    "default": 3,
+    "integer": true,
+    "min": 1,
+    "max": 10
+   }
+  ],
+  "multi": false,
+  "icon": "ti:crosshair",
+  "group": "Служебные",
+  "version": 1
+ }
+]

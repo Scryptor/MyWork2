@@ -2,6 +2,7 @@
      order, to the printer («Печать», only in the program) or into one PDF («Сохранить PDF»). While a batch
      is on its way the menu gives way to «Печать: 3 из 12» and «Остановить». -->
 <script lang="ts">
+	import { preferredThermal } from '#lib/labels/routing.svelte.js';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import Printer from '@lucide/svelte/icons/printer';
 	import type { DocumentKind } from '$api/DocumentKind';
@@ -47,7 +48,16 @@
 		return [
 			...(canPrintDirectly()
 				? [...section(t.batchPrintHeading, onprint), { separator: true }]
-				: []),
+				: preferredThermal()
+					? [
+							{
+								label: 'Наклейки на термопринтер',
+								disabled: tooMany,
+								onselect: () => onprint('sticker')
+							},
+							{ separator: true }
+						]
+					: []),
 			...section(t.batchSaveHeading, onsave)
 		] as MenuItem[];
 	});

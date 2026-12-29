@@ -23,7 +23,10 @@
 	} = $props();
 
 	const groups = $derived(
-		PERMISSION_GROUPS.filter((group) => group.id !== 'cash' || app.cashSupported)
+		PERMISSION_GROUPS.filter(
+			(group) =>
+				(group.id !== 'cash' || app.cashSupported) && (group.id !== 'labels' || app.labelsSupported)
+		)
 	);
 	const ORDER = $derived(groups.flatMap((g) => g.permissions));
 	let root = $state<HTMLElement | null>(null);

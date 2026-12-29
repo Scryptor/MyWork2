@@ -191,6 +191,7 @@ impl Server {
         if let Some(result) = &restored {
             record_restore(&core, result).await;
         }
+        core.recover_label_queue().await?;
         // Шаблоны со своим Typst-кодом строятся процессами-рендерерами; их запасные шрифты — те же,
         // что у сервера.
         let render_pool = config.render_worker.clone().map(|program| {
@@ -279,6 +280,7 @@ impl Server {
         } = self;
         let cleanup = spawn_draft_cleanup(core.clone());
         spawn_search_refresh(&core);
+        let label_cleanup = spawn_label_cleanup(core.clone());
         let auto_backup = spawn_auto_backup(core.clone());
         let (signalled, on_signal) = tokio::sync::oneshot::channel::<()>();
         let serving = axum::serve(
@@ -311,6 +313,7 @@ impl Server {
             }
         };
         cleanup.abort();
+        label_cleanup.abort();
         auto_backup.abort();
         // Перенос файлов черновиков, начатый до остановки, доходит до конца раньше закрытия БД.
         // Импорт до начала записи в базу отменяется; срок `BACKGROUND_WAIT` действует только на это.
@@ -420,6 +423,22 @@ async fn finish_interrupted_imports(core: &Core, config: &Config) -> Option<(i64
 /// Сколько ждать фоновые задачи при остановке, прежде чем закрыть базу.
 /// Сроки остановки в deploy/ должны превышать сумму REQUEST_TIMEOUT и BACKGROUND_WAIT.
 const BACKGROUND_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Периодический обход живёт столько же, сколько HTTP-сервер. Пауза между
+/// проходами не должна занимать очередь фоновых записей перед обновлением.
+fn spawn_label_cleanup(core: Core) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+            if let Err(error) = core.sweep_label_queue().await {
+                tracing::warn!(
+                    "не удалось проверить очередь этикеток: {}",
+                    core_message(&error)
+                );
+            }
+        }
+    })
+}
 
 /// Перед повторной попыткой освобождаем сервер от нагрузки. Остановка прерывает
 /// и паузу после ошибки, и сам проход на границе порций.

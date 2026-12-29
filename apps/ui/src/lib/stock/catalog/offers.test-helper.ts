@@ -50,6 +50,7 @@ export function access(
 			stock_catalog: true,
 			warranty_refund: true,
 			stock_entry_purchase: false,
+			thermal_labels: false,
 			cash_ledger: false,
 			cash_opening: false,
 			status_visibility: false,

@@ -176,3 +176,26 @@ fn a_description_without_the_missing_count_is_accepted() {
     assert_eq!(manifest.missing_attachments, 20_000);
     assert_eq!(manifest.checksums, original);
 }
+
+#[tokio::test]
+async fn pg_restore_disables_the_label_queue_even_from_a_copy_with_bindings() {
+    for (name, db) in all_backends().await {
+        if name != "postgres" {
+            continue;
+        }
+        let tx = begin_write_on(&db).await.unwrap();
+        tx.execute_unprepared("INSERT INTO label_printers (id,name,station,shared,emulator,profile,version,paused,pending,retired)
+            VALUES (1,'Приёмка','Стол',TRUE,FALSE,'{}',1,FALSE,'',FALSE);
+            INSERT INTO label_bindings (printer_id,verifier,device_key,seen_utc,state,detail)
+            VALUES (1,'demo','one',0,'ready','');").await.unwrap();
+        reset_restored_queue(tx).await.unwrap();
+        use sea_orm::{EntityTrait, PaginatorTrait};
+        assert_eq!(
+            mw_db::entity::label_binding::Entity::find()
+                .count(&db)
+                .await
+                .unwrap(),
+            0
+        );
+    }
+}

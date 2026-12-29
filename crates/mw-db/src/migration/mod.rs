@@ -62,6 +62,8 @@ mod m20261226_000001_warranty_refund;
 mod m20261227_000001_act_terms;
 mod m20261228_000001_hidden_statuses;
 mod m20261228_000002_serial_kind;
+mod m20261229_000001_labels;
+mod m20261229_000002_label_permissions;
 
 pub struct Migrator;
 
@@ -127,6 +129,8 @@ impl MigratorTrait for Migrator {
             Box::new(m20261227_000001_act_terms::Migration),
             Box::new(m20261228_000001_hidden_statuses::Migration),
             Box::new(m20261228_000002_serial_kind::Migration),
+            Box::new(m20261229_000001_labels::Migration),
+            Box::new(m20261229_000002_label_permissions::Migration),
         ]
     }
 }

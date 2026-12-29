@@ -67,6 +67,12 @@ fn tables() -> Vec<Table> {
         table(returned_part_request::Entity),
         table(order_tracking::Entity),
         table(attachment::Entity),
+        table(label_template::Entity),
+        table(label_profile::Entity),
+        table(label_printer::Entity),
+        table(label_job::Entity),
+        table(label_image::Entity),
+        table(label_image_use::Entity),
         table(diagnostic::Entity),
         table(diagnostic_chunk::Entity),
         table(document_template::Entity),
@@ -104,7 +110,7 @@ pub async fn check_schema(db: &impl ConnectionTrait) -> Result<(), DbErr> {
     let expected = tables()
         .into_iter()
         .map(|t| t.name)
-        .chain(["sessions", "seaql_migrations"])
+        .chain(["sessions", "label_bindings", "seaql_migrations"])
         .map(str::to_owned)
         .collect();
     if names(db).await? != expected {
@@ -187,6 +193,7 @@ pub async fn copy_records(
         }
         totals.rows += n;
     }
+    reset_label_queue(to).await?;
     Ok(totals)
 }
 
@@ -337,6 +344,58 @@ impl Table {
         }
         Ok(count)
     }
+}
+
+/// Данные мастерской перенесены, но подключение к устройству и право отправки не переносятся.
+pub async fn reset_label_queue(tx: &DatabaseTransaction) -> Result<(), DbErr> {
+    use label_job::Column as J;
+    use label_printer::Column as P;
+    use sea_orm::{ColumnTrait, ExprTrait, QueryFilter, QuerySelect, QueryTrait};
+    label_binding::Entity::delete_many().exec(tx).await?;
+    // Новую привязку, доступ и установленный физический рулон подтверждают на месте.
+    // Если копия сделана во время передачи, сначала требуется проверить ленту.
+    let sending = label_job::Entity::find()
+        .select_only()
+        .column(J::PrinterId)
+        .filter(J::Status.eq("sending"))
+        .into_query();
+    label_printer::Entity::update_many()
+        .col_expr(P::Paused, Expr::value(true))
+        .filter(P::Id.in_subquery(sending))
+        .exec(tx)
+        .await?;
+    label_printer::Entity::update_many()
+        .col_expr(P::Shared, Expr::value(false))
+        .col_expr(P::Version, Expr::col(P::Version).add(1))
+        .filter(P::Retired.eq(false))
+        .exec(tx)
+        .await?;
+    label_printer::Entity::update_many()
+        .col_expr(P::Pending, Expr::col(P::Profile))
+        .filter(P::Retired.eq(false))
+        .filter(P::Emulator.eq(false))
+        .exec(tx)
+        .await?;
+    for (states, status, reason) in [
+        (
+            &["queued", "reserved", "blocked"][..],
+            "cancelled",
+            "Не отправлено. База восстановлена или перенесена",
+        ),
+        (
+            &["sending"],
+            "unknown",
+            "Результат неизвестен. Проверьте ленту",
+        ),
+    ] {
+        label_job::Entity::update_many()
+            .col_expr(J::Status, Expr::value(status))
+            .col_expr(J::Reason, Expr::value(reason))
+            .filter(J::Status.is_in(states.iter().copied()))
+            .exec(tx)
+            .await?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

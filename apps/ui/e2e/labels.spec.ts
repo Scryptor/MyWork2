@@ -1,0 +1,478 @@
+import { randomBytes } from 'node:crypto';
+import { join } from 'node:path';
+import {
+	expect,
+	test as base,
+	type Page,
+	type APIRequestContext,
+	type APIResponse
+} from '@playwright/test';
+import type { LabelCatalog } from '$api/LabelCatalog';
+import type { LabelPrinter } from '$api/LabelPrinter';
+import type { LabelWork } from '$api/LabelWork';
+import type { StockItem } from '$api/StockItem';
+import { ownOrigin } from './support/fresh';
+import { createOrder } from './support/api';
+import { mod, orderPanel } from './support/ui';
+
+const test = base.extend({
+	baseURL: async ({ browserName }, use) => use(ownOrigin('labels', browserName))
+});
+test.use({ screen: { width: 1440, height: 900 }, viewport: { width: 1440, height: 900 } });
+const path = '/api/v1/labels/';
+async function ok<T>(response: APIResponse): Promise<T> {
+	expect(response.ok(), response.url() + ' ' + response.status()).toBe(true);
+	return response.status() === 204 ? (undefined as T) : response.json();
+}
+async function toggle(r: APIRequestContext, enabled = true) {
+	await ok(await r.put(path + 'state', { data: { enabled } }));
+}
+/** Сторона компьютера с принтером. Резервируем результат настоящего рендера, не подменяя ответы страницы. */
+async function emulator(r: APIRequestContext, name: string) {
+	const key = randomBytes(32).toString('hex');
+	const worker = async <T>(action: string, data: unknown) =>
+		ok<T>(
+			await r.post(path + 'executor/' + action, {
+				headers: { authorization: 'Label ' + key, 'content-type': 'application/json' },
+				data: JSON.stringify(data)
+			})
+		);
+	const { profiles } = await ok<LabelCatalog>(await r.get(path + 'catalog'));
+	const profile = profiles.find((p) => p.width_mm === 58 && p.height_mm === 40)!;
+	const p = await ok<LabelPrinter>(
+		await r.post(path + 'printers', {
+			data: {
+				id: null,
+				version: 0,
+				name,
+				station: 'Приёмка',
+				profile,
+				shared: true,
+				emulator: true
+			}
+		})
+	);
+	const ticket = await ok<string>(
+		await r.post(path + 'pair', { data: { id: p.id, version: p.version } })
+	);
+	await worker('pair', { ticket, device_key: randomBytes(32).toString('hex') });
+	const ready = () => worker('heartbeat', 'ready');
+	await ready();
+	return {
+		ready,
+		async finish(copies: number, pages: number, outcome: 'complete' | 'unknown' = 'complete') {
+			const work = await worker<LabelWork>('reserve', {});
+			expect(work).not.toBeNull();
+			expect(work.copies).toBe(copies);
+			expect(work.pages).toHaveLength(pages);
+			const width = Math.round((58 * profile.dpi) / 25.4);
+			// Для 58 × 40 мм при 300 dpi протокол оставляет последнюю строку пустой.
+			const height = Math.round((40 * profile.dpi) / 25.4) - 1;
+			for (const value of work.pages) {
+				const bytes = Buffer.from(value, 'base64');
+				expect(bytes.length).toBe(Math.ceil(width / 8) * height);
+				expect(bytes.some((n) => n !== 0)).toBe(true);
+			}
+			await worker('start', work.claim);
+			await worker('finish', { claim: work.claim, outcome });
+			expect(await worker('reserve', {})).toBeNull();
+		}
+	};
+}
+async function choose(page: Page, name: string, printer: string) {
+	await page.getByRole('combobox', { name, exact: true }).click();
+	await page
+		.getByRole('option', { name: 'Эмулятор · ' + printer + ' · Приёмка', exact: true })
+		.click();
+}
+async function shot(page: Page, name: string) {
+	const out = process.env.MW_E2E_LABEL_SCREENSHOTS;
+	if (out)
+		await page.screenshot({
+			path: join(out, name + '-' + test.info().project.name + '.png'),
+			animations: 'disabled'
+		});
+}
+async function fits(page: Page) {
+	expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+		true
+	);
+}
+test('выключатель мастерской, быстрая печать и проверка ленты при потере результата', async ({
+	page,
+	request
+}) => {
+	await toggle(request, false);
+	await page.goto('/settings/print');
+	const enabled = page.getByRole('switch', { name: 'Раздел «Этикетки»' });
+	const link = page.getByRole('link', { name: /^Этикетки/ });
+	await expect(enabled).toBeEnabled();
+	await expect(link).toHaveCount(0);
+	await enabled.click();
+	await expect(link).toBeVisible();
+	const printer = await emulator(request, 'Сервис');
+	await expect(page.getByRole('combobox', { name: 'Печатать наклейки MyWork' })).toHaveText(
+		/Как раньше/
+	);
+	await link.click();
+	await choose(page, 'Термопринтер', 'Сервис');
+	const field = page.getByRole('textbox', { name: 'Текст', exact: true });
+	await field.fill('NE555P\nТаймер · DIP-8');
+	const send = page.getByRole('button', { name: 'В эмулятор', exact: true });
+	await expect(send).toBeEnabled();
+	await expect(
+		page.getByRole('region', { name: 'Предпросмотр этикетки' }).getByRole('img')
+	).toBeVisible();
+	await fits(page);
+	await shot(page, 'quick');
+	const sent = page.waitForResponse(
+		(r) => r.url().endsWith(path + 'jobs') && r.request().method() === 'POST'
+	);
+	await printer.ready();
+	await field.press((await mod(page)) + '+Enter');
+	expect((await sent).ok()).toBe(true);
+	await printer.finish(1, 1, 'unknown');
+	await expect(
+		page.getByText('Результат неизвестен. Проверьте ленту', { exact: true })
+	).toBeVisible();
+	await expect(send).toBeDisabled();
+	await page.getByRole('tab', { name: 'История' }).click();
+	await expect(page.getByText(/№ \d+ · Эмулятор · Сервис · Приёмка/)).toBeVisible();
+	await expect(page.getByText(/Результат неизвестен/).first()).toBeVisible();
+	await page.getByRole('button', { name: 'Повторить', exact: true }).first().click();
+	const repeat = page.getByRole('dialog', { name: 'Повторить печать' });
+	await expect(repeat.getByRole('img')).toBeVisible();
+	await expect(repeat.getByRole('button', { name: 'В эмулятор' })).toBeDisabled();
+});
+test('наклейка заказа, выбранные страницы партии, возврат к PDF и карте шкафа', async ({
+	page,
+	request
+}) => {
+	await toggle(request);
+	const printer = await emulator(request, 'Заказы');
+	const model = 'Плата MX-20';
+	const first = await createOrder(request, { model });
+	await createOrder(request, { model });
+	await createOrder(request, { model });
+	await page.goto('/settings/print');
+	await choose(page, 'Печатать наклейки MyWork', 'Заказы');
+	await expect(page.getByRole('switch', { name: 'Автопечать наклейки при приёме' })).toHaveCount(0);
+	await shot(page, 'settings');
+	await page.goto('/orders?q=' + encodeURIComponent(model) + '&chips=all');
+	const grid = page.getByRole('grid', { name: 'Заказы' });
+	await grid
+		.getByRole('row')
+		.filter({ has: page.getByRole('gridcell', { name: String(first.id), exact: true }) })
+		.getByRole('gridcell')
+		.nth(3)
+		.click();
+	const order = orderPanel(page, first.id);
+	await order.getByRole('button', { name: 'Печать' }).click();
+	await page.getByRole('menuitem', { name: 'Наклейка', exact: true }).click();
+	const single = page.getByRole('dialog', { name: 'Наклейка заказа №' + first.id });
+	await expect(single.getByRole('button', { name: 'В эмулятор' })).toBeEnabled();
+	await single.getByRole('button', { name: 'Обычный предпросмотр и PDF' }).click();
+	const standard = page.getByRole('dialog', { name: 'Наклейка · № ' + first.id });
+	await expect(standard.getByRole('button', { name: 'Сохранить PDF' })).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(order).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(order).toBeHidden();
+	await grid.getByRole('checkbox', { name: 'Выбрать все видимые' }).click();
+	const bar = page.getByRole('region', { name: 'Выбранные строки' });
+	await expect(bar).toContainText('Выбрано 3');
+	await bar.getByRole('button', { name: 'Печать' }).click();
+	await page.getByRole('menuitem', { name: 'Наклейки на термопринтер' }).click();
+	const batch = page.getByRole('dialog', { name: 'Наклейки заказов' });
+	await expect(batch.getByText('1 из 3')).toBeVisible();
+	await batch.getByRole('textbox', { name: 'Страницы' }).fill('1,3');
+	await batch.getByRole('textbox', { name: 'Копий' }).fill('2');
+	await expect(batch.getByText('2 × 2 = 4 шт.')).toBeVisible();
+	await batch.getByRole('button', { name: 'Следующая этикетка' }).click();
+	await expect(batch.getByText('2 из 2')).toBeVisible();
+	await printer.ready();
+	const sent = page.waitForResponse(
+		(r) => r.url().endsWith(path + 'jobs') && r.request().method() === 'POST'
+	);
+	await batch.getByRole('button', { name: 'В эмулятор' }).click();
+	expect((await sent).ok()).toBe(true);
+	await printer.finish(2, 2);
+	await expect(batch.getByText('Печать подтверждена')).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(bar).toContainText('Выбрано 3');
+	await ok(
+		await request.post('/api/v1/stock/racks', {
+			data: {
+				code: 'R17',
+				label: 'Микросхемы',
+				shelves: 2,
+				cells_per_shelf: 3,
+				service_point_id: null
+			}
+		})
+	);
+	await page.goto('/stock?view=map&point=none');
+	await page.getByRole('button', { name: /Наклейки шкафа.*R17/ }).click();
+	const rack = page.getByRole('dialog', { name: 'Наклейки шкафа' });
+	// Первая наклейка для шкафа, ещё шесть для ячеек.
+	await expect(rack.getByText('Шкаф R17')).toBeVisible();
+	await expect(rack.getByText('1 из 7')).toBeVisible();
+	await rack.getByRole('textbox', { name: 'Страницы' }).fill('2-4');
+	await expect(rack.getByText('1 из 3')).toBeVisible();
+	await expect(rack.getByRole('textbox', { name: 'Копий' })).toHaveCount(0);
+	await page.keyboard.press('Escape');
+	await page.getByRole('button', { name: /R17-1-2,/ }).click();
+	const cell = page.getByRole('dialog', { name: 'Ячейка R17-1-2' });
+	await cell.getByRole('button', { name: 'Печать наклейки' }).click();
+	const label = page.getByRole('dialog', { name: 'Наклейка ячейки' });
+	await expect(label.getByText('Ячейка R17-1-2')).toBeVisible();
+	await expect(label.getByRole('button', { name: 'В эмулятор' })).toBeEnabled();
+	await page.keyboard.press('Escape');
+	await expect(cell).toBeVisible();
+});
+test.describe('телефон', () => {
+	test.use({
+		hasTouch: true,
+		viewport: { width: 360, height: 800 },
+		screen: { width: 360, height: 800 }
+	});
+	test('этикетка с артикулом, явным местом и ценой из карточки, возврат через сканер', async ({
+		page,
+		request
+	}) => {
+		await toggle(request);
+		const printer = await emulator(request, 'Детали');
+		const rack = await ok<{ id: number }>(
+			await request.post('/api/v1/stock/racks', {
+				data: {
+					code: 'IC',
+					label: 'Детали',
+					shelves: 1,
+					cells_per_shelf: 3,
+					service_point_id: null
+				}
+			})
+		);
+		const name = 'Микросхема NE555P';
+		let item = await ok<StockItem>(
+			await request.post('/api/v1/stock', {
+				data: {
+					name,
+					device_type: '',
+					part_type: '',
+					brand: '',
+					model: '',
+					color: '',
+					note: '',
+					quantity: 5,
+					price: 12700,
+					restock_threshold: 0
+				}
+			})
+		);
+		const url = '/api/v1/stock/' + item.id;
+		for (const cell of [1, 3])
+			item = await ok<StockItem>(
+				await request.post(url + '/places', {
+					data: { version: item.version, quantity: 2, place: { rack_id: rack.id, shelf: 1, cell } }
+				})
+			);
+		await page.addInitScript(() =>
+			Object.defineProperty(navigator, 'mediaDevices', { value: undefined })
+		);
+		await page.goto('/stock?item=' + item.id);
+		const panel = page.getByRole('dialog', { name });
+		await panel.getByRole('button', { name: 'Этикетка', exact: true }).tap();
+		const label = page.getByRole('dialog', { name: 'Этикетка позиции' });
+		const place = label.getByRole('combobox', { name: 'Место хранения' });
+		await expect(place).toHaveText(/Без ячейки/);
+		const price = label.getByRole('textbox', { name: 'Цена на этикетке' });
+		await expect(price).toHaveValue('');
+		await choose(page, 'Термопринтер', 'Детали');
+		await place.tap();
+		await page.getByRole('option', { name: 'IC-3', exact: true }).tap();
+		await price.fill('249');
+		await price.blur();
+		const button = label.getByRole('button', { name: 'В эмулятор' });
+		await expect(button).toBeEnabled();
+		const code = label.locator('bdi').filter({ hasText: String(item.id) });
+		await expect(code).toHaveText(String(item.id));
+		const article = await code.innerText();
+		await fits(page);
+		await shot(page, 'stock');
+		await printer.ready();
+		const answer = page.waitForResponse(
+			(r) => r.url().endsWith(path + 'jobs') && r.request().method() === 'POST'
+		);
+		await button.tap();
+		expect((await answer).ok()).toBe(true);
+		await printer.finish(1, 1);
+		await expect(label.getByText('Печать подтверждена')).toBeVisible();
+		await page.keyboard.press('Escape');
+		await expect(panel).toBeVisible();
+		await page.keyboard.press('Escape');
+		await expect(panel).toBeHidden();
+		expect(await ok<StockItem>(await request.get(url))).toEqual(item);
+		await page.getByRole('button', { name: 'Сканировать штрихкод' }).tap();
+		const scanner = page.getByRole('dialog', { name: 'Сканер' });
+		await scanner.getByRole('radio', { name: 'Товар' }).check();
+		await scanner.getByRole('textbox', { name: 'Артикул' }).fill(article);
+		await scanner.getByRole('button', { name: 'Найти' }).tap();
+		await expect(panel).toContainText('IC-3');
+		await expect(page).toHaveURL(new RegExp('item=' + item.id + '(\\D|$)'));
+	});
+});
+test('редактор микросхемы, сдвиг мышью и клавишами, сохранение шаблона и защита от печати ошибочного ввода', async ({
+	page,
+	request
+}) => {
+	await toggle(request);
+	await emulator(request, 'Макеты');
+	await page.goto('/labels');
+	await choose(page, 'Термопринтер', 'Макеты');
+	await page.getByRole('tab', { name: 'Редактор' }).click();
+	const layer = page.getByRole('button', { name: /^Слой 2 · NE555/ });
+	const send = page.getByRole('button', { name: 'В эмулятор', exact: true });
+	await expect(send).toBeEnabled();
+	await layer.click();
+	// По ширине рабочей колонки бумага должна занимать её основную часть.
+	const paper = page.getByRole('region', { name: 'Предпросмотр этикетки' }).getByRole('img');
+	await expect(paper).toBeVisible();
+	expect((await paper.boundingBox())!.width).toBeGreaterThan(440);
+	const x = page.getByRole('textbox', { name: 'X, мм', exact: true });
+	const position = () => x.inputValue().then((t) => Number(t.replace(',', '.')));
+	const start = await position();
+	await page.keyboard.press('ArrowLeft');
+	expect(await position()).toBeCloseTo(start - 0.1);
+	await page.keyboard.press('Shift+ArrowLeft');
+	expect(await position()).toBeCloseTo(start - 1.1);
+	const box = await layer.boundingBox();
+	const px = box!.x + box!.width / 2;
+	const py = box!.y + box!.height / 2;
+	await page.mouse.move(px, py);
+	await page.mouse.down();
+	await page.mouse.move(px - 14, py, { steps: 4 });
+	await page.mouse.up();
+	expect(await position()).toBeLessThan(start - 1.1);
+	await page.getByRole('button', { name: 'Отменить', exact: true }).click();
+	expect(await position()).toBeCloseTo(start - 1.1);
+	await expect(send).toBeEnabled();
+	await shot(page, 'editor');
+	// Для быстрой формы выбираем короткую ленту. Открытый макет остаётся на своём рулоне.
+	await page.getByRole('tab', { name: 'Быстрая печать' }).click();
+	await page.getByRole('combobox', { name: 'Термопринтер' }).click();
+	await page.getByRole('option', { name: 'Только предпросмотр' }).click();
+	const roll = page.getByRole('combobox', { name: 'Рулон для макета' });
+	await roll.click();
+	await page
+		.getByRole('option', { name: /43 × 15/ })
+		.first()
+		.click();
+	await expect(roll).toHaveText(/43 × 15/);
+	await page.getByRole('tab', { name: 'Редактор' }).click();
+	await expect(roll).toHaveText(/58 × 40/);
+	expect(await position()).toBeCloseTo(start - 1.1);
+	await choose(page, 'Термопринтер', 'Макеты');
+	await x.fill('300');
+	await expect(x).toHaveAttribute('aria-invalid', 'true');
+	await expect(send).toBeDisabled();
+	await expect(page.getByRole('button', { name: 'Сохранить шаблон', exact: true })).toBeDisabled();
+	await x.fill('26');
+	await x.blur();
+	await expect(send).toBeEnabled();
+	await page.getByRole('button', { name: 'Сохранить шаблон', exact: true }).click();
+	const save = page.getByRole('dialog', { name: 'Сохранить шаблон' });
+	await save.getByRole('textbox', { name: 'Название шаблона' }).fill('Радиодеталь DIP');
+	await save.getByRole('button', { name: 'Сохранить', exact: true }).click();
+	await expect(save).toBeHidden();
+	await page.getByRole('tab', { name: 'Шаблоны' }).click();
+	await expect(page.getByText('Радиодеталь DIP', { exact: true })).toBeVisible();
+	await shot(page, 'templates');
+	await page.setViewportSize({ width: 360, height: 780 });
+	await page.getByRole('tab', { name: 'Редактор' }).click();
+	await expect(send).toBeEnabled();
+	await fits(page);
+	await shot(page, 'editor-phone');
+});
+
+test.describe('перенос', () => {
+	test.use({ hasTouch: true });
+	test('книжный макет с PNG и недостающим слоем сохраняется по выбору, после загрузки открывается касанием', async ({
+		request,
+		page
+	}) => {
+		await toggle(request);
+		await page.goto('/labels');
+		await page.getByRole('tab', { name: 'Шаблоны' }).click();
+		await page.getByRole('button', { name: 'Из Термопринта' }).click();
+		const dialog = page.getByRole('dialog', { name: 'Перенос из Термопринта' });
+		const src = 'a'.repeat(32) + '.png';
+		const name = 'Таймер в сборе';
+		const data = [
+			{
+				name,
+				template: 'editor',
+				profile: '43x15',
+				values: {
+					orientation: 'portrait',
+					layout: {
+						width: 15,
+						height: 43,
+						layers: [
+							{ kind: 'image', x: 1, y: 3, w: 13, h: 10, src },
+							{
+								kind: 'text',
+								x: 1,
+								y: 16,
+								w: 13,
+								h: 8,
+								runs: [{ text: 'NE555', size: 9, font: 'sans' }]
+							},
+							{ kind: 'image', x: 3, y: 30, w: 9, h: 6, src: 'b'.repeat(32) + '.png' }
+						]
+					}
+				}
+			}
+		];
+		const icons = await ok<{ id: string; png: string }[]>(
+			await request.get(path + 'icons?query=soic8&offset=0&limit=3')
+		);
+		const buffer = Buffer.from(icons.find((i) => i.id === 'fx:soic8')!.png, 'base64');
+		await dialog.getByLabel('Шаблоны · presets.json').setInputFiles({
+			name: 'presets.json',
+			buffer: Buffer.from(JSON.stringify(data)),
+			mimeType: 'application/json'
+		});
+		await dialog
+			.getByLabel('Изображения из uploads')
+			.setInputFiles({ name: src, mimeType: 'image/png', buffer });
+		await dialog.getByRole('button', { name: 'Проверить файлы' }).click();
+		await expect(dialog.getByText('Слой 3', { exact: true })).toBeVisible();
+		const mark = dialog.getByRole('checkbox', { name });
+		await expect(mark).toBeDisabled();
+		await dialog.getByRole('button', { name: 'Убрать этот слой' }).click();
+		await expect(mark).toBeEnabled();
+		const preview = dialog.getByRole('region', { name: 'Предпросмотр этикетки' });
+		await expect(preview.getByText(/177 × 508/)).toBeVisible();
+		const list = () =>
+			request.get(path + 'templates').then((r) => ok<{ name: string; shared: boolean }[]>(r));
+		expect((await list()).some((t) => t.name === name)).toBe(false);
+		await mark.click();
+		await dialog.getByRole('button', { name: 'Сохранить отмеченные (1)' }).click();
+		await expect(dialog).toBeHidden();
+		expect((await list()).find((t) => t.name === name)?.shared).toBe(true);
+		await page.reload();
+		await page.setViewportSize({ width: 375, height: 812 });
+		await page.getByRole('tab', { name: 'Шаблоны' }).tap();
+		await page.getByRole('searchbox', { name: 'Поиск шаблонов' }).fill(name);
+		await page.getByRole('button', { name: 'Открыть', exact: true }).tap();
+		const editor = page.getByRole('region', { name: 'Предпросмотр этикетки' });
+		await expect(editor.getByText(/177 × 508/)).toBeVisible();
+		const pic = editor.getByRole('button', { name: /Слой 1 · / });
+		await pic.tap();
+		await expect(page.getByRole('heading', { name: /слой 1/i })).toBeVisible();
+		await editor.getByRole('button', { name: /Слой 2 · NE555/ }).tap();
+		await expect(page.getByRole('textbox', { name: 'Надпись' })).toHaveValue('NE555');
+		await fits(page);
+	});
+});

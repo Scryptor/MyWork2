@@ -13,6 +13,7 @@ const SERVER: ServerInfo = {
 	stock_catalog: true,
 	warranty_refund: true,
 	stock_entry_purchase: true,
+	thermal_labels: false,
 	cash_ledger: true,
 	cash_opening: true,
 	status_visibility: true,
@@ -501,4 +502,29 @@ describe('the catalogs of the program', () => {
 		expect(app.points.find((p) => p.id === 2)?.name).toBe('Склад');
 		expect(app.activePoints.map((p) => p.name)).toEqual(['Центр']);
 	});
+});
+it('не переносит доступ к этикеткам между сеансами и не опрашивает прежний сервер', async () => {
+	const prior = Promise.withResolvers<Response>();
+	const get = vi
+		.fn()
+		.mockReturnValueOnce(prior.promise)
+		.mockResolvedValue(Response.json({ enabled: true }));
+	vi.stubGlobal('fetch', get);
+	const enabled = data({
+		server: { ...SERVER, thermal_labels: true },
+		me: user({ permissions: ['labels_print'] })
+	});
+	app.set(enabled);
+	const request = app.refreshLabels();
+	app.set(data());
+	await app.refreshLabels();
+	expect(get).toHaveBeenCalledTimes(1);
+	prior.resolve(Response.json({ enabled: true }));
+	await request;
+	expect(app.labelsEnabled).toBe(false);
+	app.set(enabled);
+	await app.refreshLabels();
+	expect(app.labelsEnabled).toBe(true);
+	app.reset();
+	expect(app.labelsEnabled).toBe(false);
 });

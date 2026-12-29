@@ -243,8 +243,8 @@ async function send(
 			const echoed = response?.headers?.get(header);
 			const requestId = echoed && /^[a-f0-9]{32}$/.test(echoed) ? echoed : id;
 			const address = new URL(url, location.href);
-			// Ошибка разбора JSON может цитировать ячейку или ключ повтора. Для новых
-			// команд склада в журнале оставляем только маршрут, статус и время.
+			// Ошибка разбора JSON может цитировать ячейку, макет или ключ повтора.
+			const privateLabels = path.startsWith('/labels/');
 			const privateStock =
 				path.startsWith('/stock/catalog/') ||
 				path.startsWith('/stock/load/') ||
@@ -252,9 +252,15 @@ async function send(
 			const parts = [
 				def?.message,
 				response ? 'HTTP ' + response.status : ru.support.noResponse,
-				method + ' ' + address.origin + address.pathname + (privateStock ? '' : address.search)
+				method +
+					' ' +
+					address.origin +
+					address.pathname +
+					(privateStock || privateLabels ? '' : address.search)
 			];
-			if (privateStock) {
+			if (privateLabels) {
+				if (reason) parts.push('Не удалось передать или прочитать данные этикетки');
+			} else if (privateStock) {
 				if (reason) parts.push('Не удалось передать или прочитать данные склада');
 			} else {
 				if (init.body instanceof Blob)

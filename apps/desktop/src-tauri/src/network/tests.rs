@@ -1649,3 +1649,50 @@ async fn stock_load_through_tls_workstation_respects_permissions_and_body_limits
         host.stop().await;
     }
 }
+
+#[tokio::test]
+async fn thermal_relay_allows_only_a_manager_to_pair_and_keeps_printing_after_logout() {
+    for (_, db) in mw_db::testing::all_backends().await {
+        let dir = tempfile::tempdir().unwrap();
+        let core = Core::open(db, Arc::new(mw_core::SystemClock), "UTC")
+            .await
+            .unwrap()
+            .with_attachments_dir(dir.path().into());
+        mw_server::create_admin(&core, "admin", "Администратор", "тестовый-пароль")
+            .await
+            .unwrap();
+        let manager = login_for_update(
+            &core,
+            "manager",
+            &[Permission::SettingsManage, Permission::LabelsManage],
+        )
+        .await;
+        let operator = login_for_update(&core, "operator", &[Permission::LabelsPrint]).await;
+        let host = Host::start(&core, dir.path(), dir.path(), 0, true)
+            .await
+            .unwrap();
+        let peer = Peer {
+            vps: None,
+            address: format!("127.0.0.1:{}", host.port),
+            pin: host.pin.clone(),
+        };
+        let local = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = local.local_addr().unwrap();
+        let (stop, done) = tokio::sync::oneshot::channel();
+        let ui = dir.path().to_owned();
+        let server = tokio::spawn(async move {
+            relay::serve(local, &ui, peer, done, mw_api::REQUEST_TIMEOUT).await
+        });
+        crate::print::thermal::check_remote_worker(
+            &core,
+            dir.path(),
+            &format!("http://{address}/"),
+            &manager,
+            &operator,
+        )
+        .await;
+        stop.send(()).unwrap();
+        server.await.unwrap().unwrap();
+        host.stop().await;
+    }
+}

@@ -38,6 +38,8 @@ mw-api = { path = "../../../crates/mw-api" }
 mw-core = { path = "../../../crates/mw-core" }
 mw-db = { path = "../../../crates/mw-db" }
 mw-domain = { path = "../../../crates/mw-domain" }
+mw-thermal = { path = "../../../crates/mw-thermal" }
+nusb = "0.2.11"
 pcd = { package = "mw-pc-diagnostics", path = "../../pc-diagnostics", default-features = false }
 axum = "0.8"
 hex = "0.4"
@@ -80,6 +82,7 @@ url = "2"
 # Состояние окна после команд оконного менеджера. Та же версия GTK, что у Tauri.
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.18"
+rustix = { version = "1", features=["fs"] }
 
 # Печать в Windows: принтеры (winspool), GDI и задание печати; страницы PNG от сервера.
 [target.'cfg(windows)'.dependencies]

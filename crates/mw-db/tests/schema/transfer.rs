@@ -113,3 +113,64 @@ async fn the_source_cursor_keeps_a_nul_at_the_page_boundary() -> Result<(), DbEr
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn labels_transfer_preserves_designs_and_history_but_never_binds_or_replays()
+-> Result<(), DbErr> {
+    use mw_db::entity::{label_binding, label_job, label_printer, label_template};
+    use sea_orm::{PaginatorTrait, QueryOrder};
+    for (source, db) in all_backends().await {
+        db.execute_unprepared("
+            INSERT INTO label_templates (id,name,name_key,owner_id,shared,profile,spec,version,updated_at)
+                VALUES(1,'Плата','1',0,TRUE,'{}','{}',3,'2026-12-29 13:00:00');
+            INSERT INTO label_printers (id,name,station,shared,emulator,profile,version,paused,pending,retired)
+                VALUES(1,'Тест','Стол',TRUE,FALSE,'{}',2,FALSE,'',FALSE),
+                      (2,'Проба','Стол',TRUE,TRUE,'{}',4,FALSE,'',FALSE);
+            INSERT INTO label_bindings (printer_id,verifier,device_key,seen_utc,state,detail) VALUES (1,'demo','one',1,'ready','');
+            INSERT INTO label_jobs (request_key,fingerprint,owner_id,author_name,printer_id,printer_name,printer_version,local,profile,request,digest,count,status,reason,created_at,modified_utc,hidden)
+                SELECT s,'',0,'',1,'',2,FALSE,'{}','{}','',1,s,'','2026-12-29 13:00:00',1,FALSE
+                FROM (SELECT 'queued' s UNION ALL SELECT 'reserved' UNION ALL SELECT 'blocked' UNION ALL SELECT 'sending' UNION ALL SELECT 'complete') AS states;
+        ").await?;
+        for (target, other) in all_backends_up_to(0).await {
+            let tx = other.begin().await?;
+            copy_records(&db, &tx).await?;
+            tx.commit().await?;
+            assert_eq!(label_binding::Entity::find().count(&other).await?, 0);
+            let printers = label_printer::Entity::find()
+                .order_by_asc(label_printer::Column::Id)
+                .all(&other)
+                .await?;
+            let (real, test) = (&printers[0], &printers[1]);
+            assert!(real.paused, "в момент копирования шла передача");
+            assert!(
+                !real.shared && !test.shared,
+                "доступ даётся новому подключению явно"
+            );
+            assert_eq!(real.pending, real.profile);
+            assert_eq!((real.version, test.version), (3, 5));
+            assert!(!test.paused && test.pending.is_empty());
+            assert_eq!(
+                label_template::Entity::find().all(&other).await?,
+                label_template::Entity::find().all(&db).await?
+            );
+            let rows = label_job::Entity::find()
+                .order_by_asc(label_job::Column::Id)
+                .all(&other)
+                .await?;
+            assert_eq!(rows.len(), 5);
+            for row in rows {
+                assert_eq!(
+                    row.status,
+                    match row.request_key.as_str() {
+                        "complete" => "complete",
+                        "sending" => "unknown",
+                        _ => "cancelled",
+                    },
+                    "{source} → {target}"
+                );
+            }
+        }
+        assert_eq!(label_binding::Entity::find().count(&db).await?, 1);
+    }
+    Ok(())
+}

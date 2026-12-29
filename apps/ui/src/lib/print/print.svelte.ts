@@ -23,6 +23,16 @@ import { registerHotkey } from '#lib/design/hotkeys.svelte.js';
 import { layers } from '#lib/design/layers.svelte.js';
 import { ru } from '#lib/i18n/ru.js';
 import { sessionGuard } from '#lib/orders/write-context.js';
+import { app } from '#lib/app/context.svelte.js';
+import {
+	automaticSticker,
+	canUseThermal,
+	documentSource,
+	preferredThermal,
+	stockSource,
+	type ThermalJob,
+	type ThermalPlan
+} from '#lib/labels/routing.svelte.js';
 import { downloadBlob } from '#lib/platform/download.js';
 import { toast } from '#lib/ui/toast/toast.svelte.js';
 import {
@@ -143,6 +153,8 @@ export const BATCH_DOCUMENTS: readonly DocumentKind[] = [
 
 /** A document for the preview, and the others of the same order it can switch to. */
 export interface PreviewRequest {
+	thermal?: ThermalJob;
+	standard?: boolean;
 	copies?: number;
 	kind: DocumentKind;
 	target: DocumentTarget;
@@ -165,7 +177,9 @@ export function targetKey(t: DocumentTarget): string {
 }
 
 const sameRequest = (a: PreviewRequest, b: PreviewRequest) =>
-	a.kind === b.kind && targetKey(a.target) === targetKey(b.target);
+	a.kind === b.kind &&
+	targetKey(a.target) === targetKey(b.target) &&
+	JSON.stringify(a.thermal?.source) === JSON.stringify(b.thermal?.source);
 
 /**
  * The preview of the program's frame: one at a time; the documents asked meanwhile (the sticker after the
@@ -188,12 +202,37 @@ class Preview {
 		this.#queue = this.#queue.slice(1);
 	}
 
+	thermal(kind: DocumentKind, target: DocumentTarget, plan: ThermalPlan, pages: string) {
+		const first = this.current;
+		const source = documentSource(kind, target, pages);
+		if (first && source)
+			this.#queue = [
+				{ kind, target, kinds: first.kinds, thermal: { source, plan } },
+				...this.#queue.slice(1)
+			];
+	}
+	standard(): void {
+		const first = this.current;
+		if (first?.thermal)
+			this.#queue = [{ ...first, thermal: undefined, standard: true }, ...this.#queue.slice(1)];
+	}
+
 	reset(): void {
 		this.#queue = [];
 	}
 }
 
 export const preview = new Preview();
+
+export function openStockLabel(itemId: number) {
+	if (canUseThermal() && app.can('stock_view'))
+		preview.open({
+			kind: 'sticker',
+			target: {},
+			kinds: ['sticker'],
+			thermal: { source: stockSource(itemId), plan: preferredThermal() }
+		});
+}
 
 onSessionReset(() => {
 	preview.reset();
@@ -208,16 +247,21 @@ export function openPreview(
 	kind: DocumentKind,
 	target: DocumentTarget,
 	kinds: readonly DocumentKind[] = [kind],
-	copies?: number
+	copies?: number,
+	standard = false
 ): void {
 	// После отказа в печати устаревшей версии открываем актуальный документ.
 	if (target.checklistVersion !== undefined) {
 		target = { ...target };
 		delete target.checklistVersion;
 	}
+	const plan = standard ? null : preferredThermal();
+	const source = plan ? documentSource(kind, target) : null;
 	preview.open({
 		kind,
 		target,
+		...(source ? { thermal: { source, plan } } : {}),
+		...(standard ? { standard: true } : {}),
 		...(copies === undefined ? {} : { copies }),
 		kinds: kinds.includes(kind) ? kinds : [kind, ...kinds]
 	});
@@ -411,6 +455,8 @@ function failureText(e: unknown): string {
 const sending = new Map<string, () => boolean>();
 
 export interface PrintOptions {
+	/** Выбор при подтверждении приёма. null сохраняет системную печать даже после смены настроек. */
+	thermal?: ThermalPlan | null;
 	/** Количество копий для одного задания принтеру. */
 	copies?: number;
 	/**
@@ -447,8 +493,42 @@ async function printOne(
 	expired: (error?: unknown) => boolean
 ): Promise<string | null> {
 	if (expired()) return null;
+	const plan = opts.thermal === undefined ? preferredThermal() : opts.thermal;
+	const source = plan ? documentSource(kind, target, opts.pages) : null;
+	if (plan && source) {
+		const copies = plan.copies ?? opts.copies ?? printTarget(kind).copies;
+		if (opts.thermal?.automatic && kind === 'sticker' && target.orderId !== undefined) {
+			const key = 'thermal:' + target.orderId;
+			if (sending.has(key)) return null;
+			sending.set(key, expired);
+			try {
+				if (!canUseThermal() || app.labelScope !== plan.scope || app.labelUser !== plan.user)
+					throw new Error('Нет доступа к выбранному термопринтеру');
+				const receipt = await automaticSticker(plan, target.orderId, copies);
+				if (!expired())
+					toast.show({
+						message:
+							'Наклейка заказа №' +
+							target.orderId +
+							' · задание №' +
+							receipt.id +
+							' принято. Результат в истории этикеток.'
+					});
+			} catch (e) {
+				if (!expired(e))
+					toast.show({ message: failureText(e) + ' Проверьте историю этикеток.', tone: 'danger' });
+			} finally {
+				if (sending.get(key) === expired) sending.delete(key);
+			}
+		} else if (opts.thermal && opts.noPreview) {
+			toast.show({ message: 'Откройте заказ для подтверждения печати наклейки.' });
+		} else {
+			preview.open({ kind, target, copies, kinds: [kind], thermal: { plan, source } });
+		}
+		return null;
+	}
 	if (!canPrintDirectly()) {
-		openPreview(kind, target, [kind], opts.copies);
+		openPreview(kind, target, [kind], opts.copies, opts.thermal === null);
 		return null;
 	}
 	const job = `${kind}:${targetKey(target)}:${opts.pages ?? ''}`;
@@ -468,7 +548,7 @@ async function printOne(
 		if (expired(e)) return null;
 		if (e instanceof NoPrinter) {
 			if (opts.noPreview) return noPrinterText(e);
-			openPreview(kind, target, [kind], opts.copies);
+			openPreview(kind, target, [kind], opts.copies, opts.thermal === null);
 			return null;
 		}
 		toast.show({
@@ -477,7 +557,7 @@ async function printOne(
 			action: {
 				label: ru.print.preview,
 				run: () => {
-					if (!expired()) openPreview(kind, target, [kind], opts.copies);
+					if (!expired()) openPreview(kind, target, [kind], opts.copies, opts.thermal === null);
 				}
 			}
 		});
@@ -578,6 +658,20 @@ export async function printBatch(
 		printer: null
 	};
 	if (batch.stopper) return result;
+	const plan = preferredThermal();
+	if (kind === 'sticker' && plan && orders.length && !opts.signal?.aborted) {
+		preview.open({
+			kind,
+			target: orders.length === 1 ? { orderId: orders[0]!.id } : {},
+			kinds: [kind],
+			copies: printTarget(kind).copies,
+			thermal: {
+				plan,
+				source: { kind: 'orders', order_ids: orders.map((o) => o.id), pages: '', portrait: false }
+			}
+		});
+		return result;
+	}
 	const expired = printSessionExpired();
 	const ended: BatchPrintResult = {
 		sent: 0,

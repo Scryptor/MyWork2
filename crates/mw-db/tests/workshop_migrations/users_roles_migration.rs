@@ -185,3 +185,22 @@ async fn existing_users_keep_sign_in_and_are_not_masters() {
         );
     }
 }
+
+#[tokio::test]
+async fn labels_permissions_only_for_previous_full_set() {
+    for (backend, db) in all_backends_up_to(58).await {
+        exec(&db, "INSERT INTO roles (name, permissions, version) SELECT 'Директор', permissions, 7 FROM roles WHERE name = 'Администратор'").await;
+        exec(&db, r#"INSERT INTO roles (name, permissions, version) VALUES ('Печать', '["settings_manage","users_manage","orders_create"]', 3)"#).await;
+        let before = roles(&db).await;
+        mw_db::migrate(&db).await.unwrap();
+        let after = roles(&db).await;
+        for name in ["Директор", "Администратор"] {
+            assert!(after[name].0.contains("\"labels_print\""), "{backend}");
+            assert!(after[name].0.contains("\"labels_manage\""));
+            assert_eq!(after[name].1, before[name].1 + 1);
+        }
+        for name in ["Печать", "Приёмщик", "Мастер"] {
+            assert_eq!(before[name], after[name]);
+        }
+    }
+}

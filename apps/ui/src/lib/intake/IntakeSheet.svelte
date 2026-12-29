@@ -70,6 +70,7 @@
 		templateChangeLabel
 	} from '#lib/checklists/intake-template.js';
 	import { modelDevice } from '#lib/checklists/suggestions.js';
+	import { preferredThermal, canUseThermal } from '#lib/labels/routing.svelte.js';
 	import { printDocuments, openPreview } from '#lib/print/print.svelte.js';
 	import { printSettings } from '#lib/print/settings.svelte.js';
 	import { intakeCopyItems } from '#lib/print/intake-copies.js';
@@ -252,16 +253,24 @@
 	let showFrequent = $state(false);
 	let printChecklist = $state(false);
 	let stickerOverride = $state<boolean>();
-	const sticker = $derived(stickerOverride ?? printSettings.onIntake.sticker);
+	const thermal = $derived(preferredThermal());
+	const sticker = $derived(
+		stickerOverride ?? (thermal ? thermal.automatic : printSettings.onIntake.sticker)
+	);
+	const stickerName = $derived(
+		!thermal
+			? ru.print.documents.sticker
+			: !canUseThermal()
+				? 'Наклейка · термопечать недоступна'
+				: thermal.automatic && stickerOverride === undefined
+					? 'Наклейка · термопринтер'
+					: 'Наклейка · предпросмотр'
+	);
 	const actLabel = $derived(
 		draft.device?.warranty ? ru.print.documents.warranty_intake_act : ru.print.documents.intake_act
 	);
 	const acceptHint = $derived(
-		[
-			printSettings.onIntake.act && actLabel,
-			sticker && ru.print.documents.sticker,
-			printChecklist && t.checklist
-		]
+		[printSettings.onIntake.act && actLabel, sticker && stickerName, printChecklist && t.checklist]
 			.filter(Boolean)
 			.join(' · ') || t.withoutPrint
 	);
@@ -274,7 +283,7 @@
 			{ separator: true },
 			{ heading: t.printExtras },
 			{
-				label: ru.print.documents.sticker,
+				label: stickerName,
 				icon: Tag,
 				checked: sticker,
 				onselect: () => (stickerOverride = !sticker)
@@ -866,6 +875,13 @@
 		const request = toNewOrder(form, point, app.cashSupported, app.serialKindSupported);
 		const epoch = sessionEpoch();
 		// Пока сохраняется этот заказ, сотрудник уже может открыть приём следующего.
+		const captured = thermal
+			? {
+					...thermal,
+					copies: printSettings.labelCopies,
+					automatic: thermal.automatic && stickerOverride === undefined
+				}
+			: null;
 		const job = intakePrintJob(
 			{ act: printSettings.onIntake.act, sticker },
 			action,
@@ -979,7 +995,7 @@
 			void printDocuments(
 				job.documents,
 				{ orderId: id, intakeCopies: job.intakeCopies },
-				printing
+				{ ...printing, thermal: captured }
 			).then(() => {
 				if (job.checklist && !printing.noPreview && order.checklist)
 					openPreview('intake_act', { orderId: id, checklist: 'intake' }, undefined, 1);

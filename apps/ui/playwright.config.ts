@@ -63,6 +63,7 @@ const uses = {
 	templateInput: ['template-input'],
 	backups: ['backups'],
 	stockMap: ['stock-map'],
+	labels: ['labels'],
 	settingsReadonly: ['settings-readonly'],
 	diagnostics: ['diagnostics'],
 	issueRequired: ['issue-required'],

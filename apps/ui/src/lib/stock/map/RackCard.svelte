@@ -1,6 +1,7 @@
 <!-- A rack of the map (plan 8.6): its title and the grid of its cells; in the arranging mode also the
      actions on the rack itself. -->
 <script lang="ts">
+	import { preferredThermal, canUseThermal } from '#lib/labels/routing.svelte.js';
 	import ArrowDown from '@lucide/svelte/icons/arrow-down';
 	import ArrowUp from '@lucide/svelte/icons/arrow-up';
 	import Pencil from '@lucide/svelte/icons/pencil';
@@ -53,35 +54,37 @@
 			{onselect}
 			label={t.rackGroup(rack.code)}
 		/>
-		{#if editing}
+		{#if editing || (canUseThermal() && preferredThermal())}
 			<div class="actions">
-				<Button size="sm" icon={Pencil} aria-label={named(t.editRack)} onclick={onedit}
-					>{t.editRack}</Button
-				>
-				<Button
-					size="sm"
-					icon={ArrowUp}
-					disabled={!canMoveUp}
-					aria-label={named(t.up)}
-					onclick={() => onmove(-1)}>{t.up}</Button
-				>
-				<Button
-					size="sm"
-					icon={ArrowDown}
-					disabled={!canMoveDown}
-					aria-label={named(t.down)}
-					onclick={() => onmove(1)}>{t.down}</Button
-				>
+				{#if editing}
+					<Button size="sm" icon={Pencil} aria-label={named(t.editRack)} onclick={onedit}
+						>{t.editRack}</Button
+					>
+					<Button
+						size="sm"
+						icon={ArrowUp}
+						disabled={!canMoveUp}
+						aria-label={named(t.up)}
+						onclick={() => onmove(-1)}>{t.up}</Button
+					>
+					<Button
+						size="sm"
+						icon={ArrowDown}
+						disabled={!canMoveDown}
+						aria-label={named(t.down)}
+						onclick={() => onmove(1)}>{t.down}</Button
+					>
+				{/if}
 				<Button size="sm" icon={Printer} aria-label={named(t.stickers)} onclick={onstickers}
 					>{t.stickers}</Button
 				>
-				<Button
-					size="sm"
-					variant="danger"
-					icon={Trash2}
-					aria-label={named(t.deleteRack)}
-					onclick={ondelete}>{t.deleteRack}</Button
-				>
+				{#if editing}<Button
+						size="sm"
+						variant="danger"
+						icon={Trash2}
+						aria-label={named(t.deleteRack)}
+						onclick={ondelete}>{t.deleteRack}</Button
+					>{/if}
 			</div>
 		{/if}
 	</div>

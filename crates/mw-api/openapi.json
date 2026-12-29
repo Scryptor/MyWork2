@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "MyWork 3 API",
-    "description": "HTTP API учёта сервисного центра MyWork 3.\n\n**Вход.** `POST /api/v1/auth/login` выдаёт токен; дальше он передаётся в заголовке `Authorization: Bearer <токен>`. При прямом локальном подключении без прокси, если в базе нет пользователей, которые могут войти (учётная запись активна, вход разрешён — `can_sign_in` — и задан пароль), вход не нужен (режим без входа): запросы без токена выполняются с полными правами. Узнать это можно по `GET /api/v1/server-info` (`auth_required`).\n\n**Диагностика.** Сервер возвращает `X-MW-Request-Id` из запроса (32 шестнадцатеричные цифры в нижнем регистре) или создаёт номер сам при отсутствии или ошибке формата. В `X-MW-Support-Scope` передаётся номер базы того же формата. Ни один из этих номеров не даёт прав доступа. Заголовок `X-MW-Support-Error: 1` указывает на сбой внутри успешного ответа, например при печати запасным шаблоном.\n\n**Форматы.** Поля JSON — `snake_case`. Деньги — целое число копеек. Даты и время — местное время предприятия без смещения, `YYYY-MM-DDTHH:MM:SS` (в схемах `local-date-time`, смещения в них нет).\n\n**Правки.** В теле `PATCH` непереданное поле не меняется; `null` очищает только те поля, которые бывают пустыми; `null` у остальных полей и неизвестные поля — ошибка 400.\n\n**Версия записи.** Изменение заказов, клиентов, позиций склада, предложений, пользователей и ролей принимает параметр `version` — версию записи, которую видел клиент; устаревшая даёт 409 с `current_version`. 409 без `current_version` — запись нельзя удалить, пока ею пользуются (например, роль с пользователями); причина — в `message`. Списание запчасти в заказ и её возврат (`/orders/{id}/parts`) версию заказа не меняют, а версию позиции склада — меняют.\n\n**Тело запроса.** Каждый изменяющий запрос (POST, PUT, PATCH, DELETE) должен нести `Content-Type: application/json`, даже без тела (выход, выдача, удаление), иначе ответ 415. Исключение — загрузка вложений (`POST /orders/{id}/attachments`, `POST /clients/{id}/attachments`, `POST /intake-drafts/{key}/attachments`, `POST /stock/{id}/photos`, `POST /mobile/photos`): тело — байты файла, `Content-Type: application/octet-stream`, не больше 25 МБ; и загрузка логотипа (`PUT /settings/logo`): тело — байты картинки, `Content-Type: application/octet-stream`, не больше 5 МБ.\nВ папку заказа (`POST /orders/{id}/files`) оригиналы передаются потоком как `application/octet-stream` без ограничения в 25 МБ.\nВходящие диагностики (`POST /diagnostics/import`) принимают один файл .mwdiag как `application/octet-stream` до 64 МиБ. Для просмотра и принятия нужно право `orders_edit`, для переноса дополнительно `orders_delete`.\nДля чтения прайса (`POST /stock/load/read`) передавайте байты без имени файла, `Content-Type: application/octet-stream`, до 8 МиБ. Обычный JSON ограничен 1 МиБ, для проверки всего списка (`POST /stock/load/preview`) разрешено до 16 МиБ JSON. Запись (`POST /stock/load/apply`) принимает до 500 строк и 1 МиБ за запрос.\n\n**Ошибки.** Любая ошибка — JSON `ErrorBody` с полями `code`, `message` (по-русски), `fields`, `current_version`, `permission`, `retry_after_secs`, `diagnostics` (ошибки своего Typst-кода шаблона со строкой и знаком; у остальных ошибок пусто). Коды: `bad_request` (400, 405, 413 — превышен предел тела запроса, 415), `unauthenticated` и `invalid_credentials` (401), `forbidden` (403), `not_found` (404), `conflict` (409), `validation` (422), `too_many_attempts` (429), `unavailable` и `timeout` (503), `internal` (500).",
+    "description": "HTTP API учёта сервисного центра MyWork 3.\n\n**Вход.** `POST /api/v1/auth/login` выдаёт токен; дальше он передаётся в заголовке `Authorization: Bearer <токен>`. При прямом локальном подключении без прокси, если в базе нет пользователей, которые могут войти (учётная запись активна, вход разрешён — `can_sign_in` — и задан пароль), вход не нужен (режим без входа): запросы без токена выполняются с полными правами. Узнать это можно по `GET /api/v1/server-info` (`auth_required`).\n\n**Диагностика.** Сервер возвращает `X-MW-Request-Id` из запроса (32 шестнадцатеричные цифры в нижнем регистре) или создаёт номер сам при отсутствии или ошибке формата. В `X-MW-Support-Scope` передаётся номер базы того же формата. Ни один из этих номеров не даёт прав доступа. Заголовок `X-MW-Support-Error: 1` указывает на сбой внутри успешного ответа, например при печати запасным шаблоном.\n\n**Форматы.** Поля JSON — `snake_case`. Деньги — целое число копеек. Даты и время — местное время предприятия без смещения, `YYYY-MM-DDTHH:MM:SS` (в схемах `local-date-time`, смещения в них нет).\n\n**Правки.** В теле `PATCH` непереданное поле не меняется; `null` очищает только те поля, которые бывают пустыми; `null` у остальных полей и неизвестные поля — ошибка 400.\n\n**Версия записи.** Изменение заказов, клиентов, позиций склада, предложений, пользователей и ролей принимает параметр `version` — версию записи, которую видел клиент; устаревшая даёт 409 с `current_version`. 409 без `current_version` — запись нельзя удалить, пока ею пользуются (например, роль с пользователями); причина — в `message`. Списание запчасти в заказ и её возврат (`/orders/{id}/parts`) версию заказа не меняют, а версию позиции склада — меняют.\n\n**Тело запроса.** Каждый изменяющий запрос (POST, PUT, PATCH, DELETE) должен нести `Content-Type: application/json`, даже без тела (выход, выдача, удаление), иначе ответ 415. Исключение — загрузка вложений (`POST /orders/{id}/attachments`, `POST /clients/{id}/attachments`, `POST /intake-drafts/{key}/attachments`, `POST /stock/{id}/photos`, `POST /mobile/photos`): тело — байты файла, `Content-Type: application/octet-stream`, не больше 25 МБ; и загрузка логотипа (`PUT /settings/logo`): тело — байты картинки, `Content-Type: application/octet-stream`, не больше 5 МБ.\nВ папку заказа (`POST /orders/{id}/files`) оригиналы передаются потоком как `application/octet-stream` без ограничения в 25 МБ.\nВходящие диагностики (`POST /diagnostics/import`) принимают один файл .mwdiag как `application/octet-stream` до 64 МиБ. Для просмотра и принятия нужно право `orders_edit`, для переноса дополнительно `orders_delete`.\nДля чтения прайса (`POST /stock/load/read`) передавайте байты без имени файла, `Content-Type: application/octet-stream`, до 8 МиБ. Обычный JSON ограничен 1 МиБ, для проверки всего списка (`POST /stock/load/preview`) разрешено до 16 МиБ JSON. Запись (`POST /stock/load/apply`) принимает до 500 строк и 1 МиБ за запрос.\n\n**Этикетки.** Изображения (`POST /labels/images`) и фото проб (`POST /labels/measure`) принимаются как `application/octet-stream` до 10 МиБ.\nМаршруты `/labels/executor/` предназначены для привязанного приложения. Оно использует отдельный ключ в заголовке `Authorization: Label <ключ>`.\n\n**Ошибки.** Любая ошибка — JSON `ErrorBody` с полями `code`, `message` (по-русски), `fields`, `current_version`, `permission`, `retry_after_secs`, `diagnostics` (ошибки своего Typst-кода шаблона со строкой и знаком; у остальных ошибок пусто). Коды: `bad_request` (400, 405, 413 — превышен предел тела запроса, 415), `unauthenticated` и `invalid_credentials` (401), `forbidden` (403), `not_found` (404), `conflict` (409), `validation` (422), `too_many_attempts` (429), `unavailable` и `timeout` (503), `internal` (500).",
     "version": "3.0.5"
   },
   "paths": {
@@ -5025,6 +5025,1894 @@
               }
             }
           },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/labels/catalog": {
+      "get": {
+        "tags": [
+          "Этикетки"
+        ],
+        "summary": "Встроенные формы, шрифты и размеры рулонов.",
+        "operationId": "label_catalog",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LabelCatalog"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/labels/challenge": {
+      "post": {
+        "tags": [
+          "Этикетки"
+        ],
+        "summary": "Запросить разовое подтверждение на рабочем месте.",
+        "operationId": "label_challenge",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LabelChallenge"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/labels/example": {
+      "post": {
+        "tags": [
+          "Этикетки"
+        ],
+        "summary": "Редактируемый пример со схемой в заданном размере.",
+        "operationId": "label_example",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LabelSize"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LabelSpec"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/labels/executor/confirm": {
+      "post": {
+        "tags": [
+          "Этикетки"
+        ],
+        "summary": "Подтвердить результат сервисной команды.",
+        "operationId": "finish_label_service",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LabelServiceResult"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LabelPrinter"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "label_executor": []
+          }
+        ]
+      }
+    },
+    "/api/v1/labels/executor/enabled": {
+      "post": {
+        "tags": [
+          "Этикетки"
+        ],
+        "summary": "Проверить привязку до обращения к оборудованию.",
+        "operationId": "label_executor_enabled",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "boolean"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "label_executor": []
+          }
+        ]
+      }
+    },
+    "/api/v1/labels/executor/finish": {
+      "post": {
+        "tags": [
+          "Этикетки"
+        ],
+        "summary": "Сообщить исход передачи.",
+        "operationId": "finish_label_job",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LabelResult"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "label_executor": []
+          }
+        ]
+      }
+    },
+    "/api/v1/labels/executor/heartbeat": {
+      "post": {
+        "tags": [
+          "Этикетки"
+        ],
+        "summary": "Сообщить состояние устройства.",
+        "operationId": "label_heartbeat",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LabelDeviceState"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LabelPrinter"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "label_executor": []
+          }
+        ]
+      }
+    },
+    "/api/v1/labels/executor/pair": {
+      "post": {
+        "tags": [
+          "Этикетки"
+        ],
+        "summary": "Подтвердить привязку с новым удостоверением.",
+        "operationId": "pair_label_executor",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LabelPair"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LabelPrinter"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "label_executor": []
+          }
+        ]
+      }
+    },
+    "/api/v1/labels/executor/prove": {
+      "post": {
+        "tags": [
+          "Этикетки"
+        ],
+        "summary": "Подтвердить действие с привязанного компьютера.",
+        "operationId": "prove_label_presence",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LabelTicket"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "label_executor": []
+          }
+        ]
+      }
+    },
+    "/api/v1/labels/executor/reserve": {
+      "post": {
+        "tags": [
+          "Этикетки"
+        ],
+        "summary": "Забрать первое задание своего принтера без разрешения отправки.",
+        "operationId": "reserve_label_job",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/LabelWork"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "label_executor": []
+          }
+        ]
+      }
+    },
+    "/api/v1/labels/executor/service": {
+      "post": {
+        "tags": [
+          "Этикетки"
+        ],
+        "summary": "Записать состояние перед сервисной командой.",
+        "operationId": "begin_label_service",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LabelTicket"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LabelServiceWork"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "label_executor": []
+          }
+        ]
+      }
+    },
+    "/api/v1/labels/executor/start": {
+      "post": {
+        "tags": [
+          "Этикетки"
+        ],
+        "summary": "Однократно разрешить начало передачи.",
+        "operationId": "start_label_job",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LabelClaim"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "label_executor": []
+          }
+        ]
+      }
+    },
+    "/api/v1/labels/history": {
+      "get": {
+        "tags": [
+          "Этикетки"
+        ],
+        "summary": "Собственные активные и последние 300 завершённых заданий.",
+        "operationId": "label_history",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/LabelJob"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "Этикетки"
+        ],
+        "summary": "Очистить свою историю завершённых заданий.",
+        "operationId": "clear_label_history",
+        "responses": {
+          "204": {},
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/labels/icons": {
+      "get": {
+        "tags": [
+          "Этикетки"
+        ],
+        "summary": "Найти иконки, включая пиктограммы мастерской.",
+        "operationId": "label_icons",
+        "parameters": [
+          {
+            "name": "query",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/LabelIcon"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/labels/images": {
+      "post": {
+        "tags": [
+          "Этикетки"
+        ],
+        "summary": "Загрузить PNG или JPEG до 10 МиБ.",
+        "operationId": "upload_label_image",
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LabelImage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/labels/images/{id}": {
+      "get": {
+        "tags": [
+          "Этикетки"
+        ],
+        "summary": "Загруженный рисунок по его идентификатору.",
+        "operationId": "label_image_bytes",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "Этикетки"
+        ],
+        "summary": "Отказаться от неиспользуемого рисунка.",
+        "operationId": "discard_label_image",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/labels/import": {
+      "post": {
+        "tags": [
+          "Этикетки"
+        ],
+        "summary": "Проверить выбранные файлы Термопринта без записи в библиотеку.",
+        "operationId": "inspect_label_import",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LabelImportInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LabelImportReview"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/labels/inspect": {
+      "post": {
+        "tags": [
+          "Этикетки"
+        ],
+        "summary": "Подтвердить проверку ленты на месте после потери ответа.",
+        "operationId": "confirm_label_inspection",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LabelLocal"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LabelPrinter"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/labels/jobs": {
+      "post": {
+        "tags": [
+          "Этикетки"
+        ],
+        "summary": "Поставить подтверждённый вариант в очередь или вернуть прежний результат по ключу.",
+        "operationId": "submit_label",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LabelSubmission"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LabelJob"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/labels/jobs/cancel": {
+      "post": {
+        "tags": [
+          "Этикетки"
+        ],
+        "summary": "Снять задание до передачи. Ответственный указывает причину для чужого задания.",
+        "operationId": "cancel_label_job",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LabelCancel"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LabelJob"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/labels/jobs/repeat": {
+      "post": {
+        "tags": [
+          "Этикетки"
+        ],
+        "summary": "Вернуть запрос для нового просмотра с одной копией.",
+        "operationId": "repeat_label",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LabelId"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LabelRequest"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/labels/jobs/resume": {
+      "post": {
+        "tags": [
+          "Этикетки"
+        ],
+        "summary": "Продолжить своё задание после проверки готовности.",
+        "operationId": "resume_label_job",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LabelResume"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LabelJob"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/labels/local": {
+      "post": {
+        "tags": [
+          "Этикетки"
+        ],
+        "summary": "Получить закрытый принтер по разовому подтверждению.",
+        "operationId": "local_label_printer",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LabelLocal"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LabelPrinter"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/labels/measure": {
+      "post": {
+        "tags": [
+          "Этикетки"
+        ],
+        "summary": "Измерить поля по фотографии без её сохранения.",
+        "operationId": "measure_label_photo",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "rotate",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Measurement"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/labels/pair": {
+      "post": {
+        "tags": [
+          "Этикетки"
+        ],
+        "summary": "Запросить одноразовую привязку рабочего места.",
+        "operationId": "label_pair_ticket",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VersionedId"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/labels/preview": {
+      "post": {
+        "tags": [
+          "Этикетки"
+        ],
+        "summary": "Подготовить полное задание и показать первую этикетку.",
+        "operationId": "preview_label",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LabelRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LabelPreview"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/labels/preview/page": {
+      "post": {
+        "tags": [
+          "Этикетки"
+        ],
+        "summary": "Показать другую страницу той же серии. Нумерация с нуля.",
+        "operationId": "label_preview_page",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LabelPage"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LabelPreview"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/labels/printers": {
+      "get": {
+        "tags": [
+          "Этикетки"
+        ],
+        "summary": "Общие принтеры и устройства, доступные для управления.",
+        "operationId": "label_printers",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/LabelPrinter"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "Этикетки"
+        ],
+        "summary": "Добавить устройство или изменить название и общий доступ.",
+        "operationId": "save_label_printer",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LabelPrinterEdit"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LabelPrinter"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/labels/printers/{id}": {
+      "delete": {
+        "tags": [
+          "Этикетки"
+        ],
+        "summary": "Отключить принтер и снять ожидающие задания.",
+        "operationId": "delete_label_printer",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "description": "Версия записи, которую правит клиент.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/labels/queue": {
+      "post": {
+        "tags": [
+          "Этикетки"
+        ],
+        "summary": "Очередь принтера без доступа к содержимому.",
+        "operationId": "label_queue",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LabelId"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/LabelJob"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/labels/revoke": {
+      "post": {
+        "tags": [
+          "Этикетки"
+        ],
+        "summary": "Отозвать удостоверение рабочего места.",
+        "operationId": "revoke_label_executor",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VersionedId"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LabelPrinter"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/labels/rolls": {
+      "get": {
+        "tags": [
+          "Этикетки"
+        ],
+        "summary": "Библиотека рулонов.",
+        "operationId": "label_rolls",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/LabelRoll"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "Этикетки"
+        ],
+        "summary": "Сохранить параметры рулона в библиотеке.",
+        "operationId": "save_label_roll",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LabelRollEdit"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LabelRoll"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/labels/rolls/{id}": {
+      "delete": {
+        "tags": [
+          "Этикетки"
+        ],
+        "summary": "Удалить рулон из библиотеки.",
+        "operationId": "delete_label_roll",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "description": "Версия записи, которую правит клиент.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/labels/service": {
+      "post": {
+        "tags": [
+          "Этикетки"
+        ],
+        "summary": "Разрешить одну сервисную операцию на месте.",
+        "operationId": "label_service_ticket",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LabelServiceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/labels/state": {
+      "get": {
+        "tags": [
+          "Этикетки"
+        ],
+        "summary": "Состояние раздела в этой мастерской.",
+        "operationId": "label_state",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LabelState"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "Этикетки"
+        ],
+        "summary": "Включить раздел или снять ожидающие задания и выключить раздел.",
+        "operationId": "enable_labels",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LabelSwitch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LabelState"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/labels/templates": {
+      "get": {
+        "tags": [
+          "Этикетки"
+        ],
+        "summary": "Личные и общие макеты.",
+        "operationId": "label_templates",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/LabelTemplate"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "Этикетки"
+        ],
+        "summary": "Сохранить макет с проверкой версии.",
+        "operationId": "save_label_template",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LabelTemplateEdit"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LabelTemplate"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/labels/templates/{id}": {
+      "delete": {
+        "tags": [
+          "Этикетки"
+        ],
+        "summary": "Удалить макет.",
+        "operationId": "delete_label_template",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "description": "Версия записи, которую правит клиент.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
           "default": {
             "description": "Ошибка",
             "content": {
@@ -19880,6 +21768,1384 @@
           "issued"
         ]
       },
+      "LabelCancel": {
+        "type": "object",
+        "required": [
+          "id",
+          "reason"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "LabelCatalog": {
+        "type": "object",
+        "required": [
+          "forms",
+          "fonts",
+          "profiles",
+          "example"
+        ],
+        "properties": {
+          "example": {
+            "type": "object"
+          },
+          "fonts": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "forms": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LabelForm"
+            }
+          },
+          "profiles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LabelProfile"
+            }
+          }
+        }
+      },
+      "LabelChallenge": {
+        "type": "object",
+        "required": [
+          "id",
+          "purpose"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "purpose": {
+            "$ref": "#/components/schemas/LabelPurpose"
+          }
+        },
+        "additionalProperties": false
+      },
+      "LabelClaim": {
+        "type": "object",
+        "required": [
+          "job_id",
+          "nonce"
+        ],
+        "properties": {
+          "job_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "nonce": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "LabelDeviceState": {
+        "type": "string",
+        "enum": [
+          "ready",
+          "busy",
+          "no_paper",
+          "jam",
+          "ribbon",
+          "head_open",
+          "paused",
+          "error",
+          "timeout",
+          "offline"
+        ]
+      },
+      "LabelForm": {
+        "type": "object",
+        "required": [
+          "id",
+          "version",
+          "name",
+          "description",
+          "icon",
+          "group",
+          "multi",
+          "fields"
+        ],
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "group": {
+            "type": "string"
+          },
+          "icon": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "multi": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
+      "LabelIcon": {
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "group",
+          "aspect",
+          "png"
+        ],
+        "properties": {
+          "aspect": {
+            "type": "number",
+            "format": "float"
+          },
+          "group": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "png": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "LabelId": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "additionalProperties": false
+      },
+      "LabelImage": {
+        "type": "object",
+        "required": [
+          "id",
+          "width",
+          "height",
+          "created"
+        ],
+        "properties": {
+          "created": {
+            "type": "boolean"
+          },
+          "height": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "id": {
+            "type": "string"
+          },
+          "width": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
+      "LabelImportInput": {
+        "type": "object",
+        "required": [
+          "profiles",
+          "presets",
+          "images"
+        ],
+        "properties": {
+          "images": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "presets": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "profiles": {
+            "type": "object"
+          }
+        },
+        "additionalProperties": false
+      },
+      "LabelImportReview": {
+        "type": "object",
+        "required": [
+          "templates",
+          "rolls"
+        ],
+        "properties": {
+          "rolls": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LabelImportRow"
+            }
+          },
+          "templates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LabelImportRow"
+            }
+          }
+        }
+      },
+      "LabelImportRow": {
+        "type": "object",
+        "required": [
+          "name",
+          "issue",
+          "duplicate",
+          "conflict",
+          "previous_code",
+          "needs_choice",
+          "template",
+          "roll"
+        ],
+        "properties": {
+          "conflict": {
+            "type": "boolean"
+          },
+          "duplicate": {
+            "type": "boolean"
+          },
+          "issue": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "needs_choice": {
+            "type": "boolean"
+          },
+          "previous_code": {
+            "type": "string"
+          },
+          "roll": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LabelRollEdit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "template": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LabelTemplateEdit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "LabelJob": {
+        "type": "object",
+        "required": [
+          "id",
+          "printer_id",
+          "printer_name",
+          "author_name",
+          "count",
+          "created_at",
+          "status",
+          "reason",
+          "mine"
+        ],
+        "properties": {
+          "author_name": {
+            "type": "string"
+          },
+          "count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "local-date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "mine": {
+            "type": "boolean"
+          },
+          "printer_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "printer_name": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        }
+      },
+      "LabelLocal": {
+        "type": "object",
+        "required": [
+          "id",
+          "proof"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "proof": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "LabelMode": {
+        "type": "string",
+        "enum": [
+          "D",
+          "T"
+        ]
+      },
+      "LabelOutcome": {
+        "type": "string",
+        "enum": [
+          "complete",
+          "no_paper",
+          "busy",
+          "jam",
+          "ribbon",
+          "head_open",
+          "paused",
+          "error",
+          "timeout",
+          "unknown"
+        ]
+      },
+      "LabelPage": {
+        "type": "object",
+        "required": [
+          "token",
+          "index"
+        ],
+        "properties": {
+          "index": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "token": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "LabelPair": {
+        "type": "object",
+        "required": [
+          "ticket",
+          "device_key"
+        ],
+        "properties": {
+          "device_key": {
+            "type": "string"
+          },
+          "ticket": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "LabelPreview": {
+        "type": "object",
+        "required": [
+          "token",
+          "title",
+          "index",
+          "total",
+          "copies",
+          "width",
+          "height",
+          "png",
+          "warnings",
+          "blockers",
+          "codes"
+        ],
+        "properties": {
+          "blockers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "codes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "copies": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "height": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "index": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "png": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "token": {
+            "type": "string"
+          },
+          "total": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "width": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
+      "LabelPrinter": {
+        "type": "object",
+        "required": [
+          "id",
+          "version",
+          "name",
+          "station",
+          "profile",
+          "shared",
+          "emulator",
+          "paired",
+          "online",
+          "pending",
+          "paused",
+          "status",
+          "last_seen_seconds"
+        ],
+        "properties": {
+          "emulator": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "last_seen_seconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          },
+          "online": {
+            "type": "boolean"
+          },
+          "paired": {
+            "type": "boolean"
+          },
+          "paused": {
+            "type": "boolean"
+          },
+          "pending": {
+            "type": "boolean"
+          },
+          "profile": {
+            "$ref": "#/components/schemas/LabelProfile"
+          },
+          "shared": {
+            "type": "boolean"
+          },
+          "station": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "LabelPrinterEdit": {
+        "type": "object",
+        "required": [
+          "id",
+          "version",
+          "name",
+          "station",
+          "profile",
+          "shared",
+          "emulator"
+        ],
+        "properties": {
+          "emulator": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          },
+          "profile": {
+            "$ref": "#/components/schemas/LabelProfile"
+          },
+          "shared": {
+            "type": "boolean"
+          },
+          "station": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "additionalProperties": false
+      },
+      "LabelProfile": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "width_mm",
+          "height_mm",
+          "q_length",
+          "q_gap",
+          "window_mm",
+          "x_shift",
+          "y_shift",
+          "dpi",
+          "mode",
+          "darkness",
+          "speed"
+        ],
+        "properties": {
+          "calibrated": {
+            "type": "string"
+          },
+          "darkness": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "dpi": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "height_mm": {
+            "type": "number",
+            "format": "double"
+          },
+          "id": {
+            "type": "string"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/LabelMode"
+          },
+          "name": {
+            "type": "string"
+          },
+          "notes": {
+            "type": "string"
+          },
+          "q_gap": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "q_length": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "speed": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "width_mm": {
+            "type": "number",
+            "format": "double"
+          },
+          "window_mm": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "x_shift": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "y_shift": {
+            "type": "integer",
+            "format": "int32"
+          }
+        },
+        "additionalProperties": false
+      },
+      "LabelPurpose": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "token",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "print"
+                ]
+              },
+              "token": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "id",
+              "kind"
+            ],
+            "properties": {
+              "id": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "resume"
+                ]
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "show"
+                ]
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "inspect"
+                ]
+              }
+            },
+            "additionalProperties": false
+          }
+        ]
+      },
+      "LabelRequest": {
+        "type": "object",
+        "required": [
+          "printer",
+          "profile",
+          "source",
+          "copies"
+        ],
+        "properties": {
+          "copies": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "printer": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/VersionedId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "profile": {
+            "$ref": "#/components/schemas/LabelProfile"
+          },
+          "source": {
+            "$ref": "#/components/schemas/LabelSource"
+          }
+        },
+        "additionalProperties": false
+      },
+      "LabelResult": {
+        "type": "object",
+        "required": [
+          "claim",
+          "outcome"
+        ],
+        "properties": {
+          "claim": {
+            "$ref": "#/components/schemas/LabelClaim"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/LabelOutcome"
+          }
+        },
+        "additionalProperties": false
+      },
+      "LabelResume": {
+        "type": "object",
+        "required": [
+          "id",
+          "proof"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "proof": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "LabelRoll": {
+        "type": "object",
+        "required": [
+          "id",
+          "version",
+          "profile"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "profile": {
+            "$ref": "#/components/schemas/LabelProfile"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "LabelRollEdit": {
+        "type": "object",
+        "required": [
+          "id",
+          "version",
+          "profile"
+        ],
+        "properties": {
+          "id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "profile": {
+            "$ref": "#/components/schemas/LabelProfile"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "additionalProperties": false
+      },
+      "LabelService": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "read"
+                ]
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "feed"
+                ]
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "profile",
+              "sense",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "apply"
+                ]
+              },
+              "profile": {
+                "$ref": "#/components/schemas/LabelProfile"
+              },
+              "sense": {
+                "type": "boolean"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "key",
+              "value",
+              "kind"
+            ],
+            "properties": {
+              "key": {
+                "$ref": "#/components/schemas/Setting"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "setting"
+                ]
+              },
+              "value": {
+                "type": "integer",
+                "format": "int32"
+              }
+            },
+            "additionalProperties": false
+          }
+        ]
+      },
+      "LabelServiceRequest": {
+        "type": "object",
+        "required": [
+          "printer",
+          "action"
+        ],
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/LabelService"
+          },
+          "printer": {
+            "$ref": "#/components/schemas/VersionedId"
+          }
+        },
+        "additionalProperties": false
+      },
+      "LabelServiceResult": {
+        "type": "object",
+        "required": [
+          "nonce",
+          "success"
+        ],
+        "properties": {
+          "nonce": {
+            "type": "string"
+          },
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "LabelServiceWork": {
+        "type": "object",
+        "required": [
+          "nonce",
+          "action",
+          "configure",
+          "sense"
+        ],
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/LabelService"
+          },
+          "configure": {
+            "type": "boolean"
+          },
+          "nonce": {
+            "type": "string"
+          },
+          "sense": {
+            "type": "boolean"
+          }
+        }
+      },
+      "LabelSize": {
+        "type": "object",
+        "required": [
+          "width_mm",
+          "height_mm"
+        ],
+        "properties": {
+          "height_mm": {
+            "type": "number",
+            "format": "double"
+          },
+          "width_mm": {
+            "type": "number",
+            "format": "double"
+          }
+        },
+        "additionalProperties": false
+      },
+      "LabelSource": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "spec",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "form"
+                ]
+              },
+              "spec": {
+                "$ref": "#/components/schemas/LabelSpec"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "order_ids",
+              "pages",
+              "portrait",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "orders"
+                ]
+              },
+              "order_ids": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "format": "int64"
+                }
+              },
+              "pages": {
+                "type": "string"
+              },
+              "portrait": {
+                "type": "boolean"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "rack_id",
+              "shelf",
+              "cell",
+              "pages",
+              "portrait",
+              "kind"
+            ],
+            "properties": {
+              "cell": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "cells"
+                ]
+              },
+              "pages": {
+                "type": "string"
+              },
+              "portrait": {
+                "type": "boolean"
+              },
+              "rack_id": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "shelf": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "item_id",
+              "place",
+              "price",
+              "portrait",
+              "kind"
+            ],
+            "properties": {
+              "item_id": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "stock"
+                ]
+              },
+              "place": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "portrait": {
+                "type": "boolean"
+              },
+              "price": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/Money"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "additionalProperties": false
+          }
+        ]
+      },
+      "LabelSpec": {
+        "type": "object",
+        "description": "Внешний формат формы. Состав полей проверяется по версии встроенного каталога.",
+        "required": [
+          "template",
+          "version",
+          "values"
+        ],
+        "properties": {
+          "template": {
+            "type": "string"
+          },
+          "values": {
+            "type": "object"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "LabelState": {
+        "type": "object",
+        "description": "Состояние раздела и открытый идентификатор мастерской для личного выбора принтера на этом устройстве.",
+        "required": [
+          "enabled",
+          "scope"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "scope": {
+            "type": "string"
+          }
+        }
+      },
+      "LabelSubmission": {
+        "type": "object",
+        "required": [
+          "token",
+          "request_key",
+          "proof"
+        ],
+        "properties": {
+          "proof": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "request_key": {
+            "type": "string"
+          },
+          "token": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "LabelSwitch": {
+        "type": "object",
+        "required": [
+          "enabled"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "LabelTemplate": {
+        "type": "object",
+        "required": [
+          "id",
+          "version",
+          "name",
+          "shared",
+          "spec",
+          "profile",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          },
+          "profile": {
+            "$ref": "#/components/schemas/LabelProfile"
+          },
+          "shared": {
+            "type": "boolean"
+          },
+          "spec": {
+            "$ref": "#/components/schemas/LabelSpec"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "local-date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "LabelTemplateEdit": {
+        "type": "object",
+        "required": [
+          "id",
+          "version",
+          "name",
+          "shared",
+          "spec",
+          "profile"
+        ],
+        "properties": {
+          "id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          },
+          "profile": {
+            "$ref": "#/components/schemas/LabelProfile"
+          },
+          "shared": {
+            "type": "boolean"
+          },
+          "spec": {
+            "$ref": "#/components/schemas/LabelSpec"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "additionalProperties": false
+      },
+      "LabelTicket": {
+        "type": "object",
+        "required": [
+          "ticket"
+        ],
+        "properties": {
+          "ticket": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "LabelWork": {
+        "type": "object",
+        "description": "Локальный клиент собирает EZPL только из проверенных размеров и битовых карт.",
+        "required": [
+          "claim",
+          "profile",
+          "copies",
+          "pages",
+          "probe"
+        ],
+        "properties": {
+          "claim": {
+            "$ref": "#/components/schemas/LabelClaim"
+          },
+          "copies": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "pages": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "probe": {
+            "type": "boolean"
+          },
+          "profile": {
+            "$ref": "#/components/schemas/LabelProfile"
+          }
+        }
+      },
       "Layout": {
         "type": "string",
         "description": "How the copies of a document are laid out.",
@@ -20293,6 +23559,36 @@
             "type": "integer",
             "format": "int64",
             "description": "Номер пользователя."
+          }
+        }
+      },
+      "Measurement": {
+        "type": "object",
+        "required": [
+          "probes",
+          "window_mm",
+          "x_shift",
+          "y_shift"
+        ],
+        "properties": {
+          "probes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Probe"
+            }
+          },
+          "window_mm": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "x_shift": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "y_shift": {
+            "type": "integer",
+            "format": "int32"
           }
         }
       },
@@ -23343,7 +26639,9 @@
           "assignments_use",
           "cash",
           "cash_view",
-          "cash_manage"
+          "cash_manage",
+          "labels_print",
+          "labels_manage"
         ]
       },
       "PermissionSet": {
@@ -23405,6 +26703,61 @@
           }
         ],
         "description": "Скидка или наценка. Процент задаётся в сотых долях (1250 = 12,5 %)."
+      },
+      "Probe": {
+        "type": "object",
+        "required": [
+          "left",
+          "right",
+          "top",
+          "bottom",
+          "dx",
+          "dy"
+        ],
+        "properties": {
+          "bottom": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "dx": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "dy": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "left": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "right": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "top": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          }
+        }
       },
       "ReceiptDay": {
         "type": "object",
@@ -24025,7 +27378,8 @@
           "setup_required",
           "server_time",
           "stock_entry_purchase",
-          "warranty_refund"
+          "warranty_refund",
+          "thermal_labels"
         ],
         "properties": {
           "api_version": {
@@ -24080,6 +27434,9 @@
           "stock_operations": {
             "type": "boolean",
             "description": "Списание, возврат поставщику и закупка одной операцией вместе с кассой."
+          },
+          "thermal_labels": {
+            "type": "boolean"
           },
           "version": {
             "type": "string",
@@ -24182,6 +27539,19 @@
           }
         },
         "additionalProperties": false
+      },
+      "Setting": {
+        "type": "string",
+        "enum": [
+          "darkness",
+          "speed",
+          "stop",
+          "left_margin",
+          "vertical_offset",
+          "feed_key",
+          "autosense",
+          "buzzer"
+        ]
       },
       "SettingsPatch": {
         "type": "object",
@@ -28005,6 +31375,12 @@
       "bearer": {
         "type": "http",
         "scheme": "bearer"
+      },
+      "label_executor": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "Authorization",
+        "description": "Label и ключ привязанного рабочего места через пробел"
       }
     }
   }
