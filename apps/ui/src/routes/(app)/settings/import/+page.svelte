@@ -190,7 +190,12 @@
 	{/if}
 	{#if wizard}
 		<Card>
-			<ImportWizard replace {resume} onback={resume ? undefined : back} />
+			<ImportWizard
+				replace
+				{resume}
+				legacyCashReviewSupported={app.legacyCashReviewSupported}
+				onback={resume ? undefined : back}
+			/>
 		</Card>
 	{:else if replaceable}
 		<div class="again">

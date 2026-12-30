@@ -25,7 +25,7 @@
 	import OptionCard from '#lib/ui/OptionCard.svelte';
 	import { toast } from '#lib/ui/toast/toast.svelte.js';
 
-	let { data }: { data: { canStartVps: boolean } } = $props();
+	let { data }: { data: { canStartVps: boolean; legacyCashReviewSupported: boolean } } = $props();
 	const t = ru.setup;
 	let step = $state<'choose' | 'empty' | 'import' | 'vps'>('choose');
 	let resume = $state.raw<ImportJob | null>(null);
@@ -150,7 +150,11 @@
 				oncancel={() => (step = 'choose')}
 			/>
 		{:else}
-			<ImportWizard {resume} onback={resume ? undefined : () => (step = 'choose')} />
+			<ImportWizard
+				{resume}
+				legacyCashReviewSupported={data.legacyCashReviewSupported}
+				onback={resume ? undefined : () => (step = 'choose')}
+			/>
 		{/if}
 	</div>
 </main>

@@ -135,6 +135,9 @@ class AppContext {
 	get cashOpeningSupported(): boolean {
 		return this.cashSupported && this.#data?.server?.cash_opening === true;
 	}
+	get legacyCashReviewSupported(): boolean {
+		return this.cashSupported && this.#data?.server?.legacy_cash_review === true;
+	}
 	get statusVisibilitySupported(): boolean {
 		return this.#data?.server?.status_visibility === true;
 	}

@@ -61,6 +61,8 @@ pub struct ImportOptions {
     pub backups_dir: PathBuf,
     /// Заменить уже имеющиеся данные, предварительно сняв копию. Для PostgreSQL — только командой.
     pub replace: bool,
+    /// Учитывать старые предоплаты в кассе. Без выбора сверку предложат после переноса.
+    pub include_prepayments_in_cash: Option<bool>,
     /// Ход по этапам; `Done` приходит последним и только при успехе.
     pub progress: Option<Progress>,
     /// Отмена (остановка программы): проверяется между этапами и файлами до начала записи в базу;
@@ -75,6 +77,10 @@ impl std::fmt::Debug for ImportOptions {
             .field("attachments_dir", &self.attachments_dir)
             .field("backups_dir", &self.backups_dir)
             .field("replace", &self.replace)
+            .field(
+                "include_prepayments_in_cash",
+                &self.include_prepayments_in_cash,
+            )
             .field("progress", &self.progress.is_some())
             .field("cancel", &self.cancel.is_some())
             .finish()
@@ -326,6 +332,7 @@ pub(crate) async fn import_folder_with(
         return Err(e);
     }
     let mut bundle = conversion.bundle;
+    bundle.include_prepayments_in_cash = options.include_prepayments_in_cash;
     if let Some(source) = command_source {
         bundle.source_path = source.display().to_string();
     }
@@ -523,6 +530,7 @@ mod tests {
             let att = data.path().join("attachments");
             let watched = att.clone();
             let options = ImportOptions {
+                include_prepayments_in_cash: None,
                 source: src.path().to_path_buf(),
                 attachments_dir: att.clone(),
                 backups_dir: backups_dir(data.path()),

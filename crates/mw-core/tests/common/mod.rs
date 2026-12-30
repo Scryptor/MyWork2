@@ -702,6 +702,7 @@ pub fn sample_bundle() -> mw_core::ImportBundle {
     };
     ImportBundle {
         source_path: "fixture/MyWork2".into(),
+        include_prepayments_in_cash: None,
         statuses,
         service_points: vec!["Мира, 5".into(), "Ленина, 1".into()],
         dictionary,

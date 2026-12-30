@@ -101,6 +101,26 @@ it('после отказа записи остатка окно читает е
 	await waitFor(() => expect(ondone).toHaveBeenCalledOnce());
 });
 
+it('не предлагает обнулить утренний остаток, когда аванс уже исключили в течение дня', async () => {
+	cashBook.mockResolvedValue({
+		by_method: [{ key: 'unknown', totals: { opening: 50000, adjustment: -50000, closing: 0 } }]
+	});
+	render(
+		OperationDialog,
+		{
+			action: { kind: 'opening', point: 1, unspecified: true },
+			today: '2026-12-10',
+			ondone: vi.fn(),
+			onclose: vi.fn(),
+			onlegacy: vi.fn()
+		},
+		{ wrapper: Tooltip.Provider }
+	);
+	const warning = await screen.findByText(/Остаток без способа оплаты/);
+	expect(warning).not.toHaveTextContent(/укажите 0/);
+	expect(warning).toHaveTextContent(/корректировк/);
+});
+
 it.each(['пустой справочник', 'ошибка чтения'])(
 	'расход недоступен до повторной загрузки статей, если при открытии был %s',
 	async (reason) => {

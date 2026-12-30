@@ -3,7 +3,8 @@
 	import type { WarrantyRefund } from '$api/WarrantyRefund';
 	import type { CashShift } from '$api/CashShift';
 	export type Action = { point: number } & (
-		| { kind: 'income' | 'expense' | 'transfer' | 'opening' | 'open_shift' }
+		| { kind: 'income' | 'expense' | 'transfer' | 'open_shift' }
+		| { kind: 'opening'; unspecified?: boolean }
 		| { kind: 'refund' | 'reverse'; source: CashLine }
 		| { kind: 'warranty_refund'; expected: WarrantyRefund }
 		| { kind: 'close_shift'; shift: CashShift }
@@ -41,11 +42,13 @@
 		action,
 		today,
 		ondone,
+		onlegacy,
 		onclose
 	}: {
 		action: Action;
 		today: string;
 		ondone: (operation: CashOperation) => void;
+		onlegacy?: (point: number | null) => void;
 		onclose: () => void;
 	} = $props();
 	// Параметры, показанные при открытии, остаются основанием подтверждения.
@@ -101,7 +104,9 @@
 	let amount = $state<number | null>(available ?? null);
 	let invalidAmount = $state(false);
 	let method = $state<PaymentMethod>(warranty?.payments[0]?.method ?? source?.method ?? 'cash');
-	let openingMethod = $state<PaymentMethod | 'unknown'>('cash');
+	let openingMethod = $state<PaymentMethod | 'unknown'>(
+		initial.kind === 'opening' && initial.unspecified ? 'unknown' : 'cash'
+	);
 	let unspecified = $state(0);
 	let note = $state('');
 	let contact = $state('');
@@ -404,10 +409,18 @@
 			{/if}
 		{/if}
 		{#if kind === 'opening'}
+			{#if onlegacy}
+				<Button
+					disabled={locked || amount !== null || invalidAmount || !!note}
+					onclick={() => onlegacy?.(point)}
+				>
+					Предоплаты из MyWork 2
+				</Button>
+			{/if}
 			{#if unspecified !== 0}
 				<Callout tone="warning">
-					Остаток без способа оплаты составляет {formatMoney(unspecified)}. Если эти деньги уже
-					учтены в других остатках, выберите «Не указан» и укажите 0.
+					Остаток без способа оплаты на начало дня составляет {formatMoney(unspecified)}. Проверьте
+					корректировки за этот день и позже, чтобы не вычесть одну сумму дважды.
 				</Callout>
 			{/if}
 			<p>

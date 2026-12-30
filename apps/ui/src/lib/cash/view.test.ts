@@ -48,6 +48,11 @@ describe('Касса мастерской', () => {
 			point_id: 0
 		});
 		expect(bookQuery(read('period=all&kind=bad&method=none'), today)).toEqual({});
+		const legacy = new URLSearchParams('period=all&kind=legacy_adjustment');
+		expect(bookQuery(viewFromSearch(legacy, null, true), today)).toEqual({
+			kind: 'legacy_adjustment'
+		});
+		expect(bookQuery(viewFromSearch(legacy, null, false), today)).toEqual({});
 	});
 	it('выбор из разбивки не фильтрует остальные разбивки', () => {
 		const v = viewFromSearch(new URLSearchParams('tab=by_method&q=пример&kind=income'), null);

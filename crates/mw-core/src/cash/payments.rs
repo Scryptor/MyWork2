@@ -83,6 +83,9 @@ pub(crate) async fn cancel_payment(
     let source = by_payment(tx, p.id).await?.ok_or(CoreError::Unavailable(
         "Не найдена операция кассы по платежу",
     ))?;
+    if p.legacy {
+        super::legacy::cancel_excluded(tx, actor, now, &source).await?;
+    }
     let row = write::counter_entry(actor, now, &source, CashKind::PaymentCancel)?;
     write::insert(tx, row).await?;
     Ok(())

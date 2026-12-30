@@ -2,12 +2,13 @@
 	import type { CashBook } from '$api/CashBook';
 	import type { CashKind } from '$api/CashKind';
 	import type { createListFilter } from '#lib/app/list-filter.svelte.js';
+	import { app } from '#lib/app/context.svelte.js';
 	import SlidersHorizontal from '@lucide/svelte/icons/sliders-horizontal';
 	import { formatMoney } from '#lib/format/money.js';
 	import Button from '#lib/ui/Button.svelte';
 	import Select from '#lib/ui/Select.svelte';
 	import ListFilterField from '#lib/app/ListFilterField.svelte';
-	import { kinds, methods, type CashView } from './view.js';
+	import { availableKinds, kinds, methods, type CashView } from './view.js';
 	let {
 		view,
 		book,
@@ -32,10 +33,13 @@
 		extra = false;
 		onreset();
 	}
-	const kindItems = [
+	const kindItems = $derived([
 		{ value: 'all', label: 'Все операции' },
-		...Object.entries(kinds).map(([value, label]) => ({ value, label }))
-	];
+		...availableKinds(app.legacyCashReviewSupported).map((value) => ({
+			value,
+			label: kinds[value]
+		}))
+	]);
 	const methodItems = [
 		{ value: 'all', label: 'Все способы' },
 		...Object.entries(methods).map(([value, label]) => ({ value, label }))

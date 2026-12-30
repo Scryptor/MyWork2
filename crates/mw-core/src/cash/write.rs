@@ -283,6 +283,9 @@ impl CashOperation {
                         "Остаток изменился. Обновите кассу и пересчитайте сумму",
                     ));
                 }
+                if method.is_none() && counted < current {
+                    super::legacy::check_opening_reduction(tx, point_id, day).await?;
+                }
                 if counted == current {
                     return Err(invalid("counted", "Остаток уже совпадает"));
                 }

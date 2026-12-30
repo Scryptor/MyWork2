@@ -26,6 +26,7 @@ pub(super) async fn server_info(
         thermal_labels: true,
         cash_ledger: true,
         cash_opening: true,
+        legacy_cash_review: true,
         status_visibility: true,
         serial_kind: true,
         warranty_refund: true,

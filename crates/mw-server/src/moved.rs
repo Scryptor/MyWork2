@@ -163,6 +163,7 @@ mod tests {
                     name: String::new(),
                 }),
                 Some(Command::ImportLegacy {
+                    include_prepayments_in_cash: None,
                     source: "source".into(),
                     replace: false,
                 }),

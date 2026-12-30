@@ -11,6 +11,7 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use mw_core::{Actor, Core, CoreError, LegacyStockState, StockImportSummary};
+use mw_domain::money::Money;
 use mw_legacy::{
     FolderCheck, ImportJob, ImportOptions, ImportReport, ImportReportView, LegacyError,
     LegacyImportItem, Progress, StartedFrom,
@@ -56,9 +57,12 @@ pub(super) async fn check_legacy_folder(
     if let Some(problem) = mw_legacy::check_target(&state.core, replace).await? {
         return Ok(Json(problem));
     }
-    Ok(Json(
-        mw_legacy::check_folder(FsPath::new(&body.path), &data_dir, replace).await,
-    ))
+    let mut found = mw_legacy::check_folder(FsPath::new(&body.path), &data_dir, replace).await;
+    // Без прав на сверку скрываем сумму и не предлагаем выбор в мастере переноса.
+    if state.core.check_cash_review_rights(&actor).is_err() {
+        found.prepayments = Money::ZERO;
+    }
+    Ok(Json(found))
 }
 
 /// Запуск переноса фоновой задачей; ход — `GET /legacy-import/current`. Одновременно идёт один
@@ -79,6 +83,9 @@ pub(super) async fn start_legacy_import(
     Json(body): Json<LegacyImportStart>,
 ) -> Result<(StatusCode, Json<ImportJob>), ApiError> {
     let data_dir = local_import_allowed(&state, &actor)?;
+    if body.include_prepayments_in_cash.is_some() {
+        state.core.check_cash_review_rights(&actor)?;
+    }
     let source = PathBuf::from(&body.path);
     if !source.is_absolute() {
         return Err(ApiError::bad_request(
@@ -111,6 +118,7 @@ pub(super) async fn start_legacy_import(
             attachments_dir: data_dir.join("attachments"),
             backups_dir: mw_legacy::backups_dir(&data_dir),
             replace: body.replace,
+            include_prepayments_in_cash: body.include_prepayments_in_cash,
             progress: None,
             cancel: Some(state.core.shutdown_token()),
         },

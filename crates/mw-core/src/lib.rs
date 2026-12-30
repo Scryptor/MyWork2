@@ -65,7 +65,8 @@ pub use backups::{
 };
 pub use cash::{
     CashBook, CashCommand, CashFilter, CashGroup, CashLine, CashOpening, CashOpeningQuery,
-    CashOperation, CashPosted, CashShift, CashTotals, WarrantyPayment, WarrantyRefund,
+    CashOperation, CashPosted, CashShift, CashTotals, LegacyCashDecision, LegacyCashItem,
+    LegacyCashPoint, LegacyCashQuery, LegacyCashReview, WarrantyPayment, WarrantyRefund,
 };
 pub use checklists::{
     Checklist, ChecklistDevice, ChecklistItem, ChecklistOutline, ChecklistPhoto, ChecklistPosition,

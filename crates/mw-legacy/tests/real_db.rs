@@ -266,6 +266,7 @@ async fn check_backend(
 ) -> Result<(), Vec<String>> {
     let data = tempfile::tempdir().unwrap();
     let options = ImportOptions {
+        include_prepayments_in_cash: None,
         source: source.to_path_buf(),
         attachments_dir: data.path().join("attachments"),
         backups_dir: data.path().join("backups"),

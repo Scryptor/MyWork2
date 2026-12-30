@@ -21,6 +21,10 @@ pub struct ServerInfo {
     #[serde(default)]
     #[schema(required = true)]
     pub cash_opening: bool,
+    /// Сверка предоплат после переноса из MyWork 2 и выбор их учёта при импорте.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub legacy_cash_review: bool,
     /// Скрытие и восстановление промежуточных переходов в карточке заказа.
     #[serde(default)]
     #[schema(required = true)]
@@ -1248,6 +1252,11 @@ pub struct LegacyImportStart {
     pub path: String,
     /// Заменить данные непустой базы (только SQLite; перед этим снимается копия).
     pub replace: bool,
+    /// Учитывать предоплаты в кассе. Если решение не передано, сверку предложат после импорта.
+    #[serde(default)]
+    #[ts(optional)]
+    #[schema(nullable = false)]
+    pub include_prepayments_in_cash: Option<bool>,
 }
 
 /// Формат выгрузки документа.

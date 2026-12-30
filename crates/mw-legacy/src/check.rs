@@ -3,6 +3,7 @@
 use std::path::Path;
 
 use mw_core::{Core, CoreError, DatabaseKind, ImportTarget};
+use mw_domain::money::Money;
 use serde::{Deserialize, Serialize};
 
 use crate::error::LegacyError;
@@ -21,6 +22,11 @@ pub struct FolderCheck {
     pub schema_version: Option<String>,
     /// Заказов будет перенесено.
     pub orders: u64,
+    /// Предоплаты по неудалённым заказам, которые попадут в кассу.
+    pub prepayments: Money,
+    /// Знак валюты в старой базе, если она его задаёт.
+    #[schema(required = true)]
+    pub currency_symbol: Option<String>,
     /// Клиентов будет перенесено (с восстановленными из заказов).
     pub clients: u64,
     /// Файлов найдено для переноса.
@@ -41,6 +47,8 @@ impl FolderCheck {
             problem: Some(text),
             schema_version: None,
             orders: 0,
+            prepayments: Money::ZERO,
+            currency_symbol: None,
             clients: 0,
             files: 0,
             files_bytes: 0,
@@ -157,11 +165,23 @@ async fn check(source: &Path, data_dir: &Path, replace: bool) -> Result<FolderCh
         // Время подстановок не влияет на числа.
         let conversion = convert::convert(&db, &folder, chrono::NaiveDateTime::default());
         let (files, files_bytes) = files::measure(&folder, &conversion.files);
+        let Some(prepayments) = conversion
+            .bundle
+            .orders
+            .iter()
+            .filter(|order| order.deleted_at.is_none() && order.prepayment > Money::ZERO)
+            .try_fold(Money::ZERO, |sum, order| sum.checked_add(order.prepayment))
+            .filter(|sum| sum.is_json_safe())
+        else {
+            return FolderCheck::problem("Сумма предоплат слишком велика для сверки кассы".into());
+        };
         FolderCheck {
             ok: true,
             problem: None,
             schema_version: Some(conversion.schema.version_text()),
             orders: conversion.bundle.orders.len() as u64,
+            prepayments,
+            currency_symbol: conversion.bundle.settings.values.currency_symbol,
             clients: conversion.bundle.clients.len() as u64,
             files,
             files_bytes,

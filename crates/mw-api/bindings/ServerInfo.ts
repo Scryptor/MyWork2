@@ -13,6 +13,10 @@ cash_ledger: boolean,
  */
 cash_opening: boolean, 
 /**
+ * Сверка предоплат после переноса из MyWork 2 и выбор их учёта при импорте.
+ */
+legacy_cash_review: boolean, 
+/**
  * Скрытие и восстановление промежуточных переходов в карточке заказа.
  */
 status_visibility: boolean, 

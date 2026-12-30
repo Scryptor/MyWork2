@@ -918,6 +918,9 @@ impl Core {
         mode: ImportMode,
     ) -> Result<(ImportSummary, crate::backups::BackupGuard), CoreError> {
         self.check_import_rights(actor)?;
+        if bundle.include_prepayments_in_cash.is_some() {
+            self.check_cash_review_rights(actor)?;
+        }
         validate_bundle(&bundle)?;
         let guard = self.backup_guard().await?;
         let tx = self.begin_write().await?;
@@ -1033,7 +1036,7 @@ impl Core {
                 b.orders.len(),
                 b.clients.len()
             )),
-            details: Set(Some(json!({ "import_id": import_id }).to_string())),
+            details: Set(Some(json!({ "import_id": import_id, "include_prepayments_in_cash": b.include_prepayments_in_cash }).to_string())),
             stock_item_id: Set(None),
         });
         insert_chunked::<audit_log::Entity>(tx, entries).await?;
@@ -1074,6 +1077,10 @@ impl Core {
             timezone,
         )
         .await?;
+
+        if let Some(include) = b.include_prepayments_in_cash {
+            crate::cash::import_cash_choice(tx, actor, import_id, now, include).await?;
+        }
 
         let dictionary_items: u64 = b.dictionary.iter().map(|(_, v)| v.len() as u64).sum();
         expect_count::<status::Entity>(tx, "статусы", b.statuses.len() as u64).await?;

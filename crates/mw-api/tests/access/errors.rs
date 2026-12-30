@@ -40,13 +40,14 @@ async fn server_info_tells_whether_login_is_needed() {
             json!({ "app": "mw", "version": mw_domain::product_version(), "api_version": 1,
                     "auth_required": false, "has_users": false, "setup_required": true, "vps_id": null,
                     "server_time": "2026-11-11T09:00:00", "cash_ledger": true, "warranty_refund": true, "stock_operations": true, "stock_catalog": true, "stock_entry_purchase": true,
-                    "cash_opening":true, "status_visibility":true, "serial_kind":true, "thermal_labels":true }),
+                    "cash_opening":true, "legacy_cash_review":true, "status_visibility":true, "serial_kind":true, "thermal_labels":true }),
             "{}",
             t.label
         );
         let mut old = r.body;
         for key in [
             "cash_opening",
+            "legacy_cash_review",
             "status_visibility",
             "serial_kind",
             "thermal_labels",
@@ -56,6 +57,7 @@ async fn server_info_tells_whether_login_is_needed() {
         let info: mw_api::ServerInfo = serde_json::from_value(old).unwrap();
         assert!(
             !info.cash_opening
+                && !info.legacy_cash_review
                 && !info.status_visibility
                 && !info.serial_kind
                 && !info.thermal_labels

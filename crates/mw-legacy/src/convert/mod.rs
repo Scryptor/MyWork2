@@ -625,6 +625,7 @@ pub(crate) fn convert_with(
     (steps.warnings)(&mut w);
     let bundle = ImportBundle {
         source_path: folder.root.display().to_string(),
+        include_prepayments_in_cash: None,
         statuses: catalogs.statuses,
         service_points: catalogs.service_points,
         dictionary,

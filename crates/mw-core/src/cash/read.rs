@@ -51,7 +51,7 @@ fn point_entries(point: Option<i64>) -> sea_orm::Select<entry::Entity> {
     query
 }
 
-fn cash_page(
+pub(super) fn cash_page(
     point: Option<i64>,
     limit: Option<u64>,
     offset: Option<u64>,
@@ -64,7 +64,7 @@ fn cash_page(
     Ok((limit, offset))
 }
 
-async fn point_names(tx: &DatabaseTransaction) -> Result<Names, CoreError> {
+pub(super) async fn point_names(tx: &DatabaseTransaction) -> Result<Names, CoreError> {
     let mut names: Names = service_point::Entity::find()
         .all(tx)
         .await?
@@ -75,7 +75,7 @@ async fn point_names(tx: &DatabaseTransaction) -> Result<Names, CoreError> {
     Ok(names)
 }
 
-fn name(names: &Names, id: i64) -> String {
+pub(super) fn name(names: &Names, id: i64) -> String {
     names
         .get(&id)
         .cloned()
@@ -210,7 +210,15 @@ impl CashTotals {
 fn opening_parts(day: NaiveDate) -> (Condition, Condition) {
     let history = Condition::all().add(entry::Column::Day.lt(day));
     let first = Condition::all()
-        .add(entry::Column::Kind.eq(CashKind::Opening.as_str()))
+        .add(
+            Condition::any()
+                .add(entry::Column::Kind.eq(CashKind::Opening.as_str()))
+                .add(
+                    Condition::all()
+                        .add(entry::Column::Kind.eq(CashKind::LegacyAdjustment.as_str()))
+                        .add(entry::Column::Expected.is_not_null()),
+                ),
+        )
         .add(entry::Column::Day.eq(day));
     (history, first)
 }
@@ -585,7 +593,9 @@ impl Core {
                 let amount = Balance::from(&row).delta(f.point_id)?;
                 let book = &mut view.book;
                 if !page_only {
-                    let before = f.from == Some(row.day) && kind == CashKind::Opening;
+                    let before = f.from == Some(row.day)
+                        && (kind == CashKind::Opening
+                            || (kind == CashKind::LegacyAdjustment && row.expected.is_some()));
                     book.selected
                         .record(kind, amount, before, row.target_point_id.is_some())?;
                     let index = book.total;

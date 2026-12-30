@@ -258,6 +258,8 @@ pub struct ImportedLegacyRow {
 #[derive(Debug, Clone)]
 pub struct ImportBundle {
     pub source_path: String,
+    /// Учитывать старые предоплаты в остатке кассы. Без выбора сверку предложат после переноса.
+    pub include_prepayments_in_cash: Option<bool>,
     /// В порядке `sort_order`.
     pub statuses: Vec<NewStatus>,
     /// В порядке `sort_order`.

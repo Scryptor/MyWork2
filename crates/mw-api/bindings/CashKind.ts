@@ -3,4 +3,4 @@
 /**
  * Вид записи в журнале денег.
  */
-export type CashKind = "payment" | "payment_cancel" | "income" | "expense" | "transfer" | "reverse" | "opening" | "refund" | "shift_open" | "shift_close";
+export type CashKind = "payment" | "payment_cancel" | "income" | "expense" | "transfer" | "reverse" | "opening" | "legacy_adjustment" | "refund" | "shift_open" | "shift_close";

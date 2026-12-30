@@ -107,7 +107,11 @@ impl AuditEntry {
                 _ => {}
             }
         }
-        if entry.action == "cash.recorded" && !actor.permissions().contains(Permission::CashView) {
+        if matches!(
+            entry.action.as_str(),
+            "cash.recorded" | "cash.legacy_reviewed"
+        ) && !actor.permissions().contains(Permission::CashView)
+        {
             entry.summary = "Операция кассы".to_owned();
             entry.details = None;
         }

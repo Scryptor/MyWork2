@@ -42,6 +42,11 @@
 	import AppTopBar from '#lib/app/AppTopBar.svelte';
 	import ChangePasswordDialog from '#lib/app/ChangePasswordDialog.svelte';
 	import { app } from '#lib/app/context.svelte.js';
+	import {
+		cashNoticeRecipient,
+		createCashNoticeCheck,
+		showLegacyCashNotice
+	} from '#lib/app/cash-review-notice.js';
 	import { programSections, savedViewHref } from '#lib/app/sections.js';
 	import Tags from '@lucide/svelte/icons/tags';
 	import { savedViews } from '#lib/orders/saved-views.svelte.js';
@@ -248,6 +253,19 @@
 	// При замене базы все сеансы закрываются. Итог и повторный вход показывает мастер импорта,
 	// фоновая подписка не должна раньше него получить 401 и увести пользователя со страницы.
 	const importing = $derived(page.url.pathname.startsWith(resolve('settings/import')));
+	const cashRecipient = $derived(cashNoticeRecipient());
+	const cashNoticeSection = $derived(
+		importing ? 'import' : page.url.pathname === resolve('cash') ? 'cash' : 'other'
+	);
+	const shouldCheckCash = createCashNoticeCheck();
+	$effect(() => {
+		if (signedOut || !shouldCheckCash(cashRecipient, cashNoticeSection)) return;
+		const controller = new AbortController();
+		void showLegacyCashNotice(cashRecipient, controller.signal, (path) =>
+			openScreen(resolve(path))
+		);
+		return () => controller.abort();
+	});
 	const interrupted = $derived.by(() => {
 		const job = app.me.interrupted_import;
 		return job?.import_id == null ? '' : JSON.stringify([job.import_id, job.error]);

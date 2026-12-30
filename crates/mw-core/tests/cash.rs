@@ -1541,3 +1541,460 @@ async fn transfer_to_archived_target_point_reports_target_field() -> Result<(), 
     }
     Ok(())
 }
+
+fn legacy_choice(point: &mw_core::LegacyCashPoint, exclude: bool) -> mw_core::LegacyCashDecision {
+    mw_core::LegacyCashDecision {
+        point_id: point.point_id,
+        revision: point.revision.clone(),
+        exclude,
+    }
+}
+
+#[tokio::test]
+async fn legacy_cash_excludes_only_imported_advances_once() -> Result<(), CoreError> {
+    for t in cores().await {
+        let c = &t.core;
+        let a = admin();
+        let query = mw_core::LegacyCashQuery::default();
+        assert!(c.legacy_cash_review(&a, &query).await?.points.is_empty());
+        let mut b = common::sample_bundle();
+        b.orders[0].prepayment = rub(105_100);
+        b.orders[0].final_price = Some(rub(112_000));
+        // У другого аванса есть признак legacy, но нет строки Catalog из MyWork 2.
+        b.orders[2].prepayment = rub(45);
+        c.import_bundle(&a, b, mw_core::ImportMode::IntoEmpty)
+            .await?;
+        let imported = c.now().date();
+        t.clock.advance(Duration::days(3));
+        c.post_cash(&a, movement("new", 0, 123, false)).await?;
+        let before = c.cash_book(&a, &at(0)).await?;
+        assert_eq!(before.totals.closing, rub(105_223));
+        let review = c.legacy_cash_review(&a, &query).await?;
+        assert_eq!(review.day, Some(imported));
+        assert_eq!(review.total, 1);
+        assert_eq!(review.items[0].order_id, 5);
+        let p = &review.points[0];
+        assert_eq!(
+            (p.amount, p.unknown, p.after),
+            (rub(105_100), rub(105_100), Money::ZERO)
+        );
+        assert!(p.pending && p.can_exclude && !p.reviewed);
+        let choice = legacy_choice(p, true);
+        for right in [Permission::CashView, Permission::CashManage] {
+            let actor = actor_with(&[right]);
+            assert!(matches!(
+                c.legacy_cash_review(&actor, &query).await,
+                Err(CoreError::Forbidden(_))
+            ));
+            assert!(matches!(
+                c.resolve_legacy_cash(&actor, choice.clone()).await,
+                Err(CoreError::Forbidden(_))
+            ));
+        }
+        assert_eq!(c.cash_book(&a, &at(0)).await?, before);
+        let (left, right) = tokio::join!(
+            c.resolve_legacy_cash(&a, choice.clone()),
+            c.resolve_legacy_cash(&a, choice)
+        );
+        assert_ne!(left.is_ok(), right.is_ok());
+        let now = c.legacy_cash_review(&a, &query).await?;
+        assert!(now.points[0].reviewed && !now.points[0].pending);
+        assert!(
+            c.resolve_legacy_cash(&a, legacy_choice(&now.points[0], true))
+                .await
+                .is_err()
+        );
+        let book = c.cash_book(&a, &at(0)).await?;
+        assert_eq!(book.total, before.total + 1);
+        assert_eq!(book.totals.closing, rub(123));
+        assert_eq!(book.totals.income, before.totals.income);
+        assert_eq!(book.totals.expense, Money::ZERO);
+        let adjust = book
+            .items
+            .iter()
+            .find(|row| row.amount == rub(-105_100))
+            .unwrap();
+        assert_eq!(adjust.day, imported);
+        assert_eq!(c.get_order(&a, 5).await?.paid, rub(105_100));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn legacy_cash_handles_manual_counts_and_stale_decisions() -> Result<(), CoreError> {
+    for t in cores().await {
+        let c = &t.core;
+        let a = admin();
+        c.import_bundle(&a, common::sample_bundle(), mw_core::ImportMode::IntoEmpty)
+            .await?;
+        let query = mw_core::LegacyCashQuery::default();
+        let old = c.legacy_cash_review(&a, &query).await?;
+        let change = |key, expected, counted| {
+            command(
+                key,
+                json!({
+                    "kind":"opening","point_id":0,"day":c.now().date(),"method":null,
+                    "counted":rub(counted),"expected":rub(expected),"note":"Пересчёт"
+                }),
+            )
+        };
+        c.post_cash(&a, change("partial", 500, 250)).await?;
+        let partial = c.legacy_cash_review(&a, &query).await?;
+        let p = &partial.points[0];
+        assert!(p.pending && !p.can_exclude);
+        assert_eq!((p.unknown, p.after), (rub(250), rub(250)));
+        for command in [
+            legacy_choice(p, true),
+            legacy_choice(&old.points[0], false),
+            legacy_choice(&old.points[0], true),
+        ] {
+            assert!(c.resolve_legacy_cash(&a, command).await.is_err());
+        }
+        assert_eq!(c.legacy_cash_review(&a, &query).await?, partial);
+        c.post_cash(&a, change("verified", 250, 0)).await?;
+        assert!(!c.legacy_cash_review(&a, &query).await?.points[0].pending);
+        assert_eq!(c.cash_book(&a, &at(0)).await?.totals.closing, Money::ZERO);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn legacy_cash_uses_only_live_imported_orders_and_independent_points() -> Result<(), CoreError>
+{
+    for t in cores().await {
+        let c = &t.core;
+        let a = admin();
+        let mut b = common::sample_bundle();
+        b.orders[2].prepayment = rub(801);
+        b.legacy_rows.push(mw_core::ImportedLegacyRow {
+            source: "CATALOG".into(),
+            source_key: "10".into(),
+            target: Some(mw_core::LegacyTarget::Order(10)),
+            raw: json!({}),
+        });
+        c.import_bundle(&a, b, mw_core::ImportMode::IntoEmpty)
+            .await?;
+        let mut query = mw_core::LegacyCashQuery {
+            limit: Some(1),
+            ..Default::default()
+        };
+        let first = c.legacy_cash_review(&a, &query).await?;
+        assert_eq!(
+            (first.total, first.points.len(), first.items.len()),
+            (2, 2, 1)
+        );
+        let point = first.points.iter().find(|p| p.point_id != 0).unwrap();
+        c.update_service_point(
+            &a,
+            point.point_id,
+            mw_core::ServicePointPatch {
+                archived: Some(true),
+                ..Default::default()
+            },
+        )
+        .await?;
+        query.offset = Some(1);
+        let other = c.legacy_cash_review(&a, &query).await?;
+        assert_ne!(other.items[0].order_id, first.items[0].order_id);
+        let p = other.points.iter().find(|p| p.point_id != 0).unwrap();
+        assert!(p.point.contains("в архиве"));
+        assert_eq!(p.amount, rub(801));
+        query.offset = None;
+        query.point_id = Some(p.point_id);
+        let one = c.legacy_cash_review(&a, &query).await?;
+        assert_eq!((one.total, one.items[0].order_id), (1, 10));
+        let before = c.cash_book(&a, &CashFilter::default()).await?;
+        let result = c.resolve_legacy_cash(&a, legacy_choice(p, false)).await?;
+        assert_eq!(result.points.iter().filter(|p| p.pending).count(), 1);
+        assert!(result.points.iter().any(|p| p.point_id == 0 && p.pending));
+        assert_eq!(c.cash_book(&a, &CashFilter::default()).await?, before);
+        let payment = c.list_order_payments(&a, 5).await?.payments[0].id;
+        c.remove_order_payment(&a, 5, payment).await?;
+        let remaining = c.legacy_cash_review(&a, &Default::default()).await?;
+        assert_eq!(remaining.total, 1);
+        assert!(remaining.points.iter().all(|p| p.reviewed && !p.pending));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn legacy_cash_choice_during_import_preserves_the_order() -> Result<(), CoreError> {
+    for include in [true, false] {
+        for t in cores().await {
+            let c = &t.core;
+            let a = admin();
+            let mut b = common::sample_bundle();
+            b.include_prepayments_in_cash = Some(include);
+            c.import_bundle(&a, b, mw_core::ImportMode::IntoEmpty)
+                .await?;
+            let review = c.legacy_cash_review(&a, &Default::default()).await?;
+            assert_eq!(review.total, 1);
+            assert!(review.points[0].reviewed && !review.points[0].pending);
+            assert_eq!(c.get_order(&a, 5).await?.prepayment, rub(500));
+            let balance = c.cash_book(&a, &at(0)).await?.totals.closing;
+            assert_eq!(balance, if include { rub(500) } else { Money::ZERO });
+            // Отмена ошибочного аванса после исключения не должна увести кассу в минус.
+            let payment = c.list_order_payments(&a, 5).await?.payments[0].id;
+            c.remove_order_payment(&a, 5, payment).await?;
+            assert_eq!(c.cash_book(&a, &at(0)).await?.totals.closing, Money::ZERO);
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn legacy_cash_keeps_later_payments_without_method_and_checks_pages() -> Result<(), CoreError>
+{
+    for t in cores().await {
+        let c = &t.core;
+        let a = admin();
+        c.import_bundle(&a, common::sample_bundle(), mw_core::ImportMode::IntoEmpty)
+            .await?;
+        let review = c.legacy_cash_review(&a, &Default::default()).await?;
+        let old = legacy_choice(&review.points[0], true);
+        c.add_order_payment(
+            &a,
+            5,
+            NewOrderPayment {
+                day: c.now().date(),
+                payment_point_id: Some(0),
+                payment_method: None,
+                payment_time: None,
+                amount: Money::from_kopecks(1001),
+                received_by: String::new(),
+                request_key: "later".into(),
+                expected_version: None,
+                expected_paid: None,
+                expected_decision: None,
+            },
+        )
+        .await?;
+        assert!(c.resolve_legacy_cash(&a, old).await.is_err());
+        let review = c.legacy_cash_review(&a, &Default::default()).await?;
+        let p = &review.points[0];
+        assert_eq!(
+            (p.amount, p.unknown, p.after),
+            (
+                rub(500),
+                Money::from_kopecks(51001),
+                Money::from_kopecks(1001)
+            )
+        );
+        c.resolve_legacy_cash(&a, legacy_choice(p, true)).await?;
+        assert_eq!(
+            c.cash_book(&a, &at(0)).await?.totals.closing,
+            Money::from_kopecks(1001)
+        );
+        for (point_id, limit, offset) in [(-1, 1, 0), (0, 0, 0), (0, 501, 0), (0, 1, u64::MAX)] {
+            let q = mw_core::LegacyCashQuery {
+                point_id: Some(point_id),
+                limit: Some(limit),
+                offset: Some(offset),
+            };
+            assert!(matches!(
+                c.legacy_cash_review(&a, &q).await,
+                Err(CoreError::Validation(_))
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn legacy_cash_exclusion_protects_against_an_older_opening_form() -> Result<(), CoreError> {
+    for t in cores().await {
+        let c = &t.core;
+        let a = admin();
+        let mut b = common::sample_bundle();
+        // В день переноса пришёл ещё один аванс. Он не входит в остаток на начало дня.
+        b.orders[2].service_point = None;
+        b.orders[2].prepayment = rub(160);
+        b.orders[2].prepaid_at = Some(c.now());
+        b.legacy_rows.push(mw_core::ImportedLegacyRow {
+            source: "Catalog".into(),
+            source_key: "10".into(),
+            target: Some(mw_core::LegacyTarget::Order(10)),
+            raw: json!({}),
+        });
+        c.import_bundle(&a, b, mw_core::ImportMode::IntoEmpty)
+            .await?;
+        let today = c.now().date();
+        let q = CashFilter {
+            from: Some(today),
+            ..at(0)
+        };
+        assert_eq!(c.cash_book(&a, &q).await?.totals.opening, rub(500));
+        let review = c.legacy_cash_review(&a, &Default::default()).await?;
+        c.resolve_legacy_cash(&a, legacy_choice(&review.points[0], true))
+            .await?;
+        for day in [today, today.pred_opt().unwrap()] {
+            let stale = command(
+                "stale-manual",
+                json!({"kind":"opening","point_id":0,"day":day,"method":null,
+                "counted":0,"expected":rub(500),"note":""}),
+            );
+            assert!(c.post_cash(&a, stale).await.is_err());
+        }
+        let book = c.cash_book(&a, &q).await?;
+        assert_eq!(
+            (
+                book.totals.opening,
+                book.totals.income,
+                book.totals.adjustment,
+                book.totals.closing
+            ),
+            (Money::ZERO, rub(160), rub(-160), Money::ZERO)
+        );
+        let opening = c
+            .cash_opening(
+                &a,
+                &CashOpeningQuery {
+                    day: today,
+                    point_id: Some(0),
+                    offset: None,
+                    limit: None,
+                },
+            )
+            .await?;
+        assert_eq!(opening.amount, Money::ZERO);
+        assert_eq!(opening.total, 2);
+        let filtered = c
+            .cash_book(
+                &a,
+                &CashFilter {
+                    search: Some("предоплаты".into()),
+                    ..q
+                },
+            )
+            .await?;
+        assert_eq!(filtered.selected.opening, rub(-500));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn legacy_cash_manual_count_protects_the_balance_when_the_advance_is_removed()
+-> Result<(), CoreError> {
+    for (new_payment, remove_first) in [(0, false), (100, false), (100, true)] {
+        for t in cores().await {
+            let c = &t.core;
+            let a = admin();
+            c.import_bundle(&a, common::sample_bundle(), mw_core::ImportMode::IntoEmpty)
+                .await?;
+            let payment = c.list_order_payments(&a, 5).await?.payments[0].id;
+            if new_payment > 0 {
+                c.add_order_payment(
+                    &a,
+                    5,
+                    NewOrderPayment {
+                        day: c.now().date(),
+                        payment_point_id: Some(0),
+                        payment_method: None,
+                        payment_time: None,
+                        amount: rub(new_payment),
+                        received_by: String::new(),
+                        request_key: "later".into(),
+                        expected_version: None,
+                        expected_paid: None,
+                        expected_decision: None,
+                    },
+                )
+                .await?;
+                t.clock.advance(Duration::days(1));
+            }
+            let count = command(
+                "already-counted",
+                json!({"kind":"opening","point_id":0,"day":c.now().date(),"method":null,
+                    "counted":rub(new_payment),"expected":rub(500+new_payment),"note":""}),
+            );
+            if remove_first {
+                c.remove_order_payment(&a, 5, payment).await?;
+                assert!(c.post_cash(&a, count).await.is_err());
+            } else {
+                c.post_cash(&a, count).await?;
+                c.remove_order_payment(&a, 5, payment).await?;
+            }
+            assert_eq!(
+                c.cash_book(&a, &at(0)).await?.totals.closing,
+                rub(new_payment)
+            );
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn legacy_cash_confirmation_changes_revision_even_when_only_manual_review_is_allowed()
+-> Result<(), CoreError> {
+    for t in cores().await {
+        let c = &t.core;
+        let a = admin();
+        c.import_bundle(&a, common::sample_bundle(), mw_core::ImportMode::IntoEmpty)
+            .await?;
+        let count = command(
+            "count-cash",
+            json!({"kind":"opening","point_id":0,"day":c.now().date(),"method":"cash",
+                "counted":rub(1000),"expected":0,"note":""}),
+        );
+        c.post_cash(&a, count).await?;
+        let review = c.legacy_cash_review(&a, &Default::default()).await?;
+        let p = &review.points[0];
+        assert!(!p.can_exclude && p.pending);
+        let result = c.resolve_legacy_cash(&a, legacy_choice(p, false)).await?;
+        assert_ne!(p.revision, result.points[0].revision);
+        assert_eq!(c.cash_book(&a, &at(0)).await?.totals.closing, rub(1500));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn legacy_cash_does_not_hide_past_payments_behind_future_dates() -> Result<(), CoreError> {
+    for t in cores().await {
+        let c = &t.core;
+        let a = admin();
+        let mut b = common::sample_bundle();
+        b.orders[2].service_point = None;
+        b.orders[2].prepayment = rub(160);
+        b.orders[2].prepaid_at = Some(c.now() + Duration::days(30));
+        b.legacy_rows.push(mw_core::ImportedLegacyRow {
+            source: "Catalog".into(),
+            source_key: "10".into(),
+            target: Some(mw_core::LegacyTarget::Order(10)),
+            raw: json!({}),
+        });
+        c.import_bundle(&a, b, mw_core::ImportMode::IntoEmpty)
+            .await?;
+        let review = c.legacy_cash_review(&a, &Default::default()).await?;
+        assert!(review.points[0].pending);
+        assert_eq!((review.total, review.points[0].amount), (1, rub(500)));
+        assert_eq!(review.items[0].order_id, 5);
+        c.resolve_legacy_cash(&a, legacy_choice(&review.points[0], true))
+            .await?;
+        t.clock.advance(Duration::days(31));
+        // Аванс с ошибочной датой не был вычтен при сверке.
+        let payment = c.list_order_payments(&a, 10).await?.payments[0].id;
+        c.remove_order_payment(&a, 10, payment).await?;
+        assert_eq!(c.cash_book(&a, &at(0)).await?.totals.closing, Money::ZERO);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn legacy_cash_import_choice_requires_cash_rights_before_writing() -> Result<(), CoreError> {
+    for t in cores().await {
+        let c = &t.core;
+        for right in [Permission::CashManage, Permission::CashView] {
+            let importer =
+                actor_with(&[Permission::SettingsManage, Permission::UsersManage, right]);
+            let mut b = common::sample_bundle();
+            b.include_prepayments_in_cash = Some(false);
+            assert!(matches!(
+                c.import_bundle(&importer, b, mw_core::ImportMode::IntoEmpty)
+                    .await,
+                Err(CoreError::Forbidden(_))
+            ));
+            assert!(c.import_target_state().await?.is_empty());
+        }
+    }
+    Ok(())
+}

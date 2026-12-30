@@ -5,9 +5,12 @@
 	import { formatMoney } from '#lib/format/money.js';
 	import { display } from '#lib/design/prefs.svelte.js';
 	import Button from '#lib/ui/Button.svelte';
+	import Callout from '#lib/ui/Callout.svelte';
 	import { methodClosing, methods, operationColumns } from './view.js';
 	let {
 		book,
+		legacyAmount,
+		onreview,
 		expanded,
 		ontoggle,
 		openingButton = $bindable(),
@@ -15,6 +18,8 @@
 		onopening
 	}: {
 		book: CashBook;
+		legacyAmount: number | null;
+		onreview: () => void;
 		expanded: boolean;
 		ontoggle?: () => void;
 		openingButton?: HTMLButtonElement;
@@ -90,7 +95,22 @@
 			>
 		{/if}
 	</div>
-	{#if book.estimated}
+	{#if legacyAmount !== null}
+		<Callout tone="warning">
+			<div class="legacy">
+				<div>
+					<strong
+						>Предоплаты из MyWork 2{#if Number.isSafeInteger(legacyAmount)}
+							· {formatMoney(legacyAmount)}{/if}</strong
+					>
+					<div>
+						Сверьте старые авансы с остатком «Не указан». Точка оплаты определена по заказу.
+					</div>
+				</div>
+				<Button size="sm" onclick={onreview}>Проверить остаток</Button>
+			</div>
+		</Callout>
+	{:else if book.estimated}
 		<p>
 			У старых платежей точка определена по заказу. Проверьте начальные остатки, если история
 			неполная.
@@ -99,6 +119,13 @@
 </section>
 
 <style>
+	.legacy {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-2) var(--space-4);
+		overflow-wrap: anywhere;
+	}
 	.overview {
 		border: 1px solid var(--border);
 		border-radius: var(--radius-lg);

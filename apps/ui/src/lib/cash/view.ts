@@ -16,10 +16,14 @@ export const kinds: Record<CashKind, string> = {
 	transfer: 'Перемещение',
 	reverse: 'Отмена операции',
 	opening: 'Начальный остаток',
+	legacy_adjustment: 'Сверка предоплат MyWork 2',
 	refund: 'Возврат клиенту',
 	shift_open: 'Открытие смены',
 	shift_close: 'Закрытие смены'
 };
+export function availableKinds(legacy: boolean) {
+	return (Object.keys(kinds) as CashKind[]).filter((k) => legacy || k !== 'legacy_adjustment');
+}
 export const methods: Record<PaymentMethod | 'unknown', string> = ru.order.payments.methods;
 export function operationLabel(row: CashLine) {
 	if (row.kind === 'reverse' && row.order_id !== null) return 'Отмена возврата';
@@ -56,7 +60,11 @@ function day(v: string | null) {
 	return v && /^\d{4}-\d{2}-\d{2}$/.test(v) && parseLocalDateTime(v) ? v : null;
 }
 
-export function viewFromSearch(p: Pick<URLSearchParams, 'get'>, fallback: number | null): CashView {
+export function viewFromSearch(
+	p: Pick<URLSearchParams, 'get'>,
+	fallback: number | null,
+	legacy = true
+): CashView {
 	const period = REPORT_PERIODS.find((v) => v === p.get('period')) ?? 'month';
 	const raw = p.get('p');
 	const point =
@@ -72,7 +80,7 @@ export function viewFromSearch(p: Pick<URLSearchParams, 'get'>, fallback: number
 		to: period === 'custom' ? day(p.get('to')) : null,
 		tab: (Object.keys(tabs) as Tab[]).find((t) => t === p.get('tab')) ?? 'journal',
 		method: Object.keys(methods).find((m) => m === p.get('method')),
-		kind: (Object.keys(kinds) as CashKind[]).find((k) => k === p.get('kind')),
+		kind: availableKinds(legacy).find((k) => k === p.get('kind')),
 		category: p.get('category') ?? undefined,
 		employee: p.get('employee') ?? undefined,
 		search: p.get('q') || undefined

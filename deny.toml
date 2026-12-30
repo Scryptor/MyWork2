@@ -9,7 +9,7 @@ unmaintained = "workspace"
 # Снять исключения при обновлении соответствующей зависимости и сверить их перед выпуском.
 ignore = [
     { id = "RUSTSEC-2026-0192", allow = [
-        "mw-thermal@3.1.0", "fontdb@0.23.0", "pixglyph@0.6.1", "rustybuzz@0.20.1",
+        "mw-thermal@3.1.1", "fontdb@0.23.0", "pixglyph@0.6.1", "rustybuzz@0.20.1",
         "typst-layout@0.15.1", "typst-library@0.15.1", "typst-render@0.15.1", "typst-svg@0.15.1", "usvg@0.47.0",
     ], reason = "Для ttf-parser 0.25.1 нет совместимого обновления. Этикетки используют встроенные шрифты, остальные зависимости идут через Typst. Снять после замены парсера." },
     { id = "RUSTSEC-2026-0194", reason = "Typst через citationberg 0.7 требует quick-xml 0.38. Нужен переход citationberg на 0.41 или новее." },

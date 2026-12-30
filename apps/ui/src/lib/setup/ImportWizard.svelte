@@ -16,7 +16,9 @@
 	import { ApiError, errorMessage } from '#lib/api/client.js';
 	import { checkLegacyFolder, currentLegacyImport, startLegacyImport } from '#lib/api/import.js';
 	import { formatBytes } from '#lib/format/bytes.js';
+	import { DEFAULT_CURRENCY } from '#lib/format/currency.svelte.js';
 	import { groupDigits } from '#lib/format/digits.js';
+	import { formatMoney } from '#lib/format/money.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import { reportRoute } from '#lib/import/report.js';
 	import { signInForReport } from '#lib/import/signin.js';
@@ -27,17 +29,20 @@
 	import ConfirmDialog from '#lib/ui/ConfirmDialog.svelte';
 	import HelpHint from '#lib/ui/HelpHint.svelte';
 	import KeyValue from '#lib/ui/KeyValue.svelte';
+	import RadioList from '#lib/ui/RadioList.svelte';
 	import TextInput from '#lib/ui/TextInput.svelte';
 	import ImportProgress from './ImportProgress.svelte';
 	import { cutShort, followImport, type Followed } from './progress.js';
 
 	let {
 		replace = false,
+		legacyCashReviewSupported = false,
 		resume = null,
 		onback
 	}: {
 		/** Over the data of the program (only SQLite): a confirmation first. */
 		replace?: boolean;
+		legacyCashReviewSupported?: boolean;
 		resume?: ImportJob | null;
 		onback?: () => void;
 	} = $props();
@@ -64,6 +69,13 @@
 	/** The replacement chosen here, after the server said the base is not empty. */
 	let chosenReplace = $state(false);
 	const replacing = $derived(replace || chosenReplace);
+	const cashOptions = [
+		{ value: 'exclude', label: 'Начать кассу без предоплат' },
+		{ value: 'include', label: 'Учесть предоплаты в кассе' }
+	] as const;
+	let cashChoice = $state<(typeof cashOptions)[number]['value'] | null>(null);
+	const askCash = $derived(legacyCashReviewSupported && !!found?.prepayments);
+	const needsChoice = $derived(askCash && cashChoice === null);
 
 	function follow(from: ImportJob) {
 		stop?.();
@@ -89,6 +101,7 @@
 		ticket++;
 		checking = false;
 		found = null;
+		cashChoice = null;
 		failure = null;
 		pathError = undefined;
 	}
@@ -143,11 +156,17 @@
 	}
 
 	async function start() {
-		if (!found?.ok || starting) return;
+		if (!found?.ok || starting || needsChoice) return;
 		starting = true;
 		failure = null;
 		try {
-			follow(await startLegacyImport({ path: checkedPath, replace: replacing }));
+			follow(
+				await startLegacyImport({
+					path: checkedPath,
+					replace: replacing,
+					...(askCash ? { include_prepayments_in_cash: cashChoice === 'include' } : {})
+				})
+			);
 		} catch (err) {
 			if (err instanceof ApiError && err.status === 409) {
 				// Another window started one: this one shows its progress.
@@ -226,10 +245,28 @@
 		<section class="found" aria-labelledby="{uid}-found">
 			<h2 id="{uid}-found">{t.found}</h2>
 			<KeyValue items={foundItems} />
+			{#if askCash}
+				<RadioList
+					label="Предоплаты из MyWork 2 · {formatMoney(found.prepayments, {
+						currency: found.currency_symbol ?? DEFAULT_CURRENCY
+					})}"
+					items={cashOptions}
+					key={(item) => item.value}
+					bind:value={cashChoice}
+					disabled={starting}
+				>
+					{#snippet row(item)}{item.label}{/snippet}
+				</RadioList>
+				<p class="muted">
+					В обоих случаях предоплаты сохранятся в заказах. Если вы уже учли эти деньги, начните
+					кассу без предоплат. Программа запишет корректировку на дату переноса.
+				</p>
+			{/if}
 			<div class="actions">
 				<Button
 					variant="primary"
 					busy={starting}
+					disabled={needsChoice}
 					onclick={() => (replacing ? (confirmOpen = true) : void start())}>{t.start}</Button
 				>
 			</div>

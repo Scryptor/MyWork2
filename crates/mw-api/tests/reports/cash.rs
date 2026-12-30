@@ -8,6 +8,45 @@ const BOOK: &str = "/api/v1/cash";
 const FILE: &str = "/api/v1/cash/xlsx";
 
 #[tokio::test]
+async fn legacy_cash_review_requires_view_and_management() {
+    const REVIEW: &str = "/api/v1/cash/legacy-review";
+    for t in apis(Listen::Network).await {
+        let viewer = t.token_with("reader", &[Permission::CashView]).await;
+        let manager = t.token_with("manager", &[Permission::CashManage]).await;
+        let owner = t
+            .token_with("owner", &[Permission::CashView, Permission::CashManage])
+            .await;
+        let decision = json!({"point_id":0,"revision":"abc","exclude":false});
+        for (token, status) in [
+            (None, 401),
+            (Some(viewer.as_str()), 403),
+            (Some(manager.as_str()), 403),
+        ] {
+            let read = t.get(REVIEW, token).await;
+            let write = t
+                .send(Method::POST, REVIEW, token, Some(decision.clone()))
+                .await;
+            assert_eq!((read.status, write.status), (status, status), "{}", t.label);
+        }
+        let review = t
+            .get("/api/v1/cash/legacy-review?limit=1", Some(&owner))
+            .await;
+        assert_eq!(review.status, 200, "{}", review.body);
+        assert_eq!(
+            review.body,
+            json!({"import_id":null,"imported_at":null,"day":null,"points":[],"items":[],"total":0})
+        );
+        assert_eq!(
+            t.get("/api/v1/cash/legacy-review?unknown=1", Some(&owner))
+                .await
+                .status,
+            400
+        );
+        assert_eq!(t.get(BOOK, Some(&owner)).await.body["total"], 0);
+    }
+}
+
+#[tokio::test]
 async fn cash_authorization_validation_and_export() {
     for t in apis(Listen::Network).await {
         let full = t.admin_token().await;

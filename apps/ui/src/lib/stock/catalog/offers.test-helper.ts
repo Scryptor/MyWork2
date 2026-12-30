@@ -53,6 +53,7 @@ export function access(
 			thermal_labels: false,
 			cash_ledger: false,
 			cash_opening: false,
+			legacy_cash_review: false,
 			status_visibility: false,
 			serial_kind: false,
 			vps_id: null,

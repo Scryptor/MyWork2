@@ -251,3 +251,67 @@ pub struct CashBook {
     pub total: u64,
     pub estimated: bool,
 }
+
+/// Точка и страница относятся только к списку заказов. Итоги всегда по всей сети.
+#[derive(
+    Debug, Default, Clone, PartialEq, Eq, Deserialize, Serialize, TS, ToSchema, utoipa::IntoParams,
+)]
+#[serde(deny_unknown_fields)]
+#[ts(optional_fields)]
+#[into_params(parameter_in = Query)]
+pub struct LegacyCashQuery {
+    #[param(minimum = 0)]
+    pub point_id: Option<i64>,
+    #[param(minimum = 1, maximum = 500)]
+    pub limit: Option<u64>,
+    #[param(maximum = 9_223_372_036_854_775_807i64)]
+    pub offset: Option<u64>,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize, Serialize, TS, ToSchema)]
+pub struct LegacyCashReview {
+    #[schema(required = true)]
+    pub import_id: Option<i64>,
+    #[schema(required = true)]
+    pub imported_at: Option<NaiveDateTime>,
+    /// Дата корректировки для перенесённых предоплат.
+    #[schema(required = true)]
+    pub day: Option<NaiveDate>,
+    pub points: Vec<LegacyCashPoint>,
+    pub total: u64,
+    pub items: Vec<LegacyCashItem>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, TS, ToSchema)]
+pub struct LegacyCashPoint {
+    pub point_id: i64,
+    pub point: String,
+    /// Сумма действующих предоплат по перенесённым заказам.
+    pub amount: Money,
+    /// Остаток без способа оплаты до и после предлагаемой корректировки.
+    pub unknown: Money,
+    pub after: Money,
+    pub count: u64,
+    pub pending: bool,
+    pub can_exclude: bool,
+    pub reviewed: bool,
+    pub revision: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, TS, ToSchema)]
+pub struct LegacyCashItem {
+    pub order_id: i64,
+    pub day: NaiveDate,
+    pub amount: Money,
+    pub point_id: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, TS, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LegacyCashDecision {
+    pub point_id: i64,
+    /// Версия расчёта, которую проверил сотрудник.
+    pub revision: String,
+    /// false сохраняет остаток, true записывает корректировку.
+    pub exclude: bool,
+}

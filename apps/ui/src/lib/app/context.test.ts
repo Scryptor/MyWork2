@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { mockIPC } from '@tauri-apps/api/mocks';
 import type { AppSettings } from '$api/AppSettings';
 import type { ServerInfo } from '$api/ServerInfo';
 import { serverClock } from '#lib/api/server-clock.svelte.js';
@@ -7,6 +8,13 @@ import { POINTS, STATUSES, user } from './fixtures.test-helper.js';
 import { POINT_KEY, app, readCatalogs, type AppData } from './context.svelte.js';
 import { currentOrderCount, summary, SUMMARY_GAP_MS } from './summary.svelte.js';
 import { quickFilterItems } from '#lib/orders/view.js';
+import { leaveDesktop } from '#lib/platform/fake-desktop.js';
+import { toast } from '#lib/ui/toast/toast.svelte.js';
+import {
+	cashNoticeRecipient,
+	createCashNoticeCheck,
+	showLegacyCashNotice
+} from './cash-review-notice.js';
 
 const SERVER: ServerInfo = {
 	stock_operations: true,
@@ -16,6 +24,7 @@ const SERVER: ServerInfo = {
 	thermal_labels: false,
 	cash_ledger: true,
 	cash_opening: true,
+	legacy_cash_review: true,
 	status_visibility: true,
 	serial_kind: true,
 	vps_id: null,
@@ -41,6 +50,115 @@ const data = (over: Partial<AppData> = {}): AppData => ({
 afterEach(() => {
 	vi.unstubAllGlobals();
 	localStorage.clear();
+});
+
+describe('уведомление о сверке кассы', () => {
+	const manager = user({ permissions: ['cash_view', 'cash_manage'] });
+	const pending = {
+		import_id: 1,
+		imported_at: '2026-12-09T12:00:00',
+		points: [{ pending: false }, { pending: true }]
+	};
+	const check = (open = vi.fn(), signal = new AbortController().signal) =>
+		showLegacyCashNotice(cashNoticeRecipient(), signal, open);
+
+	afterEach(() => {
+		toast.clear();
+		app.reset();
+		leaveDesktop();
+	});
+
+	it('откладывает проверку до выхода из отчёта импорта, а в кассе оставляет её самой странице', () => {
+		const checkAfterImport = createCashNoticeCheck();
+		expect(checkAfterImport('1', 'import')).toBe(false);
+		expect(checkAfterImport('1', 'other')).toBe(true);
+		expect(checkAfterImport('1', 'import')).toBe(false);
+		expect(checkAfterImport('1', 'other')).toBe(false);
+
+		const checkAfterCash = createCashNoticeCheck();
+		expect(checkAfterCash('1', 'import')).toBe(false);
+		expect(checkAfterCash('1', 'cash')).toBe(false);
+		expect(checkAfterCash('1', 'other')).toBe(false);
+		expect(checkAfterCash('2', 'other')).toBe(true);
+	});
+
+	it('не запрашивает сверку у старого сервера и без каждого из двух прав', async () => {
+		const fetch = vi.fn();
+		vi.stubGlobal('fetch', fetch);
+		const old = { ...SERVER };
+		Reflect.deleteProperty(old, 'legacy_cash_review');
+		app.set(data({ server: old, me: manager }));
+		await check();
+		for (const permission of manager.permissions) {
+			app.set(data({ me: user({ permissions: [permission] }) }));
+			await check();
+		}
+		expect(fetch).not.toHaveBeenCalled();
+	});
+
+	it('открывает все точки только при наличии несверенной точки и не повторяется после входа', async () => {
+		app.set(data({ me: manager }));
+		const open = vi.fn();
+		const fetch = vi
+			.fn()
+			.mockResolvedValueOnce(Response.json({ ...pending, points: [{ pending: false }] }))
+			.mockImplementation(async () => Response.json(pending));
+		vi.stubGlobal('fetch', fetch);
+		await check(open);
+		expect(toast.items).toHaveLength(0);
+		const controller = new AbortController();
+		await check(open, controller.signal);
+		expect(fetch.mock.calls[1]?.[0]).toBe('/api/v1/cash/legacy-review?limit=1');
+		expect(toast.items).toHaveLength(1);
+		expect(toast.items[0]?.message).toContain('MyWork 2');
+		await toast.items[0]?.action?.run();
+		expect(open).toHaveBeenCalledWith('cash?p=all');
+		controller.abort();
+		app.reset();
+		app.set(data({ me: manager }));
+		await check(open);
+		expect(toast.items).toHaveLength(0);
+	});
+
+	it('разделяет уведомления разных сотрудников, серверов и переносов в один день', async () => {
+		let address = 'first.example';
+		let imported_at = pending.imported_at;
+		mockIPC(() => ({ mode: 'client', address }));
+		vi.stubGlobal('fetch', async () => Response.json({ ...pending, imported_at }));
+		for (const [user_id, host, time] of [
+			[1, 'first.example', '12:00'],
+			[2, 'first.example', '12:00'],
+			[1, 'second.example', '12:00'],
+			[1, 'first.example', '13:00']
+		] as const) {
+			address = host;
+			imported_at = '2026-12-09T' + time + ':00';
+			app.set(data({ me: { ...manager, user_id } }));
+			await check();
+			expect(toast.items).toHaveLength(1);
+			toast.clear();
+		}
+	});
+
+	it('не показывает запоздавший ответ после выхода и не помечает его просмотренным', async () => {
+		const response = Promise.withResolvers<Response>();
+		vi.stubGlobal(
+			'fetch',
+			vi
+				.fn()
+				.mockReturnValueOnce(response.promise)
+				.mockImplementation(async () => Response.json(pending))
+		);
+		app.set(data({ me: manager }));
+		const controller = new AbortController();
+		const first = check(vi.fn(), controller.signal);
+		controller.abort();
+		response.resolve(Response.json(pending));
+		await first;
+		expect(toast.items).toHaveLength(0);
+		await check();
+		expect(toast.items).toHaveLength(1);
+	});
 });
 
 describe('app context', () => {
@@ -98,15 +216,19 @@ describe('app context', () => {
 	it('расшифровка остатка и видимость статусов требуют явной поддержки сервера', () => {
 		app.set(data());
 		expect(app.cashOpeningSupported).toBe(true);
+		expect(app.legacyCashReviewSupported).toBe(true);
 		expect(app.statusVisibilitySupported).toBe(true);
 		app.set(data({ server: { ...SERVER, cash_ledger: false } }));
 		expect(app.cashOpeningSupported).toBe(false);
+		expect(app.legacyCashReviewSupported).toBe(false);
 		expect(app.statusVisibilitySupported).toBe(true);
 		const old = { ...SERVER };
 		Reflect.deleteProperty(old, 'cash_opening');
+		Reflect.deleteProperty(old, 'legacy_cash_review');
 		Reflect.deleteProperty(old, 'status_visibility');
 		app.set(data({ server: old }));
 		expect(app.cashOpeningSupported).toBe(false);
+		expect(app.legacyCashReviewSupported).toBe(false);
 		expect(app.statusVisibilitySupported).toBe(false);
 		app.reset();
 	});

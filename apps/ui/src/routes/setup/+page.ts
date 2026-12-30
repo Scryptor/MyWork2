@@ -16,5 +16,8 @@ export async function load() {
 	}
 	const to = await setupGate(server, getToken() !== null, currentLegacyImport);
 	if (to !== null) redirect(307, to);
-	return { canStartVps: canStartVps(server) };
+	return {
+		canStartVps: canStartVps(server),
+		legacyCashReviewSupported: server.legacy_cash_review === true
+	};
 }

@@ -106,6 +106,11 @@ test('transfer: what was found, the progress, sign-in as a user of MyWork 2, the
 		String(found.clients),
 		new RegExp(`^${found.files} \\(.+\\)$`)
 	]);
+	await expect(result.getByRole('radiogroup')).toHaveAccessibleName(
+		/Предоплаты из MyWork 2.*500\sруб\./
+	);
+	await expect(result.getByRole('button', { name: 'Перенести' })).toBeDisabled();
+	await result.getByRole('radio', { name: 'Начать кассу без предоплат' }).check();
 
 	await page.getByRole('button', { name: 'Перенести' }).click();
 	const id = await signInForReport(page);
@@ -196,6 +201,8 @@ test('transfer: what was found, the progress, sign-in as a user of MyWork 2, the
 	await expect(page.getByText(/У старых платежей точка определена по заказу/)).toBeVisible();
 	const journal = page.getByRole('table', { name: 'Операции кассы' });
 	await expect(journal.getByText('Точка по заказу').first()).toBeVisible();
+	await expect(journal.getByText('Сверка предоплат MyWork 2', { exact: true })).toBeVisible();
+	await expect(page.getByRole('button', { name: /^Не указан\s*0\sруб\./ })).toBeVisible();
 	await expect(journal.getByRole('button', { name: 'Вернуть деньги' })).toHaveCount(0);
 	await page.getByRole('button', { name: 'Расход', exact: true }).click();
 	await page.getByRole('combobox', { name: /Статья/ }).click();
@@ -313,6 +320,7 @@ test('«Настройки → Импорт из MyWork 2»: the past import wit
 	await pathField(page).fill(folder.path);
 	await page.getByRole('button', { name: 'Проверить' }).click();
 	await expect(page.getByRole('region', { name: 'Что нашлось' })).toBeVisible();
+	await page.getByRole('radio', { name: 'Учесть предоплаты в кассе' }).check();
 	await page.getByRole('button', { name: 'Перенести' }).click();
 	const confirm = page.getByRole('alertdialog', { name: 'Заменить данные?' });
 	await expect(confirm).toContainText('Пользователи и пароли станут такими, как в MyWork 2');
@@ -349,6 +357,13 @@ test.describe('Первый запуск после создания админ�
 		const original = path.join(folder.path, 'ClientFiles', '2', '3', name);
 		const bytes = tinyPng(17);
 		await fs.writeFile(original, bytes);
+		// До обновления клиент не мог принять решение о предоплатах. Переносим прежним запросом.
+		await page.route('**/api/v1/server-info', async (route) => {
+			const response = await route.fetch();
+			const legacy = await response.json();
+			delete legacy.legacy_cash_review;
+			await route.fulfill({ response, json: legacy });
+		});
 		await page.goto('/orders');
 		await expect(page).toHaveURL(/\/login\?next=%2Fsetup$/);
 		await submitLogin(page);
@@ -391,5 +406,30 @@ test.describe('Первый запуск после создания админ�
 		const viewer = page.getByRole('dialog', { name: 'Просмотр фото' });
 		await expect(viewer.getByRole('img', { name })).toHaveJSProperty('naturalWidth', 2);
 		expect(await (await image).body()).toEqual(bytes);
+	});
+
+	test('после обновления из уведомления можно сверить кассу и сохранить предоплату заказа', async ({
+		page,
+		request
+	}) => {
+		await page.goto('/orders');
+		await expect(page).toHaveURL(/\/login/);
+		await signInAfterImport(page);
+		await page.getByRole('button', { name: 'Открыть кассу' }).click();
+		await expect(page).toHaveURL(/\/cash\?p=all$/);
+		const review = page.getByRole('button', { name: 'Проверить остаток' });
+		await review.click();
+		const dialog = page.getByRole('dialog', { name: 'Сверка предоплат MyWork 2' });
+		await expect(dialog.getByText('Заказ № 2', { exact: true })).toBeVisible();
+		await dialog.getByRole('button', { name: 'Исключить из кассы' }).click();
+		await page.getByRole('button', { name: 'Подтвердить вычет' }).click();
+		await expect(page.getByRole('button', { name: /^Не указан\s*0\sруб\./ })).toBeVisible();
+		await page.reload();
+		await expect(page.getByText('Сверка предоплат MyWork 2', { exact: true })).toBeVisible();
+		await expect(review).toHaveCount(0);
+		const order = await request.get('/api/v1/orders/2', {
+			headers: { Authorization: `Bearer ${await sessionToken(page)}` }
+		});
+		expect(await order.json()).toMatchObject({ prepayment: 50000, paid: 50000 });
 	});
 });

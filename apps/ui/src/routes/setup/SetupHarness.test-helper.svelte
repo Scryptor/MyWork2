@@ -4,5 +4,5 @@
 </script>
 
 <Tooltip.Provider>
-	<Setup data={{ canStartVps: true }} />
+	<Setup data={{ canStartVps: true, legacyCashReviewSupported: true }} />
 </Tooltip.Provider>

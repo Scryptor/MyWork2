@@ -3,14 +3,19 @@ import userEvent from '@testing-library/user-event';
 import { Tooltip } from 'bits-ui';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { ApiError } from '#lib/api/client.js';
+import { orderPanel } from '#lib/orders/panel.svelte.js';
 import type { CashBook } from '$api/CashBook';
 import type { CashOpening } from '$api/CashOpening';
+import type { LegacyCashPoint } from '$api/LegacyCashPoint';
+import type { LegacyCashReview } from '$api/LegacyCashReview';
 import Page from './+page.svelte';
 
 const cashBook = vi.hoisted(() => vi.fn());
 const cashOpening = vi.hoisted(() => vi.fn());
-const support = vi.hoisted(() => ({ opening: true, permissions: ['cash_view'] }));
-vi.mock('#lib/api/cash.js', () => ({ cashBook, cashOpening }));
+const legacyCashReview = vi.hoisted(() => vi.fn());
+const resolveLegacyCash = vi.hoisted(() => vi.fn());
+const support = vi.hoisted(() => ({ opening: true, legacy: true, permissions: ['cash_view'] }));
+vi.mock('#lib/api/cash.js', () => ({ cashBook, cashOpening, legacyCashReview, resolveLegacyCash }));
 vi.mock('#lib/app/context.svelte.js', () => ({
 	app: {
 		me: {
@@ -21,6 +26,9 @@ vi.mock('#lib/app/context.svelte.js', () => ({
 		cashSupported: true,
 		get cashOpeningSupported() {
 			return support.opening;
+		},
+		get legacyCashReviewSupported() {
+			return support.legacy;
 		},
 		settings: { timezone: 'Europe/Moscow' },
 		points: [],
@@ -39,9 +47,12 @@ vi.mock('$app/state', async () => {
 });
 beforeEach(async () => {
 	support.opening = true;
+	support.legacy = true;
 	support.permissions = ['cash_view'];
 	await goto('/cash');
 	cashOpening.mockReset();
+	legacyCashReview.mockReset();
+	resolveLegacyCash.mockReset();
 });
 
 function book(id: number): CashBook {
@@ -108,6 +119,7 @@ const previous = {
 
 it('на старом сервере виден остаток без кнопки и запросов расшифровки', async () => {
 	support.opening = false;
+	support.legacy = false;
 	support.permissions.push('cash_manage');
 	await goto('/cash?p=all&period=custom&from=2026-12-01');
 	cashBook.mockReset().mockResolvedValue(emptyBook(10345));
@@ -116,6 +128,7 @@ it('на старом сервере виден остаток без кнопк
 	expect(screen.queryByRole('button', opening)).toBeNull();
 	expect(screen.getByRole('button', { name: 'Начальный остаток' })).toBeVisible();
 	expect(cashOpening).not.toHaveBeenCalled();
+	expect(legacyCashReview).not.toHaveBeenCalled();
 });
 
 it('показывает остаток по всем способам при пустой выборке и подгружает операции по страницам', async () => {
@@ -144,6 +157,7 @@ it('показывает остаток по всем способам при п
 	expect(region.getByText(/«Не указан».*способ оплаты/)).toBeVisible();
 	expect(screen.queryByText(/Нет операций за выбранный период/)).toBeNull();
 	expect(screen.queryByRole('button', { name: 'Начальный остаток' })).toBeNull();
+	expect(legacyCashReview).not.toHaveBeenCalled();
 	await userEvent.click(region.getByRole('button', { name: /^Показать ещё/ }));
 	expect(await region.findByRole('alert')).toBeVisible();
 	expect(region.getByText(/\+123,45/)).toBeVisible();
@@ -370,3 +384,192 @@ it.each([0, 403])(
 		expect(cashBook.mock.calls.map(([q]) => q.offset)).toEqual([0, 1, status ? 0 : 1]);
 	}
 );
+
+const imported: LegacyCashPoint = {
+	point_id: 0,
+	point: 'Без точки',
+	count: 2,
+	amount: 10510000,
+	unknown: 10540000,
+	after: 30000,
+	pending: true,
+	can_exclude: true,
+	reviewed: false,
+	revision: 'first'
+};
+const checked = {
+	...imported,
+	pending: false,
+	can_exclude: false,
+	reviewed: true,
+	revision: 'done'
+};
+const reviewButton = { name: 'Проверить остаток' };
+const excludeButton = { name: 'Исключить из кассы' };
+
+function legacyResult(point: LegacyCashPoint, offset = 0): LegacyCashReview {
+	return {
+		import_id: 4,
+		imported_at: '2026-12-08T11:30:00',
+		day: '2026-12-08',
+		points: [point],
+		total: 2,
+		items: [
+			{ point_id: 0, day: '2026-11-13', amount: 10000000, order_id: 230 },
+			{ point_id: 0, day: '2026-11-06', amount: 510000, order_id: 117 }
+		].slice(offset, offset + 1)
+	};
+}
+
+function renderLegacy(point: LegacyCashPoint) {
+	support.permissions.push('cash_manage');
+	cashBook.mockReset().mockResolvedValue(emptyBook(point.unknown));
+	legacyCashReview.mockImplementation(async ({ offset }) => legacyResult(point, offset));
+	render(Page, {}, { wrapper: Tooltip.Provider });
+}
+
+it('подсказка учитывает только ожидающие сверки точки выбранной кассы', async () => {
+	const other = { ...imported, point_id: 2, point: 'Север', amount: 55050 };
+	const result = {
+		...legacyResult(imported),
+		points: [other, imported, { ...checked, point_id: 6 }]
+	};
+	await goto('/cash?p=all');
+	support.permissions.push('cash_manage');
+	cashBook.mockReset().mockResolvedValue(emptyBook(0));
+	legacyCashReview.mockResolvedValue(result);
+	render(Page, {}, { wrapper: Tooltip.Provider });
+	expect(await screen.findByText(/105 650,50/)).toBeVisible();
+	await goto('/cash?p=0');
+	expect(await screen.findByText(/105 100/)).toBeVisible();
+	await goto('/cash?p=6');
+	expect(await screen.findByText('На начало')).toBeVisible();
+	expect(screen.queryByRole('button', reviewButton)).toBeNull();
+});
+
+it('вычет требует подтверждения выбранной точки, показывает предоплаты и остаток после вычета', async () => {
+	renderLegacy(imported);
+	await userEvent.click(await screen.findByRole('button', reviewButton));
+	const dialog = within(await screen.findByRole('dialog'));
+	expect(await dialog.findByText('Заказ № 230')).toBeVisible();
+	expect(dialog.getByText(/105 400/)).toBeVisible();
+	expect(dialog.getByText(/300 ₽/)).toBeVisible();
+	await userEvent.click(dialog.getByRole('button', { name: /^Показать ещё/ }));
+	expect(await dialog.findByText('Заказ № 117')).toBeVisible();
+	expect(legacyCashReview.mock.calls.at(-1)![0]).toMatchObject({ point_id: 0, offset: 1 });
+	await userEvent.click(dialog.getByRole('button', excludeButton));
+	expect(resolveLegacyCash).not.toHaveBeenCalled();
+	const confirmation = await screen.findByRole('alertdialog');
+	expect(confirmation).toHaveTextContent(/Без точки/);
+	expect(confirmation).toHaveTextContent(/08.12.2026/);
+	const response = legacyResult({ ...checked, unknown: 30000 });
+	legacyCashReview.mockResolvedValue(response);
+	resolveLegacyCash.mockResolvedValueOnce(response);
+	cashBook.mockResolvedValue(emptyBook(30000));
+	await userEvent.click(within(confirmation).getByRole('button', { name: 'Подтвердить вычет' }));
+	expect(resolveLegacyCash).toHaveBeenCalledExactlyOnceWith({
+		point_id: 0,
+		revision: 'first',
+		exclude: true
+	});
+	expect(await screen.findByRole('button', { name: /На начало.*300\s₽/ })).toBeVisible();
+	expect(screen.queryByRole('button', reviewButton)).toBeNull();
+	await userEvent.click(screen.getByRole('button', { name: 'Начальный остаток' }));
+	await userEvent.click(await screen.findByRole('button', { name: 'Предоплаты из MyWork 2' }));
+	expect(await screen.findByText('Заказ № 230')).toBeVisible();
+	expect(screen.queryByRole('button', excludeButton)).toBeNull();
+	expect(screen.queryByRole('button', { name: 'Уже сверено' })).toBeNull();
+});
+
+it('при ручной поправке открывает «Не указан» в нужной кассе без автоматического вычета', async () => {
+	renderLegacy({ ...imported, can_exclude: false, unknown: 32000, after: 32000 });
+	await userEvent.click(await screen.findByRole('button', reviewButton));
+	expect(await screen.findByText('Заказ № 230')).toBeVisible();
+	expect(screen.queryByRole('button', excludeButton)).toBeNull();
+	await userEvent.click(screen.getByRole('button', { name: 'Сверить вручную' }));
+	const opening = within(await screen.findByRole('dialog', { name: 'Начальный остаток' }));
+	expect(opening.getByRole('combobox', { name: /Способ оплаты/ })).toHaveTextContent('Не указан');
+	expect(opening.getByRole('combobox', { name: /Точка/ })).toHaveTextContent('Без точки');
+	expect(opening.getByRole('textbox', { name: /Фактический остаток/ })).toHaveValue('');
+	expect(resolveLegacyCash).not.toHaveBeenCalled();
+});
+
+it('устаревшую сверку нельзя подтвердить повторно без нового расчёта', async () => {
+	renderLegacy(imported);
+	await userEvent.click(await screen.findByRole('button', reviewButton));
+	await userEvent.click(await screen.findByRole('button', { name: 'Уже сверено' }));
+	expect(resolveLegacyCash).not.toHaveBeenCalled();
+	resolveLegacyCash.mockRejectedValueOnce(new ApiError(409, 'conflict', 'Остаток изменился', null));
+	const send = { name: 'Подтвердить сверку' };
+	await userEvent.click(await screen.findByRole('button', send));
+	expect(await screen.findByRole('alert')).toHaveTextContent('Остаток изменился');
+	expect(screen.queryByRole('button', send)).toBeNull();
+	expect(screen.queryByRole('button', excludeButton)).toBeNull();
+	legacyCashReview.mockResolvedValue(legacyResult({ ...imported, revision: 'second' }));
+	await userEvent.click(screen.getByRole('button', { name: 'Обновить сверку' }));
+	await userEvent.click(await screen.findByRole('button', { name: 'Уже сверено' }));
+	resolveLegacyCash.mockResolvedValueOnce(legacyResult(checked));
+	legacyCashReview.mockResolvedValue(legacyResult(checked));
+	await userEvent.click(await screen.findByRole('button', send));
+	expect(resolveLegacyCash.mock.calls.map(([decision]) => decision)).toEqual([
+		{ point_id: 0, revision: 'first', exclude: false },
+		{ point_id: 0, revision: 'second', exclude: false }
+	]);
+	expect(screen.queryByRole('button', reviewButton)).toBeNull();
+});
+
+it('отмена платежа между страницами блокирует подтверждение смешанного списка', async () => {
+	renderLegacy(imported);
+	await userEvent.click(await screen.findByRole('button', reviewButton));
+	await screen.findByText('Заказ № 230');
+	legacyCashReview.mockResolvedValueOnce(legacyResult({ ...imported, revision: 'changed' }, 1));
+	await userEvent.click(screen.getByRole('button', { name: /^Показать ещё/ }));
+	expect(await screen.findByRole('alert')).toHaveTextContent(/изменил/);
+	expect(screen.queryByText('Заказ № 117')).toBeNull();
+	expect(screen.queryByRole('button', excludeButton)).toBeNull();
+});
+
+it('из сверки открывает заказ и даёт перейти к следующей загруженной предоплате', async () => {
+	renderLegacy(imported);
+	await userEvent.click(await screen.findByRole('button', reviewButton));
+	await userEvent.click(await screen.findByRole('button', { name: /^Показать ещё/ }));
+	await screen.findByText('Заказ № 117');
+	try {
+		await userEvent.click(screen.getByRole('button', { name: 'Заказ № 230' }));
+		expect(screen.queryByRole('dialog')).toBeNull();
+		expect(orderPanel.id).toBe(230);
+		await orderPanel.next(1);
+		expect(orderPanel.id).toBe(117);
+		expect(resolveLegacyCash).not.toHaveBeenCalled();
+	} finally {
+		orderPanel.reset();
+	}
+});
+
+it('второе рабочее место снимает открытое подтверждение, если точку уже сверили', async () => {
+	renderLegacy(imported);
+	await userEvent.click(await screen.findByRole('button', reviewButton));
+	await userEvent.click(await screen.findByRole('button', excludeButton));
+	await screen.findByRole('alertdialog');
+	legacyCashReview.mockResolvedValue(legacyResult(checked));
+	window.dispatchEvent(new Event('focus'));
+	expect(await screen.findByRole('alert')).toHaveTextContent(/изменил/);
+	expect(screen.queryByRole('alertdialog')).toBeNull();
+	await userEvent.click(screen.getByRole('button', { name: 'Обновить сверку' }));
+	expect(await screen.findByText('Заказ № 230')).toBeVisible();
+	expect(screen.queryByRole('button', excludeButton)).toBeNull();
+	expect(resolveLegacyCash).not.toHaveBeenCalled();
+});
+
+it('при потере управления кассой убирает и подтверждение, и список предоплат', async () => {
+	renderLegacy(imported);
+	await userEvent.click(await screen.findByRole('button', reviewButton));
+	await userEvent.click(await screen.findByRole('button', excludeButton));
+	await screen.findByRole('alertdialog');
+	legacyCashReview.mockRejectedValue(new ApiError(403, 'forbidden', 'Отказ в доступе', null));
+	window.dispatchEvent(new Event('focus'));
+	expect(await screen.findByRole('alert')).toHaveTextContent('Отказ в доступе');
+	expect(screen.queryByRole('alertdialog')).toBeNull();
+	expect(screen.queryByText('Заказ № 230')).toBeNull();
+	expect(resolveLegacyCash).not.toHaveBeenCalled();
+});

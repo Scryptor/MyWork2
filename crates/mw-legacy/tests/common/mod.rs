@@ -79,6 +79,7 @@ pub async fn fixture_dir_with(version: FixtureVersion, extra_orders: usize) -> T
 /// `attachments` и `backups` — рядом, внутри `data`.
 pub fn options(src: &Path, data: &Path, replace: bool) -> ImportOptions {
     ImportOptions {
+        include_prepayments_in_cash: None,
         source: src.to_path_buf(),
         attachments_dir: data.join("attachments"),
         backups_dir: data.join("backups"),

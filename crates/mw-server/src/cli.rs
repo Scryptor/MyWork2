@@ -1,6 +1,6 @@
 use crate::admin::{create_admin, read_password};
 use crate::config::{Config, DEFAULT_LISTEN, ServerError, validate_timezone};
-use crate::import::run_import_with_db;
+use crate::import::run_import_with_cash_choice;
 use crate::lock::{DataDirLock, LockError};
 use crate::paths::{os_data_dir, resolve_data_dir};
 use crate::server::{
@@ -86,6 +86,9 @@ pub enum Command {
         source: PathBuf,
         #[arg(long)]
         replace: bool,
+        /// Учесть предоплаты в кассе (true) или исключить их (false). Без выбора предложить сверку после переноса.
+        #[arg(long, action = clap::ArgAction::Set)]
+        include_prepayments_in_cash: Option<bool>,
     },
     /// Перенести подготовленную копию в новую базу PostgreSQL с проверкой файлов.
     TransferFromSqlite {
@@ -244,12 +247,23 @@ pub async fn run(cli: Cli) -> Result<(), ServerError> {
             println!("Администратор создан: {}", user.login);
             Ok(())
         }
-        Some(Command::ImportLegacy { source, replace }) => {
+        Some(Command::ImportLegacy {
+            source,
+            replace,
+            include_prepayments_in_cash,
+        }) => {
             // Сначала проверка старой папки: замок создаёт папку данных, а в старую папку ничего не пишется.
             crate::import::refuse_inside_source(&config, &source)?;
             let _lock = lock_data_dir(&config)?;
             let db = connect_and_migrate(&config, true).await?;
-            let result = run_import_with_db(&config, db.clone(), &source, replace).await;
+            let result = run_import_with_cash_choice(
+                &config,
+                db.clone(),
+                &source,
+                replace,
+                include_prepayments_in_cash,
+            )
+            .await;
             let _ = db.close().await;
             let outcome = match result {
                 Ok(outcome) => outcome,
@@ -683,13 +697,32 @@ mod tests {
         let cli = Cli::try_parse_from(["mw-server", "import-legacy", "/old", "--replace"]).unwrap();
         assert!(matches!(
             cli.command,
-            Some(Command::ImportLegacy { ref source, replace: true }) if source == std::path::Path::new("/old")
+            Some(Command::ImportLegacy { ref source, replace: true, .. }) if source == std::path::Path::new("/old")
         ));
         let cli = Cli::try_parse_from(["mw-server", "import-legacy", "/old"]).unwrap();
         assert!(matches!(
             cli.command,
-            Some(Command::ImportLegacy { replace: false, .. })
+            Some(Command::ImportLegacy {
+                replace: false,
+                include_prepayments_in_cash: None,
+                ..
+            })
         ));
+        for (value, expected) in [("true", true), ("false", false)] {
+            let cli = Cli::try_parse_from([
+                "mw-server",
+                "import-legacy",
+                "/old",
+                "--include-prepayments-in-cash",
+                value,
+            ])
+            .unwrap();
+            assert!(matches!(
+                cli.command,
+                Some(Command::ImportLegacy { include_prepayments_in_cash: Some(include), .. })
+                    if include == expected
+            ));
+        }
     }
 }
 

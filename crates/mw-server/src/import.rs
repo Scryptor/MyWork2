@@ -65,12 +65,23 @@ pub async fn run_import_with_db(
     source: &Path,
     replace: bool,
 ) -> Result<ImportOutcome, ServerError> {
+    run_import_with_cash_choice(config, db, source, replace, None).await
+}
+
+pub(crate) async fn run_import_with_cash_choice(
+    config: &Config,
+    db: DatabaseConnection,
+    source: &Path,
+    replace: bool,
+    include_prepayments_in_cash: Option<bool>,
+) -> Result<ImportOutcome, ServerError> {
     let input = archive::prepare(source).await?;
     let core = Core::open(db, Arc::new(SystemClock), &system_timezone(config))
         .await?
         .with_attachments_dir(config.data_dir.clone());
     let actor = Actor::unrestricted("Импорт MyWork 2");
     let options = ImportOptions {
+        include_prepayments_in_cash,
         source: input.folder,
         attachments_dir: config.data_dir.join("attachments"),
         backups_dir: mw_legacy::backups_dir(&config.data_dir),

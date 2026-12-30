@@ -365,6 +365,7 @@ async fn import_interrupted_before_placing_files_is_finished_at_start() {
             .unwrap()
             .with_attachments_dir(dir.clone());
         let options = ImportOptions {
+            include_prepayments_in_cash: None,
             source: src.path().to_path_buf(),
             attachments_dir: dir.join("attachments"),
             backups_dir: dir.join("backups"),

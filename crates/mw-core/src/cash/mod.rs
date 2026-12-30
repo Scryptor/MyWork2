@@ -1,4 +1,5 @@
 //! Журнал денег по точкам. Записи неизменяемы, исправления идут отдельными строками.
+mod legacy;
 mod payments;
 mod read;
 mod refunds;
@@ -8,6 +9,7 @@ mod types;
 mod warranty;
 mod write;
 
+pub(crate) use legacy::import_cash_choice;
 pub(crate) use payments::{cancel_payment, check_replayed_point, record_payment};
 pub use types::*;
 pub(crate) use write::{check_amount, text as checked_text};

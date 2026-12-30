@@ -48,6 +48,8 @@ async fn check_folder_counts_match_the_import() -> Res {
         let before = hash_tree(src.path());
         let c = check_folder(src.path(), &data, false).await;
         assert!(c.ok && c.problem.is_none(), "{c:?}");
+        assert_eq!(c.prepayments, mw_domain::money::Money::from_rubles(500));
+        assert_eq!(c.currency_symbol.as_deref(), Some("руб."));
         assert_eq!(c.schema_version.as_deref(), Some("колонок в заказах — 32"));
         assert_eq!(
             hash_tree(src.path()),

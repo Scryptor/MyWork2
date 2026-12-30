@@ -3,7 +3,7 @@
   "info": {
     "title": "MyWork 3 API",
     "description": "HTTP API учёта сервисного центра MyWork 3.\n\n**Вход.** `POST /api/v1/auth/login` выдаёт токен; дальше он передаётся в заголовке `Authorization: Bearer <токен>`. При прямом локальном подключении без прокси, если в базе нет пользователей, которые могут войти (учётная запись активна, вход разрешён — `can_sign_in` — и задан пароль), вход не нужен (режим без входа): запросы без токена выполняются с полными правами. Узнать это можно по `GET /api/v1/server-info` (`auth_required`).\n\n**Диагностика.** Сервер возвращает `X-MW-Request-Id` из запроса (32 шестнадцатеричные цифры в нижнем регистре) или создаёт номер сам при отсутствии или ошибке формата. В `X-MW-Support-Scope` передаётся номер базы того же формата. Ни один из этих номеров не даёт прав доступа. Заголовок `X-MW-Support-Error: 1` указывает на сбой внутри успешного ответа, например при печати запасным шаблоном.\n\n**Форматы.** Поля JSON — `snake_case`. Деньги — целое число копеек. Даты и время — местное время предприятия без смещения, `YYYY-MM-DDTHH:MM:SS` (в схемах `local-date-time`, смещения в них нет).\n\n**Правки.** В теле `PATCH` непереданное поле не меняется; `null` очищает только те поля, которые бывают пустыми; `null` у остальных полей и неизвестные поля — ошибка 400.\n\n**Версия записи.** Изменение заказов, клиентов, позиций склада, предложений, пользователей и ролей принимает параметр `version` — версию записи, которую видел клиент; устаревшая даёт 409 с `current_version`. 409 без `current_version` — запись нельзя удалить, пока ею пользуются (например, роль с пользователями); причина — в `message`. Списание запчасти в заказ и её возврат (`/orders/{id}/parts`) версию заказа не меняют, а версию позиции склада — меняют.\n\n**Тело запроса.** Каждый изменяющий запрос (POST, PUT, PATCH, DELETE) должен нести `Content-Type: application/json`, даже без тела (выход, выдача, удаление), иначе ответ 415. Исключение — загрузка вложений (`POST /orders/{id}/attachments`, `POST /clients/{id}/attachments`, `POST /intake-drafts/{key}/attachments`, `POST /stock/{id}/photos`, `POST /mobile/photos`): тело — байты файла, `Content-Type: application/octet-stream`, не больше 25 МБ; и загрузка логотипа (`PUT /settings/logo`): тело — байты картинки, `Content-Type: application/octet-stream`, не больше 5 МБ.\nВ папку заказа (`POST /orders/{id}/files`) оригиналы передаются потоком как `application/octet-stream` без ограничения в 25 МБ.\nВходящие диагностики (`POST /diagnostics/import`) принимают один файл .mwdiag как `application/octet-stream` до 64 МиБ. Для просмотра и принятия нужно право `orders_edit`, для переноса дополнительно `orders_delete`.\nДля чтения прайса (`POST /stock/load/read`) передавайте байты без имени файла, `Content-Type: application/octet-stream`, до 8 МиБ. Обычный JSON ограничен 1 МиБ, для проверки всего списка (`POST /stock/load/preview`) разрешено до 16 МиБ JSON. Запись (`POST /stock/load/apply`) принимает до 500 строк и 1 МиБ за запрос.\n\n**Этикетки.** Изображения (`POST /labels/images`) и фото проб (`POST /labels/measure`) принимаются как `application/octet-stream` до 10 МиБ.\nМаршруты `/labels/executor/` предназначены для привязанного приложения. Оно использует отдельный ключ в заголовке `Authorization: Label <ключ>`.\n\n**Ошибки.** Любая ошибка — JSON `ErrorBody` с полями `code`, `message` (по-русски), `fields`, `current_version`, `permission`, `retry_after_secs`, `diagnostics` (ошибки своего Typst-кода шаблона со строкой и знаком; у остальных ошибок пусто). Коды: `bad_request` (400, 405, 413 — превышен предел тела запроса, 415), `unauthenticated` и `invalid_credentials` (401), `forbidden` (403), `not_found` (404), `conflict` (409), `validation` (422), `too_many_attempts` (429), `unavailable` и `timeout` (503), `internal` (500).",
-    "version": "3.1.0"
+    "version": "3.1.1"
   },
   "paths": {
     "/api/v1/about": {
@@ -1416,6 +1416,120 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/CashPosted"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/cash/legacy-review": {
+      "get": {
+        "tags": [
+          "Касса"
+        ],
+        "summary": "Предоплаты из MyWork 2 и остатки по точкам для сверки (cash_view и cash_manage).",
+        "operationId": "legacy_review",
+        "parameters": [
+          {
+            "name": "point_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "maximum": 500,
+              "minimum": 1
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "maximum": 9223372036854775807,
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Состояние сверки и страница заказов",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LegacyCashReview"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "Касса"
+        ],
+        "summary": "Подтвердить остаток или исключить предоплаты по одной точке (cash_view и cash_manage).",
+        "operationId": "resolve_legacy",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LegacyCashDecision"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Состояние после сверки",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LegacyCashReview"
                 }
               }
             }
@@ -17292,6 +17406,7 @@
           "transfer",
           "reverse",
           "opening",
+          "legacy_adjustment",
           "refund",
           "shift_open",
           "shift_close"
@@ -21322,6 +21437,8 @@
           "problem",
           "schema_version",
           "orders",
+          "prepayments",
+          "currency_symbol",
           "clients",
           "files",
           "files_bytes",
@@ -21341,6 +21458,13 @@
             "format": "int64",
             "description": "Клиентов будет перенесено (с восстановленными из заказов).",
             "minimum": 0
+          },
+          "currency_symbol": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Знак валюты в старой базе, если она его задаёт."
           },
           "files": {
             "type": "integer",
@@ -21363,6 +21487,10 @@
             "format": "int64",
             "description": "Заказов будет перенесено.",
             "minimum": 0
+          },
+          "prepayments": {
+            "$ref": "#/components/schemas/Money",
+            "description": "Предоплаты по неудалённым заказам, которые попадут в кассу."
           },
           "problem": {
             "type": [
@@ -23184,6 +23312,160 @@
           "ambiguous"
         ]
       },
+      "LegacyCashDecision": {
+        "type": "object",
+        "required": [
+          "point_id",
+          "revision",
+          "exclude"
+        ],
+        "properties": {
+          "exclude": {
+            "type": "boolean",
+            "description": "false сохраняет остаток, true записывает корректировку."
+          },
+          "point_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "revision": {
+            "type": "string",
+            "description": "Версия расчёта, которую проверил сотрудник."
+          }
+        },
+        "additionalProperties": false
+      },
+      "LegacyCashItem": {
+        "type": "object",
+        "required": [
+          "order_id",
+          "day",
+          "amount",
+          "point_id"
+        ],
+        "properties": {
+          "amount": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "day": {
+            "type": "string",
+            "format": "date"
+          },
+          "order_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "point_id": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "LegacyCashPoint": {
+        "type": "object",
+        "required": [
+          "point_id",
+          "point",
+          "amount",
+          "unknown",
+          "after",
+          "count",
+          "pending",
+          "can_exclude",
+          "reviewed",
+          "revision"
+        ],
+        "properties": {
+          "after": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "amount": {
+            "$ref": "#/components/schemas/Money",
+            "description": "Сумма действующих предоплат по перенесённым заказам."
+          },
+          "can_exclude": {
+            "type": "boolean"
+          },
+          "count": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "pending": {
+            "type": "boolean"
+          },
+          "point": {
+            "type": "string"
+          },
+          "point_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "reviewed": {
+            "type": "boolean"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "unknown": {
+            "$ref": "#/components/schemas/Money",
+            "description": "Остаток без способа оплаты до и после предлагаемой корректировки."
+          }
+        }
+      },
+      "LegacyCashReview": {
+        "type": "object",
+        "required": [
+          "import_id",
+          "imported_at",
+          "day",
+          "points",
+          "total",
+          "items"
+        ],
+        "properties": {
+          "day": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "Дата корректировки для перенесённых предоплат."
+          },
+          "import_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "imported_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "local-date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?$"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LegacyCashItem"
+            }
+          },
+          "points": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LegacyCashPoint"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
       "LegacyImportCheck": {
         "type": "object",
         "description": "Проверка папки MyWork 2 перед переносом.",
@@ -23260,6 +23542,10 @@
           "replace"
         ],
         "properties": {
+          "include_prepayments_in_cash": {
+            "type": "boolean",
+            "description": "Учитывать предоплаты в кассе. Если решение не передано, сверку предложат после импорта."
+          },
           "path": {
             "type": "string",
             "description": "Полный путь к папке MyWork 2 (или к файлу `baza.sqlite` в ней) на компьютере сервера."
@@ -27365,6 +27651,7 @@
         "required": [
           "cash_ledger",
           "cash_opening",
+          "legacy_cash_review",
           "status_visibility",
           "serial_kind",
           "stock_operations",
@@ -27407,6 +27694,10 @@
           "has_users": {
             "type": "boolean",
             "description": "Есть ли в базе активные пользователи."
+          },
+          "legacy_cash_review": {
+            "type": "boolean",
+            "description": "Сверка предоплат после переноса из MyWork 2 и выбор их учёта при импорте."
           },
           "serial_kind": {
             "type": "boolean",

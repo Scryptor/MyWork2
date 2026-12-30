@@ -72,6 +72,86 @@ async fn wait_finished(t: &TestApi, token: &mut Option<String>) -> Value {
 }
 
 #[tokio::test]
+async fn import_cash_choice_requires_both_cash_permissions_before_start() {
+    for t in backup_apis(Listen::Loopback).await {
+        let src = fixture(0).await;
+        let body = json!({ "path": path_of(&src), "replace": true });
+        use Permission::{CashView, SettingsManage, UsersManage};
+        let importer = t
+            .token_with("importer", &[SettingsManage, UsersManage])
+            .await;
+        let viewer = t
+            .token_with("viewer", &[SettingsManage, UsersManage, CashView])
+            .await;
+        for (token, missing) in [(&importer, "cash_view"), (&viewer, "cash_manage")] {
+            let check = t
+                .send(Method::POST, CHECK, Some(token), Some(body.clone()))
+                .await;
+            assert_eq!(check.status, 200, "{}", check.body);
+            assert_eq!(check.body["ok"], t.label == "sqlite", "{}", check.body);
+            assert_eq!(check.body["prepayments"], 0, "{}", check.body);
+            for include in [false, true] {
+                let mut request = body.clone();
+                request["include_prepayments_in_cash"] = json!(include);
+                let result = t
+                    .send(Method::POST, START, Some(token), Some(request))
+                    .await;
+                assert_eq!(result.status, 403, "{}", result.body);
+                assert_eq!(result.body["permission"], missing);
+                assert_eq!(t.get(CURRENT, Some(token)).await.body, Value::Null);
+            }
+        }
+        assert_eq!(t.core.import_target_state().await.unwrap().orders, 0);
+        if t.label == "sqlite" {
+            // В непустую базу импорт из интерфейса разрешён только с заменой в SQLite.
+            let started = t
+                .send(Method::POST, START, Some(&importer), Some(body))
+                .await;
+            assert_eq!(started.status, 202, "{}", started.body);
+            drop(t.core.hold_api_access().await);
+            let job = wait_finished(&t, &mut None).await;
+            assert!(job["error"].is_null(), "{job}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn import_cash_choice_keeps_order_prepayment() {
+    for (include, closing, pending) in [
+        (Some(false), 0, false),
+        (Some(true), 50_000, false),
+        (None, 50_000, true),
+    ] {
+        for t in apis(Listen::Loopback).await {
+            let src = fixture(0).await;
+            let mut body = json!({ "path": path_of(&src), "replace": false });
+            if let Some(include) = include {
+                body["include_prepayments_in_cash"] = json!(include);
+            }
+            let started = t.send(Method::POST, START, None, Some(body)).await;
+            assert_eq!(started.status, 202, "{}: {}", t.label, started.body);
+            let mut token = None;
+            let job = wait_finished(&t, &mut token).await;
+            assert!(job["error"].is_null(), "{}: {job}", t.label);
+            let token = match token {
+                Some(token) => token,
+                None => login_imported_admin(&t).await,
+            };
+            let cash = t.get("/api/v1/cash", Some(&token)).await;
+            assert_eq!(cash.body["totals"]["closing"], closing, "{}", cash.body);
+            let review = t.get("/api/v1/cash/legacy-review", Some(&token)).await;
+            assert_eq!(
+                review.body["points"][0]["pending"], pending,
+                "{}",
+                review.body
+            );
+            let order = t.get("/api/v1/orders/2", Some(&token)).await;
+            assert_eq!(order.body["prepayment"], 50_000, "{}", order.body);
+        }
+    }
+}
+
+#[tokio::test]
 async fn only_import_managers_see_the_exact_interrupted_report() {
     for mut t in apis(Listen::Loopback).await {
         let config = mw_api::ApiConfig::for_listen_addr(([127, 0, 0, 1], 8080).into());
@@ -124,6 +204,7 @@ async fn import_runs_in_the_background_and_its_report_is_listed() {
             )
             .await;
         assert_eq!(check.status, 200, "{}: {}", t.label, check.body);
+        assert_eq!(check.body["prepayments"], 50_000, "{}", check.body);
         assert_eq!(
             (
                 &check.body["ok"],
@@ -675,6 +756,7 @@ async fn stock_of_a_past_import_is_migrated_once() {
         let src = fixture(0).await;
         let data = t.core.data_dir_path().unwrap().to_path_buf();
         let options = mw_legacy::ImportOptions {
+            include_prepayments_in_cash: None,
             source: src.path().to_path_buf(),
             attachments_dir: data.join("attachments"),
             backups_dir: mw_legacy::backups_dir(&data),

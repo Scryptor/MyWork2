@@ -25,6 +25,8 @@ const found = (over: Partial<FolderCheck> = {}): FolderCheck => ({
 	problem: null,
 	schema_version: 'колонок в заказах — 32',
 	orders: 11,
+	prepayments: 50000,
+	currency_symbol: 'руб.',
 	clients: 9,
 	files: 6,
 	files_bytes: 45,
@@ -38,6 +40,7 @@ const notEmpty = (replace_required: boolean): FolderCheck =>
 		problem: 'В базе MyWork 3 уже есть данные (пользователи: 1). Перенести можно только с заменой',
 		schema_version: null,
 		orders: 0,
+		prepayments: 0,
 		clients: 0,
 		files: 0,
 		files_bytes: 0,
@@ -56,6 +59,43 @@ async function check() {
 }
 
 describe('ImportWizard on a base that already has users', () => {
+	it.each([
+		['Начать кассу без предоплат', false],
+		['Учесть предоплаты в кассе', true]
+	] as const)('новый сервер требует выбора «%s» для проверенной папки', async (label, include) => {
+		api.checkLegacyFolder.mockResolvedValue(found());
+		render(ImportWizard, { legacyCashReviewSupported: true });
+		await check();
+		const start = () => screen.getByRole('button', { name: 'Перенести' });
+		const option = () => screen.getByRole('radio', { name: label });
+		expect(screen.getByRole('radiogroup')).toHaveAccessibleName(
+			/Предоплаты из MyWork 2.*500\sруб\./
+		);
+		expect(start()).toBeDisabled();
+		await userEvent.click(option());
+		expect(start()).toBeEnabled();
+		await userEvent.type(screen.getByRole('textbox', { name: /Путь к папке MyWork 2/ }), '-новая');
+		await userEvent.click(screen.getByRole('button', { name: 'Проверить' }));
+		expect(option()).not.toBeChecked();
+		expect(start()).toBeDisabled();
+		await userEvent.click(option());
+		await userEvent.click(start());
+		expect(api.startLegacyImport).toHaveBeenCalledWith({
+			path: `${PATH}-новая`,
+			replace: false,
+			include_prepayments_in_cash: include
+		});
+	});
+
+	it('не требует сверки, если по заказам нет предоплат', async () => {
+		api.checkLegacyFolder.mockResolvedValue(found({ prepayments: 0 }));
+		render(ImportWizard, { legacyCashReviewSupported: true });
+		await check();
+		expect(screen.queryByRole('radiogroup')).toBeNull();
+		await userEvent.click(screen.getByRole('button', { name: 'Перенести' }));
+		expect(api.startLegacyImport).toHaveBeenCalledWith({ path: PATH, replace: false });
+	});
+
 	it('после обрыва до записи в базу не открывает чужой отчёт', async () => {
 		render(ImportWizard, {
 			resume: { stage: 'copying', percent: 31, import_id: null, error: null }
@@ -181,6 +221,7 @@ describe('ImportWizard on a base that already has users', () => {
 		api.checkLegacyFolder.mockResolvedValueOnce(found());
 		render(ImportWizard, {});
 		await check();
+		expect(screen.queryByRole('radiogroup')).toBeNull();
 		await userEvent.click(await screen.findByRole('button', { name: 'Перенести' }));
 		expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
 		expect(api.startLegacyImport).toHaveBeenCalledWith({ path: PATH, replace: false });
