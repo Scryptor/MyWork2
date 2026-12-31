@@ -338,6 +338,7 @@
 									{#if pane === 'quick' && quick}
 										<div class="lbl-spread">
 											<QuickPrint
+												system={workplace.selected?.system}
 												catalog={data}
 												spec={quick}
 												{images}

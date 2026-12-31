@@ -30,6 +30,9 @@ if (typeof window !== 'undefined')
 		if (!e.key || e.key.startsWith('mw.labels.')) revision++;
 	});
 
+export const readyForAutomatic = (p: LabelPrinter) =>
+	p.paired && p.online && !p.pending && !p.paused;
+
 export function rememberRoute(
 	account: LabelAccount,
 	printer: LabelPrinter | null,
@@ -41,7 +44,7 @@ export function rememberRoute(
 			JSON.stringify({
 				id: printer.id,
 				version: printer.version,
-				automatic: automatic && isTauri()
+				automatic: automatic && isTauri() && readyForAutomatic(printer)
 			})
 		);
 		writeStorage(lastKey(account.user), account.scope);
@@ -119,7 +122,7 @@ export async function automaticSticker(plan: ThermalPlan, id: number, copies: nu
 	if (!same()) throw new Error('Сотрудник сменился');
 	const { available } = await availablePrinters();
 	const printer = available.find((p) => p.id === plan.id);
-	if (!printer || !printer.online || printer.paused || printer.pending)
+	if (!printer || !readyForAutomatic(printer))
 		throw new Error(printer?.status || 'Выбранный термопринтер недоступен');
 	if (printer.version !== plan.version)
 		throw new Error('Принтер или рулон изменился. Подтвердите автопечать заново.');

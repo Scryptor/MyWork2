@@ -27,6 +27,10 @@ async fn paired(c: &Core, a: &Actor, shared: bool) -> (LabelPrinter, String) {
     c.enable_labels(a, true).await.unwrap();
     let mut e = printer(true);
     e.shared = shared;
+    pair_configured(c, a, e).await
+}
+
+async fn pair_configured(c: &Core, a: &Actor, e: LabelPrinterEdit) -> (LabelPrinter, String) {
     let p = c.save_label_printer(a, e).await.unwrap();
     let ticket = c
         .label_pair_ticket(
@@ -35,13 +39,18 @@ async fn paired(c: &Core, a: &Actor, shared: bool) -> (LabelPrinter, String) {
                 id: p.id,
                 version: p.version,
             },
+            p.system,
         )
         .await
         .unwrap();
     let key = secret();
-    c.pair_label_executor(&ticket, &secret(), &key)
+    let attached = c
+        .pair_label_executor(&ticket, &secret(), &key)
         .await
         .unwrap();
+    if p.system {
+        assert_eq!(attached.version, p.version + 1);
+    }
     assert!(
         c.pair_label_executor(&ticket, &secret(), &key)
             .await
@@ -79,6 +88,196 @@ fn submission(preview: &LabelPreview) -> LabelSubmission {
         request_key: random_id(),
         token: preview.token.clone(),
         proof: None,
+    }
+}
+
+#[tokio::test]
+async fn label_system_printer_uses_its_own_queue_and_never_claims_physical_completion() {
+    for t in cores().await {
+        let c = t.core;
+        let a = admin();
+        let mut edit = printer(false);
+        edit.system = true;
+        edit.shared = true;
+        edit.profile.dpi = 203;
+        let (p, key) = pair_configured(&c, &a, edit).await;
+        assert!(!p.pending);
+        assert_eq!(p.profile.dpi, 203);
+        let id = VersionedId {
+            id: p.id,
+            version: p.version,
+        };
+        let service = |action| LabelServiceRequest {
+            printer: id.clone(),
+            action,
+        };
+        let mut roll = p.profile.clone();
+        roll.dpi = 600;
+        for action in [
+            LabelService::Read,
+            LabelService::Feed,
+            LabelService::Setting {
+                key: Setting::Darkness,
+                value: 8,
+            },
+            LabelService::Apply {
+                profile: roll.clone(),
+                sense: true,
+            },
+        ] {
+            assert!(matches!(
+                c.label_service_ticket(&a, service(action)).await,
+                Err(CoreError::InUse(reason)) if reason.contains("драйвер")
+            ));
+        }
+        assert_eq!(c.label_printers(&a).await.unwrap()[0].profile, p.profile);
+        let update = service(LabelService::Apply {
+            profile: roll.clone(),
+            sense: false,
+        });
+        let ticket = c.label_service_ticket(&a, update).await.unwrap();
+        let work = c.begin_label_service(&key, &ticket).await.unwrap();
+        assert!(!work.sense && !work.configure);
+        let p = c
+            .finish_label_service(&key, &work.nonce, true)
+            .await
+            .unwrap();
+        assert_eq!(p.profile, roll);
+        let v = c.preview_label(&a, request(&p)).await.unwrap();
+        let input = submission(&v);
+        let job = c.submit_label(&a, input.clone()).await.unwrap();
+        // Подтверждение уже применённого рулона не должно сбрасывать очередь.
+        let unchanged = LabelServiceRequest {
+            printer: VersionedId {
+                id: p.id,
+                version: p.version,
+            },
+            action: LabelService::Apply {
+                profile: p.profile.clone(),
+                sense: false,
+            },
+        };
+        let ticket = c.label_service_ticket(&a, unchanged).await.unwrap();
+        let update = c.begin_label_service(&key, &ticket).await.unwrap();
+        let same = c
+            .finish_label_service(&key, &update.nonce, true)
+            .await
+            .unwrap();
+        assert_eq!(same.version, p.version);
+        let (_, other) = paired(&c, &a, true).await;
+        assert!(c.reserve_label_job(&other).await.unwrap().is_none());
+        let work = c.reserve_label_job(&key).await.unwrap().unwrap();
+        c.start_label_job(&key, &work.claim).await.unwrap();
+        let done = c
+            .finish_label_job(&key, &work.claim, LabelOutcome::Complete)
+            .await
+            .unwrap();
+        assert_eq!(done.id, job.id);
+        assert_eq!(done.status, "spooled");
+        assert!(done.reason.contains("очередь печати"));
+        assert_eq!(
+            done.printer_name,
+            format!("Драйвер №{} · Приёмка · Стойка", p.id)
+        );
+        assert_eq!(c.submit_label(&a, input).await.unwrap().status, "spooled");
+        assert!(c.reserve_label_job(&key).await.unwrap().is_none());
+
+        let next = c.preview_label(&a, request(&p)).await.unwrap();
+        let queued = c.submit_label(&a, submission(&next)).await.unwrap();
+        let ready_to_send = c.preview_label(&a, request(&p)).await.unwrap();
+        let missing = c
+            .label_heartbeat(&key, LabelDeviceState::Error)
+            .await
+            .unwrap();
+        assert!(!missing.online && missing.status.contains("очередь"));
+        assert!(matches!(
+            c.submit_label(&a, submission(&ready_to_send)).await,
+            Err(CoreError::InUse(reason)) if reason == missing.status
+        ));
+        let returned = c
+            .label_heartbeat(&key, LabelDeviceState::Ready)
+            .await
+            .unwrap();
+        assert_eq!(returned.version, p.version + 1);
+        assert!(matches!(
+            c.submit_label(&a, submission(&ready_to_send)).await,
+            Err(CoreError::InUse(reason)) if reason.contains("предпросмотр")
+        ));
+        assert!(c.reserve_label_job(&key).await.unwrap().is_none());
+        assert!(c.reserve_label_job(&other).await.unwrap().is_none());
+        let history = c.label_history(&a).await.unwrap();
+        assert_eq!(history.len(), 2);
+        assert_eq!(history[0].id, queued.id);
+        assert_eq!(history[0].status, "cancelled");
+    }
+}
+
+#[tokio::test]
+async fn system_printer_blocks_shifted_ink_outside_the_driver_page() {
+    for t in cores().await {
+        let c = t.core;
+        let a = admin();
+        let mut edit = printer(false);
+        edit.system = true;
+        edit.shared = true;
+        edit.profile.x_shift = 60;
+        let (p, key) = pair_configured(&c, &a, edit).await;
+        let mut r = request(&p);
+        r.source = LabelSource::Form {
+            spec: LabelSpec::new(
+                "editor",
+                json!({
+                    "layout":{"width":58,"height":40,"layers":[{"kind":"rect","x":51,"y":8,"w":5,"h":4,"filled":true}]}
+                }),
+            ),
+        };
+        let v = c.preview_label(&a, r.clone()).await.unwrap();
+        assert!(
+            v.blockers.iter().any(|x| x.contains("правый край")),
+            "{:?}",
+            v.blockers
+        );
+        assert!(c.submit_label(&a, submission(&v)).await.is_err());
+        assert!(c.reserve_label_job(&key).await.unwrap().is_none());
+        assert!(c.label_history(&a).await.unwrap().is_empty());
+        r.printer = None;
+        assert!(c.preview_label(&a, r).await.unwrap().blockers.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn system_printer_preflight_and_delivery_failures_need_different_actions() {
+    for t in cores().await {
+        let c = t.core;
+        let a = admin();
+        let mut edit = printer(false);
+        edit.shared = true;
+        edit.system = true;
+        let (p, key) = pair_configured(&c, &a, edit).await;
+        let v = c.preview_label(&a, request(&p)).await.unwrap();
+        let job = c.submit_label(&a, submission(&v)).await.unwrap();
+        let work = c.reserve_label_job(&key).await.unwrap().unwrap();
+        let held = c
+            .finish_label_job(&key, &work.claim, LabelOutcome::MediaMismatch)
+            .await
+            .unwrap();
+        assert_eq!(held.status, "blocked");
+        assert!(held.reason.contains("размер") && held.reason.contains("драйвер"));
+        assert!(!c.label_printers(&a).await.unwrap()[0].paused);
+        assert!(c.reserve_label_job(&key).await.unwrap().is_none());
+        c.resume_label_job(&a, job.id, None).await.unwrap();
+        let work = c.reserve_label_job(&key).await.unwrap().unwrap();
+        c.start_label_job(&key, &work.claim).await.unwrap();
+        let failed = c
+            .finish_label_job(&key, &work.claim, LabelOutcome::Unknown)
+            .await
+            .unwrap();
+        assert_eq!(failed.status, "unknown");
+        assert!(failed.reason.contains("очередь") && failed.reason.contains("ленту"));
+        let paused = c.label_printers(&a).await.unwrap().remove(0);
+        assert!(paused.paused);
+        assert_eq!(paused.status, failed.reason);
+        assert!(c.reserve_label_job(&key).await.unwrap().is_none());
     }
 }
 
@@ -598,6 +797,20 @@ async fn label_queue_waiting_expires_even_if_heartbeat_returns_before_sweep() {
             .unwrap();
         assert!(c.reserve_label_job(&key).await.unwrap().is_none());
         assert_eq!(c.label_history(&a).await.unwrap()[0].status, "cancelled");
+
+        // После начала передачи ответ на первый же опрос должен показывать остановку.
+        let v = c.preview_label(&a, request(&p)).await.unwrap();
+        c.submit_label(&a, submission(&v)).await.unwrap();
+        let claim = c.reserve_label_job(&key).await.unwrap().unwrap().claim;
+        c.start_label_job(&key, &claim).await.unwrap();
+        t.clock.advance(Duration::seconds(26));
+        let status = c
+            .label_heartbeat(&key, LabelDeviceState::Ready)
+            .await
+            .unwrap();
+        assert!(status.paused);
+        assert_eq!(c.label_history(&a).await.unwrap()[0].status, "unknown");
+        assert!(c.reserve_label_job(&key).await.unwrap().is_none());
     }
 }
 

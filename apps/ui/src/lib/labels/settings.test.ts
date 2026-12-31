@@ -50,6 +50,8 @@ it('настольный переключатель запоминает сог�
 	const printer = {
 		id: 2,
 		shared: true,
+		paired: true,
+		online: true,
 		version: 1,
 		status: 'Готов',
 		name: 'Печать',
@@ -57,13 +59,24 @@ it('настольный переключатель запоминает сог�
 		profile: { width_mm: 58, height_mm: 40 }
 	} as LabelPrinter;
 	vi.spyOn(api, 'labelState').mockResolvedValue({ enabled: true, scope: account.scope });
-	const list = vi.spyOn(api, 'labelPrinters').mockResolvedValue([printer]);
+	const list = vi
+		.spyOn(api, 'labelPrinters')
+		.mockResolvedValueOnce([
+			{ ...printer, system: true, paired: false, online: false, status: 'Требуется подключение' }
+		])
+		.mockResolvedValue([printer]);
 	app.set(data);
 	await app.refreshLabels();
 	rememberRoute(account, printer, false);
 	render(LabelSettings);
 	const toggle = { name: 'Автопечать наклейки при приёме' };
-	const consent = await screen.findByRole('switch', toggle);
+	const pending = await screen.findByRole('switch', toggle);
+	expect(pending).toBeDisabled();
+	await fireEvent.click(pending);
+	expect(preferredThermal()?.automatic).toBe(false);
+	await fireEvent.click(screen.getByRole('button', { name: 'Обновить принтеры' }));
+	await waitFor(() => expect(screen.getByRole('switch', toggle)).toBeEnabled());
+	const consent = screen.getByRole('switch', toggle);
 	expect(consent).not.toBeChecked();
 	await fireEvent.click(consent);
 	expect(consent).toBeChecked();

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import RollPicker from './RollPicker.svelte';
+	import SystemRoll from './SystemRoll.svelte';
 	import { modes, rollTitle, mediumName, profileName, pitch, newRoll } from './rolls.js';
 	import { formatMm } from '#lib/print/settings.svelte.js';
 	import { untrack } from 'svelte';
@@ -18,6 +19,8 @@
 	import { failure } from './printers.svelte.js';
 	let {
 		initial,
+		system = false,
+		direct = false,
 		original,
 		profiles,
 		onapply,
@@ -25,6 +28,8 @@
 		busy = false
 	}: {
 		initial: LabelProfile;
+		system?: boolean;
+		direct?: boolean;
 		original?: LabelRoll;
 		profiles: LabelProfile[];
 		onapply?: (p: LabelProfile, sense: boolean) => void;
@@ -32,6 +37,8 @@
 		busy?: boolean;
 	} = $props();
 	const current = sessionGuard();
+	let driverRoll = $state<SystemRoll>();
+	const driverProfile = $derived(driverRoll?.profile());
 	let profile = $state<LabelProfile>(
 		untrack(() => ({
 			...initial,
@@ -111,7 +118,8 @@
 		profile = { ...p, id: profile.id, name: name || suggested };
 	}
 	const valid = $derived(
-		!!profile.name.trim() &&
+		(!direct || profile.dpi === 300) &&
+			!!profile.name.trim() &&
 			fields.every(([k]) => Number.isFinite(profile[k])) &&
 			Math.abs(profile.q_length - profile.height_mm) <= 1 &&
 			optional.every(([k]) => profile[k] === null || Number.isFinite(profile[k]))
@@ -122,7 +130,12 @@
 		fill(profiles[i]!);
 	}
 	async function submit() {
-		if (!current() || busy || saving || !valid) return;
+		if (!current() || busy || saving) return;
+		if (system) {
+			if (driverProfile) onapply?.(driverProfile, false);
+			return;
+		}
+		if (!valid) return;
 		const snapshot = $state.snapshot(profile);
 		if (onapply) {
 			onapply(snapshot, !!profile.q_gap && sense);
@@ -152,99 +165,113 @@
 		void submit();
 	}}
 >
-	<div class="lbl-row">
-		<RollPicker
-			initial={profile}
-			setup
-			disabled={busy || saving}
-			onpick={(p) => {
-				base = null;
-				fill(p);
-			}}
-		/>
-		{#if Number.isFinite(pitch(profile))}
-			<span class="lbl-muted">Шаг подачи {formatMm(pitch(profile))} мм</span>
-		{/if}
-	</div>
-	<div class="lbl-grid">
-		<Select
-			label="Взять параметры из профиля"
-			placeholder="Выберите рулон"
-			items={profiles.map((p, value) => ({ value, label: rollTitle(p) }))}
-			bind:value={() => base, copy}
-		/>
-		<TextInput label="Название рулона" maxlength={120} bind:value={profile.name} />
-		<Select
-			label="Режим"
-			items={modes}
-			bind:value={
-				() => profile.mode,
-				(v) => {
-					if (v) {
-						profile.mode = v;
-						resetGeometry();
-					}
-				}
-			}
-		/>
-		<Select
-			label="Разрешение"
-			items={[203, 300, 600].map((value) => ({ value, label: value + ' dpi' }))}
-			bind:value={
-				() => profile.dpi,
-				(v) => {
-					if (v) {
-						profile.dpi = v;
-						resetGeometry();
-					}
-				}
-			}
-		/>
-	</div>
-	{#key profileRevision}
-		<div class="lbl-grid">
-			{#each fields as [k, label, min, max, integer] (controlsGeometry(k) ? k : k + geometryRevision)}
-				<NumberField
-					{label}
-					{min}
-					{max}
-					{integer}
-					value={profile[k]}
-					onchange={(v) => change(k, v)}
-				/>
-			{/each}
-			{#each optional as [k, label, min, max] (k)}
-				<NumberField
-					optional
-					{label}
-					{min}
-					{max}
-					integer
-					value={profile[k]}
-					hint="Пусто — как на принтере"
-					onchange={(v) => (profile[k] = v)}
-					oninvalid={(bad) => {
-						if (bad) profile[k] = NaN;
-					}}
-				/>
-			{/each}
+	{#if system}
+		<SystemRoll bind:this={driverRoll} {initial} {profiles} disabled={busy} />
+	{:else}
+		<div class="lbl-row">
+			<RollPicker
+				initial={profile}
+				setup
+				disabled={busy || saving}
+				onpick={(p) => {
+					base = null;
+					fill(p);
+				}}
+			/>
+			{#if Number.isFinite(pitch(profile))}
+				<span class="lbl-muted">Шаг подачи {formatMm(pitch(profile))} мм</span>
+			{/if}
 		</div>
-	{/key}
-	{#if Math.abs(profile.q_length - profile.height_mm) > 1}<div class="lbl-error">
-			Длина в команде должна отличаться от высоты не более чем на 1 мм.
-		</div>{/if}
-	<Textarea label="Примечание" bind:value={profile.notes} maxlength={1000} />
-	{#if profile.calibrated}<div class="lbl-muted">{profile.calibrated}</div>{/if}
-	{#if onapply && profile.q_gap > 0}
-		<Checkbox
-			label="Повторно настроить датчик зазора"
-			hint="При смене длины, зазора или режима MyWork сам добавит настройку датчика."
-			bind:checked={sense}
-		/>
+		<div class="lbl-grid">
+			<Select
+				label="Взять параметры из профиля"
+				placeholder="Выберите рулон"
+				items={profiles.map((p, value) => ({
+					value,
+					label: rollTitle(p) + ' · ' + p.dpi + ' dpi',
+					disabled: direct && p.dpi !== 300
+				}))}
+				bind:value={() => base, copy}
+			/>
+			<TextInput label="Название рулона" maxlength={120} bind:value={profile.name} />
+			<Select
+				label="Режим"
+				items={modes}
+				bind:value={
+					() => profile.mode,
+					(v) => {
+						if (v) {
+							profile.mode = v;
+							resetGeometry();
+						}
+					}
+				}
+			/>
+			<Select
+				label="Разрешение"
+				disabled={direct}
+				hint={direct ? 'Для GoDEX GE330 — 300 dpi' : undefined}
+				items={[203, 300, 600].map((value) => ({ value, label: value + ' dpi' }))}
+				bind:value={
+					() => profile.dpi,
+					(v) => {
+						if (v) {
+							profile.dpi = v;
+							resetGeometry();
+						}
+					}
+				}
+			/>
+		</div>
+		{#key profileRevision}
+			<div class="lbl-grid">
+				{#each fields as [k, label, min, max, integer] (controlsGeometry(k) ? k : k + geometryRevision)}
+					<NumberField
+						{label}
+						{min}
+						{max}
+						{integer}
+						value={profile[k]}
+						onchange={(v) => change(k, v)}
+					/>
+				{/each}
+				{#each optional as [k, label, min, max] (k)}
+					<NumberField
+						optional
+						{label}
+						{min}
+						{max}
+						integer
+						value={profile[k]}
+						hint="Пусто — как на принтере"
+						onchange={(v) => (profile[k] = v)}
+						oninvalid={(bad) => {
+							if (bad) profile[k] = NaN;
+						}}
+					/>
+				{/each}
+			</div>
+		{/key}
+		{#if Math.abs(profile.q_length - profile.height_mm) > 1}<div class="lbl-error">
+				Длина в команде должна отличаться от высоты не более чем на 1 мм.
+			</div>{/if}
+		<Textarea label="Примечание" bind:value={profile.notes} maxlength={1000} />
+		{#if profile.calibrated}<div class="lbl-muted">{profile.calibrated}</div>{/if}
+		{#if onapply && profile.q_gap > 0}
+			<Checkbox
+				label="Повторно настроить датчик зазора"
+				hint="При смене длины, зазора или режима MyWork сам добавит настройку датчика."
+				bind:checked={sense}
+			/>
+		{/if}
 	{/if}
 	{#if error}<Callout tone="danger">{error}</Callout>{/if}
 	<div class="lbl-row">
-		<Button type="submit" variant="primary" busy={saving || busy} disabled={!valid}
+		<Button
+			type="submit"
+			variant="primary"
+			busy={saving || busy}
+			disabled={system ? !driverProfile : !valid}
 			>{onapply ? 'Применить рулон' : 'Сохранить профиль'}</Button
 		>
 		<Button onclick={ondone} disabled={busy || saving}>Закрыть</Button>

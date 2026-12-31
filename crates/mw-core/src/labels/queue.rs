@@ -194,14 +194,14 @@ impl Core {
             .as_ref()
             .ok_or_else(|| invalid("Выберите термопринтер"))?;
         let row = find_printer(&tx, printer.id).await?;
+        let b = paired(&tx, row.id).await?;
+        require_online(&row, &b, now)?;
         if row.version != printer.version
             || row.profile != encode(&s.request.profile)?
             || self.label_stamp(&tx, &s.request.source).await? != s.stamp
         {
             return Err(invalid(STALE));
         }
-        let b = paired(&tx, row.id).await?;
-        require_online(&row, &b, now)?;
         let local = input.proof.is_some();
         if local || !row.shared || s.request.source.probe() {
             self.presence(
@@ -224,16 +224,16 @@ impl Core {
                 actor.name().into()
             }),
             printer_id: Set(row.id),
-            printer_name: Set(format!(
-                "{}{} · {}",
-                if row.emulator {
+            printer_name: Set(if row.system_driver {
+                format!("Драйвер №{} · {} · {}", row.id, row.name, row.station)
+            } else {
+                let prefix = if row.emulator {
                     "Эмулятор · "
                 } else {
                     ""
-                },
-                row.name,
-                row.station
-            )),
+                };
+                format!("{prefix}{} · {}", row.name, row.station)
+            }),
             printer_version: Set(row.version),
             local: Set(local),
             profile: Set(row.profile),

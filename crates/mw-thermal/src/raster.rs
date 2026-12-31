@@ -37,6 +37,19 @@ impl Bitmap {
         Ok(())
     }
 
+    /// Для GoDEX в строке может быть запас под сдвиг. Драйвер ОС принимает
+    /// только точки физической страницы, в том числе в последнем неполном байте.
+    pub fn exceeds_width(&self, width: u32) -> bool {
+        let col = width as usize / 8;
+        if col >= self.stride {
+            return false;
+        }
+        let mask = u8::MAX >> (width % 8);
+        self.data
+            .chunks_exact(self.stride)
+            .any(|row| row[col] & mask != 0 || row[col + 1..].iter().any(|b| *b != 0))
+    }
+
     fn dot(&self, p: &LabelProfile, x: u32, y: u32) -> Option<(usize, u8)> {
         let col = x.checked_add_signed(p.x_shift)? as usize;
         let row = y.checked_add_signed(p.y_shift)? as usize;

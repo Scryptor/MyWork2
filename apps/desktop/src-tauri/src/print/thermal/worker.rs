@@ -1,8 +1,10 @@
 //! Один последовательный исполнитель на устройстве. Чтение состояния и работа с лентой
 //! не перемежаются с печатью, даже если два окна одновременно открыли настройки.
 use super::{
+    LocalQueue,
     http::{Local, REVOKED},
-    transport::{Channel, Connected, Target},
+    system,
+    transport::{Channel, Connected, Output, Target},
 };
 use crate::locked;
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -124,9 +126,49 @@ pub(super) fn transmit<T: Transport>(
     }
 }
 
+fn service_output(
+    output: &mut Output,
+    action: LabelService,
+    configure: bool,
+    sense: bool,
+) -> Result<Option<Configuration>> {
+    let device = match output {
+        Output::Direct(device) => device,
+        Output::System(queue) => {
+            if let LabelService::Apply {
+                profile,
+                sense: false,
+            } = action
+                && !sense
+                && !configure
+            {
+                profile.dimensions()?;
+                queue.check()?;
+                return Ok(None);
+            }
+            return Err(
+                "Для системного принтера доступен только выбор рулона без настройки датчика".into(),
+            );
+        }
+    };
+    match action {
+        LabelService::Read => device.config().map(Some),
+        LabelService::Feed => device.feed().map(|_| None),
+        LabelService::Apply { profile, .. } if configure => {
+            device.configure(&profile, sense).map(Some)
+        }
+        LabelService::Apply { .. } => Ok(None),
+        LabelService::Setting { key, value } => {
+            device.change_setting(key, value)?;
+            device.config().map(Some)
+        }
+    }
+}
+
 pub(super) struct Worker {
     api: Local,
     binding: Arc<Binding>,
+    spool: Arc<dyn system::Spool>,
     dir: PathBuf,
     pub stop: CancellationToken,
     gate: tokio::sync::Mutex<()>,
@@ -135,8 +177,13 @@ pub(super) struct Worker {
 
 impl Worker {
     pub fn new(api: Local, dir: &Path, binding: Binding) -> Self {
+        Self::using(api, dir, binding, Arc::new(system::Native))
+    }
+
+    pub fn using(api: Local, dir: &Path, binding: Binding, spool: Arc<dyn system::Spool>) -> Self {
         Self {
             api,
+            spool,
             binding: Arc::new(binding),
             dir: dir.to_owned(),
             stop: CancellationToken::new(),
@@ -144,6 +191,16 @@ impl Worker {
             port: Arc::default(),
         }
     }
+    pub fn local_queue(&self) -> Option<LocalQueue> {
+        match &self.binding.target {
+            Target::System { name } if !self.stop.is_cancelled() => Some(LocalQueue {
+                id: self.binding.printer,
+                name: name.clone(),
+            }),
+            _ => None,
+        }
+    }
+
     pub fn with_connected(self, connection: Connected, stop: CancellationToken) -> Self {
         *locked(&self.port) = Some(connection);
         Self { stop, ..self }
@@ -161,11 +218,12 @@ impl Worker {
 
     async fn io<T: Send + 'static>(
         &self,
-        op: impl FnOnce(&mut Device<Channel>) -> Result<T> + Send + 'static,
+        op: impl FnOnce(&mut Output) -> Result<T> + Send + 'static,
     ) -> Result<T> {
         let port = self.port.clone();
         let binding = self.binding.clone();
         let dir = self.dir.clone();
+        let spool = self.spool.clone();
         let stop = self.stop.clone();
         tokio::task::spawn_blocking(move || {
             let mut guard = locked(&port);
@@ -179,9 +237,10 @@ impl Worker {
                     binding.printer,
                     Some(&binding.identity),
                     stop,
+                    spool,
                 )?);
             }
-            let result = op(&mut guard.as_mut().ok_or(STOPPED)?.device);
+            let result = op(&mut guard.as_mut().ok_or(STOPPED)?.output);
             if result.is_err() {
                 guard.take();
             }
@@ -209,9 +268,7 @@ impl Worker {
             .api
             .post(&self.binding.secret, "labels/executor/heartbeat", status)
             .await?;
-        if p.id != self.binding.printer
-            || p.emulator != matches!(self.binding.target, Target::Emulator)
-        {
+        if p.id != self.binding.printer || !self.binding.target.matches(&p) {
             return Err(REVOKED.into());
         }
         Ok(p)
@@ -248,14 +305,32 @@ impl Worker {
         let Ok(pages) = sheets(&work) else {
             return self.finish(&claim, LabelOutcome::Error).await;
         };
+        let media = if printer.system {
+            let Ok(batch) = system::Batch::new(&work.profile, &pages, work.copies) else {
+                return self.finish(&claim, LabelOutcome::MediaMismatch).await;
+            };
+            Some(batch.media)
+        } else {
+            None
+        };
         let emulated = printer.emulator;
         let work = Arc::new(work);
         let check = work.clone();
         let failure = self
-            .io(move |device| Ok(preflight(device, &check, emulated)))
+            .io(move |output| match output {
+                Output::Direct(device) => Ok(preflight(device, &check, emulated)),
+                Output::System(queue) => queue.preflight(media.ok_or(INVALID)?),
+            })
             .await;
         match failure {
             Ok(Some(outcome)) => return self.finish(&claim, outcome).await,
+            // Очередь пропала после резервирования. К следующему опросу ОС
+            // может вернуть то же имя. Сообщаем о потере сразу, чтобы сервер
+            // снял задание и отозвал подтверждение автопечати.
+            Err(_) if printer.system => {
+                self.heartbeat(LabelDeviceState::Error).await?;
+                return Ok(());
+            }
             Err(_) => return self.finish(&claim, LabelOutcome::Error).await,
             Ok(None) => {}
         }
@@ -265,8 +340,16 @@ impl Worker {
         if !self.api.claim(&self.binding.secret, &claim, None).await? {
             return Ok(());
         }
+        let stop = self.stop.clone();
         let outcome = self
-            .monitor(self.io(move |device| Ok(transmit(device, &work, &pages))))
+            .monitor(self.io(move |output| match output {
+                Output::Direct(device) => Ok(transmit(device, &work, &pages)),
+                Output::System(queue) => {
+                    let batch = system::Batch::new(&work.profile, &pages, work.copies)?;
+                    queue.print(&batch, &stop)?;
+                    Ok(LabelOutcome::Complete)
+                }
+            }))
             .await
             .unwrap_or(LabelOutcome::Unknown);
         if outcome == LabelOutcome::Unknown {
@@ -290,11 +373,13 @@ impl Worker {
             self.release().await;
             return Ok(());
         }
-        let status = self.io(|dev| dev.status()).await;
-        let current = match status {
-            Ok(s) => state(s),
-            Err(_) => LabelDeviceState::Error,
-        };
+        let current = self
+            .io(|output| match output {
+                Output::Direct(device) => device.status().map(state),
+                Output::System(queue) => queue.check().map(|_| LabelDeviceState::Ready),
+            })
+            .await
+            .unwrap_or(LabelDeviceState::Error);
         let printer = self.heartbeat(current).await?;
         if printer.pending || printer.paused || self.stop.is_cancelled() {
             return Ok(());
@@ -325,18 +410,11 @@ impl Worker {
             )
             .await?;
         let result = self
-            .monitor(self.io(move |device| match work.action {
-                LabelService::Read => device.config().map(Some),
-                LabelService::Feed => device.feed().map(|_| None),
-                LabelService::Apply { profile, .. } if work.configure => {
-                    device.configure(&profile, work.sense).map(Some)
-                }
-                LabelService::Apply { .. } => Ok(None),
-                LabelService::Setting { key, value } => {
-                    device.change_setting(key, value)?;
-                    device.config().map(Some)
-                }
-            }))
+            .monitor(
+                self.io(move |output| {
+                    service_output(output, work.action, work.configure, work.sense)
+                }),
+            )
             .await;
         let printer: LabelPrinter = self
             .api

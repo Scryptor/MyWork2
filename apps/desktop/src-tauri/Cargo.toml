@@ -79,6 +79,9 @@ tracing = "0.1"
 serde_json = "1"
 url = "2"
 
+[target.'cfg(not(windows))'.dependencies]
+pdf-writer = "0.15"
+
 # Состояние окна после команд оконного менеджера. Та же версия GTK, что у Tauri.
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.18"

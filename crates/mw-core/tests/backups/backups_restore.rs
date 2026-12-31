@@ -1684,6 +1684,7 @@ async fn restored_label_printer_requires_new_pairing_before_accepting_work() {
                     station: "Стол".into(),
                     shared: true,
                     emulator: true,
+                    system: false,
                     profile: LabelProfile::large(),
                 },
             )
@@ -1693,7 +1694,7 @@ async fn restored_label_printer_requires_new_pairing_before_accepting_work() {
             id: printer.id,
             version: printer.version,
         };
-        let ticket = core.label_pair_ticket(&a, id.clone()).await.unwrap();
+        let ticket = core.label_pair_ticket(&a, id.clone(), false).await.unwrap();
         let key = "b".repeat(64);
         core.pair_label_executor(&ticket, &"d".repeat(64), &key)
             .await
@@ -1710,7 +1711,7 @@ async fn restored_label_printer_requires_new_pairing_before_accepting_work() {
         let restored = core.label_printers(&a).await.unwrap().remove(0);
         assert_eq!(restored.profile, printer.profile);
         assert!(!restored.paired && !restored.shared && !restored.online);
-        assert!(core.label_pair_ticket(&a, id).await.is_err());
+        assert!(core.label_pair_ticket(&a, id, false).await.is_err());
         assert!(matches!(
             core.label_heartbeat(&key, LabelDeviceState::Ready).await,
             Err(CoreError::Unauthenticated)

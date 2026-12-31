@@ -4,7 +4,8 @@
 //! в локали C; ошибку `lp` человек читает как есть, на языке своей системы.
 
 use super::{
-    MAX_DOCUMENT_BYTES, PrinterInfo, check_copies, check_media, decode_base64, known_printer,
+    MAX_DOCUMENT_BYTES, PrintColor, PrinterInfo, check_copies, check_media, decode_base64,
+    known_printer, thermal::system::Batch,
 };
 use std::ffi::{OsStr, OsString};
 use std::io::{self, Write};
@@ -33,6 +34,7 @@ pub(super) fn print_pdf(
     pdf_base64: &str,
     copies: u32,
     media_mm: Option<(f32, f32)>,
+    color: Option<PrintColor>,
 ) -> Result<(), String> {
     check_copies(copies)?;
     let media = check_media(media_mm)?;
@@ -41,7 +43,74 @@ pub(super) fn print_pdf(
         return Err("Документ для печати — не PDF".to_string());
     }
     known_printer(printer, &printers()?)?;
-    send(OsStr::new(LP), printer, &pdf, copies, media, PRINT_TIMEOUT)
+    send(
+        OsStr::new(LP),
+        printer,
+        &pdf,
+        copies,
+        media.map(Media::Sticker),
+        color,
+        PRINT_TIMEOUT,
+    )
+}
+
+/// Страница PDF задаёт точный физический размер. Изображение хранится один раз
+/// на кадр, повторные экземпляры ссылаются на тот же объект в порядке серии.
+fn labels_pdf(batch: &Batch<'_>) -> Result<Vec<u8>, String> {
+    use pdf_writer::{Content, Finish, Name, Pdf, Rect, Ref};
+    let mut pdf = Pdf::new();
+    let mut ids = Ref::new(1);
+    let root = ids.bump();
+    let pages = ids.bump();
+    let stream = ids.bump();
+    let image_name = Name(b"Label");
+    let pt = |mm: f32| mm * 72.0 / 25.4;
+    let (w, h) = (pt(batch.media.0), pt(batch.media.1));
+    pdf.catalog(root).pages(pages);
+    let mut content = Content::new();
+    content
+        .transform([w, 0., 0., h, 0., 0.])
+        .x_object(image_name);
+    pdf.stream(stream, &content.finish());
+    let mut children = Vec::new();
+    // check_batch ограничивает суммарный растр 32 МиБ и количество листов 999.
+    for frame in batch.pages() {
+        let image = ids.bump();
+        let mut object = pdf.image_xobject(image, &frame.bits);
+        object.width(frame.width as i32).height(frame.height as i32);
+        object.color_space().device_gray();
+        object.bits_per_component(1).decode([1., 0.]);
+        object.finish();
+        for _ in 0..batch.copies {
+            let id = ids.bump();
+            children.push(id);
+            let mut page = pdf.page(id);
+            page.parent(pages).contents(stream);
+            page.resources().x_objects().pair(image_name, image);
+        }
+    }
+    pdf.pages(pages)
+        .media_box(Rect::new(0., 0., w, h))
+        .count(children.len() as i32)
+        .kids(children);
+    let bytes = pdf.finish();
+    if bytes.len() > MAX_DOCUMENT_BYTES {
+        return Err("Слишком большой документ. Сократите серию этикеток".into());
+    }
+    Ok(bytes)
+}
+
+pub(super) fn print_labels(printer: &str, batch: &Batch<'_>) -> Result<(), String> {
+    let pdf = labels_pdf(batch)?;
+    send(
+        OsStr::new(LP),
+        printer,
+        &pdf,
+        1,
+        Some(Media::roll(batch)),
+        None,
+        PRINT_TIMEOUT,
+    )
 }
 
 /// Обе трубы читаются параллельно с ожиданием процесса. При тайм-ауте не ждём
@@ -149,11 +218,24 @@ pub(super) fn parse_lpstat_d(out: &str) -> Option<String> {
         .map(String::from)
 }
 
+#[derive(Clone, Copy)]
+enum Media {
+    Sticker((f32, f32)),
+    Roll((f32, f32), usize),
+}
+
+impl Media {
+    fn roll(batch: &Batch<'_>) -> Self {
+        Self::Roll(batch.media, batch.pages().len() * usize::from(batch.copies))
+    }
+}
+
 /// Аргументы `lp`: принтер — одним аргументом после `-d`, копии, размер наклейки (только у наклеек) и файл.
-pub(super) fn lp_args(
+fn lp_args(
     printer: &str,
     copies: u32,
-    media: Option<(f32, f32)>,
+    media: Option<Media>,
+    color: Option<PrintColor>,
     path: &Path,
 ) -> Vec<OsString> {
     let mut args: Vec<OsString> = vec![
@@ -162,9 +244,45 @@ pub(super) fn lp_args(
         "-n".into(),
         copies.to_string().into(),
     ];
-    if let Some((width, height)) = media {
+    if let Some(Media::Sticker((width, height)) | Media::Roll((width, height), _)) = media {
         args.push("-o".into());
-        args.push(format!("media=Custom.{width}x{height}mm").into());
+        let size = format!("Custom.{width}x{height}mm");
+        args.push(format!("media={size}").into());
+        // Раскладку и повторы серии уже задал MyWork. Параметры действуют в этом задании.
+        if let Some(Media::Roll(_, pages)) = media {
+            // Сохранённые lpoptions могут отфильтровать часть серии, отразить
+            // или повернуть лист даже при отключённом масштабировании.
+            let range = format!("page-ranges=1-{pages}");
+            for option in [
+                "print-scaling=none",
+                "number-up=1",
+                "sides=one-sided",
+                "outputorder=normal",
+                "job-sheets=none",
+                &range,
+                "page-set=all",
+                "orientation-requested=3",
+                "mirror=false",
+                "landscape=false",
+                "page-label=",
+                // У драйверов с PPD сохранённое значение A4 в этих полях
+                // имеет приоритет над размером из media.
+                &format!("PageSize={size}"),
+                &format!("PageRegion={size}"),
+            ] {
+                args.push("-o".into());
+                args.push(option.into());
+            }
+        }
+    } else if let Some(color) = color {
+        args.push("-o".into());
+        args.push(
+            match color {
+                PrintColor::Color => "print-color-mode=color",
+                PrintColor::Monochrome => "print-color-mode=monochrome",
+            }
+            .into(),
+        );
     }
     args.push(path.into());
     args
@@ -177,7 +295,8 @@ fn send(
     printer: &str,
     pdf: &[u8],
     copies: u32,
-    media: Option<(f32, f32)>,
+    media: Option<Media>,
+    color: Option<PrintColor>,
     limit: Duration,
 ) -> Result<(), String> {
     let write_error = |e| format!("Ошибка печати: временный файл не записан: {e}");
@@ -190,7 +309,7 @@ fn send(
         .and_then(|()| file.flush())
         .map_err(write_error)?;
     let out = output(
-        Command::new(lp).args(lp_args(printer, copies, media, file.path())),
+        Command::new(lp).args(lp_args(printer, copies, media, color, file.path())),
         limit,
     );
     if let Err(e) = file.close() {
@@ -286,7 +405,7 @@ mod tests {
     fn lp_gets_the_printer_as_one_argument_copies_and_media_only_for_labels() {
         let path = Path::new("/tmp/mywork-print-1.pdf");
         let args = |printer, copies, media| -> Vec<String> {
-            lp_args(printer, copies, media, path)
+            lp_args(printer, copies, media, None, path)
                 .into_iter()
                 .map(|arg| arg.into_string().unwrap())
                 .collect()
@@ -303,7 +422,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            args("Zebra_ZD220", 3, Some((58.0, 40.0))),
+            args("Zebra_ZD220", 3, Some(Media::Sticker((58.0, 40.0)))),
             [
                 "-d",
                 "Zebra_ZD220",
@@ -315,9 +434,126 @@ mod tests {
             ]
         );
         assert_eq!(
-            args("Zebra_ZD220", 1, Some((57.5, 30.25)))[5],
+            args("Zebra_ZD220", 1, Some(Media::Sticker((57.5, 30.25))))[5],
             "media=Custom.57.5x30.25mm"
         );
+    }
+
+    #[test]
+    fn roll_uses_one_label_per_sheet_in_series_order_without_scaling_or_banners() {
+        let args = lp_args(
+            "B1",
+            1,
+            Some(Media::Roll((40., 30.), 4)),
+            None,
+            Path::new("/test.pdf"),
+        );
+        assert_eq!(
+            args,
+            [
+                "-d",
+                "B1",
+                "-n",
+                "1",
+                "-o",
+                "media=Custom.40x30mm",
+                "-o",
+                "print-scaling=none",
+                "-o",
+                "number-up=1",
+                "-o",
+                "sides=one-sided",
+                "-o",
+                "outputorder=normal",
+                "-o",
+                "job-sheets=none",
+                "-o",
+                "page-ranges=1-4",
+                "-o",
+                "page-set=all",
+                "-o",
+                "orientation-requested=3",
+                "-o",
+                "mirror=false",
+                "-o",
+                "landscape=false",
+                "-o",
+                "page-label=",
+                "-o",
+                "PageSize=Custom.40x30mm",
+                "-o",
+                "PageRegion=Custom.40x30mm",
+                "/test.pdf"
+            ]
+        );
+    }
+
+    #[test]
+    fn pdf_roll_pages_keep_exact_size_and_share_one_image_per_frame_in_copy_order() {
+        use mw_thermal::{Bitmap, LabelProfile};
+        let profile = LabelProfile {
+            width_mm: 12.7,
+            height_mm: 25.4,
+            q_length: 25,
+            dpi: 203,
+            ..LabelProfile::small()
+        };
+        let frames: Vec<_> = [0x80, 0x40]
+            .into_iter()
+            .map(|first| {
+                let mut bits = vec![0; 13 * 202];
+                bits[0] = first;
+                Bitmap::from_bytes(&profile, bits).unwrap()
+            })
+            .collect();
+        let batch = Batch::new(&profile, &frames, 2).unwrap();
+        let pdf = labels_pdf(&batch).unwrap();
+        assert!(matches!(Media::roll(&batch), Media::Roll(_, 4)));
+        let content = String::from_utf8_lossy(&pdf);
+        assert!(content.starts_with("%PDF-"));
+        assert!(content.contains("/MediaBox [0 0 36 72]"));
+        assert!(content.contains("36 0 0 72 0 0 cm"));
+        assert!(content.contains("/Count 4"));
+        assert_eq!(content.matches("/Subtype /Image").count(), 2);
+        for part in [
+            "/Width 102",
+            "/Height 203",
+            "/BitsPerComponent 1",
+            "/Decode [1 0]",
+        ] {
+            assert_eq!(content.matches(part).count(), 2, "{part}");
+        }
+        let images: Vec<_> = content
+            .split("/Label ")
+            .skip(1)
+            .filter_map(|s| s.split_whitespace().next()?.parse::<usize>().ok())
+            .collect();
+        assert_eq!(images.len(), 4);
+        assert_eq!(images[0], images[1]);
+        assert_ne!(images[1], images[2]);
+        assert_eq!(images[2], images[3]);
+        let batch = Batch::new(&profile, &frames[0..1], 999).unwrap();
+        let pdf = labels_pdf(&batch).unwrap();
+        assert!(matches!(Media::roll(&batch), Media::Roll(_, 999)));
+        assert!(pdf.len() < 512 * 1024);
+        assert_eq!(
+            String::from_utf8_lossy(&pdf)
+                .matches("/Subtype /Image")
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn cups_color_is_a_job_option_for_acts_only() {
+        use crate::print::PrintColor;
+        for (color, expected) in [
+            (PrintColor::Color, "print-color-mode=color"),
+            (PrintColor::Monochrome, "print-color-mode=monochrome"),
+        ] {
+            let args = lp_args("Акты", 1, None, Some(color), Path::new("/test.pdf"));
+            assert_eq!(args, ["-d", "Акты", "-n", "1", "-o", expected, "/test.pdf"]);
+        }
     }
 
     #[test]
@@ -362,7 +598,8 @@ mod tests {
                 "Наклейки Zebra",
                 pdf,
                 2,
-                Some((58.0, 40.0)),
+                Some(Media::Sticker((58.0, 40.0))),
+                None,
                 PRINT_TIMEOUT,
             ),
             Err("Ошибка печати: lp: The printer or class does not exist.".to_string())
@@ -395,7 +632,15 @@ mod tests {
 
         let succeeding = script(dir.path(), "lp-ok", &format!("{record}exit 0\n"));
         assert_eq!(
-            send(succeeding.as_os_str(), "Акты", pdf, 1, None, PRINT_TIMEOUT),
+            send(
+                succeeding.as_os_str(),
+                "Акты",
+                pdf,
+                1,
+                None,
+                None,
+                PRINT_TIMEOUT
+            ),
             Ok(())
         );
         let args = std::fs::read_to_string(dir.path().join("args.txt")).unwrap();
@@ -404,11 +649,29 @@ mod tests {
 
         // Без вывода — код выхода; программы нет — так и сказано.
         let silent = script(dir.path(), "lp-silent", "exit 3\n");
-        let error = send(silent.as_os_str(), "Акты", pdf, 1, None, PRINT_TIMEOUT).unwrap_err();
+        let error = send(
+            silent.as_os_str(),
+            "Акты",
+            pdf,
+            1,
+            None,
+            None,
+            PRINT_TIMEOUT,
+        )
+        .unwrap_err();
         assert!(error.starts_with("Ошибка печати: "), "{error}");
         assert!(error.contains('3'), "{error}");
         let missing = dir.path().join("no-such-lp");
-        let error = send(missing.as_os_str(), "Акты", pdf, 1, None, PRINT_TIMEOUT).unwrap_err();
+        let error = send(
+            missing.as_os_str(),
+            "Акты",
+            pdf,
+            1,
+            None,
+            None,
+            PRINT_TIMEOUT,
+        )
+        .unwrap_err();
         assert!(
             error.starts_with("Ошибка печати: lp не запущена"),
             "{error}"
@@ -429,7 +692,7 @@ mod tests {
         );
         let started = std::time::Instant::now();
         let limit = Duration::from_millis(350);
-        let error = send(lp.as_os_str(), "Акты", b"%PDF-1", 1, None, limit).unwrap_err();
+        let error = send(lp.as_os_str(), "Акты", b"%PDF-1", 1, None, None, limit).unwrap_err();
         assert!(error.contains("время ожидания lp"), "{error}");
         let file = std::fs::read_to_string(dir.path().join("lp-hangs.path")).unwrap();
         assert!(!Path::new(file.trim()).exists(), "временный PDF остался");

@@ -6,7 +6,16 @@ use sea_orm::{ActiveModelTrait, QueryOrder, Set};
 
 pub(super) const ENTITY: &str = "термопринтер";
 pub(super) const OFFLINE: &str = "Компьютер с принтером недоступен";
+pub(super) const NO_QUEUE: &str =
+    "Системная очередь недоступна. Проверьте принтер и драйвер на подключённом компьютере";
 pub(super) const UNKNOWN: &str = "Результат неизвестен. Проверьте ленту";
+pub(super) fn unknown_status(system: bool) -> &'static str {
+    if system {
+        "Результат неизвестен. Проверьте очередь печати на компьютере с принтером и ленту перед повтором"
+    } else {
+        UNKNOWN
+    }
+}
 pub(super) const HEARTBEAT_SECS: i64 = 25;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS, utoipa::ToSchema)]
@@ -21,6 +30,8 @@ pub struct LabelPrinterEdit {
     pub profile: LabelProfile,
     pub shared: bool,
     pub emulator: bool,
+    #[serde(default)]
+    pub system: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS, utoipa::ToSchema)]
@@ -32,6 +43,9 @@ pub struct LabelPrinter {
     pub profile: LabelProfile,
     pub shared: bool,
     pub emulator: bool,
+    #[serde(default)]
+    #[schema(required = true)]
+    pub system: bool,
     pub paired: bool,
     pub online: bool,
     pub pending: bool,
@@ -39,6 +53,29 @@ pub struct LabelPrinter {
     pub status: String,
     #[schema(required = true)]
     pub last_seen_seconds: Option<i64>,
+}
+
+pub(super) fn check_printer_profile(
+    profile: &LabelProfile,
+    emulator: bool,
+    system: bool,
+) -> Result<()> {
+    profile.dimensions().map_err(invalid)?;
+    if system {
+        if emulator {
+            return Err(invalid(
+                "Нельзя подключить эмулятор через системный драйвер",
+            ));
+        }
+        if profile.darkness.is_some() || profile.speed.is_some() {
+            return Err(invalid(
+                "Для системного принтера задайте плотность и скорость в драйвере",
+            ));
+        }
+    } else if !emulator && profile.dpi != 300 {
+        return Err(invalid("Для GoDEX GE330 требуется 300 dpi"));
+    }
+    Ok(())
 }
 
 pub(super) async fn find_printer(db: &impl ConnectionTrait, id: i64) -> Result<printer::Model> {
@@ -55,15 +92,18 @@ pub(super) fn printer_state(
     now: i64,
 ) -> Result<LabelPrinter> {
     let age = b.map(|b| (now - b.seen_utc).max(0));
-    let online =
+    let connected =
         age.is_some_and(|secs| secs < HEARTBEAT_SECS) && b.is_some_and(|b| b.state != "offline");
+    let online = connected && !(r.system_driver && b.is_some_and(|b| b.state == "error"));
     let pending = !r.pending.is_empty();
     let status = if r.paused {
-        UNKNOWN
+        unknown_status(r.system_driver)
     } else if b.is_none() {
         "Требуется подключение"
-    } else if !online {
+    } else if !connected {
         OFFLINE
+    } else if !online {
+        NO_QUEUE
     } else if pending {
         "Настройка рулона не завершена"
     } else {
@@ -77,6 +117,7 @@ pub(super) fn printer_state(
         profile: decode(&r.profile)?,
         shared: r.shared,
         emulator: r.emulator,
+        system: r.system_driver,
         paired: b.is_some(),
         online,
         pending,
@@ -139,14 +180,16 @@ impl Core {
                 "Укажите название принтера и рабочее место до 80 знаков",
             ));
         }
-        input.profile.dimensions().map_err(invalid)?;
-        if !input.emulator && input.profile.dpi != 300 {
-            return Err(invalid("Для GoDEX GE330 требуется 300 dpi"));
-        }
+        check_printer_profile(&input.profile, input.emulator, input.system)?;
         let profile = encode(&input.profile)?;
         let model = if let Some(id) = input.id {
             let row = find_printer(&tx, id).await?;
-            if row.emulator != input.emulator || row.profile != profile {
+            if row.emulator != input.emulator || row.system_driver != input.system {
+                return Err(invalid(
+                    "Для другого способа подключения добавьте новый принтер",
+                ));
+            }
+            if row.profile != profile {
                 return Err(invalid(
                     "Для смены рулона откройте настройку подключённого принтера",
                 ));
@@ -180,9 +223,10 @@ impl Core {
                 station: Set(station.into()),
                 shared: Set(input.shared),
                 emulator: Set(input.emulator),
+                system_driver: Set(input.system),
                 paused: Set(false),
                 retired: Set(false),
-                pending: Set(if input.emulator {
+                pending: Set(if input.emulator || input.system {
                     String::new()
                 } else {
                     profile.clone()

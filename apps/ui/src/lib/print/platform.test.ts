@@ -1,6 +1,7 @@
 import { mockIPC } from '@tauri-apps/api/mocks';
 import { afterEach, describe, expect, it } from 'vitest';
 import { resetSession } from '#lib/app/session-reset.js';
+import { snapshot, resetSupport } from '#lib/support/journal.js';
 import { leaveDesktop } from '#lib/platform/fake-desktop.js';
 import {
 	canPrintDirectly,
@@ -34,6 +35,16 @@ const PRINTERS: PrinterInfo[] = [
 	{ name: 'Акты HP', is_default: false },
 	{ name: 'Наклейки Xprinter', is_default: true }
 ];
+
+it('в диагностику попадает только количество системных очередей', async () => {
+	resetSupport();
+	desktop(PRINTERS);
+	expect(await listPrinters()).toEqual(PRINTERS);
+	const report = JSON.stringify(snapshot());
+	expect(report).toContain('Принтеров · 2');
+	for (const printer of PRINTERS) expect(report).not.toContain(printer.name);
+	resetSupport();
+});
 
 describe('in a browser', () => {
 	it('there is no direct printing, and a command says why instead of failing on the bridge', async () => {
@@ -78,6 +89,33 @@ describe('in the desktop program', () => {
 		await printPdf({ printer: 'Акты HP', pdfBase64: 'JVBERg==', copies: 2, mediaMm: [58, 40] });
 		expect(calls).toEqual([
 			['print_pdf', { printer: 'Акты HP', pdfBase64: 'JVBERg==', copies: 2, mediaMm: [58, 40] }]
+		]);
+	});
+
+	it('передаёт цветность в задание, не меняя принтер', async () => {
+		const calls = desktop(PRINTERS);
+		const pdf = {
+			printer: 'Акты HP',
+			pdfBase64: 'JVBERg==',
+			copies: 1,
+			mediaMm: null,
+			color: 'color'
+		} as const;
+		const png = {
+			printer: 'Акты HP',
+			pagesBase64: ['iVBORw0KGgo='],
+			dpi: 300,
+			widthMm: 210,
+			heightMm: 297,
+			label: false,
+			copies: 1,
+			color: 'monochrome' as const
+		};
+		await printPdf(pdf);
+		await printPages(png);
+		expect(calls).toEqual([
+			['print_pdf', pdf],
+			['print_pages', png]
 		]);
 	});
 

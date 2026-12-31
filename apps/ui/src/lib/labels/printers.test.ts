@@ -8,7 +8,7 @@ import type { LabelProfile } from '$api/LabelProfile';
 import type { LabelCatalog } from '$api/LabelCatalog';
 import * as api from '#lib/api/labels.js';
 import { resetSession } from '#lib/app/session-reset.js';
-import { Station, availablePrinters, sendSnapshot } from './printers.svelte.js';
+import { nameOf, Station, availablePrinters, sendSnapshot } from './printers.svelte.js';
 
 const large = { id: 'large', width_mm: 58, height_mm: 40 } as LabelProfile;
 const small = { id: 'small', width_mm: 43, height_mm: 15 } as LabelProfile;
@@ -18,6 +18,7 @@ const printer: LabelPrinter = {
 	station: 'Стойка',
 	shared: true,
 	emulator: true,
+	system: false,
 	profile: large,
 	version: 1,
 	paired: true,
@@ -27,6 +28,12 @@ const printer: LabelPrinter = {
 	status: 'Готов',
 	last_seen_seconds: 0
 };
+it('отличает одноимённые системные принтеры по номеру карточки', () => {
+	const first = { ...printer, system: true, emulator: false };
+	expect(nameOf(first)).toBe('Драйвер №2 · Пост · Стойка');
+	expect(nameOf({ ...first, id: 9 })).toBe('Драйвер №9 · Пост · Стойка');
+});
+
 const catalog = { profiles: [large, small] } as LabelCatalog;
 afterEach(() => {
 	vi.restoreAllMocks();
@@ -40,6 +47,7 @@ it('не отправляет в диагностику ни одноразов�
 	mockIPC((cmd) => (cmd === 'thermal_prove' ? 'PRIVATE-PROOF' : [{ name: 'PRIVATE-USB' }]));
 	await desktopCommand('thermal_prove', { ticket: 'PRIVATE-KEY', id: 10 });
 	await desktopCommand('thermal_ports');
+	await desktopCommand('thermal_queues', { token: 'PRIVATE-SESSION' });
 	expect(JSON.stringify(snapshot().entries)).not.toContain('PRIVATE-');
 });
 

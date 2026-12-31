@@ -91,6 +91,7 @@ describe('in a browser', () => {
 		expect(screen.getByText('Только на этом компьютере')).toBeVisible();
 		expect(screen.getByText(ru.print.browserTitle)).toBeVisible();
 		expect(screen.getByText(ru.print.browserText)).toHaveTextContent(/PDF/i);
+		expect(screen.queryByRole('combobox', { name: 'Цветность актов' })).toBeNull();
 		expect(screen.queryByRole('combobox', { name: 'Принтер актов' })).toBeNull();
 		expect(screen.queryByRole('combobox', { name: 'Принтер наклеек' })).toBeNull();
 		expect(screen.queryByRole('textbox', { name: 'Копий акта' })).toBeNull();
@@ -275,6 +276,17 @@ describe('in the program', () => {
 		await openList('Принтер наклеек');
 		await userEvent.click(option('Принтер по умолчанию'));
 		expect(printSettings.labelPrinter).toBeNull();
+	});
+
+	it('выбор цветности для актов сохраняется на этом рабочем месте', async () => {
+		platform.direct = true;
+		render(Page);
+		const box = await openList('Цветность актов');
+		expect(box).toHaveTextContent('По настройкам принтера');
+		expect(optionTexts()).toEqual(['По настройкам принтера', 'Цветная', 'Чёрно-белая']);
+		await userEvent.click(option('Цветная'));
+		expect(printSettings.actColor).toBe('color');
+		expect(JSON.parse(localStorage.getItem(PRINT_KEY)!).actColor).toBe('color');
 	});
 
 	it('a chosen printer that is gone stays chosen, marked so', async () => {

@@ -36,12 +36,14 @@ pub struct LabelServiceWork {
 
 impl LabelService {
     fn check(&self, row: &printer::Model) -> Result<()> {
+        if row.system_driver && !matches!(self, Self::Apply { sense: false, .. }) {
+            return Err(invalid(
+                "Настройте устройство и датчик в драйвере системного принтера",
+            ));
+        }
         match self {
             Self::Apply { profile, .. } => {
-                profile.dimensions().map_err(invalid)?;
-                if !row.emulator && profile.dpi != 300 {
-                    return Err(invalid("Для GoDEX GE330 требуется 300 dpi"));
-                }
+                check_printer_profile(profile, row.emulator, row.system_driver)?;
             }
             Self::Setting { key, value } => {
                 if !row.pending.is_empty() {
@@ -55,7 +57,7 @@ impl LabelService {
             _ => {}
         }
         if row.paused && !matches!(self, Self::Read) {
-            return Err(invalid(UNKNOWN));
+            return Err(invalid(unknown_status(row.system_driver)));
         }
         Ok(())
     }
@@ -117,16 +119,19 @@ impl Core {
                 profile: desired,
                 sense: scan,
             } => {
-                let geometry = profile.q_length != desired.q_length
-                    || profile.q_gap != desired.q_gap
-                    || profile.mode != desired.mode;
-                sense = (*scan || geometry || !row.pending.is_empty()) && desired.q_gap > 0;
-                configure = sense
-                    || !row.pending.is_empty()
-                    || mw_thermal::media_commands(&profile).map_err(invalid)?
-                        != mw_thermal::media_commands(desired).map_err(invalid)?;
+                if !row.system_driver {
+                    let geometry = profile.q_length != desired.q_length
+                        || profile.q_gap != desired.q_gap
+                        || profile.mode != desired.mode;
+                    sense = (*scan || geometry || !row.pending.is_empty()) && desired.q_gap > 0;
+                    configure = sense
+                        || !row.pending.is_empty()
+                        || mw_thermal::media_commands(&profile).map_err(invalid)?
+                            != mw_thermal::media_commands(desired).map_err(invalid)?;
+                }
+                let changed = !row.system_driver || !row.pending.is_empty() || &profile != desired;
                 profile = desired.clone();
-                true
+                changed
             }
             LabelService::Setting { key, value } => {
                 match key {
@@ -165,7 +170,7 @@ impl Core {
             },
             Grant::Working(b.verifier, change),
         )?;
-        if !matches!(*action, LabelService::Read) {
+        if change || matches!(*action, LabelService::Feed) {
             self.label_audit(
                 &tx,
                 &actor,

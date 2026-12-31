@@ -1,5 +1,6 @@
 //! Всегда обращаемся к назначенному при запуске локальному адресу MyWork.
 //! Реле рабочего места само выбирает защищённое соединение с мастерской.
+use super::Target;
 use mw_core::{VersionedId, labels::*};
 use mw_domain::permission::Permission;
 use mw_thermal::Result;
@@ -11,6 +12,17 @@ use std::time::Duration;
 const UNAVAILABLE: &str = "Нет ответа от сервера MyWork";
 const INVALID: &str = "Некорректный ответ сервера печати";
 pub(super) const REVOKED: &str = "Привязка принтера недействительна";
+
+/// Системная привязка требует явного подтверждения поддержки драйвера.
+/// Для прямого подключения и эмулятора остаётся прежний запрос.
+pub(super) fn pair_request(id: &VersionedId, target: &Target) -> Result<Vec<u8>> {
+    if matches!(target, Target::System { .. }) {
+        serde_json::to_vec(&json!({"id": id.id, "version": id.version, "system": true}))
+    } else {
+        serde_json::to_vec(id)
+    }
+    .map_err(|_| INVALID.into())
+}
 
 pub fn random_secret() -> Result<String> {
     let mut bytes = [0; 32];
@@ -170,20 +182,21 @@ impl Local {
         }
         Ok(())
     }
-    pub async fn pairing(&self, token: &str, id: &VersionedId, emulator: bool) -> Result<String> {
+    pub async fn pairing(&self, token: &str, id: &VersionedId, target: &Target) -> Result<String> {
         self.management(token).await?;
         let available: Vec<LabelPrinter> = self
             .request(Credential::User(token), "labels/printers", None)
             .await?;
-        if !available.iter().any(|p| {
-            p.id == id.id && p.version == id.version && p.emulator == emulator && !p.paired
-        }) {
-            return Err("Сверьте выбранный принтер и режим эмулятора".into());
+        if !available
+            .iter()
+            .any(|p| p.id == id.id && p.version == id.version && target.matches(p) && !p.paired)
+        {
+            return Err("Обновите список. Сверьте способ подключения и убедитесь, что принтер ещё не привязан".into());
         }
         self.request(
             Credential::User(token),
             "labels/pair",
-            Some(serde_json::to_vec(id).map_err(|_| INVALID)?),
+            Some(pair_request(id, target)?),
         )
         .await
     }

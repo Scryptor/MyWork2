@@ -65,6 +65,7 @@ describe('Рулоны для шаблонов', () => {
 			notes: ''
 		});
 		expect(rollDetails(p)).toBe('58 × 40 мм · зазор 3 мм');
+		expect(rollDetails(p, true)).toBe('58 × 40 мм · 300 dpi');
 		expect(pitch(p)).toBe(43);
 		const title = '58 × 40 мм · термо · зазор 3 мм';
 		expect(rollTitle(p)).toBe(title);

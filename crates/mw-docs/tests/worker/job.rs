@@ -52,7 +52,7 @@ fn pages(result: &JobResult) -> &[Vec<u8>] {
     }
 }
 
-/// A grey PNG of `width` × `height` pixels.
+/// Цветной логотип для проверки передачи цвета до растровой страницы.
 fn png(width: u32, height: u32) -> Arc<[u8]> {
     let image = image::RgbImage::from_pixel(width, height, image::Rgb([40, 90, 160]));
     let mut bytes = std::io::Cursor::new(Vec::new());
@@ -323,6 +323,11 @@ fn job_logo_reaches_every_document() {
     assert_eq!((with_logo.len(), without.len()), (2, 2));
     for (i, (a, b)) in with_logo.iter().zip(without).enumerate() {
         assert_ne!(a, b, "лист {i}: логотипа нет");
+        let page = image::load_from_memory(a).unwrap().into_rgb8();
+        assert!(
+            page.pixels().any(|p| p.0 == [40, 90, 160]),
+            "лист {i}: потерян цвет логотипа"
+        );
     }
 }
 

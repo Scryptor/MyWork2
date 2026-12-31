@@ -5,7 +5,7 @@
 	import Select from '#lib/ui/Select.svelte';
 	import Button from '#lib/ui/Button.svelte';
 	import Callout from '#lib/ui/Callout.svelte';
-	import { type Station, nameOf, sameRoll } from './printers.svelte.js';
+	import { type Station, nameOf, printerStatus, sameRoll } from './printers.svelte.js';
 	import { rollDetails, rollTitle } from './rolls.js';
 	let {
 		station,
@@ -49,8 +49,8 @@
 	</div>
 	{#if printer}
 		<div class="state" class:warn={!station.ready || printer.status !== 'Готов'}>
-			<span>{rollDetails(printer.profile)}</span>
-			<strong>{printer.status}</strong>
+			<span>{rollDetails(printer.profile, printer.system)}</span>
+			<strong>{printerStatus(printer)}</strong>
 		</div>
 	{:else}
 		<div class="select">
@@ -96,8 +96,11 @@
 	>
 {:else if printer && station.stale}
 	<Callout tone="warning">
-		{#if rollDetails(station.paper) !== rollDetails(printer.profile)}
-			Рулон изменён. Было {rollDetails(station.paper)}, теперь {rollDetails(printer.profile)}.
+		{#if rollDetails(station.paper, printer.system) !== rollDetails(printer.profile, printer.system)}
+			Рулон изменён. Было {rollDetails(station.paper, printer.system)}, теперь {rollDetails(
+				printer.profile,
+				printer.system
+			)}.
 		{:else}Параметры принтера изменились. Проверьте макет ещё раз.{/if}
 		<Button
 			size="sm"

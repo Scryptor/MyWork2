@@ -89,11 +89,36 @@ pub(super) async fn paired(db: &impl ConnectionTrait, printer_id: i64) -> Result
         .ok_or_else(|| invalid("Подключите принтер на его рабочем месте"))
 }
 
+/// Согласие на автопечать и предпросмотр относятся к конкретной привязке.
+async fn renew_destination(
+    tx: &DatabaseTransaction,
+    row: &printer::Model,
+) -> Result<printer::Model> {
+    Ok(printer::ActiveModel {
+        id: Set(row.id),
+        version: Set(row.version + 1),
+        ..Default::default()
+    }
+    .update(tx)
+    .await?)
+}
+
 impl Core {
-    pub async fn label_pair_ticket(&self, actor: &Actor, printer: VersionedId) -> Result<String> {
+    pub async fn label_pair_ticket(
+        &self,
+        actor: &Actor,
+        printer: VersionedId,
+        system: bool,
+    ) -> Result<String> {
         check(&self.db, actor, MANAGE).await?;
         let row = find_printer(&self.db, printer.id).await?;
         check_version(ENTITY, row.id, row.version, printer.version)?;
+        // Старый клиент видит только флаг эмулятора и может принять очередь ОС за GoDEX.
+        if row.system_driver != system {
+            return Err(invalid(
+                "Способ подключения не совпадает. Для печати через драйвер обновите MyWork на компьютере с принтером",
+            ));
+        }
         if binding::Entity::find_by_id(row.id)
             .one(&self.db)
             .await?
@@ -138,6 +163,11 @@ impl Core {
         {
             return Err(invalid("Этот принтер уже подключён"));
         }
+        let row = if row.system_driver {
+            renew_destination(&tx, &row).await?
+        } else {
+            row
+        };
         let now = self.now_utc().timestamp();
         let b = binding::ActiveModel {
             printer_id: Set(row.id),
@@ -185,15 +215,21 @@ impl Core {
         if !enabled(&tx).await? {
             return Err(invalid("Раздел «Этикетки» выключен"));
         }
-        // Закрываем разрыв связи до обновления времени. Очередной обход может ещё не начаться.
-        if now - b.seen_utc >= HEARTBEAT_SECS || state == LabelDeviceState::Offline {
+        let mut row = find_printer(&tx, b.printer_id).await?;
+        // Пропавшую очередь ОС могут создать заново. Старые задания туда не отправляем.
+        let missing = row.system_driver && state == LabelDeviceState::Error;
+        if missing && b.state != code {
+            self.interrupt_printer(&tx, b.printer_id, NO_QUEUE).await?;
+            row = renew_destination(&tx, &row).await?;
+        } else if now - b.seen_utc >= HEARTBEAT_SECS || state == LabelDeviceState::Offline {
             self.interrupt_printer(&tx, b.printer_id, OFFLINE).await?;
+            // Передача с потерянным подтверждением могла поставить принтер на паузу.
+            row = find_printer(&tx, b.printer_id).await?;
         }
-        let row = find_printer(&tx, b.printer_id).await?;
         let b = binding::ActiveModel {
             printer_id: Set(row.id),
             state: Set(code.into()),
-            detail: Set(detail.into()),
+            detail: Set(if missing { NO_QUEUE } else { detail }.into()),
             seen_utc: Set(now),
             ..Default::default()
         }

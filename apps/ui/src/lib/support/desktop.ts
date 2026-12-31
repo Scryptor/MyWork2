@@ -113,6 +113,7 @@ export function commandFields(value: unknown, parent = ''): string {
 export function commandResult(command: string, value: unknown) {
 	if (value === undefined) return '';
 	if (value === null || typeof value !== 'object') return 'Результат · ' + String(value);
+	if (command === 'list_printers' && Array.isArray(value)) return 'Принтеров · ' + value.length;
 	if (command === 'prepare_transfer' && Array.isArray(value)) {
 		const [folder, report] = value;
 		return [folder, ...Object.entries(report ?? {}).map(([key, n]) => key + '=' + n)].join(' · ');

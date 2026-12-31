@@ -21,6 +21,7 @@
 		spec,
 		images,
 		manage,
+		system = false,
 		onform,
 		onchange,
 		invalid = $bindable(false)
@@ -29,6 +30,7 @@
 		spec: LabelSpec;
 		images: Images;
 		manage: boolean;
+		system?: boolean;
 		onform: (id: string) => void;
 		onchange: (s: LabelSpec) => void;
 		invalid?: boolean;
@@ -73,7 +75,14 @@
 			}
 		}
 	/>
-	{#if form.id !== 'text' && form.description}<div class="lbl-muted">{form.description}</div>{/if}
+	{#if form.id === 'probe' && system}
+		<div class="lbl-muted">
+			Сверьте рамку на этикетке с предпросмотром. Если края обрезаны, проверьте размер бумаги,
+			масштаб 100 % в драйвере и сдвиг отпечатка в настройках рулона.
+		</div>
+	{:else if form.id !== 'text' && form.description}
+		<div class="lbl-muted">{form.description}</div>
+	{/if}
 	<div class="fields">
 		{#each options as field (field.name)}
 			{@const val = values[field.name] ?? (values[field.name] === null ? null : field.default)}

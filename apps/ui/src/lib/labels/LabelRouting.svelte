@@ -9,11 +9,12 @@
 	import Callout from '#lib/ui/Callout.svelte';
 	import Select from '#lib/ui/Select.svelte';
 	import Switch from '#lib/ui/Switch.svelte';
-	import { availablePrinters, nameOf, failure } from './printers.svelte.js';
+	import { availablePrinters, nameOf, printerStatus, failure } from './printers.svelte.js';
 	import { rollDetails } from './rolls.js';
 	import {
 		preferredThermal,
 		accountForLabels,
+		readyForAutomatic,
 		rememberRoute,
 		canUseThermal
 	} from './routing.svelte.js';
@@ -109,10 +110,13 @@
 						заново.</Callout
 					>
 				{/if}
-				<div class="state">{rollDetails(selected.profile)} · {selected.status}</div>
+				<div class="state">
+					{rollDetails(selected.profile, selected.system)} · {printerStatus(selected)}
+				</div>
 				{#if isTauri()}
 					<Switch
 						label="Автопечать наклейки при приёме"
+						disabled={!readyForAutomatic(selected) && (!plan.automatic || !!stale)}
 						help={'После сохранения заказа сразу отправлять наклейку на «' +
 							nameOf(selected) +
 							'». При смене термопринтера потребуется новое согласие.'}
@@ -120,6 +124,11 @@
 							() => !!plan?.automatic && !stale, (on) => select(selected?.id ?? null, on)
 						}
 					/>
+					{#if !readyForAutomatic(selected)}
+						<p>
+							Чтобы включить автопечать, подключите принтер, устраните ошибку и обновите список.
+						</p>
+					{/if}
 				{:else}
 					<p>В браузере каждую отправку на термопринтер нужно подтвердить в предпросмотре.</p>
 				{/if}

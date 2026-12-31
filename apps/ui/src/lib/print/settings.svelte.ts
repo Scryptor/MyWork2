@@ -4,11 +4,13 @@
 
 import { readStorage, writeStorage } from '#lib/design/storage.js';
 
+export type PrintColor = 'color' | 'monochrome';
 export type PrinterDpi = 203 | 300 | 600;
 
 export interface PrintSettings {
 	/** The printer of the acts; null — the system's default printer. */
 	actPrinter: string | null;
+	actColor: 'driver' | PrintColor;
 	/** The printer of the stickers and the calibration label; null — the system's default printer. */
 	labelPrinter: string | null;
 	/** The label, width × height, mm. */
@@ -46,6 +48,7 @@ export const LABEL_PRESETS: readonly (readonly [number, number])[] = [
 /** Frozen: the settings share its pairs until they are changed, nobody changes them in place. */
 export const DEFAULT_PRINT_SETTINGS: PrintSettings = Object.freeze({
 	actPrinter: null,
+	actColor: 'driver',
 	labelPrinter: null,
 	labelMm: Object.freeze([58, 40]) as [number, number],
 	offsetMm: Object.freeze([0, 0]) as [number, number],
@@ -76,6 +79,10 @@ const record = (v: unknown): Record<string, unknown> =>
 function merge(o: Record<string, unknown>, base: PrintSettings): PrintSettings {
 	const onIntake = record(o.onIntake);
 	return {
+		actColor:
+			o.actColor === 'color' || o.actColor === 'monochrome' || o.actColor === 'driver'
+				? o.actColor
+				: base.actColor,
 		actPrinter: 'actPrinter' in o ? printer(o.actPrinter, base.actPrinter) : base.actPrinter,
 		labelPrinter:
 			'labelPrinter' in o ? printer(o.labelPrinter, base.labelPrinter) : base.labelPrinter,
@@ -139,6 +146,9 @@ if (typeof window !== 'undefined')
 export const printSettings = {
 	get actPrinter() {
 		return value.actPrinter;
+	},
+	get actColor() {
+		return value.actColor;
 	},
 	get labelPrinter() {
 		return value.labelPrinter;

@@ -3,6 +3,27 @@ use image::{GrayImage, Luma};
 use mw_thermal::{LabelProfile, build_job, raster};
 
 #[test]
+fn driver_page_does_not_cut_black_pixels_even_in_a_partial_byte() {
+    let mut page = mw_thermal::Bitmap {
+        stride: 4,
+        height: 2,
+        data: vec![0xFF, 0x80, 0, 0, 0, 0, 0, 0],
+        clipped: false,
+    };
+    for width in 1..=32 {
+        for offset in 0..32 {
+            page.data.fill(0);
+            page.data[4 + offset / 8] = 0x80 >> (offset % 8);
+            assert_eq!(
+                page.exceeds_width(width),
+                offset >= width as usize,
+                "{offset}, {width}"
+            );
+        }
+    }
+}
+
+#[test]
 fn matches_roll_and_roundtrips() {
     let p = LabelProfile::small();
     let mut paper = GrayImage::from_pixel(508, 177, Luma([255]));

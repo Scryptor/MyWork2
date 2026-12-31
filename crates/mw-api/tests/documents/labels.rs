@@ -147,6 +147,38 @@ async fn labels_api_contract() {
 }
 
 #[tokio::test]
+async fn labels_legacy_executor_cannot_pair_a_driver_as_direct() {
+    for t in apis(Listen::Network).await {
+        let admin = t.admin_token().await;
+        let token = Some(admin.as_str());
+        let body = json!({"id":null, "version":0, "name":"Драйвер", "station":"Стол",
+            "profile":LabelProfile::large(), "shared":false, "emulator":false, "system":true});
+        let saved = t
+            .send(Method::POST, "/api/v1/labels/printers", token, Some(body))
+            .await;
+        assert_eq!(saved.status, 200, "{}", saved.body);
+        let mut request = json!({"id":saved.body["id"], "version":saved.body["version"]});
+        let endpoint = "/api/v1/labels/pair";
+        let denied = t
+            .send(Method::POST, endpoint, token, Some(request.clone()))
+            .await;
+        assert_eq!(denied.status, 409, "{}", denied.body);
+        assert!(denied.body.to_string().contains("драйвер"));
+        assert_eq!(
+            t.get("/api/v1/labels/printers", token).await.body[0]["paired"],
+            false
+        );
+        request["system"] = json!(true);
+        let ticket = t.send(Method::POST, endpoint, token, Some(request)).await;
+        assert_eq!(ticket.status, 200, "{}", ticket.body);
+        let pair = json!({"ticket":ticket.body,"device_key":"b8e7".repeat(16)});
+        let paired = worker(&t, &"fe14".repeat(16), "pair", pair).await;
+        assert_eq!(paired.status, 200);
+        assert_eq!(paired.body["system"], true);
+    }
+}
+
+#[tokio::test]
 async fn labels_executor_cannot_use_a_browser_session_or_read_other_data() {
     for t in apis(Listen::Network).await {
         let admin = t.admin_token().await;

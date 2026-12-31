@@ -191,6 +191,23 @@ describe('the printer of a document', () => {
 		expect(platform.printPages).toHaveBeenLastCalledWith(expect.objectContaining({ copies: 2 }));
 	});
 
+	it.each(['pdf', 'png'] as const)(
+		'только акт получает заданную цветность (%s)',
+		async (format) => {
+			platform.printFormat.mockResolvedValue(format);
+			const jobs = format === 'pdf' ? platform.printPdf : platform.printPages;
+			printSettings.set({ actColor: 'color' });
+			await printDocument('intake_act', { orderId: 42 });
+			await printDocument('sticker', { orderId: 42 });
+			printSettings.set({ actColor: 'driver' });
+			await printDocument('issue_act', { orderId: 42 });
+			expect(jobs).toHaveBeenCalledTimes(3);
+			expect(jobs.mock.calls[0]![0]).toMatchObject({ printer: 'Акты HP', color: 'color' });
+			expect(jobs.mock.calls[1]![0]).not.toHaveProperty('color');
+			expect(jobs.mock.calls[2]![0]).not.toHaveProperty('color');
+		}
+	);
+
 	it('prints a PDF on that printer and says where it went', async () => {
 		await printDocument('sticker', { orderId: 42 });
 		expect(documents.documentPdf).toHaveBeenCalledWith(
@@ -967,6 +984,18 @@ describe('printing a batch of orders', () => {
 		showBatchResult(result);
 		expect(toasts()).toEqual([]);
 	}
+
+	it('сохраняет одну цветность для всей пачки с начала выбора очереди', async () => {
+		printSettings.set({ actColor: 'monochrome' });
+		const running = printBatch('intake_act', ORDERS);
+		printSettings.set({ actColor: 'color' });
+		expect((await running).sent).toBe(3);
+		expect(platform.printPdf.mock.calls.map(([job]) => job.color)).toEqual([
+			'monochrome',
+			'monochrome',
+			'monochrome'
+		]);
+	});
 
 	it('пачка не переживает сеанс', async () => {
 		const first = Promise.withResolvers<void>();

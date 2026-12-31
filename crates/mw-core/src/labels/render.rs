@@ -106,6 +106,7 @@ pub(super) struct Snapshot {
     pub request: LabelRequest,
     pub stamp: String,
     pub frames: Vec<Frame>,
+    driver_width: Option<u32>,
     pub images: BTreeSet<String>,
     pub blockers: Vec<String>,
     pub expires: i64,
@@ -142,6 +143,7 @@ impl Snapshot {
             stamp,
             size,
             frames: vec![],
+            driver_width: None,
             images: BTreeSet::new(),
             blockers: vec![],
             expires: 0,
@@ -152,6 +154,11 @@ impl Snapshot {
     }
     fn add(&mut self, mut rendered: RenderedLabel) -> Result<()> {
         let bitmap = checked_bitmap(&self.request.profile, &mut rendered).map_err(invalid)?;
+        if let Some(width) = self.driver_width
+            && bitmap.exceeds_width(width)
+        {
+            rendered.warnings.push("Макет выходит за правый край этикетки. Уменьшите сдвиг вправо или оставьте больше места у края".into());
+        }
         for issue in rendered.warnings {
             if self.blockers.len() < 12 {
                 self.blockers
@@ -324,12 +331,16 @@ impl Core {
         check(&self.db, actor, USE).await?;
         request.source.access(actor, false)?;
         mw_thermal::check_batch(1, request.copies, &request.profile).map_err(invalid)?;
-        if let Some(id) = &request.printer {
+        let driver_width = if let Some(id) = &request.printer {
             let p = printers::find_printer(&self.db, id.id).await?;
             if p.version != id.version || encode(&request.profile)? != p.profile {
                 return Err(invalid(STALE));
             }
-        }
+            p.system_driver
+                .then_some(request.profile.dimensions().map_err(invalid)?.0)
+        } else {
+            None
+        };
         if let LabelSource::Orders { order_ids, .. } = &mut request.source {
             let mut seen = HashSet::new();
             order_ids.retain(|id| seen.insert(*id));
@@ -340,6 +351,7 @@ impl Core {
         let source = request.source.clone();
         let stamp = self.label_stamp(&self.db, &source).await?;
         let mut s = Snapshot::new(actor, request, stamp)?;
+        s.driver_width = driver_width;
         let (file, rotated) = match source {
             LabelSource::Form { spec } => return self.form_snapshot(actor, s, spec).await,
             LabelSource::Stock {

@@ -6318,7 +6318,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/VersionedId"
+                "$ref": "#/components/schemas/LabelPairRequest"
               }
             }
           },
@@ -22288,6 +22288,7 @@
         "type": "string",
         "enum": [
           "complete",
+          "media_mismatch",
           "no_paper",
           "busy",
           "jam",
@@ -22329,6 +22330,27 @@
           },
           "ticket": {
             "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "LabelPairRequest": {
+        "type": "object",
+        "required": [
+          "id",
+          "version"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "system": {
+            "type": "boolean"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64"
           }
         },
         "additionalProperties": false
@@ -22413,6 +22435,7 @@
           "profile",
           "shared",
           "emulator",
+          "system",
           "paired",
           "online",
           "pending",
@@ -22462,6 +22485,9 @@
           "status": {
             "type": "string"
           },
+          "system": {
+            "type": "boolean"
+          },
           "version": {
             "type": "integer",
             "format": "int64"
@@ -22501,6 +22527,9 @@
           },
           "station": {
             "type": "string"
+          },
+          "system": {
+            "type": "boolean"
           },
           "version": {
             "type": "integer",
@@ -23243,7 +23272,7 @@
       },
       "LabelWork": {
         "type": "object",
-        "description": "Локальный клиент собирает EZPL только из проверенных размеров и битовых карт.",
+        "description": "Исполнитель получает только проверенные размеры и битовые карты.",
         "required": [
           "claim",
           "profile",

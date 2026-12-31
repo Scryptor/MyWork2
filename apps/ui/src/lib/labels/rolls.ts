@@ -133,8 +133,8 @@ export function mediumName(width: number, height: number, mode: LabelMode) {
 export function profileName(p: LabelProfile) {
 	return mediumName(p.width_mm, p.height_mm, p.mode) + ' · ' + spacing(p);
 }
-export function rollDetails(p: LabelProfile) {
-	return sizeText(p.width_mm, p.height_mm) + ' · ' + spacing(p);
+export function rollDetails(p: LabelProfile, system = false) {
+	return sizeText(p.width_mm, p.height_mm) + ' · ' + (system ? p.dpi + ' dpi' : spacing(p));
 }
 export function rollTitle(p: LabelProfile) {
 	const dimensions = sizeText(p.width_mm, p.height_mm);

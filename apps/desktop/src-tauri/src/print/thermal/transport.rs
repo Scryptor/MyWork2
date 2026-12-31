@@ -1,4 +1,6 @@
 //! USB — только выбранный интерфейс GoDEX с двумя bulk-каналами. Пути от окна не принимаем.
+use super::system;
+use mw_core::labels::LabelPrinter;
 use mw_thermal::{
     Result,
     device::{Configuration, Device, Emulator, Transport},
@@ -15,6 +17,7 @@ use std::{
     io::{self, Read, Write},
     net::{IpAddr, SocketAddr, TcpStream},
     path::Path,
+    sync::Arc,
     time::{Duration, Instant},
 };
 use tokio_util::sync::CancellationToken;
@@ -42,7 +45,17 @@ pub(crate) enum Target {
     Usblp {
         number: u8,
     },
+    System {
+        name: String,
+    },
     Emulator,
+}
+
+impl Target {
+    pub fn matches(&self, printer: &LabelPrinter) -> bool {
+        matches!(self, Self::Emulator) == printer.emulator
+            && matches!(self, Self::System { .. }) == printer.system
+    }
 }
 
 #[derive(Serialize)]
@@ -57,6 +70,11 @@ pub(super) fn digest(bytes: impl AsRef<[u8]>) -> String {
 
 pub(super) fn validate(target: &Target) -> Result<()> {
     match target {
+        Target::System { name }
+            if name.trim().is_empty() || name.contains(char::is_control) || name.len() > 1024 =>
+        {
+            return Err("Обновите список принтеров ОС и выберите точное имя очереди".into());
+        }
         Target::Usb { id } if id.len() != 64 || !id.bytes().all(|c| c.is_ascii_hexdigit()) => {
             return Err(NO_USB.into());
         }
@@ -201,17 +219,22 @@ enum Link {
 pub(super) struct Channel {
     link: Link,
     stop: CancellationToken,
-    _lease: File,
+}
+
+pub(super) enum Output {
+    Direct(Device<Channel>),
+    System(system::Queue),
 }
 
 pub(super) struct Connected {
-    pub device: Device<Channel>,
+    pub output: Output,
     pub identity: String,
+    _lease: File,
     _unit: File,
 }
 
 fn lease(dir: &Path, id: &str) -> Result<File> {
-    let busy = "Принтер занят другим подключением MyWork";
+    let busy = "Принтер занят другим подключением MyWork. Проверьте прежнюю привязку и закройте второй экземпляр программы";
     std::fs::create_dir_all(dir).map_err(|_| "Не удалось открыть папку привязок")?;
     let f = OpenOptions::new()
         .read(true)
@@ -231,6 +254,7 @@ impl Connected {
         printer: i64,
         expected: Option<&str>,
         stop: CancellationToken,
+        spool: Arc<dyn system::Spool>,
     ) -> Result<Self> {
         validate(target)?;
         let emulator_id = format!("emulator-{printer}");
@@ -244,6 +268,17 @@ impl Connected {
             return Err(STOPPED.into());
         }
         let link = match target {
+            Target::System { name } => {
+                let queue = system::Queue::open(name, spool)?;
+                let identity = system::identity(dir, name, expected)?;
+                let unit = lease(dir, &format!("serial:{identity}"))?;
+                return Ok(Self {
+                    output: Output::System(queue),
+                    identity,
+                    _lease: port,
+                    _unit: unit,
+                });
+            }
             Target::Emulator => Link::Emulator(Emulator::default()),
             Target::Usb { id } => Link::Usb(Box::new(Usb::open(id)?)),
             Target::Tcp { ip, port } => {
@@ -260,11 +295,7 @@ impl Connected {
             #[cfg(target_os = "linux")]
             Target::Usblp { number } => Link::Usblp(linux::open(*number)?),
         };
-        let mut device = Device::connect(Channel {
-            link,
-            stop,
-            _lease: port,
-        })?;
+        let mut device = Device::connect(Channel { link, stop })?;
         let identity = if matches!(target, Target::Emulator) {
             if expected.is_some_and(|id| id != emulator_id) {
                 return Err("Выбран другой эмулятор".into());
@@ -276,15 +307,18 @@ impl Connected {
         let unit = lease(dir, &format!("serial:{identity}"))?;
         device.status()?;
         Ok(Self {
-            device,
+            output: Output::Direct(device),
             identity,
+            _lease: port,
             _unit: unit,
         })
     }
 
     #[cfg(test)]
     pub fn counts(&self) -> Option<(u64, u64)> {
-        if let Link::Emulator(e) = &self.device.transport().link {
+        if let Output::Direct(device) = &self.output
+            && let Link::Emulator(e) = &device.transport().link
+        {
             Some((e.jobs, e.printed))
         } else {
             None

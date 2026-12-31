@@ -24,7 +24,12 @@ import { readStorage, writeStorage } from '#lib/design/storage.js';
 export const versionOf = ({ id, version }: VersionedId) => ({ id, version });
 
 export const nameOf = (p: LabelPrinter) =>
-	(p.emulator ? 'Эмулятор · ' : '') + p.name + ' · ' + p.station;
+	(p.emulator ? 'Эмулятор · ' : p.system ? 'Драйвер №' + p.id + ' · ' : '') +
+	p.name +
+	' · ' +
+	p.station;
+export const printerStatus = (p: LabelPrinter) =>
+	p.system && p.status === 'Готов' ? 'Очередь доступна' : p.status;
 export const failure = (e: unknown) =>
 	e instanceof ApiError
 		? errorReason(e)
@@ -39,7 +44,8 @@ export function stage(j: LabelJob) {
 		sending: 'Передача',
 		blocked: 'Ожидает продолжения',
 		complete: 'Печать подтверждена',
-		unknown: 'Результат неизвестен. Проверьте ленту',
+		spooled: 'Передано в очередь печати',
+		unknown: j.reason || 'Результат неизвестен. Проверьте ленту',
 		cancelled: 'Снято с печати'
 	};
 	return states[j.status] ?? 'Проверьте историю печати';
@@ -72,6 +78,7 @@ export async function sendSnapshot(
 }
 
 export type Target =
+	| { kind: 'system'; name: string }
 	| { kind: 'usb'; id: string }
 	| { kind: 'usblp'; number: number }
 	| { kind: 'tcp'; ip: string; port: number }
@@ -93,6 +100,8 @@ export type Config = {
 	vertical_offset: number | null;
 };
 const token = () => currentSessionToken() ?? '';
+export const localQueues = () =>
+	desktopCommand<{ id: number; name: string }[]>('thermal_queues', { token: token() });
 export const ports = () => desktopCommand<Port[]>('thermal_ports', { token: token() });
 export const pair = (printer: LabelPrinter, target: Target) =>
 	desktopCommand<LabelPrinter>('thermal_bind', {

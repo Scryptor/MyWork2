@@ -4851,6 +4851,7 @@ dependencies = [
  "mw-thermal",
  "nusb",
  "open",
+ "pdf-writer",
  "rcgen",
  "reqwest",
  "russh",

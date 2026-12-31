@@ -22,6 +22,7 @@ const stored = (fields: Record<string, unknown>) => JSON.stringify({ v: PRINT_VE
 describe('parsePrintSettings', () => {
 	it('настройки по умолчанию сохраняют автопечать акта при приёме', () => {
 		expect(DEFAULT_PRINT_SETTINGS).toEqual({
+			actColor: 'driver',
 			actPrinter: null,
 			labelPrinter: null,
 			labelMm: [58, 40],
@@ -31,6 +32,21 @@ describe('parsePrintSettings', () => {
 			labelCopies: 1,
 			onIntake: { act: true, sticker: false }
 		});
+	});
+
+	it('предыдущая версия настроек и ошибочная цветность сохраняют выбор принтера', () => {
+		for (const actColor of [undefined, '', 'auto', 1]) {
+			expect(
+				parsePrintSettings(JSON.stringify({ v: 1, actPrinter: 'Кабинет', actColor }))
+			).toMatchObject({
+				actPrinter: 'Кабинет',
+				actColor: 'driver'
+			});
+		}
+		printSettings.set({ actColor: 'monochrome' });
+		expect(parsePrintSettings(localStorage.getItem(PRINT_KEY)).actColor).toBe('monochrome');
+		printSettings.set({ actColor: 'driver' });
+		expect(printSettings.actColor).toBe('driver');
 	});
 
 	it('an empty storage, garbage and not an object give the defaults', () => {
@@ -53,6 +69,7 @@ describe('parsePrintSettings', () => {
 
 	it('reads every field of this version', () => {
 		const all = {
+			actColor: 'color',
 			actPrinter: 'HP LaserJet (2 этаж)',
 			labelPrinter: 'Xprinter_XP-365B',
 			labelMm: [57.5, 30],

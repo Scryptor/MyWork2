@@ -13,7 +13,7 @@ use super::{MAX_DOCUMENT_BYTES, decode_base64};
 use std::ops::RangeInclusive;
 
 #[cfg(windows)]
-pub(super) use gdi::{print_pages, printer_dpi, printers};
+pub(super) use gdi::{check_label_media, print_labels, print_pages, printer_dpi, printers};
 
 /// Разрешение страниц — те же границы, что у растра документа на сервере (`mw-core`).
 const DPI: RangeInclusive<u32> = 72..=600;
@@ -51,6 +51,39 @@ fn open_for_sheet<T>(
         tracing::warn!("Драйвер отклонил размер наклейки, используются настройки принтера");
     }
     open(None)
+}
+
+/// Если драйвер принимает размер только из своих настроек, можно открыть
+/// ту же очередь без переопределения. До StartDoc проверяем фактический лист.
+fn open_roll<T>(
+    printer: &str,
+    (width, height): (f32, f32),
+    mut open: impl FnMut(&str, Option<(i16, i16)>) -> Result<(T, Sheet), String>,
+) -> Result<(T, Sheet), String> {
+    let tenths = |mm: f32| (mm * 10.0).round() as i16;
+    let size = (tenths(width), tenths(height));
+    let matching = |(dc, sheet): (T, Sheet)| {
+        let (w, h) = if needs_rotation(width, height, &sheet) {
+            (height, width)
+        } else {
+            (width, height)
+        };
+        let fits = |size: f32, dots: i32, dpi: i32| {
+            dpi > 0
+                && (f64::from(size) - f64::from(dots) * MM_PER_INCH / f64::from(dpi)).abs()
+                    <= FIT_SLACK_MM
+        };
+        if fits(w, sheet.width, sheet.dpi_x) && fits(h, sheet.height, sheet.dpi_y) {
+            Ok((dc, sheet))
+        } else {
+            Err(format!(
+                "Выберите в драйвере принтера «{printer}» рулон {width} × {height} мм"
+            ))
+        }
+    };
+    open(printer, Some(size))
+        .and_then(matching)
+        .or_else(|_| open(printer, None).and_then(matching))
 }
 
 /// Лист в контексте принтера по `GetDeviceCaps`, в точках: разрешение (`LOGPIXELSX/Y`), поля области печати
@@ -209,6 +242,31 @@ pub(super) fn dib_rows_turned(rgba: &[u8], width: usize) -> Vec<u8> {
     out
 }
 
+/// Раскрываем только текущую этикетку. Сначала учитываем оси физического листа,
+/// затем раскладываем точки по строкам DIB, не захватывая дополнение до байта.
+fn label_dib(page: &super::thermal::system::Page, turned: bool) -> (Vec<u8>, usize, usize) {
+    let (width, height) = if turned {
+        (page.height, page.width)
+    } else {
+        (page.width, page.height)
+    };
+    let stride = (width * 3).next_multiple_of(4);
+    let mut bits = vec![0; height * stride];
+    for (y, row) in page.bits.chunks_exact(page.width.div_ceil(8)).enumerate() {
+        for x in 0..page.width {
+            if row[x / 8] & (0x80 >> (x % 8)) == 0 {
+                let offset = if turned {
+                    (page.width - x - 1) * stride + y * 3
+                } else {
+                    y * stride + x * 3
+                };
+                bits[offset..offset + 3].fill(255);
+            }
+        }
+    }
+    (bits, width, height)
+}
+
 /// Точка RGBA как синий, зелёный, красный на белом листе.
 fn bgr_on_white(pixel: &[u8]) -> [u8; 3] {
     let alpha = u32::from(pixel[3]);
@@ -224,15 +282,18 @@ fn bgr_on_white(pixel: &[u8]) -> [u8; 3] {
 )]
 #[deny(clippy::undocumented_unsafe_blocks)]
 mod gdi {
-    use super::super::{PrinterInfo, check_copies, known_printer};
+    use super::super::{
+        PrintColor, PrinterInfo, check_copies, known_printer, thermal::system::Batch,
+    };
     use super::{
-        Sheet, decode_pages, dib_rows, dib_rows_turned, open_for_sheet, page_limits, placement,
-        raster_dpi, with_windows_text,
+        Sheet, decode_pages, dib_rows, dib_rows_turned, label_dib, open_for_sheet, open_roll,
+        page_limits, placement, raster_dpi, with_windows_text,
     };
     use ::windows::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, SetLastError, WIN32_ERROR};
     use ::windows::Win32::Graphics::Gdi::{
-        BI_RGB, BITMAPINFO, BITMAPINFOHEADER, COLORONCOLOR, CreateDCW, DEVMODEW, DIB_RGB_COLORS,
-        DM_FORMNAME, DM_IN_BUFFER, DM_OUT_BUFFER, DM_PAPERLENGTH, DM_PAPERSIZE, DM_PAPERWIDTH,
+        BI_RGB, BITMAPINFO, BITMAPINFOHEADER, COLORONCOLOR, CreateDCW, DEVMODE_FIELD_FLAGS,
+        DEVMODEW, DIB_RGB_COLORS, DM_COLOR, DM_COPIES, DM_FORMNAME, DM_IN_BUFFER, DM_OUT_BUFFER,
+        DM_PAPERLENGTH, DM_PAPERSIZE, DM_PAPERWIDTH, DM_SCALE, DMCOLOR_COLOR, DMCOLOR_MONOCHROME,
         DeleteDC, GDI_ERROR, GET_DEVICE_CAPS_INDEX, GetDeviceCaps, HDC, LOGPIXELSX, LOGPIXELSY,
         PHYSICALHEIGHT, PHYSICALOFFSETX, PHYSICALOFFSETY, PHYSICALWIDTH, SRCCOPY,
         SetStretchBltMode, StretchDIBits,
@@ -279,10 +340,10 @@ mod gdi {
         printer: &str,
         pages_base64: &[String],
         dpi: u32,
-        width_mm: f32,
-        height_mm: f32,
+        (width_mm, height_mm): (f32, f32),
         copies: u32,
         label: bool,
+        color: Option<PrintColor>,
     ) -> Result<(), String> {
         check_copies(copies)?;
         let max = page_limits(width_mm, height_mm, dpi)?;
@@ -296,20 +357,13 @@ mod gdi {
         known_printer(printer, &printers()?)?;
 
         let dc = open_for_sheet(label, width_mm, height_mm, |size| {
-            PrinterDc::open(printer, size)
+            PrinterDc::open(
+                printer,
+                size.map(JobMode::Sticker)
+                    .or_else(|| color.map(JobMode::Document)),
+            )
         })?;
-        let (dpi_x, dpi_y) = (dc.caps(LOGPIXELSX), dc.caps(LOGPIXELSY));
-        if dpi_x <= 0 || dpi_y <= 0 {
-            return Err("Ошибка печати: принтер не сообщил своё разрешение".to_string());
-        }
-        let sheet = Sheet {
-            dpi_x,
-            dpi_y,
-            offset_x: dc.caps(PHYSICALOFFSETX),
-            offset_y: dc.caps(PHYSICALOFFSETY),
-            width: dc.caps(PHYSICALWIDTH),
-            height: dc.caps(PHYSICALHEIGHT),
-        };
+        let sheet = dc.sheet()?;
         let (turned, rect) = placement(width_mm, height_mm, &sheet);
         dc.sharp_stretching();
         // Задание — после контекста: при выходе (и при ошибке) сначала `AbortDoc`, потом `DeleteDC`.
@@ -317,6 +371,37 @@ mod gdi {
         for page in &pages {
             let dib = Dib::decode(page, max, turned)?;
             for _ in 0..copies {
+                job.page(&dib, rect)?;
+            }
+        }
+        job.finish()
+    }
+
+    fn roll_context(printer: &str, media: (f32, f32)) -> Result<(PrinterDc, Sheet), String> {
+        open_roll(printer, media, |name, size| {
+            let dc = PrinterDc::open(name, Some(JobMode::Roll(size)))?;
+            let sheet = dc.sheet()?;
+            Ok((dc, sheet))
+        })
+    }
+
+    /// Проверяем настройки до разрешения сервера. Задание в Windows не создаём.
+    pub(crate) fn check_label_media(printer: &str, media: (f32, f32)) -> Result<(), String> {
+        roll_context(printer, media).map(drop)
+    }
+
+    /// Одно задание на серию. Настройки могли измениться после разрешения
+    /// сервера, поэтому проверяем и контекст, который получит StartDoc.
+    pub(crate) fn print_labels(printer: &str, batch: &Batch<'_>) -> Result<(), String> {
+        let (width, height) = batch.media;
+        let (dc, sheet) = roll_context(printer, batch.media)?;
+        let (turned, rect) = placement(width, height, &sheet);
+        dc.sharp_stretching();
+        let job = PrintJob::start(&dc)?;
+        for page in batch.pages() {
+            let (bits, w, h) = label_dib(&page, turned);
+            let dib = Dib::from_rows(bits, w as i32, h as i32);
+            for _ in 0..batch.copies {
                 job.page(&dib, rect)?;
             }
         }
@@ -449,11 +534,49 @@ mod gdi {
         }
     }
 
+    enum JobMode {
+        Document(PrintColor),
+        Sticker((i16, i16)),
+        Roll(Option<(i16, i16)>),
+    }
+
+    /// Копии раскладывает сама программа. Масштаб уже учтён при построении DIB.
+    fn set_roll_options(mode: &mut DEVMODEW) -> DEVMODE_FIELD_FLAGS {
+        let required = mode.dmFields & (DM_COPIES | DM_SCALE);
+        if required.contains(DM_COPIES) {
+            mode.Anonymous1.Anonymous1.dmCopies = 1;
+        }
+        if required.contains(DM_SCALE) {
+            mode.Anonymous1.Anonymous1.dmScale = 100;
+        }
+        required
+    }
+
+    fn roll_options_match(mode: &DEVMODEW, required: DEVMODE_FIELD_FLAGS) -> bool {
+        // SAFETY: У DEVMODEW, возвращённого принтером, активны поля печати.
+        let paper = unsafe { &mode.Anonymous1.Anonymous1 };
+        mode.dmFields.contains(required)
+            && (!mode.dmFields.contains(DM_COPIES) || paper.dmCopies == 1)
+            && (!mode.dmFields.contains(DM_SCALE) || paper.dmScale == 100)
+    }
+
     /// Настройки текущего задания, включая закрытые данные драйвера за открытой частью DEVMODEW.
     /// DM_IN_BUFFER | DM_OUT_BUFFER только согласует изменения, настройки принтера не сохраняются.
-    fn label_mode(name: PCWSTR, (width, height): (i16, i16)) -> Result<Vec<DEVMODEW>, String> {
+    fn job_mode(name: PCWSTR, job: JobMode) -> Result<Vec<DEVMODEW>, String> {
         const ID_OK: i32 = 1;
-        let refused = || "Драйвер не принял размер наклейки".to_owned();
+        let (size, color, roll) = match job {
+            JobMode::Document(color) => (None, Some(color), false),
+            JobMode::Sticker(size) => (Some(size), None, false),
+            JobMode::Roll(size) => (size, None, true),
+        };
+        let refused = || {
+            if color.is_some() {
+                "Драйвер не принял режим цвета. Проверьте поддержку цветности или выберите настройки драйвера".to_owned()
+            } else {
+                "Драйвер не принял размер наклейки. Проверьте формат бумаги в настройках принтера"
+                    .to_owned()
+            }
+        };
         let mut handle = PRINTER_HANDLE::default();
         // SAFETY: имя принтера с нулём живо до возврата в PrinterDc::open, handle доступен для записи.
         unsafe { OpenPrinterW(name, &mut handle, None) }.map_err(|_| refused())?;
@@ -485,14 +608,25 @@ mod gdi {
         if read != ID_OK || !fits(mode) {
             return Err(refused());
         }
-        mode.dmFields &= !(DM_PAPERSIZE | DM_FORMNAME);
-        mode.dmFields |= DM_PAPERWIDTH | DM_PAPERLENGTH;
-        mode.dmFormName.fill(0);
-        // SAFETY: DEVMODEW получен для принтера, поэтому активны поля принтера в объединении.
-        let paper = unsafe { &mut mode.Anonymous1.Anonymous1 };
-        paper.dmPaperSize = 0;
-        paper.dmPaperWidth = width;
-        paper.dmPaperLength = height;
+        if let Some((width, height)) = size {
+            mode.dmFields &= !(DM_PAPERSIZE | DM_FORMNAME);
+            mode.dmFields |= DM_PAPERWIDTH | DM_PAPERLENGTH;
+            mode.dmFormName.fill(0);
+            // SAFETY: DEVMODEW получен для принтера, поэтому активны поля принтера в объединении.
+            let paper = unsafe { &mut mode.Anonymous1.Anonymous1 };
+            paper.dmPaperSize = 0;
+            paper.dmPaperWidth = width;
+            paper.dmPaperLength = height;
+        }
+        let requested = color.map(|color| match color {
+            PrintColor::Color => DMCOLOR_COLOR,
+            PrintColor::Monochrome => DMCOLOR_MONOCHROME,
+        });
+        if let Some(value) = requested {
+            mode.dmFields |= DM_COLOR;
+            mode.dmColor = value;
+        }
+        let roll_fields = roll.then(|| set_roll_options(mode));
         let ptr = buffer.as_mut_ptr();
         // SAFETY: тот же живой буфер с полными настройками драйвера и проверенной длиной
         // передаётся на вход и выход DocumentPropertiesW без Rust-ссылок на его содержимое.
@@ -506,7 +640,13 @@ mod gdi {
                 (DM_IN_BUFFER | DM_OUT_BUFFER).0,
             )
         };
-        if merged != ID_OK || !fits(&buffer[0]) {
+        if merged != ID_OK
+            || !fits(&buffer[0])
+            || roll_fields.is_some_and(|fields| !roll_options_match(&buffer[0], fields))
+            || requested.is_some_and(|value| {
+                !buffer[0].dmFields.contains(DM_COLOR) || buffer[0].dmColor != value
+            })
+        {
             return Err(refused());
         }
         Ok(buffer)
@@ -516,10 +656,10 @@ mod gdi {
     struct PrinterDc(HDC);
 
     impl PrinterDc {
-        fn open(printer: &str, size: Option<(i16, i16)>) -> Result<Self, String> {
+        fn open(printer: &str, job: Option<JobMode>) -> Result<Self, String> {
             let wide_name = wide(printer);
             let name = PCWSTR(wide_name.as_ptr());
-            let mode = size.map(|size| label_mode(name, size)).transpose()?;
+            let mode = job.map(|job| job_mode(name, job)).transpose()?;
             clear_last_error();
             // SAFETY: строки завершаются нулём, согласованный с драйвером буфер либо отсутствует,
             // либо жив вместе с именем принтера до конца вызова. Порт не передаётся.
@@ -536,6 +676,21 @@ mod gdi {
             } else {
                 Ok(Self(dc))
             }
+        }
+
+        fn sheet(&self) -> Result<Sheet, String> {
+            let (dpi_x, dpi_y) = (self.caps(LOGPIXELSX), self.caps(LOGPIXELSY));
+            if dpi_x <= 0 || dpi_y <= 0 {
+                return Err("Ошибка печати: принтер не сообщил своё разрешение".to_string());
+            }
+            Ok(Sheet {
+                dpi_x,
+                dpi_y,
+                offset_x: self.caps(PHYSICALOFFSETX),
+                offset_y: self.caps(PHYSICALOFFSETY),
+                width: self.caps(PHYSICALWIDTH),
+                height: self.caps(PHYSICALHEIGHT),
+            })
         }
 
         fn caps(&self, index: GET_DEVICE_CAPS_INDEX) -> i32 {
@@ -669,7 +824,10 @@ mod gdi {
                 (dib_rows(image.as_raw(), width as usize), width, height)
             };
             // Размеры не больше `max` (`page_limits`: тысячи точек) — в i32 помещаются.
-            let (width, height) = (width as i32, height as i32);
+            Ok(Self::from_rows(bits, width as i32, height as i32))
+        }
+
+        fn from_rows(bits: Vec<u8>, width: i32, height: i32) -> Self {
             let info = BITMAPINFO {
                 bmiHeader: BITMAPINFOHEADER {
                     biSize: size_of::<BITMAPINFOHEADER>() as u32,
@@ -683,13 +841,40 @@ mod gdi {
                 },
                 ..Default::default()
             };
-            Ok(Self {
+            Self {
                 info,
                 bits,
                 width,
                 height,
-            })
+            }
         }
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn roll_job_overrides_driver_copies_and_scale_and_rejects_changed_values() {
+        use ::windows::Win32::Graphics::Gdi::{DM_COPIES, DM_SCALE};
+        let mut mode = DEVMODEW {
+            dmFields: DM_COPIES | DM_SCALE,
+            ..Default::default()
+        };
+        mode.Anonymous1.Anonymous1.dmCopies = 3;
+        mode.Anonymous1.Anonymous1.dmScale = 85;
+        let required = set_roll_options(&mut mode);
+        // SAFETY: Записали поля принтера в объединении DEVMODEW выше.
+        let paper = unsafe { mode.Anonymous1.Anonymous1 };
+        assert_eq!((paper.dmCopies, paper.dmScale), (1, 100));
+        assert!(roll_options_match(&mode, required));
+        mode.Anonymous1.Anonymous1.dmScale = 110;
+        assert!(!roll_options_match(&mode, required));
+        mode.Anonymous1.Anonymous1.dmScale = 100;
+        mode.Anonymous1.Anonymous1.dmCopies = 2;
+        assert!(!roll_options_match(&mode, required));
+        mode.dmFields &= !DM_COPIES;
+        assert!(!roll_options_match(&mode, required));
+        let required = set_roll_options(&mut mode);
+        assert!(roll_options_match(&mode, required));
+        assert!(!mode.dmFields.contains(DM_COPIES));
     }
 
     /// Строка UTF-16 с нулём на конце.
@@ -703,6 +888,62 @@ mod tests {
     use super::*;
     use base64::Engine as _;
     use base64::engine::general_purpose::STANDARD;
+
+    #[test]
+    fn roll_format_refusal_can_only_use_matching_media_on_the_same_queue() {
+        let mut calls = vec![];
+        let (name, sheet_info) = open_roll("B1", (5., 28.), |printer, custom| {
+            calls.push((printer.to_owned(), custom));
+            if custom.is_some() {
+                return Err("Размер задаётся только вручную".into());
+            }
+            Ok((printer.to_owned(), sheet(28., 5., 203)))
+        })
+        .unwrap();
+        assert_eq!(calls, [("B1".into(), Some((50, 280))), ("B1".into(), None)]);
+        assert_eq!(name, "B1");
+        assert!(needs_rotation(5., 28., &sheet_info));
+        let mut attempts = 0;
+        let rejected = open_roll("B1", (5., 28.), |printer, _| {
+            attempts += 1;
+            assert_eq!(printer, "B1");
+            Ok(((), sheet(210., 297., 300)))
+        });
+        assert!(rejected.is_err());
+        assert_eq!(attempts, 2);
+        let ok = open_roll("B1", (5., 28.), |_, size| {
+            assert_eq!(size, Some((50, 280)));
+            Ok(((), sheet(5., 28., 600)))
+        });
+        assert!(ok.is_ok());
+    }
+
+    #[test]
+    fn labels_use_black_dots_on_white_without_padding_pixels_even_when_turned() {
+        let page = crate::print::thermal::system::Page {
+            width: 3,
+            height: 2,
+            bits: vec![0x80, 0x60],
+        };
+        let (bits, width, height) = label_dib(&page, false);
+        assert_eq!((width, height), (3, 2));
+        assert_eq!(
+            bits,
+            [
+                0, 0, 0, 255, 255, 255, 255, 255, 255, 0, 0, 0, 255, 255, 255, 0, 0, 0, 0, 0, 0, 0,
+                0, 0,
+            ]
+        );
+        let (bits, width, height) = label_dib(&page, true);
+        assert_eq!((width, height), (2, 3));
+        assert_eq!(
+            bits,
+            [
+                255, 255, 255, 0, 0, 0, 0, 0, 255, 255, 255, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255,
+                0, 0,
+            ]
+        );
+    }
 
     #[test]
     fn acts_use_the_printer_resolution_within_the_raster_limits() {

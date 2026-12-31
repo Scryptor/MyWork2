@@ -191,6 +191,7 @@ async fn thermal_shared_emulator_runs_the_real_api_and_stops_after_revocation() 
                     profile: LabelProfile::large(),
                     shared: true,
                     emulator: true,
+                    system: false,
                 },
             )
             .await
@@ -202,7 +203,7 @@ async fn thermal_shared_emulator_runs_the_real_api_and_stops_after_revocation() 
         let api = http::Local::new(&format!("http://{addr}/")).unwrap();
         let target = Target::Emulator;
         let secret = http::random_secret().unwrap();
-        let ticket = core.label_pair_ticket(&a, id.clone()).await.unwrap();
+        let ticket = core.label_pair_ticket(&a, id.clone(), false).await.unwrap();
         api.pair(&secret, &ticket, &http::random_secret().unwrap())
             .await
             .unwrap();
@@ -422,6 +423,10 @@ pub(crate) async fn check_remote_worker(
         api.management(operator).await.unwrap_err(),
         "Требуется право управления этикетками"
     );
+    let station = Registry::start(url, dir, None);
+    assert!(station.queues(operator).await.is_err());
+    assert!(station.queues(manager).await.unwrap().is_empty());
+    station.shutdown().await;
     core.enable_labels(&owner, false).await.unwrap();
     assert_eq!(
         api.management(manager).await.unwrap_err(),
@@ -439,6 +444,7 @@ pub(crate) async fn check_remote_worker(
                 profile: LabelProfile::small(),
                 shared: true,
                 emulator: true,
+                system: false,
             },
         )
         .await
@@ -447,9 +453,9 @@ pub(crate) async fn check_remote_worker(
         id: printer.id,
         version: printer.version,
     };
-    assert!(api.pairing(operator, &id, true).await.is_err());
-    assert!(api.pairing(manager, &id, false).await.is_err());
-    let ticket = api.pairing(manager, &id, true).await.unwrap();
+    assert!(api.pairing(operator, &id, &Target::Emulator).await.is_err());
+    assert!(api.pairing(manager, &id, &queue("Офис")).await.is_err());
+    let ticket = api.pairing(manager, &id, &Target::Emulator).await.unwrap();
     let secret = http::random_secret().unwrap();
     api.pair(&secret, &ticket, &http::random_secret().unwrap())
         .await
@@ -494,4 +500,385 @@ pub(crate) async fn check_remote_worker(
     assert_eq!(history[0].author_name, "operator");
     assert_eq!(worker.emulated_counts(), Some((1, 1)));
     worker.close().await;
+}
+
+#[test]
+fn system_target_round_trips_the_exact_queue_name() {
+    let target: Target =
+        serde_json::from_str(r#"{"kind":"system","name":"Рулон B1 Pro"}"#).unwrap();
+    assert_eq!(
+        target,
+        Target::System {
+            name: "Рулон B1 Pro".into()
+        }
+    );
+    assert_eq!(validate(&target), Ok(()));
+    for name in ["", " ", "other\0queue", "name\nline"] {
+        assert!(validate(&Target::System { name: name.into() }).is_err());
+    }
+}
+
+#[test]
+fn only_system_pair_requests_include_the_driver_flag_and_never_the_queue_name() {
+    use serde_json::json;
+    let id = VersionedId { id: 82, version: 7 };
+    for (target, expected) in [
+        (Target::Emulator, json!({"id":82, "version":7})),
+        (
+            Target::Usb { id: "a".repeat(64) },
+            json!({"id":82, "version":7}),
+        ),
+        (
+            queue("Локальное имя"),
+            json!({"id":82, "version":7, "system":true}),
+        ),
+    ] {
+        let body = http::pair_request(&id, &target).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+            expected
+        );
+    }
+}
+
+#[derive(Default)]
+struct FakeSpool {
+    queues: std::sync::Mutex<Vec<crate::print::PrinterInfo>>,
+    sent: std::sync::Mutex<Vec<(String, usize, u16)>>,
+    lose_reply: std::sync::atomic::AtomicBool,
+    wrong_media: std::sync::atomic::AtomicBool,
+}
+
+impl FakeSpool {
+    fn set(&self, names: &[&str]) {
+        *crate::locked(&self.queues) = names
+            .iter()
+            .enumerate()
+            .map(|(i, &name)| crate::print::PrinterInfo {
+                name: name.into(),
+                is_default: i == 0,
+            })
+            .collect();
+    }
+}
+
+impl system::Spool for FakeSpool {
+    fn printers(&self) -> Result<Vec<crate::print::PrinterInfo>> {
+        Ok(crate::locked(&self.queues).clone())
+    }
+    fn check_media(&self, name: &str, size: (f32, f32)) -> Result<()> {
+        assert_eq!(name, "B1");
+        assert_eq!(size, (58., 40.));
+        if self.wrong_media.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err("Установлен другой рулон".into());
+        }
+        Ok(())
+    }
+
+    fn submit(&self, name: &str, batch: &system::Batch<'_>) -> Result<()> {
+        crate::locked(&self.sent).push((name.to_owned(), batch.pages().len(), batch.copies));
+        if self.lose_reply.load(std::sync::atomic::Ordering::SeqCst) {
+            Err("Нет подтверждения приёма".into())
+        } else {
+            Ok(())
+        }
+    }
+}
+
+fn queue(name: &str) -> Target {
+    Target::System { name: name.into() }
+}
+
+#[test]
+fn system_queue_is_bound_to_exact_name_and_station_even_after_restart() {
+    use keyring::{Entry, mock::MockCredential};
+    let dir = tempfile::tempdir().unwrap();
+    let first = dir.path().join("first");
+    let second = dir.path().join("second");
+    let spool = Arc::new(FakeSpool::default());
+    let open = |dir: &std::path::Path, target: &Target, expected: Option<&str>| {
+        transport::Connected::open(dir, target, 1, expected, Default::default(), spool.clone())
+    };
+    let target = queue("Термо");
+    spool.set(&["Офис", "Термо 2", "термо"]);
+    assert!(open(&first, &target, None).is_err());
+    spool.set(&["Офис", "Термо"]);
+    let connected = open(&first, &target, None).unwrap();
+    assert!(open(&first, &target, None).is_err());
+    let other = open(&second, &target, None).unwrap();
+    assert_ne!(connected.identity, other.identity);
+    let binding = worker::Binding {
+        printer: 1,
+        target,
+        identity: connected.identity.clone(),
+        secret: http::random_secret().unwrap(),
+    };
+    drop(connected);
+    let entry = Entry::new_with_credential(Box::new(MockCredential::default()));
+    let vault = registry::Vault::new(dir.path(), None);
+    vault.store(&entry, &binding).unwrap();
+    let restored = vault.read(&entry, 1).unwrap();
+    assert_eq!(restored.target, queue("Термо"));
+    let expected = Some(restored.identity.as_str());
+    assert!(open(&first, &queue("Офис"), expected).is_err());
+    assert!(open(&first, &restored.target, expected).is_ok());
+    spool.set(&["Офис", "Термо 2"]);
+    assert!(open(&first, &restored.target, expected).is_err());
+    assert!(crate::locked(&spool.sent).is_empty());
+}
+
+#[test]
+fn physical_pixels_keep_shifts_and_refuse_black_dots_outside_the_roll() {
+    for (dpi, width, height) in [(203, 41, 40), (300, 60, 59), (600, 120, 118)] {
+        let profile = LabelProfile {
+            dpi,
+            width_mm: 5.1,
+            height_mm: 5.,
+            q_length: 5,
+            x_shift: 9,
+            y_shift: 2,
+            ..LabelProfile::small()
+        };
+        let stride = (width + 9usize).div_ceil(8);
+        let mut bits = vec![0; stride * (height - 1)];
+        bits[2 * stride + 1] = 0x40;
+        bits[2 * stride + (width - 1) / 8] = 0x80 >> ((width - 1) % 8);
+        let frames = [Bitmap::from_bytes(&profile, bits.clone()).unwrap()];
+        bits[2 * stride + width / 8] |= 0x80 >> (width % 8);
+        let too_wide = [Bitmap::from_bytes(&profile, bits).unwrap()];
+        assert!(system::Batch::new(&profile, &too_wide, 2).is_err());
+        let batch = system::Batch::new(&profile, &frames, 2).unwrap();
+        let page = batch.pages().next().unwrap();
+        assert_eq!((page.width, page.height), (width, height));
+        assert_eq!(batch.media, (5.1, 5.0));
+        let line = width.div_ceil(8);
+        assert_eq!(page.bits.len(), line * height);
+        assert_eq!(page.bits[2 * line + 1], 0x40);
+        assert_eq!(
+            page.bits[3 * line - 1],
+            match width {
+                41 => 0x80,
+                60 => 0x10,
+                _ => 1,
+            }
+        );
+        assert!(page.bits[(height - 1) * line..].iter().all(|&b| b == 0));
+    }
+}
+
+#[tokio::test]
+async fn system_worker_stops_at_missing_queue_and_never_retries_lost_reply() {
+    use mw_core::{Actor, Core, SystemClock, labels::*};
+    use mw_domain::labels::LabelSpec;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    for (_, db) in mw_db::testing::all_backends().await {
+        let dir = tempfile::tempdir().unwrap();
+        let core = Core::open(db, Arc::new(SystemClock), "UTC").await.unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let spool = Arc::new(FakeSpool::default());
+        let driver = spool.clone();
+        let remove = Arc::new(AtomicBool::new(false));
+        let on_reserve = remove.clone();
+        let starts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let on_start = starts.clone();
+        let app = mw_api::router(core.clone(), mw_api::ApiConfig::for_listen_addr(addr)).layer(
+            axum::middleware::from_fn(
+                move |req: axum::extract::Request, next: axum::middleware::Next| {
+                    if req.uri().path().ends_with("/executor/start") {
+                        on_start.fetch_add(1, Ordering::SeqCst);
+                    }
+                    if req.uri().path().ends_with("/executor/reserve")
+                        && on_reserve.swap(false, Ordering::SeqCst)
+                    {
+                        driver.set(&["Офис", "B1 2"]);
+                    }
+                    async move { next.run(req).await }
+                },
+            ),
+        );
+        let serving = tokio::spawn(async move {
+            axum::serve(
+                listener,
+                app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+            )
+            .await
+            .unwrap();
+        });
+        let actor = Actor::unrestricted("Без входа");
+        core.enable_labels(&actor, true).await.unwrap();
+        let printer = core
+            .save_label_printer(
+                &actor,
+                LabelPrinterEdit {
+                    id: None,
+                    version: 0,
+                    name: "Рулон".into(),
+                    station: "Стол".into(),
+                    profile: LabelProfile::large(),
+                    shared: true,
+                    emulator: false,
+                    system: true,
+                },
+            )
+            .await
+            .unwrap();
+        let mut id = VersionedId {
+            id: printer.id,
+            version: printer.version,
+        };
+        let api = http::Local::new(&format!("http://{addr}/")).unwrap();
+        let target = queue("B1");
+        assert!(api.pairing("", &id, &Target::Emulator).await.is_err());
+        assert!(
+            api.pairing("", &id, &Target::Usb { id: "a".repeat(64) })
+                .await
+                .is_err()
+        );
+        let ticket = api.pairing("", &id, &target).await.unwrap();
+        let secret = http::random_secret().unwrap();
+        spool.set(&["B1", "Офис"]);
+        let identity = transport::Connected::open(
+            dir.path(),
+            &target,
+            id.id,
+            None,
+            Default::default(),
+            spool.clone(),
+        )
+        .unwrap()
+        .identity;
+        let paired = api
+            .pair(&secret, &ticket, &transport::digest(&identity))
+            .await
+            .unwrap();
+        assert_eq!(paired.version, id.version + 1);
+        id.version = paired.version;
+
+        let wrong = worker::Worker::new(
+            api.clone(),
+            dir.path(),
+            worker::Binding {
+                printer: id.id,
+                target: Target::Emulator,
+                identity: format!("emulator-{}", id.id),
+                secret: secret.clone(),
+            },
+        );
+        assert_eq!(wrong.tick().await, Err(http::REVOKED.into()));
+        let worker = worker::Worker::using(
+            api,
+            dir.path(),
+            worker::Binding {
+                printer: id.id,
+                target,
+                identity,
+                secret,
+            },
+            spool.clone(),
+        );
+        worker.tick().await.unwrap();
+        let local = worker.local_queue().unwrap();
+        assert_eq!(
+            serde_json::to_value(local).unwrap(),
+            serde_json::json!({"id": id.id, "name":"B1"})
+        );
+        assert!(wrong.local_queue().is_none());
+        let profile = LabelProfile {
+            dpi: 203,
+            ..LabelProfile::large()
+        };
+        let service = core
+            .label_service_ticket(
+                &actor,
+                LabelServiceRequest {
+                    printer: id.clone(),
+                    action: LabelService::Apply {
+                        profile: profile.clone(),
+                        sense: false,
+                    },
+                },
+            )
+            .await
+            .unwrap();
+        let report = worker.service(&service).await.unwrap();
+        assert!(report.configuration.is_none());
+        assert_eq!(report.printer.profile, profile);
+        id.version = report.printer.version;
+        let mut request = LabelRequest {
+            printer: Some(id.clone()),
+            profile,
+            copies: 2,
+            source: LabelSource::Form {
+                spec: LabelSpec::new("serial", serde_json::json!({"start":1,"count":3})),
+            },
+        };
+        for (i, state) in ["cancelled", "spooled", "unknown"].into_iter().enumerate() {
+            spool.set(&["Офис", "B1"]);
+            worker.tick().await.unwrap();
+            let preview = core.preview_label(&actor, request.clone()).await.unwrap();
+            let job = core
+                .submit_label(
+                    &actor,
+                    LabelSubmission {
+                        token: preview.token,
+                        request_key: format!("system-{i}"),
+                        proof: None,
+                    },
+                )
+                .await
+                .unwrap();
+            remove.store(i == 0, Ordering::SeqCst);
+            spool.lose_reply.store(i == 2, Ordering::SeqCst);
+            if i == 1 {
+                spool.wrong_media.store(true, Ordering::SeqCst);
+                worker.tick().await.unwrap();
+                assert_eq!(starts.load(Ordering::SeqCst), 0);
+                assert!(crate::locked(&spool.sent).is_empty());
+                let queued = core.label_queue(&actor, id.id).await.unwrap();
+                assert_eq!(queued[0].status, "blocked");
+                assert!(
+                    queued[0].reason.contains("рулон") || queued[0].reason.contains("размер"),
+                    "{}",
+                    queued[0].reason
+                );
+                spool.wrong_media.store(false, Ordering::SeqCst);
+                worker.tick().await.unwrap();
+                assert_eq!(starts.load(Ordering::SeqCst), 0);
+                assert!(crate::locked(&spool.sent).is_empty());
+                core.resume_label_job(&actor, job.id, None).await.unwrap();
+            }
+            worker.tick().await.unwrap();
+            if i == 0 {
+                // Очередь исчезла между резервом и отправкой. До следующего
+                // опроса ОС может зарегистрировать то же имя для другого устройства.
+                assert!(core.label_queue(&actor, id.id).await.unwrap().is_empty());
+                let missing = core.label_printers(&actor).await.unwrap().remove(0);
+                assert!(!missing.online);
+                assert_eq!(missing.version, id.version + 1);
+                request.printer = Some(VersionedId {
+                    id: id.id,
+                    version: missing.version,
+                });
+                spool.set(&["Офис", "B1"]);
+            }
+            worker.tick().await.unwrap();
+            let history = core.label_history(&actor).await.unwrap();
+            assert_eq!(history[0].id, job.id);
+            assert_eq!(history[0].status, state);
+            if i == 0 {
+                let restored = core.label_printers(&actor).await.unwrap().remove(0);
+                assert!(restored.online);
+                assert_eq!(restored.version, id.version + 1);
+                assert!(core.resume_label_job(&actor, job.id, None).await.is_err());
+            }
+            assert_eq!(starts.load(Ordering::SeqCst), i);
+            assert_eq!(
+                *crate::locked(&spool.sent),
+                vec![(String::from("B1"), 3, 2); i]
+            );
+        }
+        worker.close().await;
+        serving.abort();
+    }
 }

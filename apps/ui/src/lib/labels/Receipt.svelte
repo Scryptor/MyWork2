@@ -35,7 +35,7 @@
 <Callout
 	tone={lost || current.status === 'blocked'
 		? 'warning'
-		: active(current)
+		: active(current) || current.status === 'spooled'
 			? 'info'
 			: current.status === 'complete'
 				? 'success'

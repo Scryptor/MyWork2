@@ -30,6 +30,15 @@ afterEach(() => {
 	leaveDesktop();
 	localStorage.clear();
 });
+it('автопечать можно включить только после подключения и проверки принтера', () => {
+	mockIPC(() => []);
+	for (const state of [{ paired: false }, { online: false }, { paused: true }, { pending: true }]) {
+		rememberRoute(a, { ...printer, system: true, ...state }, true);
+		expect(routeFor(a)).toMatchObject({ id: 3, automatic: false });
+	}
+	rememberRoute(a, { ...printer, system: true }, true);
+	expect(autoPrintFor(a)).toBe(true);
+});
 it('согласие на автопечать разделено по базе, сотруднику, устройству и выбранному принтеру', () => {
 	expect(routeFor(a)).toBeNull();
 	rememberRoute(a, printer, false);

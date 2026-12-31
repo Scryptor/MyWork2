@@ -1060,7 +1060,7 @@ it.each([
 			vi.spyOn(labelApi, 'labelState').mockResolvedValue({ enabled: true, scope: account.scope });
 			await app.refreshLabels();
 			printSettings.set({ onIntake: { act: false, sticker: true }, labelCopies: 2 });
-			const printer = { id: 3, version: 5 } as LabelPrinter;
+			const printer = { id: 3, version: 5, paired: true, online: true } as LabelPrinter;
 			rememberRoute(account, printer, auto);
 			await tick();
 			const print = vi.spyOn(printing, 'printDocuments').mockResolvedValue();

@@ -10,7 +10,12 @@ mod cups;
 #[cfg(any(windows, test))]
 mod windows;
 
-use serde::Serialize;
+#[cfg(not(windows))]
+use cups as platform;
+#[cfg(windows)]
+use windows as platform;
+
+use serde::{Deserialize, Serialize};
 use std::ops::RangeInclusive;
 
 /// Принтер этого компьютера.
@@ -20,6 +25,18 @@ pub struct PrinterInfo {
     pub name: String,
     /// Принтер по умолчанию в системе.
     pub is_default: bool,
+}
+
+/// Только для текущего задания. Если режим отсутствует, действует настройка драйвера.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PrintColor {
+    Color,
+    Monochrome,
+}
+
+fn document_color(label: bool, color: Option<PrintColor>) -> Option<PrintColor> {
+    if label { None } else { color }
 }
 
 /// Сколько копий можно заказать за раз.
@@ -32,11 +49,7 @@ const MAX_DOCUMENT_BYTES: usize = 64 * 1024 * 1024;
 /// Принтеры этого компьютера; без принтеров — пустой список.
 #[tauri::command]
 pub async fn list_printers() -> Result<Vec<PrinterInfo>, String> {
-    #[cfg(not(windows))]
-    let printers = cups::printers;
-    #[cfg(windows)]
-    let printers = windows::printers;
-    blocking(printers).await
+    blocking(platform::printers).await
 }
 
 /// В каком виде печать ждёт документ: `"png"` — страницы для GDI (Windows), `"pdf"` — файл для CUPS.
@@ -66,20 +79,34 @@ pub async fn print_pdf(
     pdf_base64: String,
     copies: u32,
     media_mm: Option<(f32, f32)>,
+    color: Option<PrintColor>,
 ) -> Result<(), String> {
     #[cfg(not(windows))]
     {
-        blocking(move || cups::print_pdf(&printer, &pdf_base64, copies, media_mm)).await
+        blocking(move || {
+            cups::print_pdf(
+                &printer,
+                &pdf_base64,
+                copies,
+                media_mm,
+                document_color(media_mm.is_some(), color),
+            )
+        })
+        .await
     }
     #[cfg(windows)]
     {
-        let _ = (printer, pdf_base64, copies, media_mm);
+        let _ = (printer, pdf_base64, copies, media_mm, color);
         Err("В Windows печатаются страницы, а не PDF".to_string())
     }
 }
 
 /// Печать страниц PNG через GDI (Windows): страницы `dpi` точек на дюйм, лист `width_mm` × `height_mm`.
 #[tauri::command]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "совместимость с аргументами команды Tauri"
+)]
 pub async fn print_pages(
     printer: String,
     pages_base64: Vec<String>,
@@ -88,18 +115,20 @@ pub async fn print_pages(
     height_mm: f32,
     copies: u32,
     label: Option<bool>,
+    color: Option<PrintColor>,
 ) -> Result<(), String> {
     #[cfg(windows)]
     {
         blocking(move || {
+            let label = label.unwrap_or(false);
             windows::print_pages(
                 &printer,
                 &pages_base64,
                 dpi,
-                width_mm,
-                height_mm,
+                (width_mm, height_mm),
                 copies,
-                label.unwrap_or(false),
+                label,
+                document_color(label, color),
             )
         })
         .await
@@ -114,6 +143,7 @@ pub async fn print_pages(
             height_mm,
             copies,
             label,
+            color,
         );
         Err("Страницами печатает только Windows, здесь — PDF".to_string())
     }
@@ -202,6 +232,29 @@ mod tests {
         PrinterInfo {
             name: name.to_string(),
             is_default,
+        }
+    }
+
+    #[test]
+    fn only_explicit_document_colors_reach_the_driver() {
+        for (text, expected) in [
+            ("null", None),
+            (r#""color""#, Some(PrintColor::Color)),
+            (r#""monochrome""#, Some(PrintColor::Monochrome)),
+        ] {
+            let color = serde_json::from_str::<Option<PrintColor>>(text).unwrap();
+            assert_eq!(document_color(false, color), expected);
+            assert_eq!(document_color(true, color), None);
+        }
+        assert!(serde_json::from_str::<PrintColor>(r#""rgb""#).is_err());
+    }
+
+    #[tokio::test]
+    async fn both_print_commands_accept_job_color_and_keep_original_limits() {
+        for choice in [None, Some(PrintColor::Monochrome), Some(PrintColor::Color)] {
+            let pdf = print_pdf(String::new(), String::new(), 100, None, choice).await;
+            let png = print_pages(String::new(), vec![], 300, 210., 297., 100, None, choice).await;
+            assert_eq!(if cfg!(windows) { png } else { pdf }, check_copies(100));
         }
     }
 

@@ -12,6 +12,7 @@ const COMMANDS: &[&str] = &[
     "thermal_ports",
     "thermal_bind",
     "thermal_local",
+    "thermal_queues",
     "thermal_prove",
     "thermal_service",
     "restart_app",

@@ -8,6 +8,7 @@ use mw_db::{
 use sea_orm::{ConnectionTrait, DatabaseConnection, EntityTrait, PaginatorTrait, Set};
 
 const RELEASE_3_1_0: u32 = 60;
+const RELEASE_3_1_1: u32 = 61;
 const ENABLED: &str = "thermal_labels_enabled";
 const SCOPE: &str = "thermal_labels_scope";
 
@@ -18,6 +19,34 @@ async fn stored(db: &DatabaseConnection, key: &str) -> String {
         .unwrap()
         .unwrap_or_else(|| panic!("Отсутствует настройка {key}"))
         .value
+}
+
+#[tokio::test]
+async fn upgrade_keeps_existing_direct_printers_and_emulators_out_of_system_queues() {
+    for (backend, db) in all_backends_up_to(RELEASE_3_1_1).await {
+        db.execute_unprepared(
+            "INSERT INTO label_printers (id,name,station,shared,emulator,profile,version,paused,pending,retired)
+             VALUES (1,'Прямой','Стол',TRUE,FALSE,'{}',2,FALSE,'',FALSE),
+                    (2,'Макет','Стол',FALSE,TRUE,'{}',3,FALSE,'',FALSE);
+             INSERT INTO label_bindings (printer_id,verifier,device_key,seen_utc,state,detail)
+             VALUES (1,'demo','one',1,'ready','');",
+        ).await.unwrap();
+        mw_db::migrate(&db).await.unwrap();
+        let mut stored = label_printer::Entity::find().all(&db).await.unwrap();
+        stored.sort_by_key(|p| p.id);
+        assert_eq!(stored.len(), 2, "{backend}");
+        assert!(!stored[0].emulator && stored[0].shared && stored[1].emulator);
+        assert_eq!((stored[0].version, stored[1].version), (2, 3));
+        assert_eq!(label_binding::Entity::find().count(&db).await.unwrap(), 1);
+        assert!(stored.iter().all(|p| !p.system_driver), "{backend}");
+        crate::common::assert_constraint(
+            backend,
+            sqlx::error::ErrorKind::CheckViolation,
+            db.execute_unprepared("UPDATE label_printers SET system_driver = TRUE WHERE id = 2")
+                .await,
+        );
+        mw_db::transfer::check_schema(&db).await.unwrap();
+    }
 }
 
 #[tokio::test]

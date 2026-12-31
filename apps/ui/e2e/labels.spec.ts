@@ -9,11 +9,13 @@ import {
 } from '@playwright/test';
 import type { LabelCatalog } from '$api/LabelCatalog';
 import type { LabelPrinter } from '$api/LabelPrinter';
+import type { LabelJob } from '$api/LabelJob';
+import type { VersionedId } from '$api/VersionedId';
 import type { LabelTemplate } from '$api/LabelTemplate';
 import type { LabelWork } from '$api/LabelWork';
 import type { StockItem } from '$api/StockItem';
 import { ownOrigin } from './support/fresh';
-import { createOrder } from './support/api';
+import { createOrder, uniq } from './support/api';
 import { mod, orderPanel } from './support/ui';
 
 const test = base.extend({
@@ -29,15 +31,18 @@ async function toggle(r: APIRequestContext, enabled = true) {
 	await ok(await r.put(path + 'state', { data: { enabled } }));
 }
 /** Сторона компьютера с принтером. Резервируем результат настоящего рендера, не подменяя ответы страницы. */
-async function emulator(r: APIRequestContext, name: string) {
+function executor(r: APIRequestContext) {
 	const key = randomBytes(32).toString('hex');
-	const worker = async <T>(action: string, data: unknown) =>
+	return async <T>(action: string, data: unknown) =>
 		ok<T>(
 			await r.post(path + 'executor/' + action, {
 				headers: { authorization: 'Label ' + key, 'content-type': 'application/json' },
 				data: JSON.stringify(data)
 			})
 		);
+}
+async function emulator(r: APIRequestContext, name: string) {
+	const worker = executor(r);
 	const { profiles } = await ok<LabelCatalog>(await r.get(path + 'catalog'));
 	const profile = profiles.find((p) => p.width_mm === 58 && p.height_mm === 40)!;
 	const p = await ok<LabelPrinter>(
@@ -99,6 +104,157 @@ async function fits(page: Page) {
 		true
 	);
 }
+test('системный принтер, выбор очереди и рулона, пробная печать и история передачи в ОС', async ({
+	page,
+	request
+}) => {
+	await toggle(request);
+	await page.goto('/settings/print');
+	const labels = page.getByRole('link', { name: /^Этикетки/ });
+	await expect(labels).toBeVisible();
+
+	// Подменяем только локальный мост. Билеты, подтверждение, растры и очередь выдаёт тестовый сервер.
+	const worker = executor(request);
+	const queue = 'NIIMBOT B1 Pro (USB)';
+	const name = 'Этикетки у кассы';
+	const station = 'Приёмка';
+	let localId: number | undefined;
+	let proofs = 0;
+	await page.exposeFunction(
+		'labelPrinterCommand',
+		async (
+			command: string,
+			args: { printer: VersionedId; target: unknown; id: number; ticket: string }
+		) => {
+			if (command === 'list_printers')
+				return [
+					{ name: 'Офисный принтер А4', is_default: true },
+					{ name: queue, is_default: false }
+				];
+			if (command === 'thermal_local') return localId ? [localId] : [];
+			if (command === 'thermal_bind') {
+				expect(args.target).toEqual({ kind: 'system', name: queue });
+				const ticket = await ok<string>(
+					await request.post(path + 'pair', { data: { ...args.printer, system: true } })
+				);
+				const paired = await worker<LabelPrinter>('pair', {
+					ticket,
+					device_key: randomBytes(32).toString('hex')
+				});
+				localId = paired.id;
+				return worker<LabelPrinter>('heartbeat', 'ready');
+			}
+			if (command === 'thermal_queues') return localId ? [{ id: localId, name: queue }] : [];
+			if (command === 'thermal_prove' && localId && args.id === localId) {
+				proofs++;
+				return worker<string>('prove', { ticket: args.ticket });
+			}
+			throw new Error('Неожиданная команда ' + command);
+		}
+	);
+	await page.evaluate(() => {
+		Object.defineProperty(window, '__TAURI_INTERNALS__', {
+			configurable: true,
+			value: { invoke: Reflect.get(window, 'labelPrinterCommand') }
+		});
+	});
+
+	await labels.click();
+	await page.setViewportSize({ width: 900, height: 760 });
+	await page.getByRole('tab', { name: 'Принтеры' }).click();
+	const button = (name: string) => page.getByRole('button', { name, exact: true });
+	const radio = (name: string) => page.getByRole('radio', { name, exact: true });
+	const field = (name: string) => page.getByRole('textbox', { name, exact: true });
+	await button('Добавить принтер').click();
+	await expect(radio('Через драйвер')).toBeChecked();
+	await expect(radio('Офисный принтер А4')).not.toBeChecked();
+	await expect(radio(queue)).not.toBeChecked();
+	await radio(queue).check();
+	await shot(page, 'driver-choice');
+	await field('Ширина, мм').fill('40');
+	await field('Высота, мм').fill('30');
+	await radio('300 dpi').check();
+	await field('Название принтера').fill(name);
+	await field('Рабочее место').fill(station);
+	const connect = button('Сохранить и подключить');
+	await expect(connect).toBeEnabled();
+	await expect(radio(queue)).toBeChecked();
+	await expect(field('Ширина, мм')).toHaveValue('40');
+	await expect(field('Высота, мм')).toHaveValue('30');
+	await expect(radio('300 dpi')).toBeChecked();
+	await fits(page);
+	await shot(page, 'driver-setup');
+
+	const saved = page.waitForResponse(
+		(r) => r.url().endsWith(path + 'printers') && r.request().method() === 'POST'
+	);
+	await connect.click();
+	const registration = await saved;
+	expect(registration.ok()).toBe(true);
+	const printer: LabelPrinter = await registration.json();
+	expect(printer).toMatchObject({
+		system: true,
+		emulator: false,
+		shared: false,
+		pending: false,
+		name,
+		station,
+		profile: { width_mm: 40, height_mm: 30, dpi: 300, darkness: null, speed: null }
+	});
+	await expect(page.getByText('Очередь доступна', { exact: true })).toBeVisible();
+	await expect(page.getByText(queue, { exact: true })).toBeVisible();
+	expect(localId).toBe(printer.id);
+	const probe = button('Пробная печать');
+	await expect(probe).toBeEnabled();
+	await probe.scrollIntoViewIfNeeded();
+	await fits(page);
+	await shot(page, 'driver-connected');
+
+	await probe.click();
+	await expect(page.getByText(/Сверьте рамку на этикетке/)).toBeVisible();
+	await expect(page.getByText(/по фото проб/i)).toHaveCount(0);
+	const preview = page.getByRole('region', { name: 'Предпросмотр этикетки' });
+	await field('Число проб').fill('1');
+	await field('Пометка').fill(uniq('Проба'));
+	await expect(preview.getByRole('img')).toBeVisible();
+	await expect(preview.getByText('1 шт.', { exact: true })).toBeVisible();
+	const send = button('Печатать пробу');
+	await expect(send).toBeEnabled();
+	expect(proofs).toBe(0);
+	expect(await worker('reserve', {})).toBeNull();
+	const sent = page.waitForResponse(
+		(r) => r.url().endsWith(path + 'jobs') && r.request().method() === 'POST'
+	);
+	await send.click();
+	const answer = await sent;
+	expect(answer.ok()).toBe(true);
+	const job: LabelJob = await answer.json();
+	expect(proofs).toBe(1);
+	expect(job).toMatchObject({ printer_id: printer.id, count: 1, status: 'queued' });
+	const work = await worker<LabelWork>('reserve', {});
+	expect(work).toMatchObject({
+		probe: true,
+		copies: 1,
+		claim: { job_id: job.id },
+		profile: { width_mm: 40, height_mm: 30, dpi: 300 }
+	});
+	expect(work.pages).toHaveLength(1);
+	const raster = Buffer.from(work.pages[0]!, 'base64');
+	// Для 40 × 30 мм при 300 dpi ширина 472 точки, из 354 строк последняя пустая.
+	expect(raster).toHaveLength(59 * 353);
+	expect(raster.some((byte) => byte !== 0)).toBe(true);
+	await worker('start', work.claim);
+	await worker('finish', { claim: work.claim, outcome: 'complete' });
+	expect(await worker('reserve', {})).toBeNull();
+	const status = 'Передано в очередь печати';
+	await expect(preview.getByText(status, { exact: true })).toBeVisible();
+	await expect(send).toBeDisabled();
+	await page.getByRole('tab', { name: 'История' }).click();
+	const row = page.locator('.lbl-line').filter({ hasText: '№ ' + job.id + ' · ' });
+	await expect(row).toContainText(name + ' · ' + station);
+	await expect(row.getByText(status, { exact: true })).toBeVisible();
+	await expect(row.getByText('Печать подтверждена', { exact: true })).toHaveCount(0);
+});
 test('выключатель мастерской, быстрая печать и проверка ленты при потере результата', async ({
 	page,
 	request

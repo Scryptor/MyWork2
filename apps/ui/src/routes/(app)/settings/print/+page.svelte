@@ -25,6 +25,7 @@
 		OFFSET_MM,
 		parseMm,
 		PRINTER_DPIS,
+		type PrintSettings,
 		printSettings
 	} from '#lib/print/settings.svelte.js';
 	import Button from '#lib/ui/Button.svelte';
@@ -39,6 +40,11 @@
 	const t = ru.print;
 	const help = ru.help.print;
 	const direct = canPrintDirectly();
+	const colors: { value: PrintSettings['actColor']; label: string }[] = [
+		{ value: 'driver', label: t.driverColor },
+		{ value: 'color', label: t.color },
+		{ value: 'monochrome', label: t.monochrome }
+	];
 
 	/** The printers of this computer; null while they are asked for (or when they could not be). */
 	let printers = $state.raw<PrinterInfo[] | null>(null);
@@ -259,6 +265,16 @@
 						bind:value={
 							() => printSettings.actPrinter ?? SYSTEM,
 							(v) => printSettings.set({ actPrinter: printerOf(v) })
+						}
+					/>
+				</div>
+				<div class="cell wide">
+					<Select
+						label={t.actColor}
+						help={help.actColor}
+						items={colors}
+						bind:value={
+							() => printSettings.actColor, (v) => printSettings.set({ actColor: v ?? 'driver' })
 						}
 					/>
 				</div>

@@ -1,5 +1,6 @@
 //! Работа с термопринтерами на этом компьютере.
 mod http;
+pub(super) mod system;
 mod transport;
 mod worker;
 use std::sync::Arc;
@@ -44,6 +45,20 @@ pub(crate) async fn thermal_bind(
 #[tauri::command]
 pub(crate) async fn thermal_local(desktop: State<'_, Desktop>) -> Result<Vec<i64>> {
     registry(&desktop)?.ids().await
+}
+
+#[derive(serde::Serialize)]
+pub(crate) struct LocalQueue {
+    id: i64,
+    name: String,
+}
+
+#[tauri::command]
+pub(crate) async fn thermal_queues(
+    desktop: State<'_, Desktop>,
+    token: String,
+) -> Result<Vec<LocalQueue>> {
+    registry(&desktop)?.queues(&token).await
 }
 
 #[tauri::command]

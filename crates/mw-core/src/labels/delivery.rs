@@ -14,7 +14,7 @@ pub struct LabelClaim {
     pub nonce: String,
 }
 
-/// Локальный клиент собирает EZPL только из проверенных размеров и битовых карт.
+/// Исполнитель получает только проверенные размеры и битовые карты.
 #[derive(Serialize, Deserialize, ts_rs::TS, utoipa::ToSchema)]
 pub struct LabelWork {
     pub claim: LabelClaim,
@@ -28,6 +28,7 @@ pub struct LabelWork {
 #[serde(rename_all = "snake_case")]
 pub enum LabelOutcome {
     Complete,
+    MediaMismatch,
     NoPaper,
     Busy,
     Jam,
@@ -45,6 +46,7 @@ impl LabelOutcome {
         match self {
             Self::Complete => return "Принтер подтвердил выполнение",
             Self::Unknown => return UNKNOWN,
+            Self::MediaMismatch => return "Драйвер не принял настройки этикетки. Сверьте размер бумаги в драйвере с рулоном в MyWork. Укажите в драйвере масштаб 100 % и одну копию",
             Self::NoPaper => D::NoPaper,
             Self::Busy => D::Busy,
             Self::Jam => D::Jam,
@@ -65,14 +67,15 @@ impl Core {
         tx: &DatabaseTransaction,
         j: &job::Model,
     ) -> Result<job::Model> {
-        printer::ActiveModel {
+        let row = printer::ActiveModel {
             id: Set(j.printer_id),
             paused: Set(true),
             ..Default::default()
         }
         .update(tx)
         .await?;
-        self.transition(tx, j, "unknown", UNKNOWN).await
+        self.transition(tx, j, "unknown", unknown_status(row.system_driver))
+            .await
     }
 
     async fn reject_stale(&self, tx: DatabaseTransaction, j: &job::Model) -> Result<()> {
@@ -200,7 +203,16 @@ impl Core {
         let b = executor(&tx, key).await?;
         let j = job_by_id(&tx, claim.job_id).await?;
         self.check_claim(&j, b.printer_id, claim)?;
+        let printer = find_printer(&tx, b.printer_id).await?;
         let j = match (j.status.as_str(), result) {
+            ("sending", LabelOutcome::Complete) if printer.system_driver => {
+                self.transition(
+                    &tx,
+                    &j,
+                    "spooled",
+                    "Если этикетки не вышли, проверьте очередь печати на компьютере с принтером перед повтором",
+                ).await?
+            }
             ("sending", LabelOutcome::Complete) => {
                 self.transition(&tx, &j, "complete", result.message())
                     .await?
@@ -208,6 +220,9 @@ impl Core {
             ("sending", _) => self.unknown_delivery(&tx, &j).await?,
             ("reserved", LabelOutcome::Complete | LabelOutcome::Unknown) => {
                 return Err(invalid("Передача ещё не разрешена"));
+            }
+            ("reserved", LabelOutcome::Error) if printer.system_driver => {
+                self.transition(&tx, &j, "blocked", NO_QUEUE).await?
             }
             ("reserved", _) => {
                 self.transition(&tx, &j, "blocked", result.message())

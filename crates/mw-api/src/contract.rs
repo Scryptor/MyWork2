@@ -47,6 +47,7 @@ pub fn export_typescript(dir: &Path) -> Result<(), ts_rs::ExportError> {
     crate::routes::labels::LabelLocal::export_all(&cfg)?;
     crate::routes::labels::LabelMeasure::export_all(&cfg)?;
     crate::routes::labels::LabelPage::export_all(&cfg)?;
+    crate::routes::labels::LabelPairRequest::export_all(&cfg)?;
     crate::routes::labels::LabelPair::export_all(&cfg)?;
     mw_core::labels::LabelPreview::export_all(&cfg)?;
     mw_core::labels::LabelPrinter::export_all(&cfg)?;

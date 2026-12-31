@@ -1,7 +1,9 @@
 //! В папке программы лежат только номера подключённых принтеров. Адрес, серийная
 //! привязка и ключ вместе хранятся в системной связке ключей текущего пользователя.
 use super::{
+    LocalQueue,
     http::{self, Local},
+    system,
     transport::{self, Connected, Target, digest},
     worker::{Binding, Worker},
 };
@@ -21,8 +23,9 @@ use tokio::{sync::Mutex, task::JoinHandle};
 use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
-const CREDENTIALS: &str = "Не удалось открыть системное хранилище ключей термопринтера";
-const STORAGE: &str = "Не удалось сохранить привязку принтера на компьютере";
+const CREDENTIALS: &str = "Не удалось открыть системное хранилище ключей принтера. Разблокируйте хранилище и повторите подключение";
+const STORAGE: &str =
+    "Не удалось сохранить привязку принтера. Проверьте доступ на запись в папку данных MyWork";
 const UNBOUND: &str = "Принтер подключён к другому рабочему месту или привязка недоступна";
 const CLOSED: &str = "Рабочее место отключено";
 
@@ -212,6 +215,23 @@ impl Registry {
             .map(|(id, _)| *id)
             .collect())
     }
+    pub async fn queues(&self, token: &str) -> Result<Vec<LocalQueue>> {
+        self.api
+            .as_ref()
+            .map_err(Clone::clone)?
+            .management(token)
+            .await?;
+        let jobs = self.jobs.lock().await;
+        if self.stop.is_cancelled() {
+            return Err(CLOSED.into());
+        }
+        Ok(jobs
+            .active
+            .values()
+            .filter_map(|job| job.worker.local_queue())
+            .collect())
+    }
+
     pub(super) async fn worker(&self, id: i64) -> Result<Arc<Worker>> {
         self.jobs
             .lock()
@@ -233,9 +253,7 @@ impl Registry {
         let mut jobs = self.jobs.lock().await;
         let id = printer.id;
         let api = self.api.clone()?;
-        let ticket = api
-            .pairing(token, &printer, matches!(target, Target::Emulator))
-            .await?;
+        let ticket = api.pairing(token, &printer, &target).await?;
         if self.stop.is_cancelled() {
             return Err(CLOSED.into());
         }
@@ -247,7 +265,8 @@ impl Registry {
         let signal = stop.clone();
         let dir = self.vault.locks.clone();
         let (binding, connection) = tokio::task::spawn_blocking(move || {
-            let connection = Connected::open(&dir, &target, id, None, signal)?;
+            let connection =
+                Connected::open(&dir, &target, id, None, signal, Arc::new(system::Native))?;
             let binding = Binding {
                 printer: id,
                 target,
@@ -290,6 +309,12 @@ impl Registry {
         };
         if self.stop.is_cancelled() {
             return Err(CLOSED.into());
+        }
+        if printer.id != id || !binding.target.matches(&printer) {
+            self.vault.forget(id).await;
+            return Err(
+                "Данные принтера изменились. Обновите список и проверьте способ подключения".into(),
+            );
         }
         let worker = Worker::new(api, &self.vault.locks, binding).with_connected(connection, stop);
         jobs.problems.retain(|i| *i != id);

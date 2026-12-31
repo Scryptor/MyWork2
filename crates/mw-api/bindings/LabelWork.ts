@@ -3,6 +3,6 @@ import type { LabelClaim } from "./LabelClaim";
 import type { LabelProfile } from "./LabelProfile";
 
 /**
- * Локальный клиент собирает EZPL только из проверенных размеров и битовых карт.
+ * Исполнитель получает только проверенные размеры и битовые карты.
  */
 export type LabelWork = { claim: LabelClaim, profile: LabelProfile, copies: number, pages: Array<string>, probe: boolean, };

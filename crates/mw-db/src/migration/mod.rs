@@ -65,6 +65,7 @@ mod m20261228_000002_serial_kind;
 mod m20261229_000001_labels;
 mod m20261229_000002_label_permissions;
 mod m20261229_000003_label_defaults;
+mod m20261231_000001_system_label_printers;
 
 pub struct Migrator;
 
@@ -133,6 +134,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261229_000001_labels::Migration),
             Box::new(m20261229_000002_label_permissions::Migration),
             Box::new(m20261229_000003_label_defaults::Migration),
+            Box::new(m20261231_000001_system_label_printers::Migration),
         ]
     }
 }

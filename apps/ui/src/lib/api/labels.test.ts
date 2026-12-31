@@ -1,10 +1,29 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { resetSupport, snapshot } from '#lib/support/journal.js';
-import { submitLabel, uploadLabelImage, labelIcons, measureLabelPhoto } from './labels.js';
+import type { LabelPrinterEdit } from '$api/LabelPrinterEdit';
+import {
+	saveLabelPrinter,
+	submitLabel,
+	uploadLabelImage,
+	labelIcons,
+	measureLabelPhoto
+} from './labels.js';
 
 afterEach(() => {
 	vi.unstubAllGlobals();
 	resetSupport();
+});
+
+it('прежние способы подключения совместимы со старым сервером, драйвер требует явной поддержки', async () => {
+	const send = vi.fn().mockImplementation(async () => Response.json({ id: 7 }));
+	vi.stubGlobal('fetch', send);
+	for (const system of [false, true]) {
+		await saveLabelPrinter({ id: null, version: 0, emulator: false, system } as LabelPrinterEdit);
+	}
+	expect(send.mock.calls.map(([, init]) => JSON.parse(init.body))).toEqual([
+		{ id: null, version: 0, emulator: false },
+		{ id: null, version: 0, emulator: false, system: true }
+	]);
 });
 
 it('не пишет в диагностику ключи печати, текст и исходное имя фото даже при неполном ответе', async () => {

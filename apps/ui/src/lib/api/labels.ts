@@ -169,7 +169,9 @@ export function labelPrinters(signal?: AbortSignal): Promise<LabelPrinter[]> {
 }
 
 export function saveLabelPrinter(body: LabelPrinterEdit): Promise<LabelPrinter> {
-	return request('POST', '/labels/printers', { body });
+	// Старый сервер принимает только известные поля и не умеет печатать через драйвер.
+	const { system, ...legacy } = body;
+	return request('POST', '/labels/printers', { body: system ? body : legacy });
 }
 
 export function deleteLabelPrinter(input: VersionedId): Promise<void> {

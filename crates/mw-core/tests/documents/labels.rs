@@ -62,6 +62,13 @@ async fn labels_permissions_and_versions() {
             core.save_label_template(&user, template(true)).await,
             Err(CoreError::Forbidden(Permission::LabelsManage))
         ));
+        let mut restricted = printer(false);
+        restricted.system = true;
+        assert!(matches!(
+            core.save_label_printer(&user, restricted).await,
+            Err(CoreError::Forbidden(Permission::LabelsManage))
+        ));
+        assert!(core.label_printers(&admin).await.unwrap().is_empty());
         let mut old = template(false);
         let saved = core.save_label_template(&user, old.clone()).await.unwrap();
         assert_eq!(saved.version, 1);
@@ -274,8 +281,51 @@ pub(super) fn printer(emulator: bool) -> LabelPrinterEdit {
         name: "Приёмка".into(),
         station: "Стойка".into(),
         emulator,
+        system: false,
         shared: false,
         profile: LabelProfile::large(),
+    }
+}
+
+#[tokio::test]
+async fn labels_system_printer_is_distinct_from_direct_and_emulator() {
+    for t in cores().await {
+        let core = t.core;
+        let a = admin();
+        let mut legacy = serde_json::to_value(printer(false)).unwrap();
+        legacy.as_object_mut().unwrap().remove("system");
+        let mut edit: LabelPrinterEdit = serde_json::from_value(legacy).unwrap();
+        assert_eq!(edit, printer(false));
+        edit.profile.dpi = 203;
+        let save = |body| core.save_label_printer(&a, body);
+        assert!(
+            matches!(save(edit.clone()).await, Err(CoreError::InUse(msg)) if msg.contains("300 dpi"))
+        );
+        edit.system = true;
+        let mut invalid = edit.clone();
+        invalid.emulator = true;
+        assert!(
+            matches!(save(invalid).await, Err(CoreError::InUse(msg)) if msg.contains("эмулятор"))
+        );
+        for (speed, darkness) in [(Some(2), None), (None, Some(8))] {
+            let mut invalid = edit.clone();
+            invalid.profile.speed = speed;
+            invalid.profile.darkness = darkness;
+            assert!(
+                matches!(save(invalid).await, Err(CoreError::InUse(msg)) if msg.contains("драйвере"))
+            );
+        }
+        assert!(core.label_printers(&a).await.unwrap().is_empty());
+        edit.profile.dpi = 300;
+        let p = save(edit.clone()).await.unwrap();
+        assert!(p.system && !p.emulator && !p.shared && !p.online && !p.pending);
+        edit.system = false;
+        edit.id = Some(p.id);
+        edit.version = p.version;
+        assert!(
+            matches!(save(edit).await, Err(CoreError::InUse(msg)) if msg.contains("подключения"))
+        );
+        assert_eq!(core.label_printers(&a).await.unwrap(), [p]);
     }
 }
 

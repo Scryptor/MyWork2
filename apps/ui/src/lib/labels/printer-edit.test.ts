@@ -11,24 +11,28 @@ import Profile from './Profile.svelte';
 import { newRoll } from './rolls.js';
 
 afterEach(() => vi.restoreAllMocks());
-it('регистрация закрыта по умолчанию и сама не привязывает устройство', async () => {
-	const profile = { name: 'Тест', id: 'plain', width_mm: 58, height_mm: 40 } as LabelProfile;
+it('регистрация GoDEX в браузере закрыта по умолчанию и сама не привязывает устройство', async () => {
+	const profile = newRoll(58, 40, 2, 'D', 300)!;
 	const done = vi.fn();
 	const save = vi.spyOn(api, 'saveLabelPrinter').mockResolvedValue({ id: 7 } as LabelPrinter);
 	const pair = vi.spyOn(api, 'labelPairTicket');
 	render(PrinterEdit, { profiles: [profile], printer: null, onsaved: done, oncancel: vi.fn() });
+	expect(screen.getByText(/откройте.*настольн/i)).toBeVisible();
+	expect(screen.queryByRole('button', { name: 'Сохранить и подключить' })).toBeNull();
+	await fireEvent.click(screen.getByRole('radio', { name: 'GoDEX GE330' }));
 	expect(
 		screen.getByRole('checkbox', { name: 'Доступен другим рабочим местам' })
 	).not.toBeChecked();
 	await fireEvent.input(screen.getByLabelText('Название принтера'), { target: { value: 'Стол' } });
 	await fireEvent.input(screen.getByLabelText('Рабочее место'), { target: { value: 'Приёмка' } });
-	await fireEvent.click(screen.getByRole('button', { name: 'Сохранить принтер' }));
+	await fireEvent.click(screen.getByRole('button', { name: 'Сохранить без подключения' }));
 	await waitFor(() => expect(done).toHaveBeenCalledWith({ id: 7 }));
 	expect(save).toHaveBeenCalledWith({
 		name: 'Стол',
 		station: 'Приёмка',
 		profile,
 		emulator: false,
+		system: false,
 		shared: false,
 		id: null,
 		version: 0
@@ -83,13 +87,14 @@ it('первый рулон при добавлении принтера пер�
 	const profile = newRoll(58, 40, 2, 'D', 300)!;
 	const save = vi.spyOn(api, 'saveLabelPrinter').mockResolvedValue({ id: 72 } as LabelPrinter);
 	render(PrinterEdit, { profiles: [profile], printer: null, onsaved: vi.fn(), oncancel: vi.fn() });
+	await fireEvent.click(screen.getByRole('radio', { name: 'GoDEX GE330' }));
 	await fireEvent.input(screen.getByLabelText('Рабочее место'), { target: { value: 'Касса' } });
 	await pickStock();
 	expect(save).not.toHaveBeenCalled();
 	expect(screen.getByRole('combobox', { name: 'Первый рулон' })).toHaveTextContent(
 		/100 × 150 мм.*зазор 3 мм/
 	);
-	await fireEvent.click(screen.getByRole('button', { name: 'Сохранить принтер' }));
+	await fireEvent.click(screen.getByRole('button', { name: 'Сохранить без подключения' }));
 	expect(save).toHaveBeenCalledWith(
 		expect.objectContaining({
 			profile: expect.objectContaining({ q_length: 150, q_gap: 3, window_mm: 100 })

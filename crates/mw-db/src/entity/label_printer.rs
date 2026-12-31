@@ -14,6 +14,7 @@ pub struct Model {
     pub paused: bool,
     pub pending: String,
     pub retired: bool,
+    pub system_driver: bool,
 }
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
 pub enum Relation {}

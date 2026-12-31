@@ -162,7 +162,7 @@
 	<div class="bar">
 		<strong>Предпросмотр</strong>
 		<span class="num"
-			>{rollDetails(station.paper)}{page
+			>{rollDetails(station.paper, station.selected?.system)}{page
 				? ' · ' + page.width + ' × ' + page.height + ' тч.'
 				: ''}</span
 		>

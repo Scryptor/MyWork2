@@ -44,7 +44,7 @@ import {
 	printPdf,
 	type PrintFormat
 } from './platform.js';
-import { printSettings } from './settings.svelte.js';
+import { printSettings, type PrintSettings } from './settings.svelte.js';
 
 /** The pages of the preview: enough for a screen. */
 export const PREVIEW_DPI = 110;
@@ -370,10 +370,12 @@ async function send(
 	kind: DocumentKind,
 	target: DocumentTarget,
 	printer: string,
-	settings: PrintOptions & { expired: () => boolean }
+	settings: PrintOptions & { expired: () => boolean; actColor: PrintSettings['actColor'] }
 ): Promise<number> {
 	let copies = settings.copies ?? printTarget(kind).copies;
-	const { expired } = settings;
+	const { expired, actColor } = settings;
+	const label = isLabel(kind);
+	const color = label || actColor === 'driver' ? {} : { color: actColor };
 	// Экземпляры уже сформированы сервером, даже когда они занимают несколько листов.
 	if (kind === 'intake_act' && target.intakeCopies) copies = 1;
 	const { mediaMm } = printTarget(kind);
@@ -381,7 +383,6 @@ async function send(
 	const format = await printFormat();
 	if (expired()) return 0;
 	if (format === 'png') {
-		const label = isLabel(kind);
 		const dpi = label ? printerDpi(kind) : await deviceDpi(printer).catch(() => ACT_DPI);
 		if (expired()) return 0;
 		const render = (resolution: number) =>
@@ -402,6 +403,7 @@ async function send(
 		});
 		if (expired()) return 0;
 		await printPages({
+			...color,
 			printer,
 			pagesBase64: pages.pages,
 			dpi: pages.dpi,
@@ -416,7 +418,7 @@ async function send(
 	if (expired()) return 0;
 	const pdfBase64 = await base64Of(blob);
 	if (expired()) return 0;
-	await printPdf({ printer, pdfBase64, copies, mediaMm });
+	await printPdf({ printer, pdfBase64, copies, mediaMm, ...color });
 	return splitActs;
 }
 
@@ -535,9 +537,10 @@ async function printOne(
 	if (sending.has(job)) return null;
 	sending.set(job, expired);
 	try {
+		const { actColor } = printSettings;
 		const printer = await printerName(printTarget(kind).printer);
 		if (expired()) return null;
-		const splitActs = await send(kind, target, printer, { ...opts, expired });
+		const splitActs = await send(kind, target, printer, { ...opts, expired, actColor });
 		if (expired()) return null;
 		const sent = ru.print.sent(printer);
 		toast.show({
@@ -686,6 +689,7 @@ export async function printBatch(
 	batch.stopper = stopper;
 	batch.progress = { done: 0, total: orders.length };
 	try {
+		const { actColor } = printSettings;
 		let printer: string;
 		try {
 			printer = await printerName(printTarget(kind).printer);
@@ -699,7 +703,7 @@ export async function printBatch(
 		result.printer = printer;
 		for (const [i, order] of orders.entries()) {
 			try {
-				const splitActs = await send(kind, { orderId: order.id }, printer, { expired });
+				const splitActs = await send(kind, { orderId: order.id }, printer, { expired, actColor });
 				if (expired()) return ended;
 				result.sent++;
 				result.splitActs += splitActs;

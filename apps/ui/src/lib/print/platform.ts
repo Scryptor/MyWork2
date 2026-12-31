@@ -2,6 +2,7 @@
 // The module of the bridge is loaded only in the program; a browser never downloads it and prints
 // through a PDF instead.
 
+import type { PrintColor } from './settings.svelte.js';
 import { desktopCommand } from '#lib/platform/app.js';
 import type { InvokeArgs } from '@tauri-apps/api/core';
 import { ru } from '#lib/i18n/ru.js';
@@ -40,12 +41,14 @@ export async function printPdf(opts: {
 	pdfBase64: string;
 	copies: number;
 	mediaMm: [number, number] | null;
+	color?: PrintColor;
 }): Promise<void> {
 	await call<void>('print_pdf', {
 		printer: opts.printer,
 		pdfBase64: opts.pdfBase64,
 		copies: opts.copies,
-		mediaMm: opts.mediaMm
+		mediaMm: opts.mediaMm,
+		...(opts.color && { color: opts.color })
 	});
 }
 
@@ -57,6 +60,7 @@ export async function printPages(opts: {
 	widthMm: number;
 	heightMm: number;
 	label: boolean;
+	color?: PrintColor;
 	copies: number;
 }): Promise<void> {
 	await call<void>('print_pages', {
@@ -66,6 +70,7 @@ export async function printPages(opts: {
 		widthMm: opts.widthMm,
 		heightMm: opts.heightMm,
 		label: opts.label,
+		...(opts.color && { color: opts.color }),
 		copies: opts.copies
 	});
 }

@@ -7,6 +7,7 @@ import type { LabelJob } from '$api/LabelJob';
 import type { LabelSource } from '$api/LabelSource';
 import * as api from '#lib/api/labels.js';
 import { Station } from './printers.svelte.js';
+import Receipt from './Receipt.svelte';
 import Stage from './Stage.svelte';
 
 const paper = { id: 'first', width_mm: 58, height_mm: 40 } as LabelProfile;
@@ -26,6 +27,30 @@ const source: LabelSource = {
 	spec: { template: 'text', version: 1, values: { text: 'Тест' } }
 };
 afterEach(() => vi.restoreAllMocks());
+it('приём драйвером виден отдельно от подтверждения физической печати', async () => {
+	const reason = 'Проверьте очередь печати перед повтором';
+	const receipt = render(Receipt, {
+		job: {
+			id: 12,
+			count: 1,
+			status: 'spooled',
+			printer_name: 'Через драйвер · B1 Pro · Стойка',
+			reason
+		} as LabelJob
+	});
+	expect(screen.getByText('Передано в очередь печати')).toBeVisible();
+	expect(screen.getByText(/Проверьте очередь печати перед повтором/)).toBeVisible();
+	expect(screen.queryByText('Печать подтверждена')).toBeNull();
+	await receipt.unmount();
+});
+it('перед повтором печати с неизвестным результатом показывает, что именно проверить', async () => {
+	const reason = 'Результат неизвестен. Проверьте системную очередь и ленту';
+	const receipt = render(Receipt, {
+		job: { id: 9, count: 1, status: 'unknown', reason, printer_name: 'Стойка' } as LabelJob
+	});
+	expect(screen.getByText(reason)).toBeVisible();
+	await receipt.unmount();
+});
 it('повтор клавиши не печатает, второе нажатие не дублирует задание, передача не выдаётся за успех', async () => {
 	vi.spyOn(api, 'labelPrinters').mockResolvedValue([printer]);
 	vi.spyOn(api, 'previewLabel').mockResolvedValue({

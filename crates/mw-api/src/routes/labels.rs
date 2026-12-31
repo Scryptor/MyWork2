@@ -80,6 +80,15 @@ pub(crate) struct LabelLocal {
 
 #[derive(serde::Deserialize, ts_rs::TS, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
+pub(crate) struct LabelPairRequest {
+    id: i64,
+    version: i64,
+    #[serde(default)]
+    system: bool,
+}
+
+#[derive(serde::Deserialize, ts_rs::TS, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct LabelPair {
     ticket: String,
     device_key: String,
@@ -572,14 +581,21 @@ pub(super) async fn delete_label_printer(
 /// Запросить одноразовую привязку рабочего места.
 #[utoipa::path(
     post,path="/api/v1/labels/pair",tag="Этикетки",security(("bearer"=[])),
-    request_body=VersionedId,responses((status=200,body=String,content_type="application/json"))
+    request_body=LabelPairRequest,responses((status=200,body=String,content_type="application/json"))
 )]
 pub(super) async fn label_pair_ticket(
     State(state): State<AppState>,
     CurrentActor(actor): CurrentActor,
-    Json(body): Json<VersionedId>,
+    Json(body): Json<LabelPairRequest>,
 ) -> Result<Response, ApiError> {
-    let result = state.core.label_pair_ticket(&actor, body).await?;
+    let printer = VersionedId {
+        id: body.id,
+        version: body.version,
+    };
+    let result = state
+        .core
+        .label_pair_ticket(&actor, printer, body.system)
+        .await?;
     Ok(no_store(Json(result).into_response()))
 }
 

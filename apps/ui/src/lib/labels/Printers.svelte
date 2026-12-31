@@ -16,7 +16,7 @@
 	import Badge from '#lib/ui/Badge.svelte';
 	import Callout from '#lib/ui/Callout.svelte';
 	import ConfirmDialog from '#lib/ui/ConfirmDialog.svelte';
-	import { type Station, nameOf, failure, versionOf } from './printers.svelte.js';
+	import { type Station, nameOf, printerStatus, failure, versionOf } from './printers.svelte.js';
 	import { rollDetails } from './rolls.js';
 	import PrinterEdit from './PrinterEdit.svelte';
 	import Profile from './Profile.svelte';
@@ -43,6 +43,7 @@
 		roll = $state.raw<LabelRoll | null | undefined>(undefined);
 	let expanded = $state<number | null>(null),
 		error = $state('');
+	let pairIssue = $state.raw<{ id: number; message: string }>();
 	let confirmation = $state.raw<{
 		title: string;
 		description: string;
@@ -68,7 +69,8 @@
 	async function refresh() {
 		if (same()) await station.refresh();
 	}
-	async function saved(p: LabelPrinter) {
+	async function saved(p: LabelPrinter, issue?: string) {
+		pairIssue = issue ? { id: p.id, message: issue } : undefined;
 		editing = undefined;
 		expanded = p.id;
 		await refresh();
@@ -96,27 +98,32 @@
 
 <div class="lbl-flow">
 	<div class="lbl-row lbl-between">
-		<h2>Термопринтеры</h2>
+		<h2>Принтеры этикеток</h2>
 		<div class="lbl-row">
 			<Button size="sm" onclick={() => void refresh()}>Обновить</Button>
 			{#if manage && editing === undefined}
-				<Button icon={Plus} variant="primary" onclick={() => (editing = null)}
-					>Добавить принтер</Button
+				<Button
+					icon={Plus}
+					variant="primary"
+					onclick={() => {
+						expanded = null;
+						editing = null;
+					}}>Добавить принтер</Button
 				>
 			{/if}
 		</div>
 	</div>
 	{#if error || station.error}<Callout tone="danger">{error || station.error}</Callout>{/if}
 	{#if manage && !desktop}<Callout tone="info"
-			>В браузере можно работать с общими принтерами. Для подключения USB, сетевого принтера или
-			эмулятора откройте этот раздел в программе для компьютера.</Callout
+			>В браузере можно печатать на общих принтерах. Для подключения откройте «Этикетки → Принтеры»
+			в настольной программе на компьютере с принтером.</Callout
 		>{/if}
 	{#if manage && editing !== undefined}
 		{#key editing?.id}
 			<PrinterEdit
 				printer={editing}
 				{profiles}
-				onsaved={(p) => void saved(p)}
+				onsaved={(p, issue) => void saved(p, issue)}
 				oncancel={() => (editing = undefined)}
 			/>{/key}
 	{/if}
@@ -127,19 +134,39 @@
 				<div class="lbl-fill">
 					<strong>{nameOf(p)}</strong>
 					<div class="lbl-muted">
-						{rollDetails(p.profile)} · {p.profile.dpi} dpi · {p.profile.mode === 'T'
-							? 'С риббоном'
-							: 'Термобумага'}
+						{#if p.system}
+							{rollDetails(p.profile, true)}
+						{:else}
+							{rollDetails(p.profile)} · {p.profile.dpi} dpi · {p.profile.mode === 'T'
+								? 'С риббоном'
+								: 'Термобумага'}
+						{/if}
 					</div>
 				</div>
 				<div class="lbl-fill">
-					<Badge
-						tone={p.online && !p.pending && !p.paused && p.status === 'Готов'
-							? 'success'
-							: 'warning'}>{p.status}</Badge
-					>
+					{#if p.online && !p.pending && !p.paused && p.status === 'Готов'}
+						<Badge tone="success">{printerStatus(p)}</Badge>
+						{#if p.system}
+							<div class="lbl-muted">
+								Компьютер видит принтер в списке, даже если устройство выключено.
+							</div>
+						{/if}
+					{:else}
+						<Badge tone="warning"
+							>{p.paused
+								? 'Проверьте ленту'
+								: !p.paired
+									? 'Не подключён'
+									: p.pending
+										? 'Настройте рулон'
+										: !p.online
+											? 'Нет связи'
+											: 'Проверьте принтер'}</Badge
+						>
+						<div class="lbl-muted">{p.status}</div>
+					{/if}
 					<div class="lbl-muted">
-						{p.shared ? 'Общий доступ' : 'Только на месте'}{local ? ' · На этом компьютере' : ''}
+						{p.shared ? 'Общий доступ' : 'Без общего доступа'}{local ? ' · На этом компьютере' : ''}
 					</div>
 					{#if p.last_seen_seconds != null}<div class="lbl-muted">
 							{lastSeen(p.last_seen_seconds)}
@@ -153,7 +180,9 @@
 						>{station.id === p.id && !station.stale ? 'Выбран' : 'Выбрать'}</Button
 					>
 				{/if}
-				{#if manage}<Button size="sm" onclick={() => (expanded = expanded === p.id ? null : p.id)}
+				{#if manage && editing !== null}<Button
+						size="sm"
+						onclick={() => (expanded = expanded === p.id ? null : p.id)}
 						>{expanded === p.id ? 'Свернуть' : 'Управление'}</Button
 					>{/if}
 			</div>
@@ -188,12 +217,26 @@
 						Эмулятор проверяет протокол без передачи данных оборудованию.
 					</div>{/if}
 				{#if !p.paired && desktop}
-					<Connect printer={p} ondone={() => void refresh()} />
+					{#if pairIssue?.id === p.id}
+						<Callout tone="danger" title="Принтер сохранён. Подключение не завершено.">
+							{pairIssue.message} Повторите подключение ниже. Добавлять принтер заново не нужно.
+						</Callout>
+					{/if}
+					{#key p.version}
+						<Connect
+							printer={p}
+							ondone={() => {
+								pairIssue = undefined;
+								void refresh();
+							}}
+						/>
+					{/key}
 				{:else if p.paired && local}
 					{#key p.version}<Service printer={p} {profiles} onchange={refresh} {onprobe} />{/key}
 				{:else if p.paired}
 					<div class="lbl-muted">
-						Настройка и пробная печать доступны на привязанном компьютере.
+						Откройте настольный MyWork на рабочем месте «{p.station}». Там можно настроить рулон и
+						напечатать пробную этикетку.
 					</div>
 				{/if}
 				<History {station} printerId={p.id} />
@@ -202,7 +245,7 @@
 	{:else}{#if editing === undefined}
 			<div class="lbl-muted">
 				{manage
-					? 'Добавьте GoDEX GE330 или эмулятор для проверки без бумаги.'
+					? 'Нажмите «Добавить принтер». Для NIIMBOT, Xprinter и Zebra выберите «Через драйвер». GoDEX GE330 можно подключить напрямую. Для проверки без бумаги запустите эмулятор.'
 					: 'Пока нет доступных принтеров. Попросите ответственного сотрудника включить общий доступ.'}
 			</div>{/if}
 	{/each}
