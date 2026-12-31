@@ -114,6 +114,12 @@
     ]
    },
    {
+    "name": "qr_icon",
+    "label": "Значок QR-кода",
+    "type": "qr_icon",
+    "default": ""
+   },
+   {
     "name": "data",
     "label": "Данные кода",
     "type": "text",
@@ -310,6 +316,12 @@
     ]
    },
    {
+    "name": "qr_icon",
+    "label": "Значок QR-кода",
+    "type": "qr_icon",
+    "default": ""
+   },
+   {
     "name": "data",
     "label": "Данные",
     "type": "textarea",
@@ -412,6 +424,12 @@
       "DataMatrix"
      ]
     ]
+   },
+   {
+    "name": "qr_icon",
+    "label": "Значок QR-кода",
+    "type": "qr_icon",
+    "default": ""
    },
    {
     "name": "code_source",

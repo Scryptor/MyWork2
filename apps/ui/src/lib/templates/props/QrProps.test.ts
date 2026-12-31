@@ -4,6 +4,8 @@ import { tick } from 'svelte';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Block } from '$api/Block';
 import { editorOf, templateOf } from '../editor-fixtures.test-helper.js';
+import { createSheetDraft, SHEET_CONTEXT } from '../sheet-draft.svelte.js';
+import TemplateFileMenu from '../TemplateFileMenu.svelte';
 import QrProps from './QrProps.svelte';
 
 const settings = vi.hoisted(() => ({
@@ -18,6 +20,8 @@ const settings = vi.hoisted(() => ({
 vi.mock('#lib/app/context.svelte.js', () => ({ app: { settings } }));
 
 beforeAll(() => {
+	URL.createObjectURL = () => 'blob:qr';
+	URL.revokeObjectURL = () => {};
 	Element.prototype.hasPointerCapture ??= () => false;
 	Element.prototype.releasePointerCapture ??= () => {};
 	Element.prototype.scrollIntoView ??= () => {};
@@ -50,7 +54,165 @@ function setup(link: string) {
 	return { editor, body };
 }
 
+async function beginIcon() {
+	const pending = Promise.withResolvers<string>();
+	const read = vi
+		.spyOn(await import('#lib/qr/icon.js'), 'readIcon')
+		.mockReturnValueOnce(pending.promise);
+	try {
+		await userEvent.upload(
+			screen.getByLabelText('Файл значка QR-кода'),
+			new File(['png'], 'mark.png', { type: 'image/png' })
+		);
+		expect(read).toHaveBeenCalledOnce();
+	} finally {
+		read.mockRestore();
+	}
+	return async () => {
+		pending.resolve('png:AQ==');
+		await pending.promise;
+		await tick();
+	};
+}
+
 describe('QrProps', () => {
+	it.each(['готово', 'отмена', 'закрытие'] as const)(
+		'не позволяет записать прежний черновик, пока читается значок — %s',
+		async (end) => {
+			const editor = editorOf(templateOf('intake_act', [qr('https://example.org')]));
+			const draft = createSheetDraft(editor);
+			expect(await draft.begin([0])).toBe(true);
+			draft.validate(draft.revision, true);
+			expect(draft.canConfirm).toBe(true);
+			const write = vi.spyOn(editor, 'saveDraft');
+			const view = render(QrProps, {
+				props: {
+					editor: {
+						...editor,
+						sheet: draft,
+						get template() {
+							return draft.template;
+						},
+						edit: (next) => draft.stage(next)
+					},
+					path: [0]
+				},
+				context: new Map([[SHEET_CONTEXT, () => draft]])
+			});
+			try {
+				const finish = await beginIcon();
+				expect(draft.readingIcon).toBe(true);
+				expect(draft.canConfirm).toBe(false);
+				expect(await draft.confirm()).toBe(false);
+				expect(write).not.toHaveBeenCalled();
+				const leaving = draft.leave();
+				expect(draft.asking).toBe(false);
+				expect(await leaving).toBe(false);
+				if (end === 'отмена') draft.cancel();
+				if (end === 'закрытие') view.unmount();
+				await tick();
+				expect(draft.readingIcon).toBe(end === 'готово');
+				await finish();
+				expect(draft.readingIcon).toBe(false);
+				expect(draft.invalid).toBe(false);
+				if (end === 'готово') {
+					expect(draft.canConfirm).toBe(false);
+					draft.validate(draft.revision, true);
+					expect(await draft.confirm()).toBe(true);
+					expect(write.mock.calls[0]![0].blocks[0]!.body).toMatchObject({ qr_icon: 'png:AQ==' });
+				} else {
+					expect(write).not.toHaveBeenCalled();
+					expect(draft.template).toEqual(editor.template);
+					expect(draft.canConfirm).toBe(end === 'закрытие');
+				}
+			} finally {
+				draft.dispose();
+				editor.dispose();
+			}
+		}
+	);
+
+	it('не даёт выгрузить прежнюю наклейку, пока читается значок', async () => {
+		const editor = editorOf(templateOf('sticker', [qr('https://example.org')]));
+		const api = await import('#lib/api/document-templates.js');
+		const legacy = vi.spyOn(api, 'legacyTemplate').mockResolvedValue(null);
+		const exportFile = vi
+			.spyOn(api, 'exportTemplateFile')
+			.mockResolvedValue({ blob: new Blob(), filename: 'qr.mwtemplate' });
+		const download = vi
+			.spyOn(await import('#lib/platform/download.js'), 'downloadBlob')
+			.mockImplementation(() => {});
+		try {
+			render(QrProps, { editor, path: [0] });
+			render(TemplateFileMenu, { editor, onmisfit: vi.fn() });
+			const menu = screen.getByRole('button', { name: 'Файл' });
+			expect(menu).toBeEnabled();
+			const finish = await beginIcon();
+			expect(menu).toBeDisabled();
+			await finish();
+			expect(menu).toBeEnabled();
+			expect(editor.template.blocks[0]!.body).toMatchObject({ qr_icon: 'png:AQ==' });
+			await userEvent.click(menu);
+			await userEvent.click(await screen.findByText('Сохранить в файл…'));
+			expect(editor.unsaved).toBe(false);
+			expect(exportFile).toHaveBeenCalledOnce();
+			expect(download).toHaveBeenCalledOnce();
+		} finally {
+			exportFile.mockRestore();
+			download.mockRestore();
+			legacy.mockRestore();
+			editor.dispose();
+		}
+	});
+
+	it('меняет и убирает значок независимо от ссылки, отменяет и повторяет один шаг', async () => {
+		const { editor, body } = setup('{ссылка.telegram}');
+		const option = (name: string) => screen.getByRole('radio', { name });
+		expect(option('Без значка')).toBeChecked();
+		await userEvent.click(option('ВКонтакте'));
+		expect(body().qr_icon).toBe('vk');
+		await userEvent.click(option('Яндекс Карты'));
+		expect(body().qr_icon).toBe('yandex_maps');
+		expect(body().link).toBe('{ссылка.telegram}');
+		await userEvent.click(option('Без значка'));
+		expect(body().qr_icon).toBe('');
+		editor.undo();
+		await tick();
+		expect(option('Яндекс Карты')).toBeChecked();
+		editor.redo();
+		await tick();
+		expect(option('Без значка')).toBeChecked();
+	});
+
+	it.each([
+		[new File(['<svg/>'], 'mask.svg', { type: 'image/svg+xml' }), /PNG, JPEG или WebP/],
+		[new File([new Uint8Array(5 * 1024 * 1024 + 1)], 'big.png', { type: 'image/png' }), /5 МБ/],
+		[new File(['broken'], 'broken.jpg', { type: 'image/jpeg' }), /прочитать/]
+	] as const)('сохраняет значок при ошибке чтения файла, пример %#', async (file, error) => {
+		const { editor, body } = setup('https://example.org');
+		await userEvent.click(screen.getByRole('radio', { name: 'MAX' }));
+		const user = userEvent.setup({ applyAccept: false });
+		await user.upload(screen.getByLabelText('Файл значка QR-кода'), file);
+		expect(await screen.findByRole('alert')).toHaveTextContent(error);
+		expect(body().qr_icon).toBe('max');
+		editor.undo();
+		await tick();
+		expect(screen.getByRole('radio', { name: 'Без значка' })).toBeChecked();
+		expect(screen.queryByRole('alert')).toBeNull();
+	});
+
+	it.each([true, false])(
+		'применяет результат только к тому же блоку, замена %s',
+		async (replace) => {
+			const { editor, body } = setup('https://example.org');
+			const finish = await beginIcon();
+			if (replace) editor.edit(templateOf('intake_act', [qr('https://example.com')]));
+			await tick();
+			await finish();
+			expect(body().qr_icon).toBe(replace ? undefined : 'png:AQ==');
+		}
+	);
+
 	it.each([
 		['intake_act', true],
 		['sticker', true],

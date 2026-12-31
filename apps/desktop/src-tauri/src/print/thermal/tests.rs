@@ -546,6 +546,7 @@ struct FakeSpool {
     queues: std::sync::Mutex<Vec<crate::print::PrinterInfo>>,
     sent: std::sync::Mutex<Vec<(String, usize, u16)>>,
     lose_reply: std::sync::atomic::AtomicBool,
+    remove_on_submit: std::sync::atomic::AtomicBool,
     wrong_media: std::sync::atomic::AtomicBool,
 }
 
@@ -577,6 +578,13 @@ impl system::Spool for FakeSpool {
 
     fn submit(&self, name: &str, batch: &system::Batch<'_>) -> Result<()> {
         crate::locked(&self.sent).push((name.to_owned(), batch.pages().len(), batch.copies));
+        if self
+            .remove_on_submit
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            self.set(&["Офис", "B1 2"]);
+            return Err("Очередь пропала во время передачи".into());
+        }
         if self.lose_reply.load(std::sync::atomic::Ordering::SeqCst) {
             Err("Нет подтверждения приёма".into())
         } else {
@@ -680,6 +688,10 @@ async fn system_worker_stops_at_missing_queue_and_never_retries_lost_reply() {
         let driver = spool.clone();
         let remove = Arc::new(AtomicBool::new(false));
         let on_reserve = remove.clone();
+        let remove_on_start = Arc::new(AtomicBool::new(false));
+        let before_send = remove_on_start.clone();
+        let reject_status = Arc::new(AtomicBool::new(false));
+        let on_status = reject_status.clone();
         let starts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let on_start = starts.clone();
         let app = mw_api::router(core.clone(), mw_api::ApiConfig::for_listen_addr(addr)).layer(
@@ -687,13 +699,26 @@ async fn system_worker_stops_at_missing_queue_and_never_retries_lost_reply() {
                 move |req: axum::extract::Request, next: axum::middleware::Next| {
                     if req.uri().path().ends_with("/executor/start") {
                         on_start.fetch_add(1, Ordering::SeqCst);
+                        if before_send.swap(false, Ordering::SeqCst) {
+                            driver.set(&["Офис", "B1 2"]);
+                        }
                     }
                     if req.uri().path().ends_with("/executor/reserve")
                         && on_reserve.swap(false, Ordering::SeqCst)
                     {
                         driver.set(&["Офис", "B1 2"]);
                     }
-                    async move { next.run(req).await }
+                    let reject = req.uri().path().ends_with("/executor/heartbeat")
+                        && on_status.swap(false, Ordering::SeqCst);
+                    async move {
+                        if reject {
+                            return axum::response::Response::builder()
+                                .status(503)
+                                .body(axum::body::Body::empty())
+                                .unwrap();
+                        }
+                        next.run(req).await
+                    }
                 },
             ),
         );
@@ -813,21 +838,23 @@ async fn system_worker_stops_at_missing_queue_and_never_retries_lost_reply() {
                 spec: LabelSpec::new("serial", serde_json::json!({"start":1,"count":3})),
             },
         };
+        let submit = async |request: LabelRequest, key: String| {
+            let preview = core.preview_label(&actor, request).await.unwrap();
+            core.submit_label(
+                &actor,
+                LabelSubmission {
+                    token: preview.token,
+                    request_key: key,
+                    proof: None,
+                },
+            )
+            .await
+            .unwrap()
+        };
         for (i, state) in ["cancelled", "spooled", "unknown"].into_iter().enumerate() {
             spool.set(&["Офис", "B1"]);
             worker.tick().await.unwrap();
-            let preview = core.preview_label(&actor, request.clone()).await.unwrap();
-            let job = core
-                .submit_label(
-                    &actor,
-                    LabelSubmission {
-                        token: preview.token,
-                        request_key: format!("system-{i}"),
-                        proof: None,
-                    },
-                )
-                .await
-                .unwrap();
+            let job = submit(request.clone(), format!("system-{i}")).await;
             remove.store(i == 0, Ordering::SeqCst);
             spool.lose_reply.store(i == 2, Ordering::SeqCst);
             if i == 1 {
@@ -877,6 +904,98 @@ async fn system_worker_stops_at_missing_queue_and_never_retries_lost_reply() {
                 *crate::locked(&spool.sent),
                 vec![(String::from("B1"), 3, 2); i]
             );
+        }
+
+        // Потеря ответа при доступной очереди ставит её на паузу без перепривязки.
+        let inspect = async || {
+            let ticket = core
+                .label_challenge(&actor, id.id, LabelPurpose::Inspect)
+                .await
+                .unwrap();
+            let proof = worker.prove(&ticket).await.unwrap();
+            core.confirm_label_inspection(&actor, id.id, &proof)
+                .await
+                .unwrap()
+        };
+        let mut restored = inspect().await;
+        assert_eq!(restored.version, id.version + 1);
+        spool.lose_reply.store(false, Ordering::SeqCst);
+        for service in [false, true] {
+            // Даже при повторном выборе того же рулона или потере сообщения
+            // о сбое не продолжаем печать на вернувшейся очереди молча.
+            let current = VersionedId {
+                id: id.id,
+                version: restored.version,
+            };
+            request.printer = Some(current.clone());
+            let job = submit(request.clone(), format!("missing-{service}")).await;
+            let previous = crate::locked(&spool.sent).len();
+            spool.set(&["Офис"]);
+            if service {
+                let ticket = core
+                    .label_service_ticket(
+                        &actor,
+                        LabelServiceRequest {
+                            printer: current,
+                            action: LabelService::Apply {
+                                profile: request.profile.clone(),
+                                sense: false,
+                            },
+                        },
+                    )
+                    .await
+                    .unwrap();
+                assert!(worker.service(&ticket).await.is_err());
+            } else {
+                reject_status.store(true, Ordering::SeqCst);
+                assert!(worker.tick().await.is_err());
+            }
+            spool.set(&["Офис", "B1"]);
+            worker.tick().await.unwrap();
+            worker.tick().await.unwrap();
+            assert_eq!(crate::locked(&spool.sent).len(), previous);
+            let history = core.label_history(&actor).await.unwrap();
+            assert_eq!(history[0].id, job.id);
+            assert_eq!(history[0].status, "cancelled");
+            let printer = core.label_printers(&actor).await.unwrap().remove(0);
+            assert!(printer.online && !printer.paused);
+            assert_eq!(printer.version, restored.version + 1);
+            restored = printer;
+        }
+        for during_submit in [false, true] {
+            // После разрешения на отправку очередь исчезла. К следующему
+            // опросу то же имя может быть уже у другого принтера.
+            request.printer = Some(VersionedId {
+                id: id.id,
+                version: restored.version,
+            });
+            let first = submit(request.clone(), format!("first-{during_submit}")).await;
+            let next = submit(request.clone(), format!("next-{during_submit}")).await;
+            let previous = crate::locked(&spool.sent).len();
+            remove_on_start.store(!during_submit, Ordering::SeqCst);
+            spool
+                .remove_on_submit
+                .store(during_submit, Ordering::SeqCst);
+            worker.tick().await.unwrap();
+            let missing = core.label_printers(&actor).await.unwrap().remove(0);
+            assert!(!missing.online && missing.paused);
+            assert_eq!(missing.version, restored.version + 1);
+            assert!(core.label_queue(&actor, id.id).await.unwrap().is_empty());
+            let history = core.label_history(&actor).await.unwrap();
+            assert_eq!(history[0].id, next.id);
+            assert_eq!(history[0].status, "cancelled");
+            assert_eq!(history[1].id, first.id);
+            assert_eq!(history[1].status, "unknown");
+            spool.set(&["Офис", "B1"]);
+            spool.remove_on_submit.store(false, Ordering::SeqCst);
+            worker.tick().await.unwrap();
+            restored = inspect().await;
+            worker.tick().await.unwrap();
+            assert_eq!(
+                crate::locked(&spool.sent).len(),
+                previous + usize::from(during_submit)
+            );
+            assert_eq!(restored.version, missing.version);
         }
         worker.close().await;
         serving.abort();

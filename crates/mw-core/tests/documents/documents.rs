@@ -1624,6 +1624,7 @@ fn link_qr(link: &str) -> mw_domain::document_template::Block {
         print: None,
         copies: CopyFilter::Both,
         body: BlockBody::Qr {
+            qr_icon: None,
             link: link.into(),
             size_mm: 20.0,
             caption: String::new(),

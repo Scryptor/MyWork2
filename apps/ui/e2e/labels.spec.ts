@@ -17,6 +17,7 @@ import type { StockItem } from '$api/StockItem';
 import { ownOrigin } from './support/fresh';
 import { createOrder, uniq } from './support/api';
 import { mod, orderPanel } from './support/ui';
+import { readLink } from './support/mobile';
 
 const test = base.extend({
 	baseURL: async ({ browserName }, use) => use(ownOrigin('labels', browserName))
@@ -478,6 +479,79 @@ test.describe('телефон', () => {
 		await expect(page).toHaveURL(new RegExp('item=' + item.id + '(\\D|$)'));
 	});
 });
+test('значок в быстрой форме и слое QR сохраняется вместе с данными этикетки', async ({
+	page,
+	request
+}) => {
+	await toggle(request);
+	const name = uniq('QR');
+	await emulator(request, name);
+	await page.goto('/labels');
+	await choose(page, 'Термопринтер', name);
+	const link = 'https://example.test/qr';
+	const stage = page.getByRole('region', { name: 'Предпросмотр этикетки' });
+	const image = stage.getByRole('img');
+	const ready = stage.getByRole('button', { name: 'В эмулятор', exact: true });
+	const radio = (name: string) => page.getByRole('radio', { name, exact: true });
+	const button = (name: string) => page.getByRole('button', { name, exact: true });
+	const save = async (title: string) => {
+		await button('Сохранить шаблон').click();
+		const dialog = page.getByRole('dialog', { name: 'Сохранить шаблон' });
+		await dialog.getByRole('textbox', { name: 'Название шаблона' }).fill(title);
+		await dialog.getByRole('button', { name: 'Сохранить', exact: true }).click();
+		await expect(dialog).toBeHidden();
+		const templates = await ok<LabelTemplate[]>(await request.get(path + 'templates'));
+		return templates.find((t) => t.name === title)!.spec;
+	};
+	await page.getByRole('combobox', { name: 'Форма этикетки' }).click();
+	await page.getByRole('option', { name: 'QR / DataMatrix' }).click();
+	await page.getByRole('textbox', { name: 'Данные', exact: true }).fill(link);
+	await page.getByRole('textbox', { name: 'Подпись', exact: true }).clear();
+	await expect(ready).toBeEnabled();
+	const plain = await image.getAttribute('src');
+	await page
+		.getByLabel('Файл значка QR-кода')
+		.setInputFiles('../../crates/mw-qr/src/icons/telegram.png');
+	await expect(radio('Свой значок')).toBeChecked();
+	await expect(ready).toBeEnabled();
+	await expect(image).not.toHaveAttribute('src', plain!);
+	expect((await readLink(image)).href).toBe(link);
+	const form = await save(name + ' форма');
+	expect(form.values).toMatchObject({
+		data: link,
+		kind: 'qr',
+		qr_icon: expect.stringMatching(/^png:iVBOR/)
+	});
+
+	await page.getByRole('tab', { name: 'Редактор' }).click();
+	await expect(page.getByRole('button', { name: /^Слой 2 · NE555/ })).toBeVisible();
+	await button('Пустая этикетка').click();
+	await button('Заменить').click();
+	await button('Добавить слой').click();
+	await page.getByRole('menuitem', { name: 'Код', exact: true }).click();
+	await page.getByRole('textbox', { name: 'Данные кода' }).fill(link);
+	const x = page.getByRole('textbox', { name: 'X, мм', exact: true });
+	const before = await x.inputValue();
+	await radio('ВКонтакте').press('ArrowRight');
+	await expect(radio('Telegram')).toBeChecked();
+	await expect(x).toHaveValue(before);
+	await expect(ready).toBeEnabled();
+	const layer = await save(name + ' слой');
+	expect(layer.values.layout).toMatchObject({
+		layers: [{ code: 'qr', data: link, qr_icon: 'telegram' }]
+	});
+	await page.reload();
+	await page.getByRole('tab', { name: 'Шаблоны' }).click();
+	await page
+		.locator('.lbl-line')
+		.filter({ hasText: name + ' слой' })
+		.getByRole('button', { name: 'Открыть' })
+		.click();
+	await expect(radio('Telegram')).toBeChecked();
+	await expect(image).toBeVisible();
+	await fits(page);
+});
+
 test('редактор микросхемы, сдвиг мышью и клавишами, сохранение шаблона и защита от печати ошибочного ввода', async ({
 	page,
 	request

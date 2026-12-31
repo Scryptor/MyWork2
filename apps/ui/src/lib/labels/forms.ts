@@ -14,6 +14,7 @@ export const fieldTypes = [
 	'multi',
 	'image',
 	'icon',
+	'qr_icon',
 	'layout'
 ] as const;
 export interface Field {

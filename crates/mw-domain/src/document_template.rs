@@ -216,6 +216,14 @@ pub enum BlockBody {
     /// is empty, when any substitution in it is empty, or when it does not fit a QR code.
     Qr {
         link: String,
+        // Имя встроенного значка или `png:` и PNG в стандартном base64.
+        #[serde(
+            default,
+            deserialize_with = "read_qr_icon",
+            skip_serializing_if = "empty_qr_icon"
+        )]
+        #[ts(optional)]
+        qr_icon: Option<String>,
         size_mm: f32,
         caption: String,
         align: Align,
@@ -281,8 +289,16 @@ pub struct FieldRow {
     pub bold: bool,
 }
 
+fn empty_qr_icon(icon: &Option<String>) -> bool {
+    icon.as_deref().is_none_or(str::is_empty)
+}
+
+fn read_qr_icon<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    Ok(Option::<String>::deserialize(d)?.filter(|s| !s.is_empty()))
+}
+
 pub const TEMPLATE_FILE_FORMAT: &str = "mwtemplate";
-pub const TEMPLATE_FILE_VERSION: u32 = 7;
+pub const TEMPLATE_FILE_VERSION: u32 = 8;
 pub const TEMPLATE_FILE_MAX_BYTES: usize = 1_048_576;
 
 const MAX_BLOCKS: usize = 200;
@@ -357,6 +373,14 @@ fn code_chars(blocks: &[Block]) -> usize {
         .sum()
 }
 
+fn has_qr_icon(blocks: &[Block]) -> bool {
+    blocks.iter().any(|block| match &block.body {
+        BlockBody::Qr { qr_icon, .. } => !empty_qr_icon(qr_icon),
+        BlockBody::Columns { columns, .. } => columns.iter().any(|c| has_qr_icon(c)),
+        _ => false,
+    })
+}
+
 fn has_code_block(blocks: &[Block]) -> bool {
     blocks.iter().any(|b| match &b.body {
         BlockBody::TypstCode { .. } => true,
@@ -384,6 +408,14 @@ impl Template {
     /// Проверяет границы шаблона. Поле ошибки — путь через точку: `blocks.{i}`, во вложенных
     /// `blocks.{i}.columns.{c}.{j}`, затем имя поля.
     pub fn validate(&self) -> Result<(), Vec<FieldError>> {
+        // Встроенные PNG не входят в лимит печатного текста. До разбора
+        // рисунков проверяем размер всего будущего файла вместе с обёрткой.
+        if has_qr_icon(&self.blocks)
+            && serde_json::to_vec(&TemplateFile::new(self.clone()))
+                .is_ok_and(|file| file.len() > TEMPLATE_FILE_MAX_BYTES)
+        {
+            return Err(vec![FieldError::new("file", "too_large")]);
+        }
         let mut errors = Vec::new();
         self.validate_page(&mut errors);
         match self.layout {
@@ -537,8 +569,22 @@ impl Template {
                     link,
                     size_mm,
                     caption,
+                    qr_icon,
                     ..
                 } => {
+                    if let Some(icon) = qr_icon.as_deref().filter(|s| !s.is_empty()) {
+                        if mw_qr::Icon::parse(icon).is_err() {
+                            errors
+                                .push(FieldError::new(format!("{at}.qr_icon"), "invalid_qr_icon"));
+                        } else if link.len() > mw_qr::MAX_DATA_BYTES
+                            && !link.split('{').skip(1).any(|s| s.contains('}'))
+                            && link.trim().replace("\r\n", "\n").len() > mw_qr::MAX_DATA_BYTES
+                        {
+                            // Статическую ссылку можно проверить до сохранения.
+                            // Для подстановок точное число байтов известно только при печати.
+                            errors.push(FieldError::new(format!("{at}.qr_icon"), "unreadable"));
+                        }
+                    }
                     check_range(errors, format!("{at}.size_mm"), *size_mm, 10.0, 100.0);
                     check_len(errors, format!("{at}.link"), link, MAX_QR_LINK_CHARS);
                     check_len(errors, format!("{at}.caption"), caption, MAX_CAPTION_CHARS);
@@ -870,7 +916,7 @@ mod tests {
             pair("format_version", "unsupported")
         );
         assert_eq!(
-            code(&file("mwtemplate", 8, &t)),
+            code(&file("mwtemplate", 9, &t)),
             pair("format_version", "unsupported")
         );
         assert_eq!(code("{"), pair("file", "invalid"));
@@ -1040,7 +1086,7 @@ mod tests {
         v["format_version"] = "1".into();
         assert_eq!(code(v), pair("format", "invalid"));
         let mut v = ok;
-        v["format_version"] = 8.into();
+        v["format_version"] = 9.into();
         assert_eq!(code(v), pair("format_version", "unsupported"));
     }
 
@@ -1241,6 +1287,7 @@ mod tests {
             print: None,
             copies: CopyFilter::Both,
             body: BlockBody::Qr {
+                qr_icon: None,
                 link,
                 size_mm,
                 caption,
@@ -1257,6 +1304,7 @@ mod tests {
         assert_eq!(
             body,
             BlockBody::Qr {
+                qr_icon: None,
                 link: "{фирма.телеграм}".into(),
                 size_mm: 20.0,
                 caption: String::new(),
@@ -1270,6 +1318,83 @@ mod tests {
         );
         let extra = r#"{"type":"qr","link":"","size_mm":20,"caption":"","align":"center","x":1}"#;
         assert!(serde_json::from_str::<BlockBody>(extra).is_err());
+    }
+
+    #[test]
+    fn qr_icon_round_trip_and_validation() {
+        let mut t = base(DocumentKind::IntakeAct);
+        t.blocks = vec![qr(20.0, "https://example.org".into(), String::new())];
+        let mut value = serde_json::json!(TemplateFile::new(t.clone()));
+        assert_eq!(value["format_version"], 8);
+        for icon in [
+            "",
+            "vk",
+            "telegram",
+            "max",
+            "whatsapp",
+            "yandex_maps",
+            "2gis",
+            "png:iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGN4rWEOAANMAUt//wpHAAAAAElFTkSuQmCC",
+        ] {
+            value["template"]["blocks"][0]["body"]["qr_icon"] = icon.into();
+            let imported = TemplateFile::from_value(value.clone(), t.kind).unwrap();
+            let exported = serde_json::json!(TemplateFile::new(imported));
+            let body = &exported["template"]["blocks"][0]["body"];
+            if icon.is_empty() {
+                assert!(body.get("qr_icon").is_none());
+            } else {
+                assert_eq!(body["qr_icon"], icon);
+            }
+        }
+        for bad in [
+            "png:ZmFrZQ==",
+            "png:not-base64",
+            "../max.png",
+            "https://example.org/",
+            "<svg/>",
+        ] {
+            value["template"]["blocks"][0]["body"]["qr_icon"] = bad.into();
+            assert_eq!(
+                TemplateFile::from_value(value.clone(), t.kind).unwrap_err(),
+                [FieldError::new("blocks.0.qr_icon", "invalid_qr_icon")]
+            );
+        }
+    }
+
+    #[test]
+    fn qr_icon_static_link_must_fit_before_saving() {
+        let mut t = base(DocumentKind::IntakeAct);
+        // 424 трёхбайтовых знака и один байт. Пробелы по краям не кодируются.
+        let limit = format!("{}a", "測".repeat(424));
+        for (link, icon, fits) in [
+            (format!(" {limit} "), true, true),
+            (format!("{limit}a"), true, false),
+            (format!("{limit}a"), false, true),
+            (format!("{{заказ.номер}}{}", "測".repeat(421)), true, true),
+        ] {
+            let mut block = qr(20., link, String::new());
+            if let BlockBody::Qr { qr_icon, .. } = &mut block.body {
+                *qr_icon = icon.then(|| "vk".into());
+            }
+            t.blocks = vec![block];
+            if fits {
+                assert_eq!(t.validate(), Ok(()));
+            } else {
+                assert_eq!(errs(&t), [pair("blocks.0.qr_icon", "unreadable")]);
+            }
+        }
+    }
+
+    #[test]
+    fn qr_icons_must_leave_the_exported_file_importable() {
+        let mut t = base(DocumentKind::IntakeAct);
+        let mut block = qr(20., "https://example.org".into(), String::new());
+        // Даже до разбора PNG 16 полей по 64 КиБ и JSON уже превышают лимит файла.
+        if let BlockBody::Qr { qr_icon, .. } = &mut block.body {
+            *qr_icon = Some(format!("png:{}", "A".repeat(65536)));
+        }
+        t.blocks = vec![block; 16];
+        assert_eq!(errs(&t), [pair("file", "too_large")]);
     }
 
     #[test]

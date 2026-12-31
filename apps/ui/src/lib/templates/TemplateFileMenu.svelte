@@ -42,7 +42,8 @@
 
 	// Номер черновика меняется и после отмены. Пока читается файл, можно
 	// выбрать другой заказ, начать правку на листе или в обычных свойствах.
-	const owner = $derived({ editor, orderId, allowed: editor.canEdit });
+	const readingIcon = $derived(editor.pendingIcons.size > 0);
+	const owner = $derived({ editor, orderId, allowed: editor.canEdit, readingIcon });
 	// Экспорт относится ко всему бланку. Только при открытии чужого файла
 	// выбор другой строки или блока прерывает замену текущего листа.
 	const model = $derived({ owner, template: editor.template, revision: editor.sheet?.revision });
@@ -73,7 +74,7 @@
 
 	// Повтор из уведомления проходит тот же вопрос о незаконченной правке.
 	function exchange(action: (source: Scope) => void, target = owner) {
-		if (target !== owner || !current(target.editor)) return;
+		if (readingIcon || target !== owner || !current(target.editor)) return;
 		target.editor.transition(() => {
 			if (target !== owner || !current(target.editor)) return;
 			cancelRead();
@@ -230,9 +231,17 @@
 <DropdownMenu {items} label={t.file}>
 	{#snippet trigger(props)}
 		{#if compact}
-			<IconButton {...props} label={t.file} icon={FileIcon} variant="secondary" />
+			<IconButton
+				{...props}
+				disabled={readingIcon}
+				label={t.file}
+				icon={FileIcon}
+				variant="secondary"
+			/>
 		{:else}
-			<Button {...props} icon={FileIcon} iconEnd={ChevronDown}>{t.file}</Button>
+			<Button {...props} disabled={readingIcon} icon={FileIcon} iconEnd={ChevronDown}
+				>{t.file}</Button
+			>
 		{/if}
 	{/snippet}
 </DropdownMenu>

@@ -3,9 +3,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::{RenderOptions, page::CopyRole};
+use crate::DocsError;
 use crate::fields::{LEGACY_LINKS, LINK_KEY_PREFIX};
-use crate::model::{Block, BlockBody, Template};
-use crate::qr::qr_svg;
+use crate::model::{Block, BlockBody, Layout, Template};
+use crate::qr::{icon_svg, qr_svg};
 
 use super::text::{Piece, pieces};
 
@@ -29,13 +31,12 @@ pub(super) fn quiet_zone(body: &BlockBody, width_mm: f64) -> (f64, f64) {
     )
 }
 
-/// The name of the code of a QR block with `link` at `path` (`[i]`, or `[i, column, j]` inside
-/// columns), the document's file being `qr-<name>.svg`. A link of exactly one firm-link substitution,
-/// spaces around it aside, is named by the link's key (`link.telegram`): every such block shows one
-/// file. Any other link is the block's own, `block-<path joined by «-»>`.
-pub(super) fn qr_name(link: &str, path: &[usize]) -> String {
+/// Простая подстановка ссылки фирмы без значка использует общий файл, например
+/// `qr-link.telegram.svg`. Для значка и составной ссылки берём путь к блоку
+/// в шаблоне, включая колонки, например `qr-block-2-0-1.svg`.
+pub(super) fn qr_name(link: &str, path: &[usize], icon: Option<&str>) -> String {
     let mut links = Vec::new();
-    let mut other = false;
+    let mut other = icon.is_some_and(|s| !s.is_empty());
     for piece in pieces(link, true) {
         match piece {
             Piece::Link(key) => links.push(key),
@@ -76,23 +77,34 @@ pub(super) fn link_value(link: &str, values: &BTreeMap<String, String>) -> Optio
     (!out.is_empty()).then(|| out.to_owned())
 }
 
-/// The codes of the QR blocks of `template`, columns included, in the order of the blocks: (name,
-/// SVG), one per name. A block whose link is empty or does not fit a QR code has none. A template
-/// with code also gets the non-empty links of the firm that no block made.
+/// Виртуальные файлы по порядку блоков. Для Typst добавляем и ссылки фирмы.
+/// Пустую ссылку или слишком длинный обычный QR пропускаем как раньше.
+/// Если не получилось добавить значок, сообщаем об этом при построении.
 pub(super) fn qr_files(
     template: &Template,
     values: &BTreeMap<String, String>,
-) -> Vec<(String, String)> {
+    opts: &RenderOptions,
+) -> Result<Vec<(String, String)>, DocsError> {
     let mut links = Vec::new();
-    qr_links(&template.blocks, &[], &mut links);
+    let copies: &[_] = match opts.layout(template) {
+        Layout::OnePerPage => &[CopyRole::single(opts)],
+        _ => &[CopyRole::Service, CopyRole::Client],
+    };
+    qr_links(&template.blocks, &[], copies, &mut links);
     let mut names = BTreeSet::new();
     let mut files = Vec::new();
-    for (path, link) in links {
-        let name = qr_name(link, &path);
+    for QrLink { name, link, icon } in links {
         if !names.insert(name.clone()) {
             continue;
         }
-        if let Some(svg) = link_value(link, values).and_then(|value| qr_svg(&value)) {
+        let Some(value) = link_value(link, values) else {
+            continue;
+        };
+        if let Some(icon) =
+            mw_qr::Icon::parse(icon.unwrap_or_default()).map_err(|_| DocsError::QrIcon)?
+        {
+            files.push((name, icon_svg(&value, &icon)?));
+        } else if let Some(svg) = qr_svg(&value) {
             files.push((name, svg));
         }
     }
@@ -120,18 +132,45 @@ pub(super) fn qr_files(
             }
         }
     }
-    files
+    Ok(files)
 }
 
-/// Appends (path, link) of every QR block in `blocks`, which are at `path`.
-fn qr_links<'a>(blocks: &'a [Block], path: &[usize], out: &mut Vec<(Vec<usize>, &'a str)>) {
+struct QrLink<'a> {
+    name: String,
+    link: &'a str,
+    icon: Option<&'a str>,
+}
+
+fn qr_links<'a>(
+    blocks: &'a [Block],
+    path: &[usize],
+    copies: &[CopyRole],
+    out: &mut Vec<QrLink<'a>>,
+) {
     for (i, block) in blocks.iter().enumerate() {
         let at = [path, &[i]].concat();
         match &block.body {
-            BlockBody::Qr { link, .. } => out.push((at, link)),
+            // Обычные файлы по-прежнему доступны авторскому Typst.
+            // Не строим значок, которого нет ни в одном печатаемом экземпляре.
+            BlockBody::Qr {
+                qr_icon: Some(icon),
+                ..
+            } if !icon.is_empty() && !copies.iter().any(|role| role.shows(block.copies)) => {
+                continue;
+            }
+            BlockBody::Qr { link, qr_icon, .. } => out.push(QrLink {
+                name: qr_name(link, &at, qr_icon.as_deref()),
+                link,
+                icon: qr_icon.as_deref(),
+            }),
             BlockBody::Columns { columns, .. } => {
+                let visible: Vec<_> = copies
+                    .iter()
+                    .copied()
+                    .filter(|role| role.shows(block.copies))
+                    .collect();
                 for (c, column) in columns.iter().enumerate() {
-                    qr_links(column, &[at.as_slice(), &[c]].concat(), out);
+                    qr_links(column, &[at.as_slice(), &[c]].concat(), &visible, out);
                 }
             }
             _ => {}
@@ -158,6 +197,7 @@ mod tests {
             print: None,
             copies: CopyFilter::Both,
             body: BlockBody::Qr {
+                qr_icon: None,
                 link: link.to_owned(),
                 size_mm: 20.0,
                 caption: String::new(),
@@ -168,6 +208,7 @@ mod tests {
 
     #[test]
     fn a_firm_link_alone_is_named_by_its_key() {
+        let qr_name = |link: &str, path: &[usize]| super::qr_name(link, path, None);
         assert_eq!(qr_name("{фирма.телеграм}", &[3]), "link.telegram");
         assert_eq!(qr_name("{ссылка.telegram}", &[3]), "link.telegram");
         assert_eq!(qr_name("  {Фирма.Гугл_Карты}\n", &[3]), "link.google_maps");
@@ -223,7 +264,7 @@ mod tests {
             },
         ];
         let v = values(&[("link.telegram", "https://t.me/x"), ("order.number", "")]);
-        let files = qr_files(&t, &v);
+        let files = qr_files(&t, &v, &RenderOptions::default()).expect("files");
         let names: Vec<&str> = files.iter().map(|(name, _)| name.as_str()).collect();
         assert_eq!(names, ["link.telegram", "block-3-1-0"]);
         assert_eq!(files[0].1, qr_svg("https://t.me/x").expect("fits"));
@@ -231,6 +272,14 @@ mod tests {
         // A link that does not fit a QR code gets no file.
         t.blocks = vec![qr("{фирма.сведения}")];
         let long = "a".repeat(3000);
-        assert!(qr_files(&t, &values(&[("firm.details", &long)])).is_empty());
+        assert!(
+            qr_files(
+                &t,
+                &values(&[("firm.details", &long)]),
+                &RenderOptions::default()
+            )
+            .expect("files")
+            .is_empty()
+        );
     }
 }

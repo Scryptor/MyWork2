@@ -21,6 +21,8 @@ export default defineConfig({
 		svelteTesting({ autoCleanup: false })
 	],
 	server: {
+		// Миниатюры редактора и печать используют одни и те же PNG.
+		fs: { allow: ['../../crates/mw-qr/src/icons'] },
 		proxy: { '/api': { target: process.env.MW_API_URL ?? 'http://127.0.0.1:8080', ws: true } }
 	},
 	test: {

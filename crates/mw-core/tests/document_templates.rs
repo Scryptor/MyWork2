@@ -477,7 +477,7 @@ async fn unreadable_stored_model_prints_standard() -> Result<(), CoreError> {
 }
 
 #[tokio::test]
-async fn act_format_v7_survives_save_reopen_and_reimport() -> Result<(), CoreError> {
+async fn act_format_v8_survives_save_reopen_and_reimport() -> Result<(), CoreError> {
     use serde_json::json;
 
     for t in cores().await {
@@ -504,6 +504,19 @@ async fn act_format_v7_survives_save_reopen_and_reimport() -> Result<(), CoreErr
             .import_document_template(&admin(), kind, file.clone())
             .await?;
         assert_eq!(json!(imported.blocks[0])["print"]["cell_y_mm"], 0.5);
+        file["format_version"] = 8.into();
+        file["template"]["blocks"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"copies":"both","body":{
+                "type":"qr", "link":"https://example.org", "size_mm":20.0, "align":"center",
+                "caption":"", "qr_icon":"telegram"
+            }}));
+        let imported = t
+            .core
+            .import_document_template(&admin(), kind, file.clone())
+            .await?;
+        assert_eq!(json!(imported.blocks[1])["body"]["qr_icon"], "telegram");
         let saved = t
             .core
             .save_document_template(&admin(), kind, save(imported.clone(), 0))
@@ -511,13 +524,25 @@ async fn act_format_v7_survives_save_reopen_and_reimport() -> Result<(), CoreErr
         let reopened = t.core.get_document_template(&admin(), kind).await?;
         assert_eq!(reopened.template, imported, "{}", t.label);
         let exported = json!(TemplateFile::new(reopened.template));
-        assert_eq!(exported["format_version"], 7);
+        assert_eq!(exported["format_version"], 8);
         let restored = t
             .core
             .import_document_template(&admin(), kind, exported)
             .await?;
         assert_eq!(restored, imported);
-        file["format_version"] = 8.into();
+        let mut bad = json!(restored);
+        bad["blocks"][1]["body"]["qr_icon"] = "png:ZmFrZQ==".into();
+        assert_validation(
+            t.core
+                .save_document_template(
+                    &admin(),
+                    kind,
+                    save(serde_json::from_value(bad).unwrap(), saved.version),
+                )
+                .await,
+            &[("blocks.1.qr_icon", "invalid_qr_icon")],
+        );
+        file["format_version"] = 9.into();
         assert_validation(
             t.core.import_document_template(&admin(), kind, file).await,
             &[("format_version", "unsupported")],
@@ -1001,6 +1026,7 @@ async fn editor_preview_terms_only_count_direct_substitutions() -> Result<(), Co
                 right: "".into(),
             }),
             block(BlockBody::Qr {
+                qr_icon: None,
                 link: "{фирма.договор_приёма}".into(),
                 caption: String::new(),
                 align: Align::Left,

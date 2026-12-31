@@ -202,6 +202,7 @@ fn header(kind: DocumentKind) -> Block {
     }
     images.push(picture(
         BlockBody::Qr {
+            qr_icon: None,
             link: "{ссылка.yandex_maps}".into(),
             size_mm: 17.0,
             caption: String::new(),

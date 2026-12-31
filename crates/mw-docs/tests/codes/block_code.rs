@@ -299,6 +299,7 @@ fn converted_code_keeps_data_out() {
 
 fn qr_block(link: &str) -> Block {
     block(BlockBody::Qr {
+        qr_icon: None,
         link: link.to_owned(),
         size_mm: 25.0,
         caption: String::new(),
@@ -309,6 +310,7 @@ fn qr_block(link: &str) -> Block {
 /// A QR block with a caption wider than the code, set to the left.
 fn captioned_qr_block(link: &str) -> Block {
     block(BlockBody::Qr {
+        qr_icon: None,
         link: link.to_owned(),
         size_mm: 15.0,
         caption: "Мы на Google Картах".to_owned(),

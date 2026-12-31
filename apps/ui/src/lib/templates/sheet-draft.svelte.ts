@@ -385,6 +385,8 @@ export function createSheetDraft(editor: TemplateEditor) {
 		if (saving) return writing ?? false;
 		if (starting && !operation) clear();
 		if (!operation) return true;
+		// Пока открыт вопрос об уходе, stage не принимает результат чтения значка.
+		if (editor.pendingIcons.size) return false;
 		const before = revision;
 		let prompt!: Question;
 		const answer = await new Promise<Decision>((resolve) => {
@@ -502,6 +504,9 @@ export function createSheetDraft(editor: TemplateEditor) {
 		},
 		get invalid() {
 			return invalid.size > 0;
+		},
+		get readingIcon() {
+			return editor.pendingIcons.size > 0;
 		},
 		invalidField(id: symbol, wrong: boolean) {
 			if (wrong && operation) invalid.add(id);

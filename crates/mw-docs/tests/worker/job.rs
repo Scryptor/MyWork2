@@ -347,6 +347,7 @@ fn qr_advice_uses_the_printed_column_and_only_selected_labels() {
         print: None,
         copies: CopyFilter::Both,
         body: BlockBody::Qr {
+            qr_icon: None,
             link: "{фирма.телеграм}".into(),
             size_mm: 20.0,
             caption: String::new(),
@@ -392,6 +393,7 @@ fn qr_advice_clears_at_exactly_three_dots_per_module() {
             print: None,
             copies: CopyFilter::Both,
             body: BlockBody::Qr {
+                qr_icon: None,
                 link: "https://example.org/".into(),
                 size_mm,
                 caption: String::new(),
@@ -409,6 +411,7 @@ fn qr_advice_requires_a_label_and_a_known_printer() {
         print: None,
         copies: CopyFilter::Both,
         body: BlockBody::Qr {
+            qr_icon: None,
             link: "x".repeat(60),
             size_mm: 10.0,
             caption: String::new(),

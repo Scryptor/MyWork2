@@ -8,6 +8,7 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
+mw-qr = { path = "../mw-qr" }
 mw-domain = { path = "../mw-domain" }
 image = { workspace = true }
 serde = { workspace = true }
@@ -20,9 +21,9 @@ thiserror = { workspace = true }
 
 tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd"] }
 ttf-parser = "0.25"
-qrcode = { version = "0.15", default-features = false, features = ["std"] }
+qrcode = { workspace = true }
 datamatrix = "0.4.1"
 barcoders = { version = "2", default-features = false, features = ["std"] }
 
 [dev-dependencies]
-rqrr = { version = "0.11", default-features = false }
+rqrr = { workspace = true }

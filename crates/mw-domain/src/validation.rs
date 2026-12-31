@@ -81,6 +81,11 @@ impl FieldError {
             "too_many" => "Слишком много элементов",
             "too_long" => "Слишком длинный текст",
             "too_large" => "Файл слишком большой",
+            "invalid_qr_icon" => mw_qr::INVALID,
+            "unreadable" if self.field == "qr_icon" => mw_qr::UNREADABLE,
+            "unreadable" if self.field.ends_with(".qr_icon") => {
+                "Ссылка слишком длинная для QR-кода со значком. Сократите ссылку или уберите значок"
+            }
             "no_room" => "Поля страницы не оставляют места для содержимого",
             "text_budget" => {
                 "В шаблоне слишком много текста: сократите тексты (не больше 20 000 знаков)"

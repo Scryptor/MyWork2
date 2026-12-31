@@ -227,6 +227,14 @@ export function makePlan(repo, changes, { before, after = repo.read } = {}) {
         continue;
       }
       if (path !== 'crates/mw-server/src/main.rs') p.desktop = true;
+      // Значки включаются в Rust и напрямую в сборку Vite, вне графа импортов apps/ui.
+      if (/^crates\/mw-qr\/src\/icons\/.*\.png$/.test(path)) {
+        p.deploy = p.ui = true;
+        for (const file of repo.files)
+          if (/^src\/lib\/qr\/.*\.test\.ts$/.test(file)) unit.add(file);
+        unit.add('src/lib/templates/props/QrProps.test.ts');
+        unit.add('src/lib/labels/editor.test.ts');
+      }
       if (path === 'crates/mw-domain/src/permission.rs') {
         p.ui = true;
         unit.add('src/lib/settings/permissions.test.ts');
@@ -252,7 +260,7 @@ export function makePlan(repo, changes, { before, after = repo.read } = {}) {
         if (path.startsWith('crates/mw-core/'))
           add(flows(repo, 'cash order-columns order-parts order-card order-panel'));
       } else if (
-        /^crates\/mw-(?:docs\/|(?:api\/src\/routes|core\/src|domain\/src)\/(?:document|act_terms))/.test(path)
+        /^crates\/mw-(?:(?:docs|qr)\/|(?:api\/src\/routes|core\/src|domain\/src)\/(?:document|act_terms))/.test(path)
       ) {
         add(
           flows(

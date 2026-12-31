@@ -98,11 +98,15 @@ pub(crate) struct Layer {
     #[serde(default)]
     code: String,
     #[serde(default)]
+    qr_icon: String,
+    #[serde(skip)]
+    prepared_code: Option<Code>,
+    #[serde(default)]
     data: String,
 }
 
 impl Layer {
-    fn validate(&self, width: f64, height: f64) -> Result<()> {
+    fn validate(&mut self, width: f64, height: f64) -> Result<()> {
         if self.x < 0.
             || self.y < 0.
             || self.w < 0.01
@@ -120,10 +124,14 @@ impl Layer {
         {
             return Err("Проверьте параметры слоя".into());
         }
+        if !self.qr_icon.is_empty() && self.kind != "code" {
+            return Err("Значок QR-кода доступен только в слое кода".into());
+        }
         match self.kind.as_str() {
             "line" | "tree" | "divider" | "ellipse" | "diamond" | "frame" | "rect" => {}
             "code" => {
-                Code::new(&self.code, &self.data)?;
+                let icon = mw_qr::Icon::parse(&self.qr_icon)?;
+                self.prepared_code = Some(Code::with_icon(&self.code, &self.data, icon)?);
             }
             "icon" if !icons::exists(&self.icon) => return Err("Выберите значок".into()),
             "image" if !valid_image_id(&self.src) => return Err("Выберите изображение".into()),
@@ -216,7 +224,7 @@ pub(crate) fn parse(v: &Value) -> Result<Layout> {
     }
     let mut parsed = vec![];
     for (i, item) in layers.iter().enumerate() {
-        let layer: Layer = serde_json::from_value(item.clone())
+        let mut layer: Layer = serde_json::from_value(item.clone())
             .map_err(|_| format!("Слой {}. Проверьте типы полей и координаты", i + 1))?;
         layer
             .validate(width, height)
@@ -463,9 +471,9 @@ impl Layout {
                 }
                 "icon" => icons::render_icon(&l.icon, b.w, b.h)?,
                 "code" => {
-                    let code = Code::new(&l.code, &l.data)?;
+                    let code = l.prepared_code.as_ref().ok_or("Нет данных кода")?;
                     let pic = code.image(b.w, b.h).map_err(|e| format!("Слой {n}. {e}"))?;
-                    codes.push(code.data);
+                    codes.push(code.data.clone());
                     b.clear(img);
                     protected.push(b);
                     pic

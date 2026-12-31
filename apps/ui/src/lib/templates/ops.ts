@@ -105,9 +105,9 @@ function convertibleBody(block: Block): boolean {
 		case 'typst_code':
 		case 'calibration_marks':
 			return false;
-		// The code of a firm-link block is a ready recipe; a link of its own the code cannot reproduce.
+		// Готовая подстановка Typst не воспроизводит свою ссылку или значок.
 		case 'qr':
-			return qrLinkId(b.link) !== null;
+			return !b.qr_icon && qrLinkId(b.link) !== null;
 		case 'columns':
 			return b.columns.every((column) =>
 				// Высота строк сохраняется при преобразовании колонок целиком.

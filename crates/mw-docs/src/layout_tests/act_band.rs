@@ -18,6 +18,7 @@ fn picture(mut b: Block, x_mm: f32, y_mm: f32, width_mm: f32) -> Block {
 
 fn qr(caption: &str) -> Block {
     block(BlockBody::Qr {
+        qr_icon: None,
         link: "{фирма.телеграм}".into(),
         caption: caption.into(),
         size_mm: 20.0,

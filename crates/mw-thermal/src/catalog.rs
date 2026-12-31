@@ -99,6 +99,7 @@ pub(crate) fn validated(input: &LabelSpec, today: NaiveDate) -> Result<LabelSpec
                         })
                     && (f["integer"] != true || n.fract() == 0.)
             }),
+            "qr_icon" => v.is_string(),
             "image" => v.is_string() && valid_image_id(text),
             "icon" => v.is_string() && (text.is_empty() || icons::exists(text)),
             "text" | "textarea" => {
@@ -118,6 +119,10 @@ pub(crate) fn validated(input: &LabelSpec, today: NaiveDate) -> Result<LabelSpec
                 _ => format!("Проверьте поле «{label}»"),
             });
         }
+    }
+    // Сохраняем прежний вид макета без значка.
+    if values.get("qr_icon").is_some_and(|v| v == "") {
+        values.remove("qr_icon");
     }
     Ok(spec)
 }

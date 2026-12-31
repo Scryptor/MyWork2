@@ -1,0 +1,15 @@
+[package]
+name = "mw-qr"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+base64 = "0.22"
+image = { workspace = true }
+png = "0.18"
+qrcode = { workspace = true }
+rqrr = { workspace = true }

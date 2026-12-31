@@ -151,3 +151,31 @@ fn workshop_tables_and_intervals_are_preserved() {
         );
     }
 }
+
+#[test]
+fn qr_icon_field_is_optional_and_only_for_qr_forms() {
+    let fields: Vec<_> = catalog()
+        .iter()
+        .filter(|form| {
+            form.fields.iter().any(|field| {
+                field["type"] == "qr_icon" && field["name"] == "qr_icon" && field["default"] == ""
+            })
+        })
+        .map(|form| form.id.as_str())
+        .collect();
+    assert_eq!(fields, ["text_qr", "code2d", "serial"]);
+    for name in fields {
+        let old = parse(name, json!({})).unwrap();
+        let empty = parse(name, json!({"qr_icon":""})).unwrap();
+        assert_eq!(old.spec.values, empty.spec.values);
+        assert!(old.spec.values.get("qr_icon").is_none());
+    }
+    let batch = parse(
+        "serial",
+        json!({"code":"qr","qr_icon":"2gis","count":2,"start":99}),
+    )
+    .unwrap();
+    for (page, expected) in batch.pages.iter().zip(["0099", "0100"]) {
+        assert_eq!(page.code.as_ref().unwrap().data, expected);
+    }
+}

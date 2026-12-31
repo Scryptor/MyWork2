@@ -25,6 +25,19 @@ const initial: Layout = {
 	]
 };
 
+it('смена типа кода и снятие значка отменяются одним шагом', () => {
+	const doc = new EditorHistory(initial);
+	doc.add(makeLayer('code', initial));
+	doc.update({ qr_icon: '2gis' });
+	doc.update({ code: 'datamatrix' });
+	expect(doc.current?.qr_icon).toBeUndefined();
+	doc.undo();
+	expect(doc.current).toMatchObject({ code: 'qr', qr_icon: '2gis' });
+	doc.redo();
+	doc.update({ code: 'qr' });
+	expect(doc.current?.qr_icon).toBeUndefined();
+});
+
 it('не теряет стили строк и не разрезает суррогатные пары', () => {
 	const updated = editText([first, second], '🧰 Блок\nA-120');
 	expect(updated).toEqual([first, { ...second, text: 'A-120' }]);

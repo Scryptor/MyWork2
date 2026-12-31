@@ -96,7 +96,9 @@ fn convertible(body: &BlockBody) -> bool {
     match body {
         // A preset link reads only the firm-link file, which code templates always get; a link of
         // its own has a file named by the block.
-        BlockBody::Qr { link, .. } => !qr_name(link, &[]).starts_with("block-"),
+        BlockBody::Qr { link, qr_icon, .. } => {
+            !qr_name(link, &[], qr_icon.as_deref()).starts_with("block-")
+        }
         BlockBody::Barcode { .. }
         | BlockBody::CalibrationMarks {}
         | BlockBody::TypstCode { .. } => false,

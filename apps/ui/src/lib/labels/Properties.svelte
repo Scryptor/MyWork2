@@ -2,6 +2,7 @@
 	import Checkbox from '#lib/ui/Checkbox.svelte';
 	import Select from '#lib/ui/Select.svelte';
 	import Textarea from '#lib/ui/Textarea.svelte';
+	import QrIconField from '#lib/qr/QrIconField.svelte';
 	import { angles, codes } from './forms.js';
 	import { kindNames, type Layer } from './editor.js';
 	import type { LabelDocument } from './document.svelte.js';
@@ -10,6 +11,7 @@
 	import NumberField from './NumberField.svelte';
 	let { doc, fonts, layer }: { doc: LabelDocument; fonts: Record<string, string>; layer: Layer } =
 		$props();
+	const iconField = $props.id();
 	const geometry = [
 		{ key: 'x', label: 'X, мм' },
 		{ key: 'y', label: 'Y, мм' },
@@ -61,6 +63,15 @@
 			label="Данные кода"
 			bind:value={() => layer.data ?? '', (v) => doc.update({ data: v }, 'data')}
 		/>
+		{#if (layer.code ?? 'qr') === 'qr'}
+			<QrIconField
+				target={layer}
+				value={layer.qr_icon}
+				onbusy={(busy) =>
+					busy ? doc.invalidFields.add(iconField) : doc.invalidFields.delete(iconField)}
+				onchange={(qr_icon) => doc.update({ qr_icon })}
+			/>
+		{/if}
 	{:else if layer.kind === 'image'}
 		<Checkbox
 			label="Сохранять пропорции"

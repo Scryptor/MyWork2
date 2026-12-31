@@ -12,6 +12,7 @@ pub struct Code {
     modules: Vec<bool>,
     width: u32,
     quiet: u32,
+    icon: Option<mw_qr::Icon>,
 }
 
 fn retail(kind: &str, data: &str) -> Result<String> {
@@ -42,6 +43,13 @@ fn retail(kind: &str, data: &str) -> Result<String> {
 
 impl Code {
     pub fn new(kind: &str, raw: &str) -> Result<Self> {
+        Self::with_icon(kind, raw, None)
+    }
+
+    pub(crate) fn with_icon(kind: &str, raw: &str, icon: Option<mw_qr::Icon>) -> Result<Self> {
+        if icon.is_some() && kind != "qr" {
+            return Err("Значок доступен только для QR-кода".into());
+        }
         let mut data = raw.to_string();
         if raw.trim().is_empty() {
             return Err("Введите данные кода".into());
@@ -51,7 +59,11 @@ impl Code {
         }
         let (modules, width, quiet) = match kind {
             "qr" => {
-                let qr = QrCode::new(raw.as_bytes()).map_err(|_| "Слишком много данных для QR")?;
+                let qr = if icon.is_some() {
+                    mw_qr::icon_code(raw)?
+                } else {
+                    QrCode::new(raw.as_bytes()).map_err(|_| "Слишком много данных для QR")?
+                };
                 (
                     qr.to_colors()
                         .into_iter()
@@ -120,6 +132,7 @@ impl Code {
             modules,
             width,
             quiet,
+            icon,
         })
     }
 
@@ -130,13 +143,16 @@ impl Code {
     pub fn image(&self, w: u32, h: u32) -> Result<GrayImage> {
         let cols = self.width + 2 * self.quiet;
         let size = if self.linear() { w } else { w.min(h) } / cols;
+        if self.icon.is_some() && size < 3 {
+            return Err(mw_qr::TOO_SMALL.into());
+        }
         if size == 0 || h < 8 || w > 5000 || h > 5000 {
             return Err(
                 "Код с полями не помещается. Увеличьте область или сократите данные".into(),
             );
         }
         let row = if self.linear() { h } else { cols * size };
-        Ok(GrayImage::from_fn(cols * size, row, |x, y| {
+        let mut image = GrayImage::from_fn(cols * size, row, |x, y| {
             let col = (x / size).wrapping_sub(self.quiet);
             let line = if self.linear() {
                 0
@@ -147,6 +163,10 @@ impl Code {
                 && line < self.width
                 && self.modules[(line * self.width + col) as usize];
             Luma([if black { 0 } else { 255 }])
-        }))
+        });
+        if let Some(icon) = &self.icon {
+            icon.draw_thermal(&mut image, &self.data, size)?;
+        }
+        Ok(image)
     }
 }

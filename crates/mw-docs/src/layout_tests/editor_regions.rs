@@ -227,6 +227,7 @@ fn editor_regions_blank_grid_and_signature_lines() {
 fn editor_regions_columns_clipped_barcode_qr_and_missing_logo() {
     let qr = |link: &str| {
         block(BlockBody::Qr {
+            qr_icon: None,
             link: link.into(),
             size_mm: 15.0,
             caption: String::new(),
@@ -541,6 +542,7 @@ fn act_static_height_matches_the_printed_baseline_under_codes() {
         ..Default::default()
     };
     let qr = block(BlockBody::Qr {
+        qr_icon: None,
         link: "https://example.org".into(),
         size_mm: 20.0,
         caption: "Сайт".into(),

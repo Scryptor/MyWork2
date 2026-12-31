@@ -249,9 +249,10 @@ fn variant(error: &DocsError) -> usize {
         DocsError::WorkerCrashed => 10,
         DocsError::WorkerUnavailable(_) => 11,
         DocsError::NoPages => 12,
+        DocsError::QrIcon => 13,
     }
 }
-const LAST_VARIANT: usize = 12;
+const LAST_VARIANT: usize = 13;
 
 /// По ошибке каждого варианта.
 fn every_error() -> Vec<DocsError> {
@@ -284,6 +285,7 @@ fn every_error() -> Vec<DocsError> {
         DocsError::WorkerCrashed,
         DocsError::WorkerUnavailable("не запустился: нет файла".to_owned()),
         DocsError::NoPages,
+        DocsError::QrIcon,
     ]
 }
 

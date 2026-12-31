@@ -4,6 +4,7 @@ COPY apps/ui/package*.json ./
 RUN npm ci --no-audit --no-fund
 COPY apps/ui ./
 COPY crates/mw-api/bindings /src/crates/mw-api/bindings
+COPY crates/mw-qr/src/icons/*.png /src/crates/mw-qr/src/icons/
 RUN npm run build
 
 FROM rust:1.95.0-bookworm AS server

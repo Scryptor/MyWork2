@@ -86,7 +86,10 @@ fn lines(v: &Value, key: &str, limit: usize, required: bool) -> Result<Vec<Strin
     Ok(out)
 }
 
-fn serial(v: &Value) -> Result<Vec<Page>> {
+fn serial(v: &Value, icon: Option<mw_qr::Icon>) -> Result<Vec<Page>> {
+    if icon.is_some() && v["code"] == "none" {
+        return Err("Значок доступен только для QR-кода".into());
+    }
     let prefix = v.s("prefix");
     let suffix = v.s("suffix");
     let digits = v.num("digits") as usize;
@@ -103,7 +106,8 @@ fn serial(v: &Value) -> Result<Vec<Page>> {
                     &whole
                 };
                 p.code = Some(
-                    Code::new(v.s("code"), data).map_err(|e| format!("Этикетка {}. {e}", i + 1))?,
+                    Code::with_icon(v.s("code"), data, icon.clone())
+                        .map_err(|e| format!("Этикетка {}. {e}", i + 1))?,
                 );
             }
             Ok(p)
@@ -114,6 +118,7 @@ fn serial(v: &Value) -> Result<Vec<Page>> {
 pub fn prepare(input: &LabelSpec, today: NaiveDate) -> Result<Prepared> {
     let spec = catalog::validated(input, today)?;
     let v = &spec.values;
+    let icon = mw_qr::Icon::parse(v.s("qr_icon"))?;
     let mut layout = None;
     let pages = match spec.template.as_str() {
         "text" | "text_qr" | "icon_text" | "cable_flag" => {
@@ -123,12 +128,12 @@ pub fn prepare(input: &LabelSpec, today: NaiveDate) -> Result<Prepared> {
             }
             .icon(v.s("icon"));
             if spec.template == "text_qr" {
-                p.code = Some(Code::new(v.s("code"), v.s("data"))?);
+                p.code = Some(Code::with_icon(v.s("code"), v.s("data"), icon)?);
             }
             vec![p]
         }
         "barcode" | "code2d" => {
-            let code = Code::new(v.s("kind"), v.s("data"))?;
+            let code = Code::with_icon(v.s("kind"), v.s("data"), icon)?;
             let mut caption = lines(v, "caption", 8, false)?;
             if v.flag("show_text") {
                 caption.insert(0, code.data.clone());
@@ -159,7 +164,7 @@ pub fn prepare(input: &LabelSpec, today: NaiveDate) -> Result<Prepared> {
             }
             vec![p]
         }
-        "serial" => serial(v)?,
+        "serial" => serial(v, icon)?,
         "probe" => (1..=v.num("count") as u32)
             .map(|n| Page::text([format!("{} {n}", v.s("text")), v.s("note").into()]))
             .collect(),

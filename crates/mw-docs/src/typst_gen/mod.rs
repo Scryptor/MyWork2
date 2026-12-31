@@ -171,7 +171,7 @@ fn render_document(
     // show it too.
     let logo = logo.filter(|_| has_logo_block(&template.blocks) || template.has_code());
     // And a name is in `qr` exactly when `qr-<name>.svg` exists; the link is only in the file.
-    let qr = qr_files(template, &data.values);
+    let qr = qr_files(template, &data.values, opts)?;
     let qr_names: Vec<&str> = qr.iter().map(|(name, _)| name.as_str()).collect();
     let mut files = vec![(
         "data.json".to_owned(),

@@ -606,3 +606,18 @@ test('вкладка этикеток, заказ, карта, приём и в�
   const labels = plan(ui('routes/(app)/labels/+page.svelte'));
   assert.ok(!labels.browsers.includes('stock-load.spec.ts'));
 });
+
+test('общие значки QR нужны печатным формам, этикеткам и сборке интерфейса в Docker', () => {
+  for (const file of ['crates/mw-qr/src/lib.rs', 'crates/mw-qr/src/icons/vk.png']) {
+    const p = plan(file);
+    assert.ok(p.rust && p.desktop && p.build, file);
+    for (const spec of ['template-editor', 'labels', 'print'])
+      assert.ok(p.browsers.includes(spec + '.spec.ts'), file);
+    assert.ok(!p.browsers.includes('stock-load.spec.ts'), file);
+    if (file.endsWith('.png')) {
+      assert.ok(p.deploy && p.ui);
+      assert.ok(p.unit.includes('src/lib/templates/props/QrProps.test.ts'));
+      assert.ok(p.unit.includes('src/lib/qr/labels.test.ts'));
+    }
+  }
+});

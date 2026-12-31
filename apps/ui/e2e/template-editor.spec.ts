@@ -262,6 +262,95 @@ test.describe('выделенная строка на листе', () => {
 test.describe('the editor', () => {
 	test.afterEach(({ request }, info) => restoreStandard(request, documentOf(info).kind));
 
+	test('свой значок QR в акте сохраняется как PNG и меняет лист после замены и удаления', async ({
+		page,
+		request
+	}, info) => {
+		const { kind } = documentOf(info);
+		const current = await fetchTemplate(request, kind);
+		const link = `https://example.test/${uniq('qr')}`;
+		const qr: Block = {
+			copies: 'both',
+			body: { type: 'qr', link, size_mm: 28, caption: '', align: 'center' }
+		};
+		const saved = await request.put(`/api/v1/document-templates/${kind}`, {
+			data: { template: { ...current.standard, blocks: [qr] }, version: current.version }
+		});
+		expect(saved.status(), await saved.text()).toBe(200);
+		const stored = async () => {
+			const body = (await fetchTemplate(request, kind)).template.blocks[0]!.body;
+			expect(body).toMatchObject({ type: 'qr', link });
+			return body.type === 'qr' ? (body.qr_icon ?? '') : '';
+		};
+		await openEditor(page, info);
+		const select = blocks(page).getByRole('button', { name: /^QR-код/ });
+		await select.click();
+		const presets = props(page).getByRole('radiogroup', { name: 'Значок QR-кода' }).locator('img');
+		await expect(presets).toHaveCount(6);
+		await presets.evaluateAll((images) =>
+			Promise.all(images.map((img) => (img as HTMLImageElement).decode()))
+		);
+		const image = page
+			.getByRole('region', { name: 'Превью' })
+			.getByRole('img', { name: /^Страница 1 из/ });
+		await expect(image).toBeVisible({ timeout: previewTimeout });
+		const plain = await image.getAttribute('src');
+		const input = props(page).getByLabel('Файл значка QR-кода');
+		const custom = props(page).getByRole('radio', { name: 'Свой значок' });
+		const files = await page.evaluate(() => {
+			const canvas = document.createElement('canvas');
+			canvas.width = 80;
+			canvas.height = 160;
+			const transparent = canvas.toDataURL().split(',')[1]!;
+			canvas.getContext('2d')!.fillRect(0, 0, 80, 160);
+			return { transparent, jpeg: canvas.toDataURL('image/jpeg').split(',')[1]! };
+		});
+		const picker = page.waitForEvent('filechooser');
+		await props(page).getByRole('button', { name: 'Загрузить свой значок' }).click();
+		await (
+			await picker
+		).setFiles({
+			name: 'mark.jpg',
+			mimeType: 'image/jpeg',
+			buffer: Buffer.from(files.jpeg, 'base64')
+		});
+		await expect(custom).toBeChecked();
+		await expect(image).not.toHaveAttribute('src', plain!, { timeout: previewTimeout });
+		await expect.poll(stored).toMatch(/^png:iVBOR/);
+		const first = await stored();
+		const png = Buffer.from(first.slice(4), 'base64');
+		expect(png.length).toBeLessThanOrEqual(48 * 1024);
+		expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([48, 96]);
+		await input.setInputFiles({
+			name: 'empty.png',
+			mimeType: 'image/png',
+			buffer: Buffer.from(files.transparent, 'base64')
+		});
+		await expect(props(page).getByRole('alert')).toContainText('На белом фоне рисунок не виден');
+		await expect(custom).toBeChecked();
+		expect(await stored()).toBe(first);
+
+		// Однотонный WebP 140 × 70. Не все движки умеют создавать WebP через canvas.
+		await input.setInputFiles({
+			name: 'wide.webp',
+			mimeType: 'image/webp',
+			buffer: Buffer.from('UklGRiQAAABXRUJQVlA4TBcAAAAvi0ARAAdQoAIVqP9hABLC//1SRP9TdQA=', 'base64')
+		});
+		await expect.poll(stored).not.toBe(first);
+		const wide = Buffer.from((await stored()).slice(4), 'base64');
+		expect([wide.readUInt32BE(16), wide.readUInt32BE(20)]).toEqual([96, 48]);
+		await page.reload();
+		await openPanels(page);
+		await select.click();
+		await expect(custom).toBeChecked();
+		await expect(image).toBeVisible({ timeout: previewTimeout });
+		const marked = await image.getAttribute('src');
+		await props(page).getByRole('radio', { name: 'Без значка' }).check();
+		await expect.poll(stored).toBe('');
+		await expect(image).not.toHaveAttribute('src', marked!, { timeout: previewTimeout });
+		await expect(image).toBeVisible();
+	});
+
 	test('qr block picks a link from the list', async ({ page, request }, info) => {
 		const { kind } = documentOf(info);
 		const link = `https://example.com/${uniq('qr')}`;

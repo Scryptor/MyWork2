@@ -456,6 +456,7 @@ impl Generator {
                 let _ = write!(out, "unlock-pattern({side}, {})", align_name(*align));
             }
             BlockBody::Qr {
+                qr_icon,
                 link,
                 size_mm,
                 caption,
@@ -464,7 +465,7 @@ impl Generator {
                 // The side is counted here, in mm: a column narrower than it shrinks the code.
                 let side_mm = f64::from(*size_mm).min(width_mm).max(0.0);
                 let side = mm(side_mm);
-                let name = qr_name(link, path);
+                let name = qr_name(link, path, qr_icon.as_deref());
                 let image = format!(
                     "image({}, width: {side})",
                     typst_str(&format!("qr-{name}.svg"))

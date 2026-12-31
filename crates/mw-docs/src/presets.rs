@@ -70,6 +70,7 @@ fn mywork2(kind: DocumentKind, title: &str, issue: bool) -> Preset {
     ];
     let right = vec![
         both(BlockBody::Qr {
+            qr_icon: None,
             link: "{ссылка.yandex_maps}".to_owned(),
             size_mm: 16.0,
             caption: String::new(),

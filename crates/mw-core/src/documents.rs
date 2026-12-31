@@ -131,6 +131,7 @@ fn docs_error(e: DocsError, kind: DocumentKind) -> CoreError {
             "документ «{}» не построен: не собран PNG",
             kind.as_str()
         )),
+        DocsError::QrIcon => CoreError::Validation(vec![FieldError::new("qr_icon", "unreadable")]),
         DocsError::NoPages => CoreError::Validation(vec![FieldError::new("pages", "out_of_range")]),
         DocsError::Compile(_) | DocsError::BadFileName(_) => CoreError::Internal(format!(
             "документ «{}» не построен: {summary}",
@@ -263,6 +264,7 @@ fn docs_error_summary(error: &DocsError) -> String {
         | DocsError::CodeTimeout
         | DocsError::WorkerCrashed
         | DocsError::WorkerUnavailable(_)
+        | DocsError::QrIcon
         | DocsError::NoPages => error.to_string(),
     }
 }
@@ -2562,6 +2564,15 @@ mod tests {
         );
     }
 
+    #[test]
+    fn unsafe_qr_icon_is_a_field_error() {
+        let e = docs_error(DocsError::QrIcon, DocumentKind::IntakeAct);
+        assert!(
+            matches!(&e, CoreError::Validation(f) if *f == vec![FieldError::new("qr_icon", "unreadable")]),
+            "{e:?}"
+        );
+    }
+
     /// Задание дольше бюджета — ошибка проверки, а не внутренняя.
     #[test]
     fn too_slow_is_a_validation_error() {
@@ -2632,6 +2643,7 @@ mod tests {
             JobFailure::Docs(DocsError::Dpi(1)),
             JobFailure::Docs(DocsError::BadFileName("../x".into())),
             JobFailure::Docs(DocsError::NoPages),
+            JobFailure::Docs(DocsError::QrIcon),
             JobFailure::Core(CoreError::Internal("сбой".into())),
         ] {
             assert!(!other.is_code_refusal(), "{other}");

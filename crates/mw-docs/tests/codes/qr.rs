@@ -17,6 +17,7 @@ fn qr(link: &str, size_mm: f32, caption: &str) -> Block {
         print: None,
         copies: CopyFilter::Both,
         body: BlockBody::Qr {
+            qr_icon: None,
             link: link.to_owned(),
             size_mm,
             caption: caption.to_owned(),
@@ -551,4 +552,104 @@ fn act_band_reads_only_the_links_of_visible_copies() {
             .enumerate_pixels()
             .any(|(x, _, pixel)| x < left && pixel[1] > 0 && pixel[0] < 128)
     );
+}
+
+fn with_icon(mut block: Block, icon: &str) -> Block {
+    let BlockBody::Qr { qr_icon, .. } = &mut block.body else {
+        panic!("Ожидается блок QR-кода");
+    };
+    *qr_icon = Some(icon.into());
+    block
+}
+
+#[test]
+fn qr_icons_are_per_block_and_keep_the_same_link_readable_in_typst() {
+    let custom = "png:iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGN4rWEOAANMAUt//wpHAAAAAElFTkSuQmCC";
+    let link = "{ссылка.telegram}";
+    let kind = DocumentKind::IntakeAct;
+    let t = small_page(
+        kind,
+        vec![
+            Block {
+                print: None,
+                copies: CopyFilter::Both,
+                body: BlockBody::Columns {
+                    columns: vec![
+                        vec![with_icon(qr(link, 25., ""), "telegram")],
+                        vec![with_icon(qr(link, 25., ""), custom)],
+                    ],
+                    gap_mm: 4.,
+                },
+            },
+            Block {
+                print: None,
+                copies: CopyFilter::Both,
+                body: BlockBody::TypstCode {
+                    code: "#qr-image(\"link.telegram\", 25mm)".into(),
+                },
+            },
+        ],
+    );
+    let opts = RenderOptions::default();
+    let source = to_typst(&t, &opts);
+    assert!(source.contains("qr-block-0-0-0.svg") && source.contains("qr-block-0-1-0.svg"));
+    assert!(!source.contains(custom));
+    assert!(mw_docs::block_code(&t, &[0]).is_none());
+    let doc = render(&t, &sample_data(kind), &opts).unwrap();
+    let png = &doc.png_pages(203).unwrap()[0];
+    assert_eq!(decode_all(png), [TELEGRAM; 3]);
+    let page = image::load_from_memory(png).unwrap().to_rgb8();
+    assert!(
+        page.enumerate_pixels()
+            .any(|(x, _, p)| x < page.width() / 2 && p[2] > 180 && p[0] < 90)
+    );
+    assert!(
+        page.enumerate_pixels()
+            .any(|(x, _, p)| x > page.width() / 2 && p[0] > 180 && p[2] < 90)
+    );
+    assert!(doc.pdf().unwrap().starts_with(b"%PDF"));
+}
+
+#[test]
+fn qr_over_capacity_with_icon_reports_error_and_still_fits_without_icon() {
+    let kind = DocumentKind::IntakeAct;
+    let data = with_value(kind, "link.telegram", &"a".repeat(1300));
+    let block = qr("{ссылка.telegram}", 50., "");
+    let t = small_page(kind, vec![with_icon(block.clone(), "telegram")]);
+    let result = render(&t, &data, &RenderOptions::default());
+    assert!(matches!(result, Err(e) if e.to_string().contains("значок")));
+    let plain = small_page(kind, vec![block]);
+    assert!(render(&plain, &data, &RenderOptions::default()).is_ok());
+}
+
+#[test]
+fn hidden_service_qr_cannot_block_the_client_copy() {
+    let kind = DocumentKind::IntakeAct;
+    let data = with_value(kind, "link.telegram", &"a".repeat(1300));
+    let client = RenderOptions {
+        intake_copies: Some(mw_docs::IntakeCopies::Client),
+        ..Default::default()
+    };
+    let mut service = with_icon(qr("{ссылка.telegram}", 25.0, ""), "vk");
+    service.copies = CopyFilter::Service;
+    let mut t = small_page(
+        kind,
+        vec![Block {
+            copies: CopyFilter::Both,
+            print: None,
+            body: BlockBody::Columns {
+                columns: vec![
+                    vec![service],
+                    vec![with_icon(qr("ok", 25.0, ""), "telegram")],
+                ],
+                gap_mm: 2.0,
+            },
+        }],
+    );
+    t.layout = Layout::SheetPerCopy;
+    assert!(matches!(
+        render(&t, &data, &RenderOptions::default()),
+        Err(mw_docs::DocsError::QrIcon)
+    ));
+    assert_eq!(decode_all(&pages(&t, &data, &client, 203)[0]), ["ok"]);
 }

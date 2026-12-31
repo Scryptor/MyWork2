@@ -3,7 +3,7 @@
      link of the firm that is empty, switched off or gone from the list prints nothing: the hint says so
      and leads to where the links are set. -->
 <script lang="ts">
-	import { untrack } from 'svelte';
+	import { getContext, untrack } from 'svelte';
 	import { resolve } from '$app/paths';
 	import { forOrder } from '#lib/print/print.svelte.js';
 	import { app } from '#lib/app/context.svelte.js';
@@ -11,9 +11,11 @@
 	import Callout from '#lib/ui/Callout.svelte';
 	import AlignField from './AlignField.svelte';
 	import Select from '#lib/ui/Select.svelte';
+	import QrIconField from '#lib/qr/QrIconField.svelte';
 	import TextInput from '#lib/ui/TextInput.svelte';
 	import { QR_LINK_MAX } from '../defaults.js';
 	import type { TemplateEditor } from '../editor.svelte.js';
+	import { SHEET_CONTEXT, type SheetDraft } from '../sheet-draft.svelte.js';
 	import InsertField from '../InsertField.svelte';
 	import { replaceBlock, type BlockPath } from '../ops.js';
 	import { blockProps } from './block-props.svelte.js';
@@ -23,6 +25,18 @@
 	let { editor, path }: { editor: TemplateEditor; path: BlockPath } = $props();
 
 	const t = ru.templates;
+	const sheet = getContext<(() => SheetDraft | null) | undefined>(SHEET_CONTEXT);
+	// При отмене и размонтировании QrIconField снимает блокировку с исходного редактора.
+	const onbusy = $derived.by(() => {
+		const pending = editor.pendingIcons;
+		const draft = sheet?.();
+		const field = Symbol();
+		return (busy: boolean) => {
+			if (busy) pending.add(field);
+			else pending.delete(field);
+			draft?.invalidField(field, busy);
+		};
+	});
 	const p = blockProps(
 		() => editor,
 		() => path,
@@ -122,6 +136,12 @@
 			bind:value={() => body.caption, (v) => set({ caption: v }, 'caption')}
 		/>
 		<AlignField value={body.align} onchange={(align) => set({ align })} />
+		<QrIconField
+			value={body.qr_icon}
+			target={editor.template}
+			{onbusy}
+			onchange={(qr_icon) => set({ qr_icon })}
+		/>
 		{#if gone}
 			<Callout tone="info">
 				{gone[0]}<a href={resolve('settings/documents')}>{t.documentsSettingsLink}</a>{gone[1]}

@@ -8,6 +8,7 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
+mw-qr = { path = "../mw-qr" }
 regex = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

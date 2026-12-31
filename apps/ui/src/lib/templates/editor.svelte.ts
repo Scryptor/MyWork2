@@ -10,6 +10,7 @@ import type { ErrorField } from '$api/ErrorField';
 import type { FirmLink } from '$api/FirmLink';
 import type { Template } from '$api/Template';
 import type { TemplatePreset } from '$api/TemplatePreset';
+import { SvelteSet } from 'svelte/reactivity';
 import { ApiError, errorReason } from '#lib/api/client.js';
 import { getTemplate, saveTemplate } from '#lib/api/document-templates.js';
 import {
@@ -51,6 +52,8 @@ export interface TemplateEditorOptions {
 
 export interface TemplateEditor {
 	readonly kind: DocumentKind;
+	/** До окончания чтения значка в модели ещё хранится прежний рисунок. */
+	readonly pendingIcons: SvelteSet<symbol>;
 	readonly version: number;
 	readonly current: boolean;
 	readonly sheet: SheetDraft | null;
@@ -352,6 +355,7 @@ export function createTemplateEditor(
 
 	const editor: TemplateEditor = {
 		kind,
+		pendingIcons: new SvelteSet(),
 		get current() {
 			return current();
 		},

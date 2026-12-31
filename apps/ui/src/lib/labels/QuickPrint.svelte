@@ -9,6 +9,7 @@
 	import Select from '#lib/ui/Select.svelte';
 	import TextInput from '#lib/ui/TextInput.svelte';
 	import Textarea from '#lib/ui/Textarea.svelte';
+	import QrIconField from '#lib/qr/QrIconField.svelte';
 	import { formatMoney, parseMoney } from '#lib/format/money.js';
 	import { fields, optionsOf, directions } from './forms.js';
 	import type { Images } from './images.js';
@@ -43,14 +44,21 @@
 	const items = $derived(forms.map((f) => ({ value: f.id, label: f.name })));
 	const fonts = $derived(optionsOf(catalog.fonts));
 	const values = $derived(spec.values);
-	const options = $derived(fields(form));
+	const codeField = $derived(form.id === 'code2d' ? 'kind' : 'code');
+	const options = $derived.by(() => {
+		const all = fields(form);
+		const code = values[codeField] ?? all.find((f) => f.name === codeField)?.default;
+		return code === 'qr' ? all : all.filter((field) => field.type !== 'qr_icon');
+	});
 	let uploading = $state(false),
 		priceError = $state(false);
 	$effect(() => {
 		invalid = uploading || priceError;
 	});
 	function change(key: string, value: unknown) {
-		onchange({ ...spec, values: { ...values, [key]: value } });
+		const next = { ...values, [key]: value };
+		if (key === codeField && value !== 'qr' && next.qr_icon) next.qr_icon = '';
+		onchange({ ...spec, values: next });
 	}
 </script>
 
@@ -90,7 +98,7 @@
 			{@const label = field.label}
 			{@const help = field.help || undefined}
 			<div
-				class:wide={['textarea', 'image', 'icon', 'multi'].includes(field.type) ||
+				class:wide={['textarea', 'image', 'icon', 'qr_icon', 'multi'].includes(field.type) ||
 					field.name === 'kind' ||
 					(field.type === 'text' && String(val).length > 22)}
 			>
@@ -144,6 +152,13 @@
 						label={val ? 'Заменить изображение' : 'Загрузить изображение'}
 						onbusy={(v) => (uploading = v)}
 						onpick={(pic) => change(name, pic.id)}
+					/>
+				{:else if field.type === 'qr_icon'}
+					<QrIconField
+						target={spec}
+						value={String(val ?? '')}
+						onbusy={(v) => (uploading = v)}
+						onchange={(v) => change(name, v)}
 					/>
 				{:else if field.type === 'icon'}
 					<IconPicker

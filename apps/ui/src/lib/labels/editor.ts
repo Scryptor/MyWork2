@@ -47,6 +47,7 @@ export interface Layer extends Box {
 	invert?: boolean;
 	icon?: string;
 	code?: string;
+	qr_icon?: string;
 	data?: string;
 }
 export interface Layout {
@@ -286,7 +287,9 @@ export class EditorHistory {
 	update(patch: Partial<Layer>, field?: string, time?: number) {
 		if (!this.current) return;
 		const layers = [...this.value.layers];
-		layers[this.selected] = { ...this.current, ...patch };
+		const updated = { ...this.current, ...patch };
+		if (updated.code && updated.code !== 'qr') delete updated.qr_icon;
+		layers[this.selected] = updated;
 		this.#replace(layers, this.selected, field, time);
 	}
 	add(layer: Layer) {

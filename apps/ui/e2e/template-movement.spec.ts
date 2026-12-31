@@ -137,7 +137,7 @@ test.describe('перемещение на листе', () => {
 			await question.getByRole('button', { name: 'Отменить правку' }).click();
 			const path = await (await download).path();
 			const exported = JSON.parse(await readFile(path, 'utf8')) as TemplateFile;
-			expect(exported.format_version).toBe(7);
+			expect(exported.format_version).toBe(8);
 			expect(exported.template).toEqual(confirmed);
 			expect(JSON.stringify(exported)).not.toContain(client);
 			expect(writes).toEqual([confirmed]);

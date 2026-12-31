@@ -100,13 +100,21 @@ impl Queue {
         &self,
         batch: &Batch<'_>,
         stop: &tokio_util::sync::CancellationToken,
-    ) -> Result<()> {
+    ) -> Result<LabelOutcome> {
         // Повторно сверяем имя после ответа сервера о разрешении на передачу.
         self.check()?;
         if stop.is_cancelled() {
-            return Err("Принтер отключён".into());
+            return Ok(LabelOutcome::Unknown);
         }
-        self.spool.submit(&self.name, batch)
+        match self.spool.submit(&self.name, batch) {
+            Ok(()) => Ok(LabelOutcome::Complete),
+            Err(_) => {
+                // Отличаем исчезновение очереди от потери ответа драйвера.
+                // Само задание в обоих случаях повторять нельзя.
+                self.check()?;
+                Ok(LabelOutcome::Unknown)
+            }
+        }
     }
 }
 

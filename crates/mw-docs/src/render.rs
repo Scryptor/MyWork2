@@ -54,6 +54,8 @@ pub enum DocsError {
     /// The render process did not start or did not get ready in time (the reason).
     #[error("the render process is unavailable: {0}")]
     WorkerUnavailable(String),
+    #[error("{}", mw_qr::UNREADABLE)]
+    QrIcon,
     /// A chosen page is not in the document.
     #[error("the chosen pages are not in the document")]
     NoPages,
@@ -77,6 +79,7 @@ pub(crate) enum WireError {
     CodeTimeout,
     WorkerCrashed,
     WorkerUnavailable(String),
+    QrIcon,
     NoPages,
 }
 
@@ -95,6 +98,7 @@ impl From<DocsError> for WireError {
             DocsError::CodeTimeout => Self::CodeTimeout,
             DocsError::WorkerCrashed => Self::WorkerCrashed,
             DocsError::WorkerUnavailable(reason) => Self::WorkerUnavailable(reason),
+            DocsError::QrIcon => Self::QrIcon,
             DocsError::NoPages => Self::NoPages,
         }
     }
@@ -115,6 +119,7 @@ impl From<WireError> for DocsError {
             WireError::CodeTimeout => Self::CodeTimeout,
             WireError::WorkerCrashed => Self::WorkerCrashed,
             WireError::WorkerUnavailable(reason) => Self::WorkerUnavailable(reason),
+            WireError::QrIcon => Self::QrIcon,
             WireError::NoPages => Self::NoPages,
         }
     }

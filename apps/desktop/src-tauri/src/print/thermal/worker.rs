@@ -17,7 +17,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 use tokio_util::sync::CancellationToken;
@@ -172,6 +175,7 @@ pub(super) struct Worker {
     dir: PathBuf,
     pub stop: CancellationToken,
     gate: tokio::sync::Mutex<()>,
+    loss_pending: AtomicBool,
     port: Arc<Mutex<Option<Connected>>>,
 }
 
@@ -188,6 +192,7 @@ impl Worker {
             dir: dir.to_owned(),
             stop: CancellationToken::new(),
             gate: tokio::sync::Mutex::new(()),
+            loss_pending: AtomicBool::new(false),
             port: Arc::default(),
         }
     }
@@ -264,12 +269,27 @@ impl Worker {
     }
 
     async fn heartbeat(&self, status: LabelDeviceState) -> Result<LabelPrinter> {
+        // Если сервер был недоступен, сначала сообщаем об исчезновении очереди.
+        // За это время ОС могла присвоить освободившееся имя другому принтеру.
+        if status == LabelDeviceState::Error && matches!(self.binding.target, Target::System { .. })
+        {
+            self.loss_pending.store(true, Ordering::Relaxed);
+        }
+        let missing = self.loss_pending.load(Ordering::Relaxed);
+        let status = if missing {
+            LabelDeviceState::Error
+        } else {
+            status
+        };
         let p: LabelPrinter = self
             .api
             .post(&self.binding.secret, "labels/executor/heartbeat", status)
             .await?;
         if p.id != self.binding.printer || !self.binding.target.matches(&p) {
             return Err(REVOKED.into());
+        }
+        if missing {
+            self.loss_pending.store(false, Ordering::Relaxed);
         }
         Ok(p)
     }
@@ -346,12 +366,19 @@ impl Worker {
                 Output::Direct(device) => Ok(transmit(device, &work, &pages)),
                 Output::System(queue) => {
                     let batch = system::Batch::new(&work.profile, &pages, work.copies)?;
-                    queue.print(&batch, &stop)?;
-                    Ok(LabelOutcome::Complete)
+                    queue.print(&batch, &stop)
                 }
             }))
-            .await
-            .unwrap_or(LabelOutcome::Unknown);
+            .await;
+        let outcome = match outcome {
+            Ok(outcome) => outcome,
+            Err(_) if printer.system && !self.stop.is_cancelled() => {
+                // Сервер сам прервёт начатую передачу и отменит следующие задания.
+                self.heartbeat(LabelDeviceState::Error).await?;
+                return Ok(());
+            }
+            Err(_) => LabelOutcome::Unknown,
+        };
         if outcome == LabelOutcome::Unknown {
             self.release().await;
         }
@@ -381,7 +408,7 @@ impl Worker {
             .await
             .unwrap_or(LabelDeviceState::Error);
         let printer = self.heartbeat(current).await?;
-        if printer.pending || printer.paused || self.stop.is_cancelled() {
+        if !printer.online || printer.pending || printer.paused || self.stop.is_cancelled() {
             return Ok(());
         }
         let next: Option<LabelWork> = self
@@ -416,16 +443,21 @@ impl Worker {
                 }),
             )
             .await;
-        let printer: LabelPrinter = self
+        let confirmed: Result<LabelPrinter> = self
             .api
             .post(
                 &self.binding.secret,
                 "labels/executor/confirm",
                 json!({"nonce":work.nonce,"success":result.is_ok()}),
             )
-            .await?;
+            .await;
+        // Сначала закрываем настройку на прежней версии. Потеря очереди
+        // отзывает согласие на автопечать даже при неизменном рулоне.
+        if result.is_err() && matches!(self.binding.target, Target::System { .. }) {
+            self.heartbeat(LabelDeviceState::Error).await?;
+        }
         Ok(Report {
-            printer,
+            printer: confirmed?,
             configuration: result?,
         })
     }

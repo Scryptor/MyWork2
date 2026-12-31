@@ -1,4 +1,4 @@
-//! QR codes as SVG: the dark modules only. The room around the code is left by the document.
+//! Векторная сетка QR и необязательный значок. Свободные поля оставляет документ.
 
 use std::fmt::Write;
 
@@ -32,6 +32,18 @@ pub(crate) fn qr_svg(text: &str) -> Option<String> {
         return None;
     }
     let code = (1..=40).find_map(|version| byte_mode(text.as_bytes(), version))?;
+    Some(svg(&code, ""))
+}
+
+pub(crate) fn icon_svg(text: &str, icon: &mw_qr::Icon) -> Result<String, crate::DocsError> {
+    let code = mw_qr::icon_code(text).map_err(|_| crate::DocsError::QrIcon)?;
+    let overlay = icon
+        .svg(&code, text)
+        .map_err(|_| crate::DocsError::QrIcon)?;
+    Ok(svg(&code, &overlay))
+}
+
+fn svg(code: &QrCode, overlay: &str) -> String {
     let n = code.width();
     let mut path = String::new();
     for (y, row) in code.to_colors().chunks(n).enumerate() {
@@ -44,10 +56,10 @@ pub(crate) fn qr_svg(text: &str) -> Option<String> {
             x += run.max(1);
         }
     }
-    Some(format!(
+    format!(
         "{QR_SVG_PREFIX}viewBox=\"0 0 {n} {n}\" \
-         shape-rendering=\"crispEdges\"><path d=\"{path}\"/></svg>"
-    ))
+         shape-rendering=\"crispEdges\"><path d=\"{path}\"/>{overlay}</svg>"
+    )
 }
 
 /// Самая большая из рекомендаций для слишком мелких кодов. Один файл может стоять в

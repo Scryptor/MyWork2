@@ -2764,6 +2764,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "g2gen"
+version = "1.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c5a7e0eb46f83a20260b850117d204366674e85d3a908d90865c78df9a6b1dfc"
+dependencies = [
+ "g2poly",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "g2p"
+version = "1.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "539e2644c030d3bf4cd208cb842d2ce2f80e82e6e8472390bcef83ceba0d80ad"
+dependencies = [
+ "g2gen",
+ "g2poly",
+]
+
+[[package]]
+name = "g2poly"
+version = "1.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "312d2295c7302019c395cfb90dacd00a82a2eabd700429bba9c7a3f38dbbe11b"
+
+[[package]]
 name = "gdk"
 version = "0.18.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4511,6 +4539,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
+name = "lru"
+version = "0.18.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ef9ac18847474e638e3702b76c65d4eb93428471a74778ef0f1be711717f89b5"
+dependencies = [
+ "hashbrown 0.17.1",
+]
+
+[[package]]
 name = "mac_address"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4739,7 +4776,7 @@ checksum = "13d2233c9842d08cfe13f9eac96e207ca6a2ea10b80259ebe8ad0268be27d2af"
 
 [[package]]
 name = "mw-api"
-version = "3.1.1"
+version = "3.2.0"
 dependencies = [
  "axum",
  "axum-extra",
@@ -4766,7 +4803,7 @@ dependencies = [
 
 [[package]]
 name = "mw-core"
-version = "3.1.1"
+version = "3.2.0"
 dependencies = [
  "argon2",
  "base64 0.22.1",
@@ -4806,7 +4843,7 @@ dependencies = [
 
 [[package]]
 name = "mw-db"
-version = "3.1.1"
+version = "3.2.0"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -4823,7 +4860,7 @@ dependencies = [
 
 [[package]]
 name = "mw-desktop"
-version = "3.1.1"
+version = "3.2.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -4882,11 +4919,12 @@ dependencies = [
 
 [[package]]
 name = "mw-docs"
-version = "3.1.1"
+version = "3.2.0"
 dependencies = [
  "comemo",
  "fontdb",
  "mw-domain",
+ "mw-qr",
  "qrcode",
  "serde",
  "serde_json",
@@ -4900,8 +4938,9 @@ dependencies = [
 
 [[package]]
 name = "mw-domain"
-version = "3.1.1"
+version = "3.2.0"
 dependencies = [
+ "mw-qr",
  "regex",
  "serde",
  "serde_json",
@@ -4913,7 +4952,7 @@ dependencies = [
 
 [[package]]
 name = "mw-legacy"
-version = "3.1.1"
+version = "3.2.0"
 dependencies = [
  "chrono",
  "encoding_rs",
@@ -4955,8 +4994,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "mw-qr"
+version = "3.2.0"
+dependencies = [
+ "base64 0.22.1",
+ "image",
+ "png",
+ "qrcode",
+ "rqrr",
+]
+
+[[package]]
 name = "mw-server"
-version = "3.1.1"
+version = "3.2.0"
 dependencies = [
  "axum",
  "chrono",
@@ -4984,13 +5034,14 @@ dependencies = [
 
 [[package]]
 name = "mw-thermal"
-version = "3.1.1"
+version = "3.2.0"
 dependencies = [
  "barcoders",
  "chrono",
  "datamatrix",
  "image",
  "mw-domain",
+ "mw-qr",
  "qrcode",
  "regex",
  "serde",
@@ -6646,6 +6697,16 @@ dependencies = [
  "libc",
  "rtoolbox",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "rqrr"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8d084c50c5cfa397a081850da329566c8667b0b6c4e81da16abff1fef27de93b"
+dependencies = [
+ "g2p",
+ "lru",
 ]
 
 [[package]]

@@ -63,6 +63,8 @@
 		{:else if draft.awaitingSave && !draft.starting && canEdit}
 			<span role="alert">{t.sheetPreviousSave}</span>
 			<Button size="sm" onclick={() => void draft.retrySave()}>{t.sheetRetryPreviousSave}</Button>
+		{:else if draft.readingIcon}
+			<span role="status">Загрузка значка…</span>
 		{:else if draft.invalid}
 			<span role="alert">{ru.save.checkFields}</span>
 		{:else if draft.error}
