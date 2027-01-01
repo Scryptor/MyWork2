@@ -21,6 +21,7 @@ fn job(template: Template, docs: usize, output: JobOutput) -> Job {
         template,
         options: RenderOptions::default(),
         logo: None,
+        link_icons: Default::default(),
         docs: vec![sample_data(DocumentKind::Sticker); docs],
         output,
         limits: JobLimits {

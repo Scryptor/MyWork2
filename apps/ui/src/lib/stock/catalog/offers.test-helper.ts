@@ -56,6 +56,7 @@ export function access(
 			legacy_cash_review: false,
 			status_visibility: false,
 			serial_kind: false,
+			firm_link_icons: false,
 			vps_id: null,
 			app: 'mw',
 			version: '0.2.5',

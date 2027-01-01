@@ -4,47 +4,46 @@
 	import Upload from '@lucide/svelte/icons/upload';
 	import Button from '#lib/ui/Button.svelte';
 	import Raster from '#lib/labels/Raster.svelte';
-	import vk from '../../../../../crates/mw-qr/src/icons/vk.png?inline';
-	import telegram from '../../../../../crates/mw-qr/src/icons/telegram.png?inline';
-	import max from '../../../../../crates/mw-qr/src/icons/max.png?inline';
-	import whatsapp from '../../../../../crates/mw-qr/src/icons/whatsapp.png?inline';
-	import maps from '../../../../../crates/mw-qr/src/icons/yandex_maps.png?inline';
-	import gis from '../../../../../crates/mw-qr/src/icons/2gis.png?inline';
+	import { iconChoice, plain, presets } from './icons.js';
 	import { readIcon } from './icon.js';
 
 	let {
 		value = '',
+		inherited,
+		showLegend = true,
+		onupload,
 		target,
 		onchange,
 		onbusy
 	}: {
 		value?: string;
-		target: object;
+		/** Передаётся только для ссылки мастерской. Пустая строка означает отсутствие общего значка. */
+		inherited?: string;
+		showLegend?: boolean;
+		onupload?: (reading: Promise<void>) => void;
+		target: object | string;
 		onchange: (icon: string) => void;
 		onbusy?: (busy: boolean) => void;
 	} = $props();
 
 	const name = $props.id();
-	const icons = [
-		{ id: '', title: 'Без значка', src: '' },
-		{ id: 'vk', title: 'ВКонтакте', src: vk },
-		{ id: 'telegram', title: 'Telegram', src: telegram },
-		{ id: 'max', title: 'MAX', src: max },
-		{ id: 'whatsapp', title: 'WhatsApp', src: whatsapp },
-		{ id: 'yandex_maps', title: 'Яндекс Карты', src: maps },
-		{ id: '2gis', title: '2ГИС', src: gis }
-	].map(({ id, title, src }) => ({ id, title, png: src.split(',')[1] }));
-	const custom = $derived(value.startsWith('png:'));
-	const choices = $derived(
-		custom ? [...icons, { id: 'custom', title: 'Свой значок', png: value.slice(4) }] : icons
-	);
+	const shared = $derived(inherited === undefined ? null : iconChoice(inherited));
+	const selected = $derived(iconChoice(value));
+	const custom = $derived(selected.id === 'custom');
+	const choices = $derived([
+		...(shared ? [{ id: '', title: 'Из настроек ссылки', png: shared.png }] : []),
+		{ ...plain, id: shared ? 'none' : '' },
+		...presets,
+		...(custom ? [selected] : [])
+	]);
+	const checked = $derived(shared && value === 'none' ? 'none' : selected.id);
 
 	let input: HTMLInputElement;
 	// Смена блока, слоя или формы, включая отмену по тому же адресу, отменяет чтение.
 	const scope = $derived({ target });
-	let pending = $state.raw<typeof scope>();
+	let pending = $state.raw<{ source: typeof scope }>();
 	let error = $state.raw<{ source: typeof scope; message: string }>();
-	const busy = $derived(pending === scope);
+	const busy = $derived(pending?.source === scope);
 	$effect(() => {
 		const notify = onbusy;
 		if (notify && busy) {
@@ -58,37 +57,43 @@
 
 	async function upload(file: File) {
 		const source = scope;
-		pending = source;
+		const request = { source };
+		pending = request;
 		error = undefined;
 		try {
 			const icon = await readIcon(file);
-			if (pending === source && source === scope) onchange(icon);
+			if (pending === request && source === scope) onchange(icon);
 		} catch (e) {
-			if (pending === source && source === scope)
+			if (pending === request && source === scope)
 				error = {
 					source,
 					message: e instanceof Error ? e.message : 'Не удалось загрузить значок.'
 				};
 		} finally {
-			if (pending === source) pending = undefined;
+			if (pending === request) pending = undefined;
 		}
 	}
 </script>
 
 <div class="icon-field">
 	<fieldset role="radiogroup" aria-label="Значок QR-кода">
-		<legend>Значок QR-кода</legend>
+		{#if showLegend}<legend>Значок QR-кода</legend>{/if}
 		{#each choices as icon (icon.id)}
-			<label>
+			{@const fromLink = shared && icon.id === ''}
+			<label class:inherited={fromLink}>
 				<input
 					type="radio"
 					{name}
 					value={icon.id}
-					checked={custom ? icon.id === 'custom' : value === icon.id}
+					checked={checked === icon.id}
+					aria-label={fromLink ? icon.title : undefined}
+					aria-describedby={fromLink ? name + '-shared' : undefined}
 					onkeydown={(e) => {
 						if (e.key.startsWith('Arrow')) e.stopPropagation();
 					}}
 					onchange={() => {
+						pending = undefined;
+						error = undefined;
 						if (icon.id !== 'custom') onchange(icon.id);
 					}}
 				/>
@@ -100,6 +105,9 @@
 					{/if}
 				</span>
 				{icon.title}
+				{#if fromLink && shared}
+					<span class="detail" id={name + '-shared'}>{shared.title}</span>
+				{/if}
 			</label>
 		{/each}
 	</fieldset>
@@ -121,7 +129,10 @@
 		onchange={() => {
 			const file = input.files?.[0];
 			input.value = '';
-			if (file) void upload(file);
+			if (file) {
+				const reading = upload(file);
+				onupload?.(reading);
+			}
 		}}
 	/>
 	<span id={name + '-hint'}>PNG, JPEG или WebP до 5 МБ</span>
@@ -160,6 +171,15 @@
 		border: 1px solid var(--border);
 		border-radius: var(--radius-sm);
 		overflow-wrap: anywhere;
+	}
+	label.inherited {
+		grid-column: 1 / -1;
+		flex-wrap: wrap;
+	}
+	.detail {
+		margin-inline-start: auto;
+		font-weight: 400;
+		font-size: var(--text-xs);
 	}
 	label:hover {
 		border-color: var(--accent);

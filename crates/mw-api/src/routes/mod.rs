@@ -215,7 +215,13 @@ fn meta_routes() -> OpenApiRouter<AppState> {
 #[inline(never)]
 fn catalog_routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
-        .routes(routes!(catalogs::get_settings, catalogs::update_settings))
+        .routes(routes!(catalogs::get_settings))
+        .merge(
+            // 20 ссылок со значками по 48 КиБ в base64 занимают до 1,25 МиБ без прочих полей.
+            OpenApiRouter::new()
+                .routes(routes!(catalogs::update_settings))
+                .layer(DefaultBodyLimit::max(2 << 20)),
+        )
         .routes(routes!(
             catalogs::master_rates,
             catalogs::change_master_rate

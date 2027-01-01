@@ -141,6 +141,9 @@ class AppContext {
 	get statusVisibilitySupported(): boolean {
 		return this.#data?.server?.status_visibility === true;
 	}
+	get firmLinkIconsSupported(): boolean {
+		return this.#data?.server?.firm_link_icons === true;
+	}
 	get serialKindSupported(): boolean {
 		return this.#data?.server?.serial_kind === true;
 	}

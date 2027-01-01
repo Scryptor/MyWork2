@@ -63,4 +63,4 @@ setup_required: boolean,
 /**
  * Текущее время предприятия (местное, без смещения), как все даты API.
  */
-server_time: string, stock_entry_purchase: boolean, warranty_refund: boolean, thermal_labels: boolean, };
+server_time: string, stock_entry_purchase: boolean, warranty_refund: boolean, thermal_labels: boolean, firm_link_icons: boolean, };

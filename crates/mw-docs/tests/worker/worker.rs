@@ -99,6 +99,7 @@ fn sticker_job(docs: usize, output: JobOutput) -> Job {
         template: standard_template(kind),
         options: RenderOptions::default(),
         logo: None,
+        link_icons: Default::default(),
         docs: vec![sample_data(kind); docs],
         output,
         limits: JobLimits {
@@ -187,6 +188,38 @@ fn split_acts_travel_with_the_worker_result() {
     assert_eq!(done.frames.len(), 1);
     assert_eq!(done.message["Done"]["page_count"], 1);
     assert_eq!(done.message["Done"]["split_acts"], 1);
+}
+
+#[test]
+fn worker_uses_one_shared_icon_for_typst_and_legacy_link_names() {
+    let mut job = sticker_job(2, JobOutput::Png { dpi: 203 });
+    job.template.blocks = vec![Block {
+        print: None,
+        copies: CopyFilter::Both,
+        body: BlockBody::TypstCode {
+            code: r#"#grid(columns: (1fr, 1fr), qr-image("link.telegram", 16mm), qr-image("firm.telegram", 16mm))"#.into(),
+        },
+    }];
+    let plain = png_pages(in_process(&job));
+    job.link_icons
+        .insert("link.telegram".into(), "telegram".into());
+    let replies = serve_all(&[hello(), run(&job)].concat());
+    let pages = &replies.last().unwrap().frames;
+    assert_eq!(pages.len(), 2);
+    assert!(pages[0] != plain[0] && pages[0] == pages[1]);
+    let rgb = image::load_from_memory(&pages[0]).unwrap().to_rgb8();
+    let blue = rgb
+        .enumerate_pixels()
+        .filter_map(|(x, _, p)| (p[2].saturating_sub(p[0]) > 80).then_some(x));
+    let (mut left, mut right) = (false, false);
+    for x in blue {
+        if x < rgb.width() / 2 {
+            left = true;
+        } else {
+            right = true;
+        }
+    }
+    assert!(left && right, "оба кода со значком Telegram");
 }
 
 #[test]

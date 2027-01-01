@@ -85,6 +85,48 @@ async fn settings_endpoints() {
 }
 
 #[tokio::test]
+async fn settings_fit_twenty_links_with_custom_qr_icons() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use mw_domain::links::{MAX_LINKS, default_links};
+    // Несжимаемый 16-битный PNG, укладывающийся в 48 КиБ на ссылку.
+    let mut state = 1_u32;
+    let img = image::ImageBuffer::from_fn(96, 56, |_, _| {
+        image::Rgba(std::array::from_fn(|_| {
+            state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+            (state >> 16) as u16
+        }))
+    });
+    let mut png = std::io::Cursor::new(Vec::new());
+    img.write_to(&mut png, image::ImageFormat::Png).unwrap();
+    let icon = format!("png:{}", STANDARD.encode(png.into_inner()));
+    let mut links = json!(default_links());
+    let rows = links.as_array_mut().unwrap();
+    for i in rows.len()..MAX_LINKS {
+        rows.push(
+            json!({"id":format!("link_{i}"),"name":format!("Сайт {i}"),"url":"","enabled":true}),
+        );
+    }
+    for link in rows {
+        link["qr_icon"] = json!(icon);
+    }
+    let patch = json!({"firm_links": links});
+    assert!(serde_json::to_vec(&patch).unwrap().len() > 1 << 20);
+    for t in apis(Listen::Network).await {
+        let admin = t.admin_token().await;
+        let r = t
+            .send(
+                Method::PATCH,
+                "/api/v1/settings",
+                Some(&admin),
+                Some(patch.clone()),
+            )
+            .await;
+        assert_eq!(r.status, 200, "{}", t.label);
+        assert!(r.body["firm_links"] == links, "{}", t.label);
+    }
+}
+
+#[tokio::test]
 async fn act_terms_old_client_cannot_replace_the_contract() {
     for t in apis(Listen::Network).await {
         let admin = t.admin_token().await;

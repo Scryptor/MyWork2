@@ -120,20 +120,38 @@ pub fn render_with_fonts(
     opts: &RenderOptions,
     fonts: &FontSet,
 ) -> Result<Rendered, DocsError> {
-    render_with_logo(template, data, data.logo.as_deref(), opts, fonts).map(|(doc, _)| doc)
+    render_document(
+        template,
+        data,
+        data.logo.as_deref(),
+        opts,
+        fonts,
+        false,
+        &BTreeMap::new(),
+    )
+    .map(|(doc, _)| doc)
 }
 
-/// Like [`render_with_fonts`] with `logo` in place of `data.logo`.
-pub(crate) fn render_with_logo(
+/// Построение одного документа с общими значками мастерской, как в задании на печать.
+pub fn render_with_link_icons(
     template: &Template,
     data: &DocumentData,
-    logo: Option<&[u8]>,
     opts: &RenderOptions,
-    fonts: &FontSet,
-) -> Result<(Rendered, bool), DocsError> {
-    render_document(template, data, logo, opts, fonts, false)
+    link_icons: &BTreeMap<String, String>,
+) -> Result<Rendered, DocsError> {
+    render_document(
+        template,
+        data,
+        data.logo.as_deref(),
+        opts,
+        shared(),
+        false,
+        link_icons,
+    )
+    .map(|(doc, _)| doc)
 }
 
+#[cfg(feature = "testing")]
 /// Предпросмотр с областями для редактора. Пользовательский код требует отдельного процесса.
 pub fn render_marked(
     template: &Template,
@@ -142,16 +160,17 @@ pub fn render_marked(
     opts: &RenderOptions,
     fonts: &FontSet,
 ) -> Result<(Rendered, bool), DocsError> {
-    render_document(template, data, logo, opts, fonts, true)
+    render_document(template, data, logo, opts, fonts, true, &BTreeMap::new())
 }
 
-fn render_document(
+pub(crate) fn render_document(
     template: &Template,
     data: &DocumentData,
     logo: Option<&[u8]>,
     opts: &RenderOptions,
     fonts: &FontSet,
     editor: bool,
+    link_icons: &BTreeMap<String, String>,
 ) -> Result<(Rendered, bool), DocsError> {
     // `barcode` in `data.json` is set exactly when `barcode.svg` exists. Its width in modules depends on
     // the value, so it goes to the generator as a number; the value itself never enters the markup.
@@ -171,7 +190,7 @@ fn render_document(
     // show it too.
     let logo = logo.filter(|_| has_logo_block(&template.blocks) || template.has_code());
     // And a name is in `qr` exactly when `qr-<name>.svg` exists; the link is only in the file.
-    let qr = qr_files(template, &data.values, opts)?;
+    let qr = qr_files(template, &data.values, opts, link_icons)?;
     let qr_names: Vec<&str> = qr.iter().map(|(name, _)| name.as_str()).collect();
     let mut files = vec![(
         "data.json".to_owned(),

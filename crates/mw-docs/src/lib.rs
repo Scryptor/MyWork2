@@ -42,7 +42,8 @@ pub use standard::{sample_data, standard_template};
 #[cfg(feature = "testing")]
 pub use typst_gen::render_marked;
 pub use typst_gen::{
-    DocumentData, IntakeCopies, RenderOptions, block_code, render, render_with_fonts, to_typst,
+    DocumentData, IntakeCopies, RenderOptions, block_code, render, render_with_fonts,
+    render_with_link_icons, to_typst,
 };
 pub use worker::{WORKER_ARG, serve, worker_main};
 

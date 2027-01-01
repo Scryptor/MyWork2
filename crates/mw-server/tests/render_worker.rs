@@ -52,6 +52,7 @@ fn code_job(code: &str, budget: Duration) -> Job {
         template,
         options: RenderOptions::default(),
         logo: None,
+        link_icons: Default::default(),
         docs: vec![sample_data(kind)],
         output: JobOutput::Pdf,
         limits: JobLimits {

@@ -54,7 +54,7 @@ pub(crate) enum Request<'a> {
     Hello { fonts: Cow<'a, FontSources> },
     /// Задание; при `logo` за ним — кадр логотипа.
     Run {
-        job: Cow<'a, Job>,
+        job: Box<Cow<'a, Job>>,
         logo: bool,
         deadline_ms: u64,
     },

@@ -71,6 +71,10 @@ pub struct ServerInfo {
     #[serde(default)]
     #[schema(required = true)]
     pub thermal_labels: bool,
+    // Общий значок QR-кода для ссылки и его отключение в одном блоке.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub firm_link_icons: bool,
 }
 
 /// Вход в программу.

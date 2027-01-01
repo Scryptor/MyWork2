@@ -1,14 +1,14 @@
 use super::*;
 
 #[test]
-fn act_format_v8_round_trip() {
-    assert_eq!(TEMPLATE_FILE_VERSION, 8);
+fn act_format_v9_round_trip() {
+    assert_eq!(TEMPLATE_FILE_VERSION, 9);
     let mut t = base(DocumentKind::IntakeAct);
     t.blocks = vec![
         code_block(5),
         qr(20.0, "{фирма.телеграм}".into(), String::new()),
     ];
-    for version in 1..=7 {
+    for version in 1..=8 {
         let encoded = file("mwtemplate", version, &t);
         assert!(!encoded.contains("\"print\""));
         let old = TemplateFile::parse(&encoded, t.kind).unwrap();
@@ -32,7 +32,7 @@ fn act_format_v8_round_trip() {
     });
     template.blocks.push(body);
     let value = serde_json::to_value(TemplateFile::new(template.clone())).unwrap();
-    assert_eq!(value["format_version"], 8);
+    assert_eq!(value["format_version"], 9);
     let print = &value["template"]["blocks"][1]["print"];
     assert_eq!(
         print["terms"],
@@ -42,7 +42,7 @@ fn act_format_v8_round_trip() {
     let restored = TemplateFile::parse(&value.to_string(), template.kind).unwrap();
     assert_eq!(restored, template);
     let mut future = value.clone();
-    future["format_version"] = 9.into();
+    future["format_version"] = 10.into();
     let err = TemplateFile::from_value(future, template.kind).unwrap_err();
     assert_eq!(err, [FieldError::new("format_version", "unsupported")]);
     for node in [

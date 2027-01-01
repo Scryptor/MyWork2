@@ -50,6 +50,11 @@
 	const statusLink = $derived(linkId === STATUS_SOURCE);
 	const withOrder = $derived(forOrder(editor.template.kind));
 	const firmLink = $derived(links.find((l) => l.id === linkId));
+	const inherited = $derived(
+		app.firmLinkIconsSupported && linkId !== null && !statusLink
+			? (firmLink?.qr_icon ?? '')
+			: undefined
+	);
 	/** A link the list lacks: the hint around the link to the settings, where it can be added again. */
 	const gone = $derived(
 		linkId !== null && !statusLink && !firmLink ? t.qrLinkGone(linkName(linkId)) : null
@@ -75,6 +80,15 @@
 	function write(link: string) {
 		own = link;
 		set({ link }, 'link');
+	}
+
+	function setIcon(icon: string) {
+		const block = p.block;
+		if (!block || !body) return;
+		const next = { ...body };
+		if (icon) next.qr_icon = icon;
+		else delete next.qr_icon;
+		editor.edit(replaceBlock(editor.template, path, { ...block, body: next }));
 	}
 
 	function choose(value: string | null) {
@@ -140,7 +154,8 @@
 			value={body.qr_icon}
 			target={editor.template}
 			{onbusy}
-			onchange={(qr_icon) => set({ qr_icon })}
+			{inherited}
+			onchange={setIcon}
 		/>
 		{#if gone}
 			<Callout tone="info">

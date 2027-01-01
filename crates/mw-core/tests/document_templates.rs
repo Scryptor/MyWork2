@@ -477,7 +477,7 @@ async fn unreadable_stored_model_prints_standard() -> Result<(), CoreError> {
 }
 
 #[tokio::test]
-async fn act_format_v8_survives_save_reopen_and_reimport() -> Result<(), CoreError> {
+async fn act_format_v9_survives_save_reopen_and_reimport() -> Result<(), CoreError> {
     use serde_json::json;
 
     for t in cores().await {
@@ -517,6 +517,18 @@ async fn act_format_v8_survives_save_reopen_and_reimport() -> Result<(), CoreErr
             .import_document_template(&admin(), kind, file.clone())
             .await?;
         assert_eq!(json!(imported.blocks[1])["body"]["qr_icon"], "telegram");
+        file["format_version"] = 9.into();
+        file["template"]["blocks"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({
+                "copies":"both","body":{"type":"qr","link":"{ссылка.telegram}","size_mm":20.0,
+                "align":"center","caption":"","qr_icon":"none"}
+            }));
+        let imported = t
+            .core
+            .import_document_template(&admin(), kind, file.clone())
+            .await?;
         let saved = t
             .core
             .save_document_template(&admin(), kind, save(imported.clone(), 0))
@@ -524,7 +536,8 @@ async fn act_format_v8_survives_save_reopen_and_reimport() -> Result<(), CoreErr
         let reopened = t.core.get_document_template(&admin(), kind).await?;
         assert_eq!(reopened.template, imported, "{}", t.label);
         let exported = json!(TemplateFile::new(reopened.template));
-        assert_eq!(exported["format_version"], 8);
+        assert_eq!(exported["format_version"], 9);
+        assert_eq!(exported["template"]["blocks"][2]["body"]["qr_icon"], "none");
         let restored = t
             .core
             .import_document_template(&admin(), kind, exported)
@@ -542,7 +555,7 @@ async fn act_format_v8_survives_save_reopen_and_reimport() -> Result<(), CoreErr
                 .await,
             &[("blocks.1.qr_icon", "invalid_qr_icon")],
         );
-        file["format_version"] = 9.into();
+        file["format_version"] = 10.into();
         assert_validation(
             t.core.import_document_template(&admin(), kind, file).await,
             &[("format_version", "unsupported")],
@@ -784,6 +797,7 @@ async fn document_fields_list_the_links() {
             name: "Сайт".into(),
             url: "https://example.com".into(),
             enabled: true,
+            qr_icon: None,
         });
         t.core
             .update_settings(

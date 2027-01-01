@@ -497,6 +497,7 @@ fn own(id: &str, name: &str, url: &str) -> FirmLink {
         name: name.into(),
         url: url.into(),
         enabled: true,
+        qr_icon: None,
     }
 }
 
@@ -534,6 +535,44 @@ async fn firm_links_patch_replaces_the_list_and_journals_once() -> Result<(), Co
             .update_settings(&admin(), links_patch(list.clone()))
             .await?;
         assert_eq!(count_audit(&t.core, "settings.updated").await, 1);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn firm_link_icons_persist_without_logging_the_image() -> Result<(), CoreError> {
+    let png = "png:iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGN4rWEOAANMAUt//wpHAAAAAElFTkSuQmCC";
+    let patch = |value: &str| {
+        let mut links = serde_json::json!(default_links());
+        links[2]["qr_icon"] = value.into();
+        links_patch(serde_json::from_value(links).unwrap())
+    };
+    for t in cores().await {
+        assert!(matches!(
+            t.core.update_settings(&actor_with(&[]), patch(png)).await,
+            Err(CoreError::Forbidden(Permission::SettingsManage))
+        ));
+        assert_validation(
+            t.core.update_settings(&admin(), patch("png:bad")).await,
+            &[("firm_links.2.qr_icon", "invalid_qr_icon")],
+        );
+        assert_eq!(t.core.settings().firm_links, default_links());
+        assert_eq!(count_audit(&t.core, "settings.updated").await, 0);
+        t.core.update_settings(&admin(), patch(png)).await?;
+        let reopened = Core::open(t.core.db().clone(), t.clock.clone(), "UTC").await?;
+        assert_eq!(
+            serde_json::json!(reopened.settings().firm_links)[2]["qr_icon"],
+            png
+        );
+        reopened.update_settings(&admin(), patch(png)).await?;
+        assert_eq!(count_audit(&reopened, "settings.updated").await, 1);
+        assert!(
+            !audit_json(&reopened, "settings.updated")
+                .await
+                .contains("iVBORw0")
+        );
+        let cleared = reopened.update_settings(&admin(), patch("")).await?;
+        assert_eq!(cleared.firm_links, default_links());
     }
     Ok(())
 }

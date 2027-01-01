@@ -2,6 +2,7 @@
 //! времени. Задание — данные: его можно передать в JSON отдельному процессу, логотип идёт рядом
 //! байтами.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -12,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::fonts::{FontSet, shared};
 use crate::model::{Layout, Template};
 use crate::render::{DocsError, check_raster, merge};
-use crate::typst_gen::{DocumentData, RenderOptions, page_size, render_marked, render_with_logo};
+use crate::typst_gen::{DocumentData, RenderOptions, page_size, render_document};
 
 /// Что построить: документы `docs` по шаблону `template`, подряд в одном файле.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -22,6 +23,9 @@ pub struct Job {
     /// Логотип фирмы, один на всё задание; `DocumentData::logo` у `docs` не читается.
     #[serde(skip)]
     pub logo: Option<Arc<[u8]>>,
+    /// Общие значки по ключам `link.<id>` передаются один раз на всю пачку.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub link_icons: BTreeMap<String, String>,
     /// Не пусто (проверяет вызывающий).
     pub docs: Vec<DocumentData>,
     pub output: JobOutput,
@@ -164,15 +168,10 @@ pub fn run_job_with_fonts(
             Ok(())
         }
     };
-    let render = if job.include_regions
+    let editor = job.include_regions
         && matches!(job.output, JobOutput::Png { .. })
         && job.docs.len() == 1
-        && job.pages.is_none()
-    {
-        render_marked
-    } else {
-        render_with_logo
-    };
+        && job.pages.is_none();
     let mut docs = Vec::with_capacity(job.docs.len());
     let mut total = 0;
     let two_across = job.options.layout(&job.template) == Layout::TwoAcross;
@@ -180,12 +179,14 @@ pub fn run_job_with_fonts(
     let mut barcode_text_only = false;
     for (i, data) in job.docs.iter().enumerate() {
         check_time()?;
-        let (doc, text_only) = render(
+        let (doc, text_only) = render_document(
             &job.template,
             data,
             job.logo.as_deref(),
             &job.options,
             fonts,
+            editor,
+            &job.link_icons,
         )?;
         let pages = doc.page_count();
         // Считаем один раз на акт до склейки и отбора страниц.

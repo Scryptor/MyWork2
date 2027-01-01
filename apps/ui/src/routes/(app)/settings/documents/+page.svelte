@@ -93,6 +93,7 @@
 	const contracts = Object.values(editor.terms);
 	let resolveDiscard = $state.raw<((ok: boolean) => void) | null>(null);
 	let closed = false;
+	let iconReading = $state.raw<Promise<void>>();
 	let logoSaving = $state.raw<Promise<void>>();
 	let logoFailure = $state<string>();
 	const settingsFailure = $derived(
@@ -115,8 +116,8 @@
 
 	async function flushDocuments() {
 		let saved = await editor.flush();
-		while (!closed && logoSaving) {
-			await logoSaving;
+		while (!closed && (logoSaving || iconReading)) {
+			await Promise.all([logoSaving, iconReading]);
 			// За это время могли изменить поля или нажать «Повторить».
 			// Ждём текущую запись, но не повторяем отказанную без команды пользователя.
 			saved = !closed && (await editor.flush({ retryFailed: false }));
@@ -148,7 +149,8 @@
 	// Одна защита для ссылки «Изменить», переходов с клавиатуры и кнопки «Назад».
 	leaveGuard({
 		editor: () => (closed ? null : editor),
-		unsaved: () => !!logoSaving || !!logoFailure || editor.pendingFields().length > 0,
+		unsaved: () =>
+			!!iconReading || !!logoSaving || !!logoFailure || editor.pendingFields().length > 0,
 		saved: async () => {
 			if (await flushDocuments()) return true;
 			if (closed) return false;
@@ -288,8 +290,8 @@
 			</div>
 			<div class="section">
 				<Disclosure title={t.linksSection} icon={QrCode}>
-					<p>{t.qrLinksNote}</p>
-					<FirmLinks {editor} />
+					<p>{app.firmLinkIconsSupported ? t.qrLinksWithIcons : t.qrLinksNote}</p>
+					<FirmLinks {editor} bind:reading={iconReading} />
 				</Disclosure>
 			</div>
 			<div class="section">

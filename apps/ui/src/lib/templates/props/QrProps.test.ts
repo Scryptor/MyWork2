@@ -12,12 +12,20 @@ const settings = vi.hoisted(() => ({
 	status_url: '',
 	firm_links: [
 		{ id: 'yandex_maps', name: 'Яндекс Карты', url: '', enabled: true },
-		{ id: 'telegram', name: 'Telegram', url: '', enabled: true },
+		{ id: 'telegram', name: 'Telegram', url: '', enabled: true, qr_icon: 'telegram' },
 		{ id: 'link_site', name: 'Сайт', url: 'https://example.com', enabled: true },
 		{ id: 'link_off', name: 'Старый сайт', url: 'https://example.org', enabled: false }
 	]
 }));
-vi.mock('#lib/app/context.svelte.js', () => ({ app: { settings } }));
+const features = vi.hoisted(() => ({ firmLinkIconsSupported: true }));
+vi.mock('#lib/app/context.svelte.js', () => ({
+	app: {
+		settings,
+		get firmLinkIconsSupported() {
+			return features.firmLinkIconsSupported;
+		}
+	}
+}));
 
 beforeAll(() => {
 	URL.createObjectURL = () => 'blob:qr';
@@ -28,6 +36,7 @@ beforeAll(() => {
 });
 beforeEach(() => {
 	settings.firm_links[1]!.url = '';
+	features.firmLinkIconsSupported = true;
 });
 
 const qr = (link: string): Block => ({
@@ -168,20 +177,50 @@ describe('QrProps', () => {
 	it('меняет и убирает значок независимо от ссылки, отменяет и повторяет один шаг', async () => {
 		const { editor, body } = setup('{ссылка.telegram}');
 		const option = (name: string) => screen.getByRole('radio', { name });
-		expect(option('Без значка')).toBeChecked();
+		expect(option('Из настроек ссылки')).toBeChecked();
+		expect(option('Из настроек ссылки')).toHaveAccessibleDescription('Telegram');
 		await userEvent.click(option('ВКонтакте'));
 		expect(body().qr_icon).toBe('vk');
 		await userEvent.click(option('Яндекс Карты'));
 		expect(body().qr_icon).toBe('yandex_maps');
 		expect(body().link).toBe('{ссылка.telegram}');
 		await userEvent.click(option('Без значка'));
-		expect(body().qr_icon).toBe('');
+		expect(body().qr_icon).toBe('none');
 		editor.undo();
 		await tick();
 		expect(option('Яндекс Карты')).toBeChecked();
 		editor.redo();
 		await tick();
 		expect(option('Без значка')).toBeChecked();
+		await userEvent.click(option('Из настроек ссылки'));
+		expect(body()).not.toHaveProperty('qr_icon');
+		expect(option('Из настроек ссылки')).toBeChecked();
+	});
+
+	it('на старый сервер не отправляет явное отключение', async () => {
+		features.firmLinkIconsSupported = false;
+		const { body } = setup('{ссылка.telegram}');
+		expect(screen.queryByRole('radio', { name: 'Из настроек ссылки' })).toBeNull();
+		await userEvent.click(screen.getByRole('radio', { name: 'Telegram' }));
+		await userEvent.click(screen.getByRole('radio', { name: 'Без значка' }));
+		expect(body()).not.toHaveProperty('qr_icon');
+	});
+
+	it('показывает общий значок только для ссылки из списка, включая старое имя', async () => {
+		const { body } = setup('{фирма.телеграм}');
+		const inherited = () => screen.queryByRole('radio', { name: 'Из настроек ссылки' });
+		expect(inherited()).toHaveAccessibleDescription('Telegram');
+		await choose('Яндекс Карты');
+		expect(inherited()).toBeChecked();
+		expect(inherited()).toHaveAccessibleDescription('Без значка');
+		await choose('Статус заказа');
+		expect(inherited()).toBeNull();
+		expect(screen.getByRole('radio', { name: 'Без значка' })).toBeChecked();
+		await choose('Своя ссылка');
+		expect(inherited()).toBeNull();
+		await choose('Telegram');
+		expect(inherited()).toBeChecked();
+		expect(body()).not.toHaveProperty('qr_icon');
 	});
 
 	it.each([

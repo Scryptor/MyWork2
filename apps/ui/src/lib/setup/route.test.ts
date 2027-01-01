@@ -15,6 +15,7 @@ const info = (over: Partial<ServerInfo> = {}): ServerInfo => ({
 	legacy_cash_review: false,
 	status_visibility: true,
 	serial_kind: true,
+	firm_link_icons: true,
 	stock_operations: true,
 	stock_catalog: true,
 	warranty_refund: true,

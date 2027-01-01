@@ -24,6 +24,7 @@ pub(super) async fn server_info(
     let open_mode = state.core.is_open_mode().await?;
     Ok(Json(ServerInfo {
         thermal_labels: true,
+        firm_link_icons: true,
         cash_ledger: true,
         cash_opening: true,
         legacy_cash_review: true,

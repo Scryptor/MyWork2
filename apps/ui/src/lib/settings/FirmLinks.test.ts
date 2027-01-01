@@ -1,9 +1,11 @@
 import { render, screen, waitFor, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { tick } from 'svelte';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { AppSettings } from '$api/AppSettings';
 import type { FirmLink } from '$api/FirmLink';
 import type { SettingsPatch } from '$api/SettingsPatch';
+import { ApiError } from '#lib/api/client.js';
 import { toast } from '#lib/ui/toast/toast.svelte.js';
 import FirmLinks from './FirmLinksHarness.test-helper.svelte';
 import { createSettingsEditor, type SettingsEditor } from './settings-editor.svelte.js';
@@ -16,6 +18,7 @@ const LINKS: FirmLink[] = [
 
 // The server's settings: a save becomes them, as after the answer and `refreshCatalogs`.
 const app = vi.hoisted(() => ({
+	firmLinkIconsSupported: true,
 	settings: { firm_links: [] as FirmLink[], status_url: '' },
 	can: () => true
 }));
@@ -24,14 +27,19 @@ vi.mock('#lib/app/context.svelte.js', () => ({ app }));
 let editor: SettingsEditor;
 let save: ReturnType<typeof vi.fn<(patch: SettingsPatch) => Promise<AppSettings>>>;
 
-function setup() {
+beforeAll(() => {
+	URL.createObjectURL = () => 'blob:qr';
+	URL.revokeObjectURL = () => {};
+});
+
+function setup(canEdit = true) {
 	app.settings.firm_links = LINKS.map((l) => ({ ...l }));
 	save = vi.fn(async (patch: SettingsPatch) => {
 		if (patch.firm_links) app.settings.firm_links = patch.firm_links;
 		return app.settings as AppSettings;
 	});
 	editor = createSettingsEditor({
-		can: () => true,
+		can: () => canEdit,
 		refreshAccess: async () => {},
 		settings: () => app.settings as AppSettings,
 		save,
@@ -44,11 +52,98 @@ const names = () => screen.getAllByRole('group').map((g) => g.getAttribute('aria
 const lastSaved = () => save.mock.calls.at(-1)?.[0].firm_links?.map((l) => l.id);
 
 afterEach(() => {
+	app.firmLinkIconsSupported = true;
 	editor.dispose();
+	vi.restoreAllMocks();
 	toast.clear();
 });
 
 describe('FirmLinks', () => {
+	const row = (name: string) => within(screen.getByRole('group', { name }));
+	const trigger = (name: string) => row(name).getByRole('button', { name: /Значок QR-кода/ });
+
+	it('назначает и убирает значок только у выбранной ссылки', async () => {
+		setup();
+		await userEvent.click(trigger('Telegram'));
+		expect(row('Telegram').getAllByText('Значок QR-кода')).toHaveLength(1);
+		expect(row('Telegram').getByRole('radiogroup', { name: 'Значок QR-кода' })).toBeVisible();
+		expect(row('Telegram').getByRole('radio', { name: 'Без значка' })).toBeChecked();
+		await userEvent.click(row('Telegram').getByRole('radio', { name: 'Telegram' }));
+		await editor.flush();
+		expect(app.settings.firm_links).toEqual([
+			{ ...LINKS[0], qr_icon: 'telegram' },
+			...LINKS.slice(1)
+		]);
+		expect(trigger('Telegram')).toHaveAccessibleName(/Telegram/);
+		await userEvent.click(trigger('Сайт'));
+		expect(trigger('Telegram')).toHaveAttribute('aria-expanded', 'false');
+		expect(row('Сайт').getByRole('radio', { name: 'Без значка' })).toBeChecked();
+		await userEvent.click(trigger('Telegram'));
+		expect(row('Telegram').getByRole('radio', { name: 'Telegram' })).toBeChecked();
+		await userEvent.click(row('Telegram').getByRole('radio', { name: 'Без значка' }));
+		await editor.flush();
+		expect(app.settings.firm_links).toStrictEqual(LINKS);
+	});
+
+	it('со старым сервером доступны прежние поля ссылки', () => {
+		app.firmLinkIconsSupported = false;
+		setup();
+		expect(row('Сайт').queryByRole('button', { name: /Значок QR-кода/ })).toBeNull();
+		expect(row('Сайт').getByRole('textbox', { name: 'Адрес' })).toBeEnabled();
+	});
+
+	it('в режиме чтения не открывает выбор значка', async () => {
+		setup(false);
+		expect(trigger('Telegram')).toBeDisabled();
+		await userEvent.click(trigger('Telegram'));
+		expect(screen.queryByRole('radiogroup')).toBeNull();
+		expect(save).not.toHaveBeenCalled();
+	});
+
+	it('показывает ошибку сервера под нужной ссылкой', async () => {
+		setup();
+		const message = 'Сократите ссылку или уберите значок';
+		save.mockRejectedValueOnce(
+			new ApiError(422, 'validation', 'Ошибка', {
+				code: 'validation',
+				message: 'Ошибка',
+				fields: [{ field: 'firm_links.1.qr_icon', code: 'unreadable', message }],
+				current_version: null,
+				permission: null,
+				retry_after_secs: null,
+				diagnostics: []
+			})
+		);
+		await userEvent.click(trigger('Сайт'));
+		await userEvent.click(row('Сайт').getByRole('radio', { name: 'MAX' }));
+		expect(await row('Сайт').findByRole('alert')).toHaveTextContent(message);
+		expect(row('Telegram').queryByRole('alert')).toBeNull();
+	});
+
+	it.each([true, false])(
+		'свой рисунок сохраняется только в исходной строке, удаление %s',
+		async (remove) => {
+			setup();
+			const pending = Promise.withResolvers<string>();
+			vi.spyOn(await import('#lib/qr/icon.js'), 'readIcon').mockReturnValueOnce(pending.promise);
+			await userEvent.click(trigger('Сайт'));
+			await userEvent.upload(
+				row('Сайт').getByLabelText('Файл значка QR-кода'),
+				new File(['png'], 'mark.png', { type: 'image/png' })
+			);
+			if (remove)
+				await userEvent.click(row('Сайт').getByRole('button', { name: 'Удалить ссылку' }));
+			pending.resolve('png:AQ==');
+			await pending.promise;
+			await tick();
+			await editor.flush();
+			expect(app.settings.firm_links).toEqual(
+				remove ? [LINKS[0], LINKS[2]] : [LINKS[0], { ...LINKS[1], qr_icon: 'png:AQ==' }, LINKS[2]]
+			);
+			if (!remove) expect(row('Сайт').getByRole('radio', { name: 'Свой значок' })).toBeChecked();
+		}
+	);
+
 	it('переход из поля ссылки не повторяет уже отклонённую запись', async () => {
 		setup();
 		save.mockRejectedValueOnce(new Error('Нет связи'));

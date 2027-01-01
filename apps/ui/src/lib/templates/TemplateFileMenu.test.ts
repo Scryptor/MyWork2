@@ -265,7 +265,7 @@ it('ошибочные файлы не меняют шаблон и истори
 	for (const [payload, field, code, message] of [
 		[{ format: 'x' }, 'format', 'invalid', 'Это не файл шаблона MyWork'],
 		[
-			{ format: 'mwtemplate', format_version: 9, template },
+			{ format: 'mwtemplate', format_version: 10, template },
 			'format_version',
 			'unsupported',
 			'Файл сделан в более новой версии программы'

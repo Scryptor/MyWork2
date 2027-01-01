@@ -3,11 +3,17 @@
      (templates print its QR by the id). The list goes to the server whole, as it is edited. -->
 <script lang="ts">
 	import { onDestroy } from 'svelte';
+	import ChevronDown from '@lucide/svelte/icons/chevron-down';
+	import ChevronUp from '@lucide/svelte/icons/chevron-up';
+	import ImagePlus from '@lucide/svelte/icons/image-plus';
 	import Plus from '@lucide/svelte/icons/plus';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import type { FirmLink } from '$api/FirmLink';
 	import { app } from '#lib/app/context.svelte.js';
 	import { ru } from '#lib/i18n/ru.js';
+	import Raster from '#lib/labels/Raster.svelte';
+	import { iconChoice } from '#lib/qr/icons.js';
+	import QrIconField from '#lib/qr/QrIconField.svelte';
 	import Button from '#lib/ui/Button.svelte';
 	import IconButton from '#lib/ui/IconButton.svelte';
 	import Switch from '#lib/ui/Switch.svelte';
@@ -16,7 +22,16 @@
 	import { isBuiltin, MAX_LINKS, newLinkId, newLinkName } from './firm-links.js';
 	import type { SettingsEditor } from './settings-editor.svelte.js';
 
-	let { editor }: { editor: SettingsEditor } = $props();
+	let { editor, reading = $bindable() }: { editor: SettingsEditor; reading?: Promise<void> } =
+		$props();
+	let opened = $state<string | null>(null);
+
+	function trackReading(request: Promise<void>) {
+		reading = request;
+		void request.finally(() => {
+			if (reading === request) reading = undefined;
+		});
+	}
 
 	const t = ru.settings;
 	const locked = $derived(!editor.canEdit);
@@ -28,6 +43,18 @@
 		if (now) editor.commit('firm_links', next);
 		else editor.edit('firm_links', next);
 	}
+	function chooseIcon(id: string, icon: string) {
+		if (locked || !app.firmLinkIconsSupported) return;
+		const i = links.findIndex((l) => l.id === id);
+		if (i < 0) return;
+		const next = [...links];
+		const link = { ...next[i]! };
+		if (icon) link.qr_icon = icon;
+		else delete link.qr_icon;
+		next[i] = link;
+		editor.commit('firm_links', next);
+	}
+
 	function add() {
 		const next = [
 			...links,
@@ -50,6 +77,7 @@
 	function remove(i: number) {
 		const link = links[i];
 		if (!link) return;
+		if (opened === link.id) opened = null;
 		editor.commit(
 			'firm_links',
 			links.filter((_, k) => k !== i)
@@ -92,6 +120,9 @@
 
 <ul class="links" aria-label={t.qrLinks}>
 	{#each links as link, i (link.id)}
+		{@const expanded = opened === link.id && !locked}
+		{@const icon = iconChoice(link.qr_icon)}
+		{@const iconError = editor.fieldError(`firm_links.${i}.qr_icon`)}
 		<li role="group" aria-label={link.name}>
 			<div class="head">
 				<Switch
@@ -99,9 +130,30 @@
 					disabled={locked}
 					bind:checked={() => link.enabled, (v) => change(i, { enabled: v }, true)}
 				/>
-				{#if !isBuiltin(link.id) && !locked}
-					<IconButton size="sm" label={t.linkRemove} icon={Trash2} onclick={() => remove(i)} />
-				{/if}
+				<div class="actions">
+					{#if app.firmLinkIconsSupported}
+						<Button
+							size="sm"
+							disabled={locked}
+							iconEnd={locked ? undefined : expanded ? ChevronUp : ChevronDown}
+							aria-expanded={locked ? undefined : expanded}
+							aria-label={`Значок QR-кода, ${icon.title}`}
+							onclick={() => (opened = expanded ? null : link.id)}
+						>
+							<span class="icon-label">
+								{#if icon.png}
+									<span class="mini"><Raster png={icon.png} alt="" /></span>
+								{:else}
+									<ImagePlus size={16} aria-hidden="true" />
+								{/if}
+								Значок QR-кода
+							</span>
+						</Button>
+					{/if}
+					{#if !isBuiltin(link.id) && !locked}
+						<IconButton size="sm" label={t.linkRemove} icon={Trash2} onclick={() => remove(i)} />
+					{/if}
+				</div>
 			</div>
 			<div class="pair">
 				<TextInput
@@ -121,6 +173,16 @@
 					onblur={() => void editor.flush({ retryFailed: false })}
 				/>
 			</div>
+			{#if expanded && app.firmLinkIconsSupported}
+				<QrIconField
+					showLegend={false}
+					value={link.qr_icon}
+					target={link.id}
+					onchange={(value) => chooseIcon(link.id, value)}
+					onupload={trackReading}
+				/>
+			{/if}
+			{#if iconError}<p class="error" role="alert">{iconError}</p>{/if}
 		</li>
 	{/each}
 </ul>
@@ -155,11 +217,22 @@
 		padding-top: 0;
 		border-top: 0;
 	}
-	.head {
+	.head,
+	.actions,
+	.icon-label {
 		display: flex;
 		align-items: center;
-		justify-content: space-between;
 		gap: var(--space-2);
+	}
+	.head {
+		flex-wrap: wrap;
+		justify-content: space-between;
+	}
+	.mini {
+		width: var(--space-4);
+		height: var(--space-4);
+		border-radius: var(--radius-xs);
+		background: var(--qr-background);
 	}
 	.pair {
 		display: grid;

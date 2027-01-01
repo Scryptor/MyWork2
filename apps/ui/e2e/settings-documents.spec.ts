@@ -15,6 +15,7 @@ import type { TermsGroup } from '$api/TermsGroup';
 import { createOrder, patchOrder, tinyPng, uniq, uniqPhone } from './support/api';
 import { pdfPageCount } from './support/pdf';
 import { mod } from './support/ui';
+import { allBlocks, blocks, fetchTemplate, openPanels, props } from './support/templates';
 
 import { ownOrigin } from './support/fresh';
 
@@ -387,6 +388,80 @@ test('смена оформления через переключатель со
 		await expect(style).toBeChecked();
 	} finally {
 		await restoreTerms(request, before);
+	}
+});
+
+test('общий значок ссылки виден в акте выдачи, отключение сохраняется только в блоке', async ({
+	page,
+	request
+}) => {
+	const before = await currentSettings(request);
+	const initial = await fetchTemplate(request, 'issue_act');
+	const row = page.getByRole('group', { name: 'Яндекс Карты', exact: true });
+	const trigger = row.getByRole('button', { name: /Значок QR-кода/ });
+	const icon = async () =>
+		(await currentSettings(request)).firm_links.find((l) => l.id === 'yandex_maps')?.qr_icon;
+	const blockIcon = async () => {
+		const { template } = await fetchTemplate(request, 'issue_act');
+		const body = allBlocks(template).find(
+			(b) => b.body.type === 'qr' && b.body.link === '{ссылка.yandex_maps}'
+		)?.body;
+		expect(body?.type).toBe('qr');
+		return body?.type === 'qr' ? body.qr_icon : null;
+	};
+	const openQr = async () => {
+		await openPanels(page);
+		await blocks(page)
+			.getByRole('button', { name: /^QR-код · Яндекс Карты/ })
+			.first()
+			.click();
+	};
+	try {
+		await page.goto('/settings/documents');
+		await section(page, 'Ссылки и QR-коды').click();
+		await row.getByRole('textbox', { name: 'Адрес', exact: true }).fill('https://example.org/maps');
+		await trigger.click();
+		await row.getByRole('radio', { name: 'Яндекс Карты' }).check();
+		await expect.poll(icon).toBe('yandex_maps');
+		await page.reload();
+		await section(page, 'Ссылки и QR-коды').click();
+		await expect(trigger).toHaveAccessibleName(/Яндекс Карты/);
+		await trigger.click();
+		await expect(row.getByRole('radio', { name: 'Яндекс Карты' })).toBeChecked();
+		await row.getByLabel('Файл значка QR-кода').setInputFiles({
+			name: 'maps.png',
+			mimeType: 'image/png',
+			buffer: tinyPng()
+		});
+		await page.getByRole('link', { name: 'Изменить шаблон: Акт выдачи', exact: true }).click();
+		await openQr();
+		const shared = props(page).getByRole('radio', { name: 'Из настроек ссылки' });
+		await expect(shared).toBeChecked();
+		await expect(shared).toHaveAccessibleDescription('Свой значок');
+		const uploaded = await icon();
+		expect(uploaded).toMatch(/^png:iVBOR/);
+		expect((await fetchTemplate(request, 'issue_act')).version).toBe(initial.version);
+		const plain = props(page).getByRole('radio', { name: 'Без значка' });
+		await plain.check();
+		await expect.poll(blockIcon).toBe('none');
+		await page.reload();
+		await openQr();
+		await expect(plain).toBeChecked();
+		expect(await icon()).toBe(uploaded);
+		await shared.check();
+		await expect.poll(blockIcon).toBeUndefined();
+	} finally {
+		const current = await fetchTemplate(request, 'issue_act');
+		if (current.version !== initial.version) {
+			await expect(
+				await request.put('/api/v1/document-templates/issue_act', {
+					data: { template: initial.template, version: current.version }
+				})
+			).toBeOK();
+		}
+		await expect(
+			await request.patch('/api/v1/settings', { data: { firm_links: before.firm_links } })
+		).toBeOK();
 	}
 });
 

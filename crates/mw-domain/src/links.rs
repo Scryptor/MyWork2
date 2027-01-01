@@ -24,6 +24,8 @@ pub const LINK_URL_MAX: usize = 500;
 pub const LINK_ID_MAX: usize = 40;
 
 /// Ссылка фирмы. Тот же тип — во входе и в выходе.
+/// `qr_icon` задаёт общий значок QR-кода по имени или через `png:` и PNG в base64.
+/// При пустой строке или отсутствии поля общего значка нет.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FirmLink {
@@ -35,6 +37,9 @@ pub struct FirmLink {
     pub url: String,
     /// Включена ли ссылка: выключенная печатается пустой.
     pub enabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub qr_icon: Option<String>,
 }
 
 /// Формат `id` ссылки: `[a-z0-9_]`, 1–40 знаков.
@@ -65,6 +70,7 @@ pub fn default_links() -> Vec<FirmLink> {
             name: (*name).to_owned(),
             url: String::new(),
             enabled: true,
+            qr_icon: None,
         })
         .collect()
 }
@@ -74,7 +80,7 @@ pub fn default_links() -> Vec<FirmLink> {
 pub fn normalize_links(mut list: Vec<FirmLink>) -> Result<Vec<FirmLink>, Vec<FieldError>> {
     let mut errors = Vec::new();
     if list.len() > MAX_LINKS {
-        errors.push(FieldError::new("firm_links", "too_many"));
+        return Err(vec![FieldError::new("firm_links", "too_many")]);
     }
     if BUILTIN_LINKS
         .iter()
@@ -107,6 +113,15 @@ pub fn normalize_links(mut list: Vec<FirmLink>) -> Result<Vec<FirmLink>, Vec<Fie
                 errors.push(FieldError::new(at("url"), "not_a_link"));
             }
         }
+        if let Some(icon) = &link.qr_icon {
+            if icon.is_empty() {
+                link.qr_icon = None;
+            } else if mw_qr::Icon::parse(icon).is_err() {
+                errors.push(FieldError::new(at("qr_icon"), "invalid_qr_icon"));
+            } else if link.url.len() > mw_qr::MAX_DATA_BYTES {
+                errors.push(FieldError::new(at("qr_icon"), "unreadable"));
+            }
+        }
     }
     if errors.is_empty() {
         Ok(list)
@@ -126,6 +141,7 @@ mod tests {
             name: name.to_owned(),
             url: url.to_owned(),
             enabled: true,
+            qr_icon: None,
         }
     }
 
@@ -157,6 +173,33 @@ mod tests {
             BUILTIN_LINKS.to_vec()
         );
         assert!(l.iter().all(|x| x.enabled && x.url.is_empty()));
+    }
+
+    #[test]
+    fn firm_link_icons_are_optional_and_checked_after_trimming() {
+        let mut list = serde_json::json!(default_links());
+        assert!(list[0].get("qr_icon").is_none());
+        let normalize = |value| normalize_links(serde_json::from_value(value).unwrap());
+        list[0]["qr_icon"] = "yandex_maps".into();
+        list[1]["qr_icon"] = "".into();
+        list[0]["url"] = format!(" https://x/{} ", "測".repeat(421)).into();
+        let saved = serde_json::json!(normalize(list.clone()).unwrap());
+        assert_eq!(saved[0]["qr_icon"], "yandex_maps");
+        assert!(saved[1].get("qr_icon").is_none());
+
+        list[0]["url"] = format!("https://x/{}", "測".repeat(422)).into();
+        assert_eq!(
+            normalize(list.clone()).unwrap_err(),
+            [FieldError::new("firm_links.0.qr_icon", "unreadable")]
+        );
+        list[0]["url"] = "".into();
+        for bad in ["none", "https://example.org/icon", "png:ZmFrZQ=="] {
+            list[0]["qr_icon"] = bad.into();
+            assert_eq!(
+                normalize(list.clone()).unwrap_err(),
+                [FieldError::new("firm_links.0.qr_icon", "invalid_qr_icon")]
+            );
+        }
     }
 
     #[test]

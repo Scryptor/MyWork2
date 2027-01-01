@@ -371,7 +371,7 @@ impl Worker {
     fn run(&mut self, job: &Job, per_document: Duration) -> Outcome {
         let total = job.limits.budget.saturating_add(BUDGET_GRACE);
         let run = Request::Run {
-            job: Cow::Borrowed(job),
+            job: Box::new(Cow::Borrowed(job)),
             logo: job.logo.is_some(),
             deadline_ms: u64::try_from(total.as_millis()).unwrap_or(u64::MAX),
         };

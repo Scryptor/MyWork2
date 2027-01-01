@@ -27,6 +27,7 @@ const SERVER: ServerInfo = {
 	legacy_cash_review: true,
 	status_visibility: true,
 	serial_kind: true,
+	firm_link_icons: true,
 	vps_id: null,
 	app: 'mw',
 	version: '0.1.0',

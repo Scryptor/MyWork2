@@ -40,7 +40,7 @@ async fn server_info_tells_whether_login_is_needed() {
             json!({ "app": "mw", "version": mw_domain::product_version(), "api_version": 1,
                     "auth_required": false, "has_users": false, "setup_required": true, "vps_id": null,
                     "server_time": "2026-11-11T09:00:00", "cash_ledger": true, "warranty_refund": true, "stock_operations": true, "stock_catalog": true, "stock_entry_purchase": true,
-                    "cash_opening":true, "legacy_cash_review":true, "status_visibility":true, "serial_kind":true, "thermal_labels":true }),
+                    "cash_opening":true, "legacy_cash_review":true, "status_visibility":true, "serial_kind":true, "thermal_labels":true, "firm_link_icons":true }),
             "{}",
             t.label
         );
@@ -51,6 +51,7 @@ async fn server_info_tells_whether_login_is_needed() {
             "status_visibility",
             "serial_kind",
             "thermal_labels",
+            "firm_link_icons",
         ] {
             old.as_object_mut().unwrap().remove(key);
         }
@@ -61,6 +62,7 @@ async fn server_info_tells_whether_login_is_needed() {
                 && !info.status_visibility
                 && !info.serial_kind
                 && !info.thermal_labels
+                && !info.firm_link_icons
         );
         let role = role_id_by_name(&t.core, "Администратор").await;
         t.core

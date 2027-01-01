@@ -210,13 +210,12 @@ pub enum BlockBody {
         height_mm: f32,
         align: Align,
     },
-    /// A QR code of `link`, text with substitutions: the values put in and the spaces at its ends
-    /// trimmed. `size_mm` is the side of the code, narrowed to the width of the column; `caption`
-    /// (text with substitutions) is printed under it, centred. Nothing, and no space, when the link
-    /// is empty, when any substitution in it is empty, or when it does not fit a QR code.
+    /// QR-код для `link` после подстановок и обрезки пробелов. Размер `size_mm` ограничен шириной
+    /// колонки, подпись `caption` выводится под кодом по центру. При пустой ссылке или подстановке
+    /// блок не занимает места. Без `qr_icon` берётся значок ссылки, `none` отключает его в этом
+    /// блоке. Для своего рисунка укажите имя встроенного значка или `png:` и PNG в base64.
     Qr {
         link: String,
-        // Имя встроенного значка или `png:` и PNG в стандартном base64.
         #[serde(
             default,
             deserialize_with = "read_qr_icon",
@@ -298,7 +297,8 @@ fn read_qr_icon<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>
 }
 
 pub const TEMPLATE_FILE_FORMAT: &str = "mwtemplate";
-pub const TEMPLATE_FILE_VERSION: u32 = 8;
+pub const TEMPLATE_FILE_VERSION: u32 = 9;
+pub const QR_ICON_NONE: &str = "none";
 pub const TEMPLATE_FILE_MAX_BYTES: usize = 1_048_576;
 
 const MAX_BLOCKS: usize = 200;
@@ -572,7 +572,10 @@ impl Template {
                     qr_icon,
                     ..
                 } => {
-                    if let Some(icon) = qr_icon.as_deref().filter(|s| !s.is_empty()) {
+                    if let Some(icon) = qr_icon
+                        .as_deref()
+                        .filter(|s| !s.is_empty() && *s != QR_ICON_NONE)
+                    {
                         if mw_qr::Icon::parse(icon).is_err() {
                             errors
                                 .push(FieldError::new(format!("{at}.qr_icon"), "invalid_qr_icon"));
@@ -916,7 +919,7 @@ mod tests {
             pair("format_version", "unsupported")
         );
         assert_eq!(
-            code(&file("mwtemplate", 9, &t)),
+            code(&file("mwtemplate", TEMPLATE_FILE_VERSION + 1, &t)),
             pair("format_version", "unsupported")
         );
         assert_eq!(code("{"), pair("file", "invalid"));
@@ -1086,7 +1089,7 @@ mod tests {
         v["format_version"] = "1".into();
         assert_eq!(code(v), pair("format", "invalid"));
         let mut v = ok;
-        v["format_version"] = 9.into();
+        v["format_version"] = (TEMPLATE_FILE_VERSION + 1).into();
         assert_eq!(code(v), pair("format_version", "unsupported"));
     }
 
@@ -1325,9 +1328,10 @@ mod tests {
         let mut t = base(DocumentKind::IntakeAct);
         t.blocks = vec![qr(20.0, "https://example.org".into(), String::new())];
         let mut value = serde_json::json!(TemplateFile::new(t.clone()));
-        assert_eq!(value["format_version"], 8);
+        assert_eq!(value["format_version"], 9);
         for icon in [
             "",
+            "none",
             "vk",
             "telegram",
             "max",

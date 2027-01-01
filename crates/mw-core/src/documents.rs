@@ -495,12 +495,14 @@ impl Core {
                 return Err(CoreError::Validation(errors));
             }
         }
-        let ((template, source), mut data) = self.prepared(actor, &req).await?;
+        let settings = self.settings();
+        let ((template, source), mut data) = self.prepared(actor, &req, &settings).await?;
         if let Some(terms) = req.terms_draft {
             terms.apply(&mut data);
         }
         let job = Job {
             template,
+            link_icons: link_icons(settings),
             options: req.options,
             logo: data.logo.take(),
             docs: vec![data],
@@ -572,10 +574,12 @@ impl Core {
         }
         check_options(&options)?;
         let (template, source) = self.template_for_print(kind).await?;
-        let mut docs = self.order_documents(actor, kind, &ids).await?;
+        let settings = self.settings();
+        let mut docs = self.order_documents(actor, kind, &ids, &settings).await?;
         docs.iter_mut().for_each(Self::format_fields);
         let job = Job {
             template,
+            link_icons: link_icons(settings),
             options,
             logo: self.firm_logo_png().await,
             docs,
@@ -606,10 +610,12 @@ impl Core {
                 "out_of_range",
             )]));
         }
+        let settings = self.settings();
         let ((template, source), docs, logo, options, pages) =
-            self.cell_stickers_prepared(actor, req).await?;
+            self.cell_stickers_prepared(actor, req, &settings).await?;
         let job = Job {
             template,
+            link_icons: link_icons(settings),
             options,
             logo,
             docs,
@@ -645,13 +651,16 @@ impl Core {
         actor: &Actor,
         req: CellStickerRequest,
     ) -> Result<mw_docs::Rendered, CoreError> {
-        let ((template, _), docs, _, options, _) = self.cell_stickers_prepared(actor, req).await?;
+        let settings = self.settings();
+        let ((template, _), docs, _, options, _) =
+            self.cell_stickers_prepared(actor, req, &settings).await?;
+        let icons = link_icons(settings);
         self.render_gate
             .run(move || {
                 let mut pages = Vec::with_capacity(docs.len());
                 let mut total = 0;
                 for data in &docs {
-                    let doc = mw_docs::render(&template, data, &options)?;
+                    let doc = mw_docs::render_with_link_icons(&template, data, &options, &icons)?;
                     total += doc.page_count();
                     if total > MAX_BATCH_PAGES {
                         return Err(DocsError::TooManyPages(total));
@@ -670,6 +679,7 @@ impl Core {
         &self,
         actor: &Actor,
         req: CellStickerRequest,
+        settings: &AppSettings,
     ) -> Result<
         (
             (Template, PrintSource),
@@ -684,10 +694,9 @@ impl Core {
         check_options(&req.options)?;
         let rack = crate::stock::racks::load(&self.db, req.rack_id).await?;
         let grid = crate::stock::racks::grid(&rack);
-        let settings = self.settings();
         let point = self.document_point(rack.service_point_id).await?;
         let today = self.now().date();
-        let mut base = own_values(&settings, point.as_ref(), today);
+        let mut base = own_values(settings, point.as_ref(), today);
         base.insert("cell.rack".to_owned(), rack.label.clone());
         let sticker = |code: String, shelf: String, number: String| {
             let mut values = base.clone();
@@ -753,11 +762,13 @@ impl Core {
         actor: &Actor,
         req: DocumentRequest,
     ) -> Result<mw_docs::Rendered, CoreError> {
-        let ((template, _), data) = self.prepared(actor, &req).await?;
+        let settings = self.settings();
+        let ((template, _), data) = self.prepared(actor, &req, &settings).await?;
+        let icons = link_icons(settings);
         let (options, kind) = (req.options, req.kind);
         self.render_gate
             .run(move || {
-                let doc = mw_docs::render(&template, &data, &options)?;
+                let doc = mw_docs::render_with_link_icons(&template, &data, &options, &icons)?;
                 if doc.page_count() > MAX_PAGES {
                     return Err(DocsError::TooManyPages(doc.page_count()));
                 }
@@ -772,10 +783,13 @@ impl Core {
         &self,
         actor: &Actor,
         req: &DocumentRequest,
+        settings: &AppSettings,
     ) -> Result<((Template, PrintSource), DocumentData), CoreError> {
         check_options(&req.options)?;
         let template = self.template_to_render(actor, req).await?;
-        let data = self.document_data(actor, req).await?;
+        let data = self
+            .document_data_with_settings(actor, req, settings)
+            .await?;
         Ok((template, data))
     }
 
@@ -889,13 +903,24 @@ impl Core {
         Ok((draft.clone(), PrintSource::Draft))
     }
 
-    /// Значения полей документа; знаки валют, которых нет в шрифте, в них — словами ([`doc_text`]).
-    pub(crate) async fn document_data(
+    #[cfg(test)]
+    async fn document_data(
         &self,
         actor: &Actor,
         req: &DocumentRequest,
     ) -> Result<DocumentData, CoreError> {
-        let mut data = self.field_values(actor, req).await?;
+        self.document_data_with_settings(actor, req, &self.settings())
+            .await
+    }
+
+    /// Значения полей документа; знаки валют, которых нет в шрифте, в них — словами ([`doc_text`]).
+    async fn document_data_with_settings(
+        &self,
+        actor: &Actor,
+        req: &DocumentRequest,
+        settings: &AppSettings,
+    ) -> Result<DocumentData, CoreError> {
+        let mut data = self.field_values(actor, req, settings).await?;
         Self::format_fields(&mut data);
         // Логотип фирмы — для блоков «Логотип» любого вида документа, в том числе образца и черновика;
         // битый файл печатается как отсутствующий логотип.
@@ -918,8 +943,8 @@ impl Core {
         _actor: &Actor,
         kind: DocumentKind,
         ids: &[i64],
+        settings: &AppSettings,
     ) -> Result<Vec<DocumentData>, CoreError> {
-        let settings = self.settings();
         let today = self.now().date();
         let issue = matches!(
             kind,
@@ -994,7 +1019,7 @@ impl Core {
                 sums.remove(&id).unwrap_or_default(),
                 client,
                 point,
-                &settings,
+                settings,
                 today,
             )?;
             data.values.insert("order.status_url".into(), status_url);
@@ -1007,22 +1032,22 @@ impl Core {
         &self,
         actor: &Actor,
         req: &DocumentRequest,
+        settings: &AppSettings,
     ) -> Result<DocumentData, CoreError> {
-        let settings = self.settings();
         let today = self.now().date();
         match req.kind {
             DocumentKind::Calibration => Ok(DocumentData::default()),
             // Наклейка ячейки печатается через `export_cell_stickers`; здесь — образец (превью шаблона).
-            DocumentKind::CellSticker => self.sample_values(req.kind, &settings).await,
+            DocumentKind::CellSticker => self.sample_values(req.kind, settings).await,
             // Бланк заполняют от руки: поля заказа и клиента остаются линиями, свои — из настроек.
             DocumentKind::BlankIntakeAct => {
                 let point = self
                     .document_point(settings.default_service_point_id)
                     .await?;
                 Ok(DocumentData {
-                    values: own_values(&settings, point.as_ref(), today),
+                    values: own_values(settings, point.as_ref(), today),
                     blank: true,
-                    ..with_terms_format(DocumentData::default(), &settings)
+                    ..with_terms_format(DocumentData::default(), settings)
                 })
             }
             DocumentKind::IntakeAct
@@ -1031,7 +1056,7 @@ impl Core {
             | DocumentKind::WarrantyIssueAct
             | DocumentKind::Sticker => match (req.order_id, req.sample) {
                 (Some(id), _) => self
-                    .order_documents(actor, req.kind, &[id])
+                    .order_documents(actor, req.kind, &[id], settings)
                     .await?
                     .pop()
                     .ok_or(CoreError::NotFound {
@@ -1039,7 +1064,7 @@ impl Core {
                         id,
                     }),
                 // Образец — на своих реквизитах: фирма и точка из настроек, где они заданы.
-                (None, true) => self.sample_values(req.kind, &settings).await,
+                (None, true) => self.sample_values(req.kind, settings).await,
                 (None, false) => Err(CoreError::Validation(vec![FieldError::required(
                     "order_id",
                 )])),
@@ -1093,6 +1118,16 @@ impl Core {
         };
         Ok(service_point::Entity::find_by_id(id).one(&self.db).await?)
     }
+}
+
+/// Значки из того же снимка настроек, что и адреса. Не передаём их как текстовые поля.
+fn link_icons(settings: AppSettings) -> BTreeMap<String, String> {
+    settings
+        .firm_links
+        .into_iter()
+        .filter(|link| link.enabled)
+        .filter_map(|link| Some((format!("{LINK_KEY_PREFIX}{}", link.id), link.qr_icon?)))
+        .collect()
 }
 
 /// Значения ссылок фирмы: `link.<id>` для каждой включённой ссылки (выключенных нет) и три старых
@@ -1720,6 +1755,7 @@ mod tests {
             name: "Google Карты".into(),
             url: "https://maps.google.com/?q=example".into(),
             enabled: true,
+            qr_icon: None,
         });
         list
     }
@@ -2394,6 +2430,7 @@ mod tests {
                         options: RenderOptions::default(),
                         pages: None,
                     },
+                    &core.settings(),
                 )
                 .await
                 .unwrap();

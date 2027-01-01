@@ -1646,6 +1646,7 @@ fn firm_link(id: &str, name: &str, url: &str, enabled: bool) -> mw_domain::links
         name: name.into(),
         url: url.into(),
         enabled,
+        qr_icon: None,
     }
 }
 
@@ -1785,6 +1786,57 @@ async fn renamed_link_keeps_printing() -> Result<(), CoreError> {
             "{}",
             t.label
         );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn firm_link_icon_follows_settings_without_rewriting_the_template() -> Result<(), CoreError> {
+    use mw_domain::document_template::BlockBody;
+    let link = "{ссылка.telegram}";
+    let block = |icon: &str| {
+        let mut block = link_qr(link);
+        if let BlockBody::Qr { qr_icon, .. } = &mut block.body {
+            *qr_icon = Some(icon.to_owned());
+        }
+        block
+    };
+    for t in cores().await {
+        let mut links = mw_domain::links::default_links();
+        let url = "https://t.me/example_service";
+        links[2].url = url.into();
+        t.core
+            .update_settings(&admin(), links_patch(links.clone()))
+            .await?;
+        let id = t.core.create_order(&admin(), sample_new_order()).await?.id;
+        let (plain, version) = saved_blocks_png(&t, id, vec![link_qr(link)], 0).await;
+        let marked = blocks_png(&t, id, vec![block("telegram")]).await;
+        assert!(plain != marked, "{}", t.label);
+        let kind = DocumentKind::IntakeAct;
+        let saved = || png_pages(&t, request(kind, Some(id)));
+        links[2].qr_icon = Some("telegram".into());
+        links[2].name = "Написать мастеру".into();
+        links.swap(0, 2);
+        t.core
+            .update_settings(&admin(), links_patch(links.clone()))
+            .await?;
+        assert!(saved().await? == marked, "{}: общий значок", t.label);
+        assert!(blocks_png(&t, id, vec![link_qr("{фирма.телеграм}")]).await == marked);
+        assert!(blocks_png(&t, id, vec![link_qr(url)]).await == plain);
+        assert!(blocks_png(&t, id, vec![block("none")]).await == plain);
+
+        links[0].qr_icon = Some("max".into());
+        t.core
+            .update_settings(&admin(), links_patch(links.clone()))
+            .await?;
+        assert!(saved().await? == blocks_png(&t, id, vec![block("max")]).await);
+        assert!(blocks_png(&t, id, vec![block("telegram")]).await == marked);
+        let current = t.core.get_document_template(&admin(), kind).await?;
+        assert_eq!(current.version, version);
+        assert_eq!(current.template.blocks, [link_qr(link)]);
+        links[0].enabled = false;
+        t.core.update_settings(&admin(), links_patch(links)).await?;
+        assert!(saved().await? == blocks_png(&t, id, vec![]).await);
     }
     Ok(())
 }

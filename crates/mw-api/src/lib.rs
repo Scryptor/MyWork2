@@ -104,6 +104,7 @@ HTTP API учёта сервисного центра MyWork 3.
 Для просмотра и принятия нужно право `orders_edit`, для переноса дополнительно `orders_delete`.
 Для чтения прайса (`POST /stock/load/read`) передавайте байты без имени файла, \
 `Content-Type: application/octet-stream`, до 8 МиБ. Обычный JSON ограничен 1 МиБ, \
+для настроек со значками ссылок (`PATCH /settings`) разрешено до 2 МиБ, \
 для проверки всего списка (`POST /stock/load/preview`) разрешено до 16 МиБ JSON. \
 Запись (`POST /stock/load/apply`) принимает до 500 строк и 1 МиБ за запрос.
 

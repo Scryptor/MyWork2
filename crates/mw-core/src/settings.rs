@@ -858,6 +858,16 @@ impl Core {
         // В журнал попадают названия изменённых договоров, без самого текста.
         changes.remove("intake_terms");
         changes.remove("issue_terms");
+        // Исходный рисунок хранится только в настройках, без копий в журнале.
+        if let Some(links) = changes.get_mut("firm_links").and_then(Value::as_array_mut) {
+            for link in links {
+                if let Some(icon) = link.get_mut("qr_icon")
+                    && icon.as_str().is_some_and(|s| s.starts_with("png:"))
+                {
+                    *icon = json!("Свой значок");
+                }
+            }
+        }
         let rates_changed = changes.contains_key("master_percent");
         write_audit(
             &tx,
