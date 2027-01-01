@@ -27,7 +27,8 @@ pub use comments::{NewOrderComment, OrderComment};
 pub(crate) use devices::touch_clients;
 pub use devices::{
     DeviceAction, DeviceChange, DeviceFilter, DeviceHistory, DeviceReference, DeviceSelection,
-    DeviceSummary, DeviceVisit, DeviceVisitDetails, DeviceWarranty, WarrantyDecision,
+    DeviceSerialMatch, DeviceSummary, DeviceVisit, DeviceVisitDetails, DeviceWarranty,
+    WarrantyDecision,
 };
 pub use handoffs::{HandoffActor, HandoffKind, HandoffPerson, HandoffStamp};
 pub use history::OrderWarrantyCase;

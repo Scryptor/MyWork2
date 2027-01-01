@@ -7,11 +7,12 @@ import type { DeviceSummary } from '$api/DeviceSummary';
 import * as devices from '#lib/api/devices.js';
 import { ApiError } from '#lib/api/client.js';
 import { device } from '#lib/app/fixtures.test-helper.js';
-import ClientDevicesDialog from './ClientDevicesDialog.svelte';
+import ClientDevices from './ClientDevices.svelte';
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => {
 	vi.useRealTimers();
+	vi.unstubAllGlobals();
 	vi.restoreAllMocks();
 });
 
@@ -29,6 +30,7 @@ function history(d: DeviceSummary): DeviceHistory {
 	return {
 		device: d,
 		note: '',
+		serial_matches: [],
 		visits: [
 			{
 				order_id: d.anchor_id,
@@ -60,7 +62,7 @@ function show(canPick = true) {
 	const onopen = vi.fn();
 	const onclose = vi.fn();
 	const rendered = render(
-		ClientDevicesDialog,
+		ClientDevices,
 		{
 			clientId: 7,
 			onpick: canPick ? onpick : undefined,
@@ -105,6 +107,35 @@ it('добавляет страницу из 253 устройств и запр�
 	await fireEvent.click(screen.getByRole('button', again));
 	expect(onpick).toHaveBeenCalledWith(card(233));
 	expect(onclose).toHaveBeenCalledOnce();
+});
+
+it('открывает заказ с совпадающим номером отдельно от подтверждённых приёмов', async () => {
+	const data = history(card(12));
+	data.serial_matches = [
+		{
+			device_id: 'd2',
+			order_id: 10,
+			version: 1,
+			received_at: data.device.received_at,
+			device_type: 'Ноутбук',
+			brand: 'Альфа',
+			model: 'Про',
+			serial: data.device.serial,
+			malfunction: 'Гаснет экран',
+			work_done: ''
+		}
+	];
+	vi.spyOn(devices, 'listDevices').mockResolvedValue(page([data.device]));
+	vi.spyOn(devices, 'deviceHistory').mockResolvedValue(data);
+	const { onopen, onclose, onpick } = show();
+	await vi.advanceTimersByTimeAsync(0);
+	const matches = within(screen.getByRole('region', { name: /Совпадения по номеру/ }));
+	expect(matches.getByText('Гаснет экран')).toBeVisible();
+	expect(matches.queryByRole('button', { name: /Сверить/ })).toBeNull();
+	await fireEvent.click(matches.getByRole('button', { name: '№ 10' }));
+	expect(onopen).toHaveBeenCalledWith(10);
+	expect(onclose).toHaveBeenCalledOnce();
+	expect(onpick).not.toHaveBeenCalled();
 });
 
 it('при смене строки отменяет старую историю и не предлагает чужой заказ даже при повторе', async () => {
@@ -215,12 +246,20 @@ it('оставляет номера подтверждённых своих за
 	expect(screen.getByText(/По заказу № 7/)).toBeVisible();
 });
 
-it.each(['перенос', 'другой клиент'])(
+it.each(['перенос', 'другой клиент', 'новый приём', 'исправление номера'])(
 	'не разрешает повтор при изменении привязки — %s',
 	async (reason) => {
 		vi.spyOn(devices, 'listDevices').mockResolvedValue(page([card(8)]));
 		const changed = history(card(reason === 'перенос' ? 22 : 8));
-		if (reason !== 'перенос') changed.visits[0]!.other_client = true;
+		if (reason === 'другой клиент') changed.visits[0]!.other_client = true;
+		if (reason === 'новый приём') {
+			changed.device.anchor_id = 10;
+			changed.visits.unshift(history(card(10)).visits[0]!);
+		}
+		if (reason === 'исправление номера') {
+			changed.device.version++;
+			changed.device.serial = 'SN-54321';
+		}
 		vi.spyOn(devices, 'deviceHistory')
 			.mockResolvedValueOnce(changed)
 			.mockResolvedValue(history(card(8)));
@@ -239,6 +278,41 @@ it.each(['перенос', 'другой клиент'])(
 		expect(onpick).not.toHaveBeenCalled();
 	}
 );
+
+it('прокрутка запрашивает следующую страницу один раз и отменяет её при поиске', async () => {
+	let intersect = () => {};
+	vi.stubGlobal(
+		'IntersectionObserver',
+		class {
+			constructor(private callback: (entries: { isIntersecting: boolean }[]) => void) {}
+			observe() {
+				intersect = () => this.callback([{ isIntersecting: true }]);
+			}
+			disconnect() {}
+		}
+	);
+	const pending = Promise.withResolvers<DevicePage>();
+	const read = vi
+		.spyOn(devices, 'listDevices')
+		.mockResolvedValueOnce(page([card(30)], 2))
+		.mockReturnValueOnce(pending.promise)
+		.mockResolvedValue(page([card(27)]));
+	vi.spyOn(devices, 'deviceHistory').mockImplementation(async (id) => history(card(id)));
+	show();
+	await vi.advanceTimersByTimeAsync(0);
+	intersect();
+	intersect();
+	await vi.advanceTimersByTimeAsync(0);
+	expect(read).toHaveBeenCalledTimes(2);
+	expect(read.mock.calls[1]![0]).toMatchObject({ offset: 1, client_id: 7 });
+	await editQuery('00027');
+	expect(read.mock.calls[1]![1]!.aborted).toBe(true);
+	await vi.advanceTimersByTimeAsync(250);
+	pending.resolve(page([card(29)], 2));
+	await vi.advanceTimersByTimeAsync(0);
+	expect(screen.getByText('Поломка 27')).toBeVisible();
+	expect(screen.queryByText('Аппарат 29')).toBeNull();
+});
 
 it('не смешивает быстрые запросы и поздние ответы, пустой поиск скрывает повтор', async () => {
 	const pending = Promise.withResolvers<DevicePage>();

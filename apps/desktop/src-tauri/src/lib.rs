@@ -6,6 +6,8 @@
 //! (`mw_server::lock`), закрытие окна останавливает сервер штатно.
 
 mod admin;
+#[cfg(any(windows, test))]
+mod context_menu;
 mod excel;
 mod files;
 mod geometry;
@@ -359,6 +361,15 @@ fn open(
             _ => true,
         })
         .build()?;
+    #[cfg(windows)]
+    if let Err(error) = window.with_webview(|view| {
+        if let Err(error) = context_menu::install(&view.controller()) {
+            // Старый WebView2 может не поддерживать настройку меню. Окно должно открыться.
+            tracing::warn!("не удалось настроить меню полей WebView2: {}", error.code());
+        }
+    }) {
+        tracing::warn!("не удалось подключиться к меню WebView2: {error}");
+    }
     geometry::restore_and_track(&window, data_dir)?;
     vps::show_archive_warning(app, data_dir);
     Ok(())

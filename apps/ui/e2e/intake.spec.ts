@@ -124,7 +124,7 @@ test.beforeEach(async ({ page }) => {
 	await openOrders(page);
 });
 
-test('рамка обязательного поля меняет только границу и уступает фокусу и ошибке', async ({
+test('подсветка обязательного поля остаётся при фокусе и исчезает после ввода или при ошибке', async ({
 	page
 }) => {
 	await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'light' });
@@ -138,26 +138,39 @@ test('рамка обязательного поля меняет только �
 	const phone = box(/^Телефон$/);
 	const name = box(/^ФИО$/);
 	const type = box(/^Тип устройства/);
+	const fault = sheetOf(page)
+		.locator('.mw-box')
+		.filter({ has: page.getByRole('textbox', { name: /^Неисправность/ }) });
 	const optional = box(/^Откуда узнали$/);
 	const normal = await optional.evaluate((el) => getComputedStyle(el).borderTopColor);
+	const surface = await optional.evaluate((el) => getComputedStyle(el).backgroundColor);
+	const tint = await name.evaluate((el) => getComputedStyle(el).backgroundColor);
+	expect(tint).not.toBe(surface);
+	for (const field of [phone, type, fault]) await expect(field).toHaveCSS('background-color', tint);
 	const hint = await name.evaluate((el) => getComputedStyle(el).borderTopColor);
 	expect(hint).not.toBe(normal);
 	await expect(type).toHaveCSS('border-top-color', hint);
 	await expect(phone).toHaveCSS('outline-style', 'solid');
 	await expect(phone).toHaveCSS('border-top-color', normal);
 	await expect(nameOf(page)).not.toHaveAttribute('aria-invalid');
-	const surface = () =>
+	const dimensions = () =>
 		name.evaluate((el) => {
 			const s = getComputedStyle(el);
-			return [s.backgroundColor, s.width, s.height, s.borderTopWidth];
+			return [s.width, s.height, s.borderTopWidth];
 		});
-	const before = await surface();
+	const before = await dimensions();
 	await nameOf(page).focus();
+	await expect(name).toHaveCSS('background-color', tint);
 	await expect(phone).toHaveCSS('border-top-color', hint);
 	await nameOf(page).fill('Анна');
+	await expect(name).toHaveCSS('background-color', surface);
+	await expect(phone).toHaveCSS('background-color', surface);
 	await phoneOf(page).focus();
 	await expect(name).toHaveCSS('border-top-color', normal);
-	expect(await surface()).toEqual(before);
+	expect(await dimensions()).toEqual(before);
+	await nameOf(page).clear();
+	await expect(phone).toHaveCSS('background-color', tint);
+	await nameOf(page).fill('Анна');
 	await acceptOrderOf(page).click();
 	await expect(typeOf(page)).toHaveAttribute('aria-invalid', 'true');
 	await expect(type).toHaveCSS('outline-style', 'solid');
@@ -169,6 +182,7 @@ test('рамка обязательного поля меняет только �
 	expect(danger).not.toBe('');
 	expect(danger).not.toBe(hint);
 	await expect(type).toHaveCSS('border-top-color', danger);
+	await expect(type).toHaveCSS('background-color', surface);
 	await type.hover();
 	await expect(type).toHaveCSS('border-top-color', danger);
 	await expect(sheetOf(page).getByText('Укажите тип устройства')).toBeVisible();

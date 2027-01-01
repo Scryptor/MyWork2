@@ -20,6 +20,7 @@
 	import Textarea from '#lib/ui/Textarea.svelte';
 	import TextInput from '#lib/ui/TextInput.svelte';
 	import DeviceList from './DeviceList.svelte';
+	import DeviceMatches from './DeviceMatches.svelte';
 	import DeviceVisits from './DeviceVisits.svelte';
 	import { deviceSerial, deviceWindow, type HistorySource } from './history.svelte.js';
 
@@ -29,6 +30,7 @@
 	const t = ru.devices;
 	let history = $state.raw<DeviceHistory | null>(null);
 	let target = $state.raw<DeviceHistory | null>(null);
+	let fromMatch = $state(false);
 	let error = $state('');
 	let busy = $state(false);
 	let writing = $state(false);
@@ -39,6 +41,9 @@
 	let mode = $state<Mode>('view');
 	const editable = $derived(!!source.editor && app.can('orders_edit'));
 	const anchor = $derived(history?.visits.find((v) => v.order_id === source.id));
+	const canCompare = $derived(
+		editable && !!source.clientId && anchor?.other_client === false && app.can('clients_merge')
+	);
 	const canSplit = $derived(
 		!anchor?.related_order_id && !history?.visits.some((v) => v.related_order_id === source.id)
 	);
@@ -70,24 +75,30 @@
 	}
 	function reset(keepNote = false) {
 		target = null;
+		fromMatch = false;
 		query = '';
 		error = '';
 		if (!keepNote) mode = 'view';
 	}
-	async function preview(d: DeviceSummary) {
+	async function preview(orderId: number, deviceId: string, version?: number) {
 		busy = true;
 		error = '';
 		try {
 			const h = await deviceHistory(
-				d.anchor_id,
+				orderId,
 				{ client_id: source.clientId ?? 0 },
 				controller.signal
 			);
-			if (h.device.id !== d.id) {
-				error = 'Состав устройства изменился. Обновите список';
+			if (
+				h.device.id !== deviceId ||
+				(version !== undefined &&
+					!h.visits.some((v) => v.order_id === orderId && !v.other_client && v.version === version))
+			) {
+				error = t.changed;
 				return;
 			}
 			target = h;
+			fromMatch = version !== undefined;
 			mode = 'preview';
 		} catch (e) {
 			error = errorReason(e);
@@ -180,7 +191,11 @@
 			<div class="summary">
 				<strong>{deviceOf(d) || ru.intake.device}</strong>
 				<span
-					>{[d.color, deviceSerial(d) || t.noSerial, t.visits(d.visit_count)]
+					>{[
+						d.color,
+						deviceSerial(d) || t.noSerial,
+						history.serial_matches?.length ? t.linkedOrders(d.visit_count) : t.visits(d.visit_count)
+					]
 						.filter(Boolean)
 						.join(' · ')}</span
 				>
@@ -221,6 +236,14 @@
 					current={source.editor ? source.id : undefined}
 					onopen={openOrder}
 				/>
+				<DeviceMatches
+					matches={history.serial_matches}
+					onopen={openOrder}
+					oncompare={canCompare
+						? (row) => void preview(row.order_id, row.device_id, row.version)
+						: undefined}
+					{busy}
+				/>
 			{:else}
 				<strong>Исходная карточка · заказы</strong>
 				<DeviceVisits visits={history.visits} current={source.id} />
@@ -249,7 +272,7 @@
 							exclude={d.id}
 							showEmpty
 							locked={busy}
-							onopen={(device) => void preview(device)}
+							onopen={(device) => void preview(device.anchor_id, device.id)}
 						/>
 					{/if}
 				{:else if mode === 'detach'}
@@ -278,7 +301,7 @@
 								>Для объединения обратитесь к сотруднику с правом объединять клиентов.</Callout
 							>{/if}
 						<div class="line">
-							{#if canSplit}<Button disabled={busy} onclick={() => (mode = 'move')}
+							{#if canSplit && !fromMatch}<Button disabled={busy} onclick={() => (mode = 'move')}
 									>Перенести заказ № {source.id}</Button
 								>{/if}
 							{#if app.can('clients_merge')}<Button disabled={busy} onclick={() => (mode = 'merge')}
@@ -306,7 +329,7 @@
 				<Button
 					disabled={busy}
 					onclick={() => {
-						if (mode === 'preview') {
+						if (mode === 'preview' && !fromMatch) {
 							mode = 'choose';
 							target = null;
 						} else reset();

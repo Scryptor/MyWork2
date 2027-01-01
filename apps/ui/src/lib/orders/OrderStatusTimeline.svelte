@@ -206,22 +206,27 @@
 					{/if}
 					{#if canChange && item.canToggle}
 						{#if item.hidden}
-							<IconButton
+							<Button
+								size="sm"
+								variant="ghost"
 								icon={RotateCcw}
-								label={ru.card.restoreStatus(name(item))}
+								aria-label={ru.card.restoreStatus(name(item))}
 								disabled={busy || !!active}
 								onclick={() => void changeVisibility(item, editor.foreignRevision)}
-							/>
+								>{ru.card.restoreTransition}</Button
+							>
 						{:else}
-							<IconButton
+							<Button
+								size="sm"
+								variant="ghost"
 								icon={EyeOff}
-								label={ru.card.hideStatus(name(item))}
+								aria-label={ru.card.hideStatus(name(item))}
 								disabled={busy || !!active}
 								onclick={() => {
 									visibilityError = '';
 									pending = { item, revision: editor.foreignRevision };
-								}}
-							/>
+								}}>{ru.card.hideTransition}</Button
+							>
 						{/if}
 					{/if}
 				</div>
@@ -377,7 +382,8 @@
 		flex-wrap: wrap;
 	}
 	.description {
-		flex: 1 1 calc(2 * var(--space-12));
+		/* Оставляем место для названия статуса, время и действия переносятся вместе. */
+		flex: 1 1 10rem;
 		min-width: 0;
 		font-weight: 500;
 		overflow-wrap: anywhere;

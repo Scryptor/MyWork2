@@ -7,7 +7,8 @@ pub(crate) use change::touch_clients;
 pub use change::{DeviceAction, DeviceChange};
 pub(super) use change::{touch, touch_many, touch_status};
 pub use read::{
-    DeviceFilter, DeviceHistory, DeviceSummary, DeviceVisit, DeviceVisitDetails, DeviceWarranty,
+    DeviceFilter, DeviceHistory, DeviceSerialMatch, DeviceSummary, DeviceVisit, DeviceVisitDetails,
+    DeviceWarranty,
 };
 
 use crate::CoreError;

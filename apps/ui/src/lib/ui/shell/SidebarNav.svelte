@@ -4,6 +4,7 @@
 	import X from '@lucide/svelte/icons/x';
 	import type { Snippet } from 'svelte';
 	import { ru } from '#lib/i18n/ru.js';
+	import { isTauri } from '#lib/platform/tauri.js';
 	import HelpHint from '../HelpHint.svelte';
 	import IconButton from '../IconButton.svelte';
 	import Tooltip from '../Tooltip.svelte';
@@ -28,6 +29,9 @@
 	let hovered = $state(false);
 	let keyboardFocus = $state(false);
 	const collapsed = $derived(floating && !hovered && !keyboardFocus);
+	function linkMenu(event: MouseEvent) {
+		if (isTauri()) event.preventDefault();
+	}
 </script>
 
 <!-- Касание имитирует :hover до клика, а обычный клик может оставить фокус на кнопке. -->
@@ -78,6 +82,7 @@
 								class="item"
 								class:current={item.id === active}
 								href={item.href ?? '#'}
+								oncontextmenu={linkMenu}
 								aria-label={name}
 								aria-current={item.id === active ? 'page' : undefined}
 								onclick={() => onnavigate?.(item.id)}>{@render body()}</a
@@ -90,6 +95,7 @@
 							class="item"
 							class:current={item.id === active}
 							href={item.href ?? '#'}
+							oncontextmenu={linkMenu}
 							aria-label={floating ? name : undefined}
 							aria-current={item.id === active ? 'page' : undefined}
 							onclick={() => onnavigate?.(item.id)}>{@render body()}</a

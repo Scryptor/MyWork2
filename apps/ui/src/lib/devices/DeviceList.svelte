@@ -8,7 +8,7 @@
 	import Section from '#lib/ui/Section.svelte';
 	import History from '@lucide/svelte/icons/history';
 	import { devicePages, deviceSerial } from './history.svelte.js';
-	import ClientDevicesDialog from './ClientDevicesDialog.svelte';
+	import ClientDevices from './ClientDevices.svelte';
 
 	let {
 		title,
@@ -138,7 +138,7 @@
 {/if}
 
 {#if browsing && browsing === clientId && onopenorder}
-	<ClientDevicesDialog
+	<ClientDevices
 		{clientId}
 		{locked}
 		{onpick}

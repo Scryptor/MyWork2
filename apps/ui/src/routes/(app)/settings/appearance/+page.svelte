@@ -1,5 +1,10 @@
 <!-- «Внешний вид» (spec 6.8): kept on this computer only; every field applies at once. -->
 <script lang="ts">
+	import ChevronUp from '@lucide/svelte/icons/chevron-up';
+	import ChevronDown from '@lucide/svelte/icons/chevron-down';
+	import PanelLeft from '@lucide/svelte/icons/panel-left';
+	import { app } from '#lib/app/context.svelte.js';
+	import { sectionOrder } from '#lib/app/section-order.svelte.js';
 	import { DEFAULT_PREFS, display, prefs } from '#lib/design/prefs.svelte.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import { scaleLabel } from '#lib/settings/size.js';
@@ -7,11 +12,14 @@
 	import Card from '#lib/ui/Card.svelte';
 	import SegmentedControl from '#lib/ui/SegmentedControl.svelte';
 	import HelpHint from '#lib/ui/HelpHint.svelte';
+	import IconButton from '#lib/ui/IconButton.svelte';
+	import Section from '#lib/ui/Section.svelte';
 	import Select from '#lib/ui/Select.svelte';
 	import { REQUIRED_BORDERS, UI_SCALES } from '#lib/design/display.js';
 	import '#lib/ui/field.css';
 
 	const t = ru.settings;
+	const sections = $derived(sectionOrder.items(app));
 	const THEMES = (['system', 'light', 'dark'] as const).map((value) => ({
 		value,
 		label: ru.app.themes[value]
@@ -103,7 +111,62 @@
 	</div>
 </Card>
 
+{#if !display.phone && sections.length > 1}
+	<Card>
+		<Section title={t.sectionOrder} icon={PanelLeft} region>
+			{#snippet actions()}
+				<Button
+					size="sm"
+					variant="ghost"
+					disabled={sectionOrder.isDefault}
+					onclick={sectionOrder.reset}>{t.resetOrder}</Button
+				>
+			{/snippet}
+			<ol class="sections">
+				{#each sections as section, i (section.id)}
+					{@const Icon = section.icon}
+					<li>
+						<Icon size={16} aria-hidden="true" />
+						<span>{section.label}</span>
+						<IconButton
+							icon={ChevronUp}
+							label={t.sectionUp(section.label)}
+							disabled={i === 0}
+							onclick={() => sectionOrder.move(sections, i, -1)}
+						/>
+						<IconButton
+							icon={ChevronDown}
+							label={t.sectionDown(section.label)}
+							disabled={i === sections.length - 1}
+							onclick={() => sectionOrder.move(sections, i, 1)}
+						/>
+					</li>
+				{/each}
+			</ol>
+		</Section>
+	</Card>
+{/if}
+
 <style>
+	.sections {
+		padding: 0;
+		margin: 0;
+		list-style: none;
+	}
+	.sections li {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		padding-block: var(--space-1);
+		color: var(--text-2);
+	}
+	.sections li + li {
+		border-top: 1px solid var(--border);
+	}
+	.sections span {
+		flex: 1;
+		color: var(--text);
+	}
 	.title {
 		margin: 0;
 		font-size: var(--text-xl);
@@ -136,7 +199,7 @@
 		width: auto;
 		height: auto;
 		min-height: var(--control-md);
-		color: var(--text-3);
+		color: var(--required-hue);
 		pointer-events: none;
 	}
 	.head {

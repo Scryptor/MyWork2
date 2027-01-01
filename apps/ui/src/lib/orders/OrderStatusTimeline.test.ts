@@ -114,6 +114,7 @@ it('после отмены ничего не пишет, после подтв�
 	expect(dialog.getByText(/на всех рабочих местах/)).toBeVisible();
 	await userEvent.click(dialog.getByRole('button', { name: 'Отмена' }));
 	expect(update).not.toHaveBeenCalled();
+	expect(button(hide)).toHaveTextContent('Скрыть');
 	await userEvent.click(button(hide));
 	await userEvent.click(button('Скрыть из истории'));
 	expect(update).toHaveBeenCalledExactlyOnceWith(7, 1, {
@@ -130,6 +131,7 @@ it('показывает скрытую строку за пределами с�
 	expect(screen.queryByText(/Диагностика/)).toBeNull();
 	await userEvent.click(button(/^Показать скрытые/));
 	expect(screen.getByText('19:50')).toBeVisible();
+	expect(button(restore)).toHaveTextContent('Восстановить');
 	await userEvent.click(button(restore));
 	expect(update).toHaveBeenCalledExactlyOnceWith(7, 1, {
 		status_visibility: { audit_id: 5, hidden: false }

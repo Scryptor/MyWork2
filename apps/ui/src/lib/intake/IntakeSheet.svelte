@@ -1168,6 +1168,7 @@
 						<Combobox
 							id={FIELDS.deviceType}
 							label={t.deviceType}
+							placeholder={errors.deviceType ? undefined : t.deviceTypeRequired}
 							required
 							missing={missing.includes('deviceType')}
 							items={typeItems}
@@ -1179,6 +1180,7 @@
 						<Combobox
 							id={FIELDS.brand}
 							label={t.brand}
+							placeholder={strict && !errors.brand ? t.brandRequired : undefined}
 							required={strict}
 							missing={missing.includes('brand')}
 							items={brandItems}
@@ -1190,6 +1192,7 @@
 						<Combobox
 							id={FIELDS.model}
 							label={t.model}
+							placeholder={strict && !errors.model ? t.modelRequired : undefined}
 							required={strict}
 							missing={missing.includes('model')}
 							items={modelItems}
@@ -1296,6 +1299,7 @@
 						<Textarea
 							id={FIELDS.malfunction}
 							label={t.malfunction}
+							placeholder={t.malfunctionHint}
 							focusShortcut={workspaceKeys.value.malfunction}
 							required
 							missing={missing.includes('malfunction')}

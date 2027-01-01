@@ -223,13 +223,20 @@
 
 :root {
 	--required-hue: var(--st-amber-fg);
+	--required-fill: var(--st-amber-bg);
 	--required-border: var(--border-strong);
 }
 :root[data-required-border='blue'] {
 	--required-hue: var(--st-blue-fg);
+	--required-fill: var(--st-blue-bg);
 }
 :root[data-required-border='violet'] {
 	--required-hue: var(--st-violet-fg);
+	--required-fill: var(--st-violet-bg);
+}
+:root[data-required-border='off'] {
+	--required-fill: var(--surface);
+	--required-hue: var(--text-3);
 }
 @supports (color: color-mix(in srgb, currentColor, transparent)) {
 	:root:not([data-required-border='off']) {

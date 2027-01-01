@@ -152,7 +152,7 @@ it('недописанный международный номер сохран�
 });
 
 it.each([true, false])(
-	'рамки при открытии и вводе следуют сводке, обязательность бренда и модели — %s',
+	'подсветка и подсказки следуют сводке, обязательность бренда и модели — %s',
 	async (strict) => {
 		await openIntake(true, false, true, undefined, {}, { strict });
 		const type = screen.getByRole('combobox', { name: /^Тип устройства/ });
@@ -160,6 +160,17 @@ it.each([true, false])(
 		const model = screen.getByRole('combobox', { name: /^Модель/ });
 		const fault = screen.getByRole('textbox', { name: /^Неисправность/ });
 		const name = screen.getByRole('combobox', { name: 'ФИО' });
+		expect(fault).toHaveAttribute('placeholder', 'Что случилось с устройством?');
+		expect(fault).toHaveValue('');
+		expect(type).toHaveAttribute('placeholder', 'Укажите тип устройства');
+		for (const [field, hint] of [
+			[brand, 'Укажите бренд'],
+			[model, 'Укажите модель']
+		] as const) {
+			if (strict) expect(field).toHaveAttribute('placeholder', hint);
+			else expect(field).not.toHaveAttribute('placeholder', hint);
+			expect(field).toHaveValue('');
+		}
 		for (const input of [name, type, fault, brand, model, serialInput()]) {
 			const required =
 				[name, type, fault].includes(input) || (strict && [brand, model].includes(input));
@@ -172,9 +183,16 @@ it.each([true, false])(
 		}
 		await fireEvent.input(fault, { target: { value: '  ' } });
 		expect(fault.closest('.mw-box')).toHaveClass('missing');
+		for (const field of [type, brand, model])
+			await fireEvent.input(field, { target: { value: '' } });
 		await fireEvent.click(screen.getByRole('button', { name: /^Принять/ }));
 		expect(fault).toHaveAttribute('aria-invalid', 'true');
 		expect(screen.getByText('Опишите неисправность')).toBeVisible();
+		// После проверки требование уже написано под полем.
+		for (const field of strict ? [type, brand, model] : [type]) {
+			expect(field).toHaveAttribute('aria-invalid', 'true');
+			expect(field).not.toHaveAttribute('placeholder');
+		}
 	}
 );
 
@@ -182,6 +200,7 @@ function sourceHistory(other_client: boolean): DeviceHistory {
 	return {
 		device: device(),
 		note: '',
+		serial_matches: [],
 		visits: [
 			{
 				order_id: 16,

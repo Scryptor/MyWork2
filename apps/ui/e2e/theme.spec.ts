@@ -1,20 +1,59 @@
 import { expect, test } from '@playwright/test';
 
-test('цвет рамки при приёме применяется в тёмной теме, отключается и сбрасывается отдельно', async ({
+test('порядок боковой панели сохраняется на рабочем месте и сбрасывается независимо от темы', async ({
+	page
+}) => {
+	await page.goto('/settings/appearance');
+	const sidebar = page.getByRole('navigation', { name: 'Разделы', exact: true });
+	const first = sidebar.getByRole('link').first();
+	await expect(first).toHaveAccessibleName(/^Заказы/);
+	await page.getByRole('radio', { name: 'Тёмная' }).check();
+	const up = page.getByRole('button', { name: 'Переместить «Клиенты» выше' });
+	await expect(up).toBeVisible();
+	await up.focus();
+	await page.keyboard.press('Enter');
+	await expect(first).toHaveAccessibleName(/^Клиенты/);
+	await expect(up).toBeDisabled();
+	await page.reload();
+	await expect(first).toHaveAccessibleName(/^Клиенты/);
+	await page.getByRole('button', { name: 'Сбросить порядок' }).click();
+	await expect(first).toHaveAccessibleName(/^Заказы/);
+	await expect(page.getByRole('radio', { name: 'Тёмная' })).toBeChecked();
+	await page.reload();
+	await expect(first).toHaveAccessibleName(/^Заказы/);
+});
+
+test('цвет подсветки при приёме меняется в обеих темах, отключается и сбрасывается отдельно', async ({
 	page
 }) => {
 	await page.emulateMedia({ reducedMotion: 'reduce' });
 	await page.goto('/settings/appearance');
-	await page.getByRole('radio', { name: 'Тёмная' }).check();
+	await page.getByRole('radio', { name: 'Светлая' }).check();
 	await page.getByRole('radio', { name: 'Компактная' }).check();
-	const group = page.getByRole('radiogroup', { name: 'Рамка обязательных полей при приёме' });
+	const group = page.getByRole('radiogroup', { name: 'Подсветка обязательных полей при приёме' });
 	const preview = page.getByText('Пример пустого поля', { exact: true });
 	await expect(group.getByRole('radio', { name: 'Янтарная' })).toBeChecked();
-	const amber = await preview.evaluate((el) => getComputedStyle(el).borderTopColor);
+	const background = () => preview.evaluate((el) => getComputedStyle(el).backgroundColor);
+	const amberLight = await background();
+	await group.getByRole('radio', { name: 'Сиреневая' }).check();
+	await expect(preview).not.toHaveCSS('background-color', amberLight);
+	await group.getByRole('radio', { name: 'Без подсветки' }).check();
+	await expect(preview).not.toHaveCSS('background-color', amberLight);
+	await page.getByRole('button', { name: 'Сбросить цвет' }).click();
+	await expect(preview).toHaveCSS('background-color', amberLight);
+	await page.getByRole('radio', { name: 'Тёмная' }).check();
+	const amber = await preview.evaluate(async (el) => {
+		await Promise.all(el.getAnimations().map((animation) => animation.finished));
+		return getComputedStyle(el).borderTopColor;
+	});
+	const amberDark = await background();
 	await group.getByRole('radio', { name: 'Синяя' }).check();
+	await expect(preview).not.toHaveCSS('background-color', amberDark);
 	await expect(preview).not.toHaveCSS('border-top-color', amber);
+	const blueDark = await background();
 	await page.reload();
 	await expect(group.getByRole('radio', { name: 'Синяя' })).toBeChecked();
+	await expect(preview).toHaveCSS('background-color', blueDark);
 	const blue = await preview.evaluate((el) => getComputedStyle(el).borderTopColor);
 	const intake = async () => {
 		await page.goto('/orders');
@@ -27,16 +66,21 @@ test('цвет рамки при приёме применяется в тёмн
 			});
 		const optional = box(/^Откуда узнали$/);
 		const normal = await optional.evaluate((el) => getComputedStyle(el).borderTopColor);
-		return { name: box(/^ФИО$/), normal };
+		const surface = await optional.evaluate((el) => getComputedStyle(el).backgroundColor);
+		return { name: box(/^ФИО$/), normal, surface };
 	};
 	const active = await intake();
 	await expect(active.name).toHaveCSS('border-top-color', blue);
+	await expect(active.name).toHaveCSS('background-color', blueDark);
+	expect(blueDark).not.toBe(active.surface);
 	expect(blue).not.toBe(active.normal);
 	await page.goto('/settings/appearance');
 	await group.getByRole('radio', { name: 'Без подсветки' }).check();
 	await expect(preview).toHaveCSS('border-top-color', active.normal);
+	await expect(preview).toHaveCSS('background-color', active.surface);
 	const off = await intake();
 	await expect(off.name).toHaveCSS('border-top-color', off.normal);
+	await expect(off.name).toHaveCSS('background-color', off.surface);
 	await off.name.hover();
 	await expect(off.name).not.toHaveCSS('border-top-color', off.normal);
 	await off.name.getByRole('combobox').focus();
@@ -44,6 +88,7 @@ test('цвет рамки при приёме применяется в тёмн
 	await page.goto('/settings/appearance');
 	await page.getByRole('button', { name: 'Сбросить цвет' }).click();
 	await expect(preview).toHaveCSS('border-top-color', amber);
+	await expect(preview).toHaveCSS('background-color', amberDark);
 	await expect(page.getByRole('radio', { name: 'Тёмная' })).toBeChecked();
 	await expect(page.getByRole('radio', { name: 'Компактная' })).toBeChecked();
 });

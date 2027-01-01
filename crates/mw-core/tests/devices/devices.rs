@@ -149,16 +149,135 @@ async fn imported_orders_receive_independent_devices() -> Result<(), CoreError> 
     for t in cores().await {
         let c = &t.core;
         let a = &admin();
-        let bundle = sample_bundle();
+        let mut bundle = sample_bundle();
+        for order in &mut bundle.orders {
+            order.client_id = 7;
+            order.serial = if order.id == 10 {
+                "тр-000123"
+            } else {
+                "ТР-000123"
+            }
+            .into();
+        }
+        bundle.orders[0].work_done = "Заменён дисплей".into();
+        bundle.orders[0].internal_comment = "Только для внутреннего журнала".into();
         c.import_bundle(a, bundle, ImportMode::IntoEmpty).await?;
-        let before = c.get_order(a, 5).await?.device.unwrap().device_id;
-        let after = c.get_order(a, 10).await?.device.unwrap().device_id;
-        assert_ne!(before, after);
+        let before = c.get_order(a, 5).await?;
+        let after = c.get_order(a, 10).await?;
+        let history = c.device_history(a, 10).await?;
+        assert_ne!(before.device.as_ref().unwrap().device_id, history.device.id);
+        assert_eq!(history.device.visit_count, 1);
+        assert_eq!(history.visits.len(), 1);
+        let matches = &history.serial_matches;
+        assert_eq!(matches.len(), 1, "Удалённый заказ скрыт");
+        assert_eq!(matches[0].order_id, 5);
+        assert_eq!(matches[0].work_done, "Заменён дисплей");
+        assert_eq!(matches[0].version, before.version);
+        assert_eq!(
+            matches[0].device_id,
+            before.device.as_ref().unwrap().device_id
+        );
+        assert!(
+            !serde_json::to_string(&history)
+                .unwrap()
+                .contains("Только для внутреннего журнала")
+        );
+        assert_eq!(c.get_order(a, 10).await?, after);
+        assert_eq!(c.get_order(a, 5).await?, before);
+        c.change_device(a, after.id, after.version, target(&after, &before, true))
+            .await?;
+        let joined = c.device_history(a, 10).await?;
+        assert_eq!(joined.visits.len(), 2);
+        assert!(joined.serial_matches.is_empty());
     }
     Ok(())
 }
 
 use mw_core::{DeviceFilter, OrderPatch, PageRequest};
+
+#[tokio::test]
+async fn serial_matches_use_current_order_number_and_only_this_client() -> Result<(), CoreError> {
+    use mw_core::SerialKind::{Imei, Sn};
+    for t in cores().await {
+        let c = &t.core;
+        let a = &admin();
+        let number = "001234567890123";
+        let first = c
+            .create_order(
+                a,
+                NewOrder {
+                    serial: number.into(),
+                    serial_kind: Some(Sn),
+                    ..sample_new_order()
+                },
+            )
+            .await?;
+        let own = |serial: &str, kind| NewOrder {
+            serial: serial.into(),
+            serial_kind: kind,
+            client: ClientRef::Existing(first.client_id),
+            ..sample_new_order()
+        };
+        let matched = c.create_order(a, own(number, None)).await?;
+        let mut next = again(&matched);
+        next.device.as_mut().unwrap().confirm_open = true;
+        next.serial = number.into();
+        let repeated = c.create_order(a, next).await?;
+        let mut new_number = again(&repeated);
+        new_number.device.as_mut().unwrap().confirm_open = true;
+        new_number.serial = "SN-12345".into();
+        let changed = c.create_order(a, new_number).await?;
+        let unrelated = c
+            .create_order(
+                a,
+                NewOrder {
+                    serial: number.into(),
+                    malfunction: "Другая заявка".into(),
+                    ..sample_new_order()
+                },
+            )
+            .await?;
+        assert_ne!(first.client_id, unrelated.client_id);
+        c.create_order(a, own(number, Some(Imei))).await?;
+        c.create_order(a, own(&number[1..], None)).await?;
+        c.create_order(a, own("00-1234567890123", None)).await?;
+        let corrected = c.create_order(a, own(number, None)).await?;
+        c.update_order(
+            a,
+            corrected.id,
+            corrected.version,
+            OrderPatch {
+                serial: Some("SN-45678".into()),
+                ..Default::default()
+            },
+        )
+        .await?;
+
+        let history = c
+            .device_history_for(a, first.id, Some(first.client_id))
+            .await?;
+        let rows = &history.serial_matches;
+        assert_eq!(
+            rows.iter().map(|r| r.order_id).collect::<Vec<_>>(),
+            [repeated.id, matched.id]
+        );
+        assert!(
+            !serde_json::to_string(&history)
+                .unwrap()
+                .contains("Другая заявка")
+        );
+        for (order, client) in [
+            (first.id, 0),
+            (first.id, unrelated.client_id),
+            (unrelated.id, first.client_id),
+            (changed.id, first.client_id),
+        ] {
+            let history = c.device_history_for(a, order, Some(client)).await?;
+            assert!(history.serial_matches.is_empty());
+        }
+    }
+    Ok(())
+}
 
 #[tokio::test]
 async fn old_serial_matches_first_private_history_and_deleted_orders() -> Result<(), CoreError> {

@@ -213,7 +213,12 @@
 			<div class="group">
 				<div class="statuses" data-order-section={c.statuses}>
 					<Card {padding}>
-						<Section title={c.statuses} icon={CalendarClock} region>
+						<Section
+							title={c.statuses}
+							icon={CalendarClock}
+							help={ru.help.order.statuses(app.statusVisibilitySupported)}
+							region
+						>
 							{#if journal.failed}
 								<p class="muted">{t.historyFailed}</p>
 								<Button size="sm" aria-label={c.retryStatuses} onclick={retryTimeline}

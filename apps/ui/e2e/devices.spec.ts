@@ -28,6 +28,35 @@ test('все устройства одного клиента · поиск за
 	}
 	await page.goto(`/clients?client=${first.client_id}`);
 	const panel = page.getByRole('dialog', { name: clientName });
+	const inline = panel.getByRole('region', { name: 'Устройства клиента' });
+	const embeddedSearch = inline.getByRole('searchbox', { name: 'Поиск по устройствам' });
+	await expect(embeddedSearch).toBeVisible();
+	const rows = inline.getByRole('list', { name: 'Устройства клиента' }).getByRole('listitem');
+	await expect(rows).toHaveCount(20);
+	// Рядом со счётчиком должен быть виден и последний вариант поиска — номер заказа.
+	const hint = await embeddedSearch.evaluate(async (input: HTMLInputElement) => {
+		await document.fonts.ready;
+		const style = getComputedStyle(input);
+		const ctx = document.createElement('canvas').getContext('2d')!;
+		ctx.font = [style.fontWeight, style.fontSize, style.fontFamily].join(' ');
+		return { width: input.clientWidth, text: ctx.measureText(input.placeholder).width };
+	});
+	expect(hint.width).toBeGreaterThanOrEqual(hint.text);
+	const selected = rows.nth(1).getByRole('button');
+	await selected.click();
+	await rows.last().scrollIntoViewIfNeeded();
+	await expect(rows).toHaveCount(21);
+	await expect(selected).toHaveAttribute('aria-pressed', 'true');
+	await expect(rows.last()).toContainText(first.model);
+	await embeddedSearch.fill(serial);
+	await expect(rows).toHaveCount(1);
+	await expect(inline).toContainText(first.malfunction);
+	await expect(inline).not.toContainText(stranger.model);
+	await inline.getByRole('button', { name: `№ ${first.id}`, exact: true }).click();
+	await page.getByRole('link', { name: '← к клиенту' }).click();
+	await expect(embeddedSearch).toBeVisible();
+	await page.setViewportSize({ width: 390, height: 844 });
+	await expect(embeddedSearch).toHaveCount(0);
 	const all = panel.getByRole('button', { name: /Все устройства/ });
 	await expect(all).toContainText('21');
 	await all.click();
@@ -49,7 +78,6 @@ test('все устройства одного клиента · поиск за
 	await page.keyboard.press('Escape');
 	await expect(dialog).toBeHidden();
 	await expect(all).toBeFocused();
-	await page.setViewportSize({ width: 390, height: 844 });
 	await panel.getByRole('button', { name: 'Новый заказ' }).click();
 	const sheet = intake(page);
 	await sheet.getByRole('button', { name: /Все устройства/ }).click();
@@ -66,6 +94,32 @@ test('все устройства одного клиента · поиск за
 		'true'
 	);
 	await expect(sheet.getByRole('checkbox', { name: /Создать ещё один заказ/ })).toBeVisible();
+});
+
+test('один номер · видны только совпадения клиента, карточки объединяются после сверки', async ({
+	page,
+	request
+}) => {
+	const serial = uniq('DEMO');
+	const prior = await createOrder(request, { serial, malfunction: uniq('Старый дефект') });
+	const other = await createOrder(request, { serial, malfunction: uniq('Чужой дефект') });
+	const current = await createOrder(request, { serial, client: { existing: prior.client_id } });
+	await page.goto(`/orders/${current.id}`);
+	await openHistory(page);
+	const dialog = history(page);
+	const matches = dialog.getByRole('region', { name: /Совпадения по номеру/ });
+	await expect(matches).toContainText(prior.malfunction);
+	await expect(dialog).not.toContainText(other.malfunction);
+	await expect(dialog).toContainText('Заказов в карточке — 1');
+	await matches.getByRole('button', { name: /Сверить/ }).click();
+	await dialog.getByRole('button', { name: 'Объединить карточки' }).click();
+	await expect(dialog.getByRole('button', { name: 'Подтвердить объединение' })).toBeVisible();
+	expect((await fetchOrder(request, current.id)).device!.device_id).toBe(current.device!.device_id);
+	await dialog.getByRole('button', { name: 'Подтвердить объединение' }).click();
+	await expect(dialog).toContainText('Обращений за всё время — 2');
+	await expect(matches).toHaveCount(0);
+	expect((await fetchOrder(request, current.id)).device!.device_id).toBe(prior.device!.device_id);
+	expect((await fetchOrder(request, other.id)).device!.device_id).toBe(other.device!.device_id);
 });
 
 test('аппарат без IMEI · подтверждение второго заказа, новый дефект и отдельный черновик', async ({
@@ -115,9 +169,10 @@ test('аппарат без IMEI · подтверждение второго з
 	const devices = page.getByRole('list', { name: 'Устройства клиента' });
 	await expect(devices.getByRole('listitem')).toHaveCount(1);
 	await devices.getByRole('button', { name: new RegExp(first.model) }).click();
-	await expect(dialog).toContainText(first.malfunction);
-	await expect(dialog).toContainText(second.malfunction);
-	await expect(dialog).not.toContainText(first.internal_comment);
+	const repairs = page.getByRole('region', { name: 'История ремонтов' });
+	await expect(repairs).toContainText(first.malfunction);
+	await expect(repairs).toContainText(second.malfunction);
+	await expect(repairs).not.toContainText(first.internal_comment);
 });
 
 test('прежний номер, заметка об аппарате, объединение дубликатов и отделение одного заказа', async ({

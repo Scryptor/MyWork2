@@ -20,6 +20,8 @@ afterEach(() => {
 
 it('показывает выбранный тип отдельно от номера и не открывает чужое обращение', async () => {
 	const data = history(1, '');
+	// Прежний сервер ещё не передаёт список совпадений.
+	Reflect.deleteProperty(data, 'serial_matches');
 	data.device.serial_kind = 'sn';
 	data.device.serial = '001234';
 	data.visits.push({
@@ -40,7 +42,63 @@ it('показывает выбранный тип отдельно от ном�
 	expect(screen.getByText('№ 88')).toBeVisible();
 	expect(screen.queryByRole('button', { name: '№ 88' })).toBeNull();
 	expect(screen.queryByText('Чужое описание')).toBeNull();
+	expect(screen.queryByText(/Совпадения по номеру/)).toBeNull();
 });
+
+it.each(['версия', 'владелец', 'карточка', 'без изменений'])(
+	'перед объединением сверяет совпадение в контексте клиента · %s',
+	async (change) => {
+		const data = history(1, '');
+		data.serial_matches = [
+			{
+				device_id: 'd2',
+				order_id: 10,
+				version: 3,
+				received_at: '2026-12-11T10:12:00',
+				device_type: 'Ноутбук',
+				brand: 'Альфа',
+				model: 'Про',
+				serial: 'SN-0001',
+				malfunction: 'Не заряжается',
+				work_done: 'Замена разъёма'
+			}
+		];
+		const other = history(8, '');
+		other.device.id = change === 'карточка' ? 'd3' : 'd2';
+		other.device.anchor_id = 10;
+		other.visits[0] = {
+			...other.visits[0]!,
+			order_id: 10,
+			version: change === 'версия' ? 4 : 3,
+			other_client: change === 'владелец'
+		};
+		const read = vi
+			.spyOn(devices, 'deviceHistory')
+			.mockResolvedValueOnce(data)
+			.mockResolvedValue(other);
+		const write = vi.spyOn(devices, 'changeDevice');
+		const editor = createOrderEditor(order(7), { api: orders });
+		render(
+			DeviceHistoryDialog,
+			{ source: { id: 7, clientId: 9, editor } },
+			{ wrapper: Tooltip.Provider }
+		);
+		expect(await screen.findByText('Замена разъёма')).toBeVisible();
+		expect(screen.getByText(/Заказов в карточке — 1/)).toBeVisible();
+		await fireEvent.click(screen.getByRole('button', { name: /Сверить/ }));
+		expect(read).toHaveBeenNthCalledWith(2, 10, { client_id: 9 }, expect.any(AbortSignal));
+		if (change === 'без изменений') {
+			expect(await screen.findByRole('button', { name: 'Объединить карточки' })).toBeEnabled();
+			expect(screen.queryByRole('button', { name: /Перенести заказ/ })).toBeNull();
+			await fireEvent.click(screen.getByRole('button', { name: 'Отмена' }));
+			expect(screen.getByText('Замена разъёма')).toBeVisible();
+		} else {
+			expect(await screen.findByText(/Состав устройства изменился/)).toBeVisible();
+			expect(screen.queryByRole('button', { name: 'Объединить карточки' })).toBeNull();
+		}
+		expect(write).not.toHaveBeenCalled();
+	}
+);
 
 it('Escape прерывает чтение истории после закрытия окна', async () => {
 	const read = vi.spyOn(devices, 'deviceHistory').mockReturnValue(new Promise(() => {}));
@@ -100,6 +158,7 @@ function history(version: number, note: string): DeviceHistory {
 			active_warranties: []
 		},
 		note,
+		serial_matches: [],
 		visits: [
 			{
 				order_id: 7,

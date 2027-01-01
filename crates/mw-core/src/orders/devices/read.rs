@@ -1,5 +1,6 @@
 //! Сначала выбираем страницу идентификаторов, затем её историю несколькими общими запросами.
 //! Данные о заказчике не входят в поиск аппаратов.
+mod matches;
 use super::{invalid, state};
 use crate::orders::{
     list::{contains, o, st},
@@ -7,6 +8,7 @@ use crate::orders::{
 };
 use crate::{Actor, Core, CoreError, OrderSettlement, Page, PageRequest};
 use chrono::{Days, Months, NaiveDate, NaiveDateTime};
+pub use matches::DeviceSerialMatch;
 use mw_db::entity::{device, device_serial as serial, order, order_device as link, status};
 use mw_domain::{
     money::Money,
@@ -91,6 +93,10 @@ pub struct DeviceHistory {
     pub device: DeviceSummary,
     pub note: String,
     pub visits: Vec<DeviceVisit>,
+    // Другие заказы того же клиента. Совпадение само по себе не подтверждает привязку.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub serial_matches: Vec<DeviceSerialMatch>,
 }
 
 fn base() -> SelectStatement {
@@ -424,6 +430,11 @@ impl Core {
                 },
             );
         }
+        let serial_matches = if client > 0 && client == anchor.client_id {
+            matches::find(&tx, &anchor, &card.id).await?
+        } else {
+            Vec::new()
+        };
         tx.rollback().await?;
         let mut visits = Vec::with_capacity(rows.rows.len());
         for r in rows.rows {
@@ -445,6 +456,7 @@ impl Core {
             device,
             note: card.note,
             visits,
+            serial_matches,
         })
     }
 }

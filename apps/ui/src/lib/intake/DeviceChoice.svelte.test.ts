@@ -54,7 +54,27 @@ function show(visits: DeviceVisit[], stored?: IntakeDraft) {
 		state.draft.clientId = 7;
 		applyDevice(state.draft, d);
 	}
-	vi.mocked(deviceHistory).mockResolvedValue({ device: d, visits, note: '' });
+	vi.mocked(deviceHistory).mockResolvedValue({
+		device: d,
+		visits,
+		note: '',
+		serial_matches: visits.includes(own)
+			? [
+					{
+						device_id: 'other',
+						order_id: 19,
+						version: 1,
+						received_at: own.received_at,
+						device_type: d.device_type,
+						brand: d.brand,
+						model: d.model,
+						serial: d.serial,
+						malfunction: 'Другая карточка',
+						work_done: ''
+					}
+				]
+			: []
+	});
 	render(
 		DeviceChoice,
 		{
@@ -101,6 +121,7 @@ it('при переходе от гарантии по чужому заказу
 	const draft = show([previous, own]);
 	await choose('Проверка гарантии');
 	await userEvent.click(screen.getByRole('combobox', source));
+	expect(screen.queryByText(/№ 19/, { selector: '[role="option"]' })).toBeNull();
 	await userEvent.click(option(/Другой клиент · № 16/));
 	await choose('Повтор неисправности');
 	expect(draft.device).toMatchObject({ warranty: false, related_order_id: 18 });

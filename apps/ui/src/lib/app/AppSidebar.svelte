@@ -31,7 +31,8 @@
 	import type { NavItem, NavSection } from '#lib/ui/shell/nav.js';
 	import SidebarNav from '#lib/ui/shell/SidebarNav.svelte';
 	import { app } from './context.svelte.js';
-	import { programSections, savedViewHref } from './sections.js';
+	import { sectionOrder } from './section-order.svelte.js';
+	import { savedViewHref } from './sections.js';
 	import { ATTENTION_KEYS, attentionCounts, currentOrderCount, summary } from './summary.svelte.js';
 
 	const ORDERS = resolve('orders');
@@ -79,15 +80,13 @@
 
 	const sections = $derived<NavSection[]>([
 		{
-			items: programSections((p) => app.can(p), app.cashSupported, app.labelsEnabled).map(
-				(item) => {
-					if (item.id === 'orders')
-						return { ...item, count: currentOrderCount(summary.current, app.statuses) };
-					if (item.id === 'stock' && stockCount.restock !== null && stockCount.restock > 0)
-						return { ...item, count: stockCount.restock };
-					return item;
-				}
-			)
+			items: sectionOrder.items(app).map((item) => {
+				if (item.id === 'orders')
+					return { ...item, count: currentOrderCount(summary.current, app.statuses) };
+				if (item.id === 'stock' && stockCount.restock !== null && stockCount.restock > 0)
+					return { ...item, count: stockCount.restock };
+				return item;
+			})
 		},
 		...(counts === null
 			? []

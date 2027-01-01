@@ -18,6 +18,12 @@
 	height: var(--control-sm);
 	padding: 0 var(--space-2);
 }
+.mw-box.missing:where(:not(.disabled, .invalid)) {
+	background: var(--required-fill);
+}
+.mw-box.missing:where(:not(.disabled, .invalid)) .mw-input::placeholder {
+	color: var(--required-hue);
+}
 .mw-box.missing:where(:not(.disabled, .invalid, :focus-within)) {
 	border-color: var(--required-border);
 }

@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { getAbortSignal } from 'svelte';
 	import History from '@lucide/svelte/icons/history';
+	import MonitorSmartphone from '@lucide/svelte/icons/monitor-smartphone';
 	import Plus from '@lucide/svelte/icons/plus';
 	import Search from '@lucide/svelte/icons/search';
 	import type { DeviceHistory } from '$api/DeviceHistory';
@@ -13,8 +14,10 @@
 	import { deviceOf } from '#lib/orders/view.js';
 	import Button from '#lib/ui/Button.svelte';
 	import Dialog from '#lib/ui/Dialog.svelte';
+	import InfiniteList from '#lib/ui/InfiniteList.svelte';
 	import Section from '#lib/ui/Section.svelte';
 	import TextInput from '#lib/ui/TextInput.svelte';
+	import DeviceMatches from './DeviceMatches.svelte';
 	import DeviceVisits from './DeviceVisits.svelte';
 	import { devicePages, deviceSerial } from './history.svelte.js';
 
@@ -28,7 +31,8 @@
 		clientId: number;
 		onpick?: (device: DeviceSummary) => void;
 		onopen: (id: number) => void;
-		onclose: () => void;
+		/** В отдельном окне перед выбором или переходом возвращаем фокус на кнопку списка. */
+		onclose?: () => void;
 		locked?: boolean;
 	} = $props();
 
@@ -82,7 +86,14 @@
 			(data) => {
 				if (signal.aborted) return;
 				const visits = data.visits.filter((visit) => !visit.other_client);
-				if (data.device.id !== device.id || !visits.some((v) => v.order_id === device.anchor_id)) {
+				// За время выбора коллега мог принять аппарат ещё раз или исправить номер.
+				// Совпадения рассчитаны по заказу из списка, он должен остаться актуальным.
+				if (
+					data.device.id !== device.id ||
+					data.device.anchor_id !== device.anchor_id ||
+					data.device.version !== device.version ||
+					!visits.some((v) => v.order_id === device.anchor_id)
+				) {
 					changed = true;
 					return;
 				}
@@ -96,12 +107,12 @@
 
 	function pick() {
 		if (locked || !onpick || !history || history.device.id !== selected?.id) return;
-		onclose();
+		onclose?.();
 		onpick(history.device);
 	}
 
 	function openOrder(id: number) {
-		onclose();
+		onclose?.();
 		onopen(id);
 	}
 
@@ -116,7 +127,7 @@
 	}
 </script>
 
-<Dialog open={true} title={t.all} size="xl" {onclose}>
+{#snippet content()}
 	<div class="search">
 		<TextInput
 			type="search"
@@ -131,33 +142,38 @@
 			<span class="count num" role="status">{t.found(results.rows.length, results.total)}</span>
 		{/if}
 	</div>
-	<div class="columns" class:narrow={display.narrow}>
+	<div class="columns" class:narrow={display.narrow} class:empty={!selected}>
 		<div class="results">
 			{#if results.rows.length}
-				<ul aria-label={t.clientDevices}>
-					{#each results.rows as { device: d } (d.id)}
-						<li>
-							<button
-								type="button"
-								class="device"
-								aria-pressed={selected === d}
-								onclick={() => (chosen = d)}
+				<InfiniteList
+					items={results.rows}
+					key={(row) => row.device.id}
+					ariaLabel={t.clientDevices}
+					onendreached={!results.error && !results.loading && results.rows.length < results.total
+						? results.loadMore
+						: undefined}
+				>
+					{#snippet item(row)}
+						{@const d = row.device}
+						<button
+							type="button"
+							class="device"
+							aria-pressed={selected === d}
+							onclick={() => (chosen = d)}
+						>
+							<strong
+								>{[deviceOf(d) || ru.intake.device, d.color].filter(Boolean).join(' · ')}</strong
 							>
-								<strong
-									>{[deviceOf(d) || ru.intake.device, d.color].filter(Boolean).join(' · ')}</strong
-								>
-								<span class="num"
-									>{deviceSerial(d) || t.noSerial} · № {d.anchor_id} · {formatDate(
-										d.received_at
-									)}</span
-								>
-								{#if term && d.previous_serials.length}<span>{t.prior(d.previous_serials)}</span
-									>{/if}
-								{#if d.open_order_id}<span class="open">{openRepair(d)}</span>{/if}
-							</button>
-						</li>
-					{/each}
-				</ul>
+							<span class="num"
+								>{deviceSerial(d) || t.noSerial} · № {d.anchor_id} · {formatDate(
+									d.received_at
+								)}</span
+							>
+							{#if term && d.previous_serials.length}<span>{t.prior(d.previous_serials)}</span>{/if}
+							{#if d.open_order_id}<span class="open">{openRepair(d)}</span>{/if}
+						</button>
+					{/snippet}
+				</InfiniteList>
 			{:else if !results.error}
 				<p role="status">
 					{requested !== results || results.loading
@@ -202,6 +218,7 @@
 								{#if d.open_order_id}<span class="open">{openRepair(d)}</span>{/if}
 							</div>
 							<DeviceVisits visits={history.visits} onopen={openOrder} />
+							<DeviceMatches matches={history.serial_matches} onopen={openOrder} />
 						{:else}
 							<span role="status">{ru.common.loading}</span>
 						{/if}
@@ -210,15 +227,45 @@
 			{/key}
 		{/if}
 	</div>
-	{#snippet footer()}
-		<Button aria-label={t.closeList} onclick={onclose}>{ru.common.close}</Button>
-		{#if onpick && history && selected}
-			<Button icon={Plus} variant="primary" disabled={locked} onclick={pick}>{t.again}</Button>
-		{/if}
-	{/snippet}
-</Dialog>
+{/snippet}
+
+{#snippet repeatOrder()}
+	{#if onpick && history && selected}
+		<Button
+			icon={Plus}
+			variant={onclose ? 'primary' : 'secondary'}
+			size={onclose ? 'md' : 'sm'}
+			disabled={locked}
+			onclick={pick}>{t.again}</Button
+		>
+	{/if}
+{/snippet}
+
+{#if onclose}
+	<Dialog open={true} title={t.all} size="xl" {onclose}>
+		{@render content()}
+		{#snippet footer()}
+			<Button aria-label={t.closeList} onclick={onclose}>{ru.common.close}</Button>
+			{@render repeatOrder()}
+		{/snippet}
+	</Dialog>
+{:else}
+	<Section region title={t.clientDevices} icon={MonitorSmartphone} actions={repeatOrder}>
+		<div class="embedded">{@render content()}</div>
+	</Section>
+{/if}
 
 <style>
+	.embedded {
+		--device-height: clamp(16rem, 100dvh - 16rem, 52rem);
+		margin: 0 calc(-1 * var(--space-3)) calc(-1 * var(--space-3));
+	}
+	.embedded .search {
+		padding: 0 var(--space-3) var(--space-3);
+	}
+	.embedded .search :global(.field) {
+		flex-basis: 22rem;
+	}
 	.search {
 		display: flex;
 		align-items: center;
@@ -240,12 +287,21 @@
 	.columns {
 		display: grid;
 		grid-template-columns: minmax(0, 9fr) minmax(0, 11fr);
-		min-height: min(60vh, 30rem);
+		min-height: var(--device-height, min(60vh, 30rem));
 		overflow-wrap: anywhere;
+	}
+	.empty {
+		grid-template-columns: minmax(0, 1fr);
+	}
+	.embedded .empty {
+		min-height: 0;
+	}
+	.results {
+		--list-gap: 0px;
 	}
 	.results,
 	.repairs {
-		max-height: min(60vh, 30rem);
+		max-height: var(--device-height, min(60vh, 30rem));
 		overflow-y: auto;
 		overscroll-behavior: contain;
 	}
@@ -266,14 +322,6 @@
 		border-inline-start: 0;
 		border-top: 1px solid var(--border);
 	}
-	ul {
-		margin: 0;
-		padding: 0;
-		list-style: none;
-	}
-	li + li {
-		border-top: 1px solid var(--border);
-	}
 	.device,
 	.summary {
 		display: grid;
@@ -287,6 +335,7 @@
 		padding: var(--space-3) var(--space-4);
 		background: transparent;
 		border: 0;
+		border-bottom: 1px solid var(--border);
 		outline-offset: calc(-1 * var(--space-1));
 	}
 	.device:hover {

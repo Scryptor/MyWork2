@@ -109,11 +109,29 @@ test('скрытая смена сохраняется после повторн
 	const fixed = await patchOrder(request, o.id, {
 		status_date: { audit_id: wrong.id, at: '2024-01-03T12:15:00' }
 	});
+	await page.setViewportSize({ width: 1440, height: 920 });
 	await page.goto(`/orders/${o.id}`);
 	const timeline = statuses(page);
 	const history = page.getByRole('region', { name: 'История изменений' });
 	const hide = timeline.getByRole('button', { name: /^Скрыть смену статуса/ });
 	await expect(hide).toHaveCount(1);
+	await page.evaluate(() => document.fonts.ready);
+	const status = timeline.getByText(/→ «Диагностика»$/);
+	const lines = await status.evaluate((el) => {
+		const text = el.firstChild!;
+		const word = 'Диагностика';
+		const at = text.textContent!.indexOf(word);
+		const range = document.createRange();
+		range.setStart(text, at);
+		range.setEnd(text, at + word.length);
+		return range.getClientRects().length;
+	});
+	expect(lines).toBe(1);
+	await timeline.getByRole('button', { name: 'Что такое «Статусы и сроки»' }).click();
+	const help = page.getByRole('dialog', { name: 'Статусы и сроки' });
+	await expect(help).toContainText('Последнюю смену статуса');
+	await expect(help).toContainText('Изменение дат заказов');
+	await help.getByRole('button', { name: 'Понятно' }).click();
 	await expect(hide).toHaveAccessibleName(/Диагностика/);
 	await hide.click();
 	const dialog = page.getByRole('alertdialog');
@@ -175,6 +193,10 @@ test('старый сервер оставляет редактирование 
 		statuses(page).getByRole('button', { name: /Изменить дату и время.*→ «Диагностика»$/ })
 	).toBeVisible();
 	await expect(statuses(page).getByRole('button', { name: /^Скрыть смену/ })).toHaveCount(0);
+	await statuses(page).getByRole('button', { name: 'Что такое «Статусы и сроки»' }).click();
+	await expect(page.getByRole('dialog', { name: 'Статусы и сроки' })).toContainText(
+		'сервер не поддерживает скрытие'
+	);
 });
 
 test('правка на другой кассе требует нового выбора и не перезаписывается', async ({

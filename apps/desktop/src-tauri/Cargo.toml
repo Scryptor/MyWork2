@@ -2,7 +2,7 @@
 # Отдельный workspace: основной (`crates/*`) собирается и проверяется без WebKitGTK на Linux.
 [package]
 name = "mw-desktop"
-version = "3.2.0"
+version = "3.3.0"
 edition = "2024"
 rust-version = "1.95"
 publish = false
@@ -20,7 +20,7 @@ name = "mw-desktop"
 path = "src/main.rs"
 
 [lints.rust]
-# `unsafe` разрешают точечно только вызовы Win32 для печати и подключения консоли родителя.
+# `unsafe` разрешают точечно для печати, подключения консоли родителя и меню WebView2.
 unsafe_code = "deny"
 
 [lints.clippy]
@@ -89,6 +89,7 @@ rustix = { version = "1", features=["fs"] }
 
 # Печать в Windows: принтеры (winspool), GDI и задание печати; страницы PNG от сервера.
 [target.'cfg(windows)'.dependencies]
+webview2-com = "0.39.1"
 windows = { version = "0.62", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",

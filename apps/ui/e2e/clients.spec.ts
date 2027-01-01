@@ -446,7 +446,9 @@ test('при наведении видна сводка, клик убирает
 	const o = await createOrder(request, { clientName: name, model: uniq('M') });
 	await patchOrder(request, o.id, { final_price: 250000, discount: 20000 });
 	const panel = await openPanel(page, o.client_id, name);
-	const row = panel.getByRole('button', { name: new RegExp(`^№ ${o.id}\\b`) });
+	const row = panel
+		.getByRole('list', { name: 'Заказы клиента' })
+		.getByRole('button', { name: new RegExp(`^№ ${o.id}\\b`) });
 	const preview = page.getByRole('group', { name: `Сводка заказа № ${o.id}` });
 	await row.hover();
 	await expect(preview).toBeVisible();

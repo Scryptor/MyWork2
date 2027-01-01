@@ -25,6 +25,31 @@ const pin = (page: Page) => sidebar(page).getByRole('button', { name: 'Закр�
 const unpin = (page: Page) => sidebar(page).getByRole('button', { name: 'Открепить панель' });
 const leave = (page: Page) => page.mouse.move(800, 350);
 
+test('меню ссылок боковой панели отключено только в программе для компьютера', async ({ page }) => {
+	await page.goto('/orders');
+	const nav = sidebar(page);
+	const icon = nav.getByRole('link', { name: 'Клиенты' }).locator('svg');
+	await expect(icon).toBeVisible();
+	const menuAllowed = (locator: Locator) =>
+		locator.evaluate((node) =>
+			node.dispatchEvent(
+				new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 })
+			)
+		);
+	expect(await menuAllowed(icon)).toBe(true);
+	await page.evaluate(() => {
+		Object.defineProperty(window, '__TAURI_INTERNALS__', { value: {}, configurable: true });
+	});
+	try {
+		expect(await menuAllowed(icon)).toBe(false);
+		expect(await menuAllowed(unpin(page))).toBe(true);
+	} finally {
+		await page.evaluate(() => Reflect.deleteProperty(window, '__TAURI_INTERNALS__'));
+	}
+	await icon.click();
+	await expect(page).toHaveURL(/\/clients$/);
+});
+
 async function checkMark(link: Locator) {
 	const glyph = (await link.locator('svg').boundingBox())!;
 	const dot = (await link.locator('span[aria-hidden="true"]').boundingBox())!;

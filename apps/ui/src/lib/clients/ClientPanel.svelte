@@ -18,6 +18,7 @@
 	import { countLabel, dialNumber, displayName, formatPhone } from '#lib/format/index.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import { leaveGuard } from '#lib/navigation/leave-guard.svelte.js';
+	import ClientDevices from '#lib/devices/ClientDevices.svelte';
 	import DeviceList from '#lib/devices/DeviceList.svelte';
 	import { deviceWindow } from '#lib/devices/history.svelte.js';
 	import { intake } from '#lib/intake/intake.svelte.js';
@@ -94,6 +95,12 @@
 	const mainPhone = $derived(client?.phones[0]?.phone ?? '');
 	const canCall = $derived(display.phone && !!mainPhone);
 	const compact = $derived(display.phone && display.value.layoutWidth < 320);
+	const wide = $derived(display.cardColumns);
+	// Оставляем слева место для меню и выбора следующего клиента по имени.
+	const listSpace = $derived(display.value.layout === 'rail' ? 17 : 27);
+	const width = $derived(
+		wide ? Math.min(68, Math.max(50, display.value.layoutWidth / 16 - listSpace)) : undefined
+	);
 	const title = $derived(client ? clientTitle(client) : t.number(clientId ?? 0));
 
 	$effect(() =>
@@ -294,6 +301,7 @@
 
 <SlideOver
 	grouped
+	{width}
 	bind:open={() => clientId !== null, (v) => !v && void close()}
 	{title}
 	footer={client && (canCall || canMerge || canIntake) ? footer : undefined}
@@ -323,69 +331,87 @@
 		{/if}
 	{/snippet}
 
-	<div class="content">
+	<div class:wide={wide && !!client} class="content">
 		{#if editor && client}
 			{@const ed = editor}
+			{@const owner = client.id}
 			{#key ed}
-				{#if similar.length > 0}
-					<Card padding="none">
-						<Disclosure
-							title={t.similar(similar.length)}
-							icon={UsersRound}
-							bind:expanded={similarExpanded}
-						>
-							<p class="hint">{t.similarHint}</p>
-							<ul class="similar">
-								{#each similar as s (s.id)}
-									<li>
-										<button type="button" class="link" onclick={() => onopenclient(s.id)}>
-											<span>{displayName(s.full_name) || t.noName}</span>
-											<span class="muted num"
-												>{[phonesText(s.phones), countLabel(s.orders_count, ru.orders.forms)]
-													.filter(Boolean)
-													.join(' · ')}</span
-											>
-										</button>
-										{#if canMerge}
-											<Button
-												size="sm"
-												variant="ghost"
-												onclick={() => onmerge?.([client.id, s.id], { [s.id]: s.orders_count })}
-												>{t.mergeWithThis}</Button
-											>
-										{/if}
-									</li>
-								{/each}
-							</ul>
-						</Disclosure>
-					</Card>
-				{/if}
-				<ClientFields
-					bind:this={fields}
-					defaultCountry={phoneDefault.country}
-					onaddphone={() => void phoneDefault.refresh()}
-					client={ed.client}
-					autosave={ed.autosave}
-					{sources}
-					{errors}
-					readonly={!canEdit}
-					conflicts={ed.conflicts}
-					flashed={ed.flashed}
-					onkeep={(f) => ed.keep(f)}
-					ontake={(f) => ed.take(f)}
-					onflashend={(f) => ed.endFlash(f)}
-				/>
-				{@const owner = client.id}
-				<DeviceList
-					title={ru.devices.clientDevices}
-					clientId={owner}
-					onopenorder={openOrder}
-					onopen={(d) => deviceWindow.open({ id: d.anchor_id, clientId: owner, onopen: openOrder })}
-					onpick={canIntake ? (device) => intake.open({ clientId: owner, device }) : undefined}
-				/>
-				<ClientOrders clientId={client.id} onopen={openOrder} />
-				{#if app.can('clients_view')}
-					<ClientFiles clientId={client.id} />
+				<div class="info">
+					{#if similar.length > 0}
+						<Card padding="none">
+							<Disclosure
+								title={t.similar(similar.length)}
+								icon={UsersRound}
+								bind:expanded={similarExpanded}
+							>
+								<p class="hint">{t.similarHint}</p>
+								<ul class="similar">
+									{#each similar as s (s.id)}
+										<li>
+											<button type="button" class="link" onclick={() => onopenclient(s.id)}>
+												<span>{displayName(s.full_name) || t.noName}</span>
+												<span class="muted num"
+													>{[phonesText(s.phones), countLabel(s.orders_count, ru.orders.forms)]
+														.filter(Boolean)
+														.join(' · ')}</span
+												>
+											</button>
+											{#if canMerge}
+												<Button
+													size="sm"
+													variant="ghost"
+													onclick={() => onmerge?.([client.id, s.id], { [s.id]: s.orders_count })}
+													>{t.mergeWithThis}</Button
+												>
+											{/if}
+										</li>
+									{/each}
+								</ul>
+							</Disclosure>
+						</Card>
+					{/if}
+					<ClientFields
+						bind:this={fields}
+						defaultCountry={phoneDefault.country}
+						onaddphone={() => void phoneDefault.refresh()}
+						client={ed.client}
+						autosave={ed.autosave}
+						{sources}
+						{errors}
+						readonly={!canEdit}
+						conflicts={ed.conflicts}
+						flashed={ed.flashed}
+						onkeep={(f) => ed.keep(f)}
+						ontake={(f) => ed.take(f)}
+						onflashend={(f) => ed.endFlash(f)}
+					/>
+					{#if !wide}
+						<DeviceList
+							title={ru.devices.clientDevices}
+							clientId={owner}
+							onopenorder={openOrder}
+							onopen={(d) =>
+								deviceWindow.open({ id: d.anchor_id, clientId: owner, onopen: openOrder })}
+							onpick={canIntake ? (device) => intake.open({ clientId: owner, device }) : undefined}
+						/>
+					{/if}
+					<ClientOrders clientId={client.id} onopen={openOrder} />
+					{#if app.can('clients_view')}
+						<ClientFiles clientId={client.id} />
+					{/if}
+				</div>
+				{#if wide}
+					<div class="catalog">
+						<Card padding="sm">
+							<ClientDevices
+								clientId={owner}
+								onopen={openOrder}
+								onpick={canIntake
+									? (device) => intake.open({ clientId: owner, device })
+									: undefined}
+							/>
+						</Card>
+					</div>
 				{/if}
 			{/key}
 		{:else if successor}
@@ -434,10 +460,20 @@
 		color: var(--text-3);
 		font-size: var(--text-sm);
 	}
-	.content {
+	.content,
+	.info {
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-2);
+	}
+	.wide {
+		display: grid;
+		grid-template-columns: minmax(0, 24rem) minmax(0, 1fr);
+		align-items: start;
+	}
+	.catalog {
+		position: sticky;
+		top: 0;
 	}
 	.phone {
 		display: inline-flex;

@@ -10,6 +10,7 @@
 
 	let {
 		items,
+		ariaLabel,
 		key,
 		item,
 		onendreached,
@@ -19,6 +20,7 @@
 		empty
 	}: {
 		items: T[];
+		ariaLabel?: string;
 		key: (t: T) => RowId;
 		item: Snippet<[T]>;
 		onendreached?: () => void;
@@ -61,7 +63,13 @@
 	});
 </script>
 
-<div class="list" role="list" bind:this={list} aria-busy={loading ? 'true' : undefined}>
+<div
+	class="list"
+	role="list"
+	bind:this={list}
+	aria-label={ariaLabel}
+	aria-busy={loading ? 'true' : undefined}
+>
 	{#each items as t (key(t))}
 		<div class="item" role="listitem">{@render item(t)}</div>
 	{/each}
@@ -87,7 +95,7 @@
 	.loading {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-2);
+		gap: var(--list-gap, var(--space-2));
 	}
 	.loading.more {
 		margin-top: var(--space-2);
