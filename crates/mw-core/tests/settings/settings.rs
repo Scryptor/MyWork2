@@ -541,9 +541,14 @@ async fn firm_links_patch_replaces_the_list_and_journals_once() -> Result<(), Co
 
 #[tokio::test]
 async fn firm_link_icons_persist_without_logging_the_image() -> Result<(), CoreError> {
+    use mw_db::entity::setting;
+    use sea_orm::EntityTrait;
+
     let png = "png:iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGN4rWEOAANMAUt//wpHAAAAAElFTkSuQmCC";
+    let mut addresses = default_links();
+    addresses[2].url = "https://t.me/example_service".into();
     let patch = |value: &str| {
-        let mut links = serde_json::json!(default_links());
+        let mut links = serde_json::json!(addresses);
         links[2]["qr_icon"] = value.into();
         links_patch(serde_json::from_value(links).unwrap())
     };
@@ -559,6 +564,17 @@ async fn firm_link_icons_persist_without_logging_the_image() -> Result<(), CoreE
         assert_eq!(t.core.settings().firm_links, default_links());
         assert_eq!(count_audit(&t.core, "settings.updated").await, 0);
         t.core.update_settings(&admin(), patch(png)).await?;
+        // Старый сервер отклоняет список целиком при наличии неизвестного поля.
+        let stored = setting::Entity::find_by_id("firm_links")
+            .one(t.core.db())
+            .await?
+            .unwrap();
+        let old = serde_json::from_str::<serde_json::Value>(&stored.value).unwrap();
+        assert!(
+            old == serde_json::json!(addresses),
+            "{}: формат адресов изменился",
+            t.label
+        );
         let reopened = Core::open(t.core.db().clone(), t.clock.clone(), "UTC").await?;
         assert_eq!(
             serde_json::json!(reopened.settings().firm_links)[2]["qr_icon"],
@@ -572,7 +588,7 @@ async fn firm_link_icons_persist_without_logging_the_image() -> Result<(), CoreE
                 .contains("iVBORw0")
         );
         let cleared = reopened.update_settings(&admin(), patch("")).await?;
-        assert_eq!(cleared.firm_links, default_links());
+        assert_eq!(cleared.firm_links, addresses);
     }
     Ok(())
 }

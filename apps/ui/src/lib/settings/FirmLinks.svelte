@@ -134,7 +134,7 @@
 					{#if app.firmLinkIconsSupported}
 						<Button
 							size="sm"
-							disabled={locked}
+							disabled={locked || !!reading}
 							iconEnd={locked ? undefined : expanded ? ChevronUp : ChevronDown}
 							aria-expanded={locked ? undefined : expanded}
 							aria-label={`Значок QR-кода, ${icon.title}`}

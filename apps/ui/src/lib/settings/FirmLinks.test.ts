@@ -120,10 +120,11 @@ describe('FirmLinks', () => {
 		expect(row('Telegram').queryByRole('alert')).toBeNull();
 	});
 
-	it.each([true, false])(
-		'свой рисунок сохраняется только в исходной строке, удаление %s',
-		async (remove) => {
+	it.each(['дождаться', 'свернуть', 'открыть другую', 'удалить'])(
+		'свой рисунок сохраняется только в исходной строке, пока читаем файл — %s',
+		async (action) => {
 			setup();
+			const remove = action === 'удалить';
 			const pending = Promise.withResolvers<string>();
 			vi.spyOn(await import('#lib/qr/icon.js'), 'readIcon').mockReturnValueOnce(pending.promise);
 			await userEvent.click(trigger('Сайт'));
@@ -133,6 +134,8 @@ describe('FirmLinks', () => {
 			);
 			if (remove)
 				await userEvent.click(row('Сайт').getByRole('button', { name: 'Удалить ссылку' }));
+			if (action === 'свернуть') await userEvent.click(trigger('Сайт'));
+			if (action === 'открыть другую') await userEvent.click(trigger('ВК'));
 			pending.resolve('png:AQ==');
 			await pending.promise;
 			await tick();
@@ -140,7 +143,12 @@ describe('FirmLinks', () => {
 			expect(app.settings.firm_links).toEqual(
 				remove ? [LINKS[0], LINKS[2]] : [LINKS[0], { ...LINKS[1], qr_icon: 'png:AQ==' }, LINKS[2]]
 			);
-			if (!remove) expect(row('Сайт').getByRole('radio', { name: 'Свой значок' })).toBeChecked();
+			expect(trigger('ВК')).toBeEnabled();
+			if (!remove) {
+				if (trigger('Сайт').getAttribute('aria-expanded') === 'false')
+					await userEvent.click(trigger('Сайт'));
+				expect(row('Сайт').getByRole('radio', { name: 'Свой значок' })).toBeChecked();
+			}
 		}
 	);
 

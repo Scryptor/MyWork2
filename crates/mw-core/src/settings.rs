@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use chrono_tz::Tz;
 use mw_db::entity::{service_point, setting};
@@ -20,6 +20,10 @@ use crate::{Actor, Core, CoreError, EditVia, NewAuditEntry, write_audit};
 
 const CLIENT_PART_WARRANTY: &str =
     "На эту запчасть гарантия сервисного центра не распространяется.";
+
+// Прежние серверы отклоняют весь список firm_links при неизвестном поле.
+// Адреса и значки пишем в одной транзакции, снаружи это одно поле настроек.
+const FIRM_LINK_ICONS: &str = "firm_link_icons";
 
 /// Настройки предприятия. Хранятся по строке на поле в таблице `settings` (ключ — имя поля,
 /// значение — JSON).
@@ -383,6 +387,11 @@ pub(crate) async fn load(conn: &impl ConnectionTrait) -> Result<AppSettings, Cor
             })
             .unwrap_or(d.issue_required),
     };
+    if let Some(mut icons) = get::<BTreeMap<String, String>>(&rows, FIRM_LINK_ICONS) {
+        for link in &mut loaded.firm_links {
+            link.qr_icon = icons.remove(&link.id);
+        }
+    }
     // Точка по умолчанию, которая в архиве или которой нет, считается не выбранной.
     if let Some(id) = loaded.default_service_point_id {
         let live = service_point::Entity::find_by_id(id)
@@ -765,13 +774,17 @@ impl Core {
                 json!(v),
             );
         }
-        if let Some(v) = &patch.firm_links {
-            apply(
-                "firm_links",
-                "ссылки для QR-кодов",
-                *v != current.firm_links,
-                json!(v),
-            );
+        let mut link_icons = None;
+        if let Some(links) = &mut patch.firm_links {
+            // keep_differences уже сравнил список вместе со значками.
+            let icons: BTreeMap<_, _> = links
+                .iter_mut()
+                .filter_map(|link| Some((link.id.clone(), link.qr_icon.take()?)))
+                .collect();
+            if !icons.is_empty() || current.firm_links.iter().any(|link| link.qr_icon.is_some()) {
+                link_icons = Some(icons);
+            }
+            apply("firm_links", "ссылки для QR-кодов", true, json!(links));
         }
         if let Some(v) = &patch.status_url {
             apply(
@@ -849,6 +862,10 @@ impl Core {
                 .set_general(&tx, cached.base.master_percent, now, percent)
                 .await?;
         }
+        // Рисунки сохраняем отдельно, чтобы байты PNG не попадали в журнал.
+        if let Some(icons) = link_icons {
+            put(&tx, FIRM_LINK_ICONS, &json!(icons)).await?;
+        }
         for (key, value) in &changes {
             if key != "master_percent" {
                 put(&tx, key, value).await?;
@@ -858,16 +875,6 @@ impl Core {
         // В журнал попадают названия изменённых договоров, без самого текста.
         changes.remove("intake_terms");
         changes.remove("issue_terms");
-        // Исходный рисунок хранится только в настройках, без копий в журнале.
-        if let Some(links) = changes.get_mut("firm_links").and_then(Value::as_array_mut) {
-            for link in links {
-                if let Some(icon) = link.get_mut("qr_icon")
-                    && icon.as_str().is_some_and(|s| s.starts_with("png:"))
-                {
-                    *icon = json!("Свой значок");
-                }
-            }
-        }
         let rates_changed = changes.contains_key("master_percent");
         write_audit(
             &tx,

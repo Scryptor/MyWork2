@@ -1803,7 +1803,7 @@ async fn firm_link_icon_follows_settings_without_rewriting_the_template() -> Res
     };
     for t in cores().await {
         let mut links = mw_domain::links::default_links();
-        let url = "https://t.me/example_service";
+        let url = "https://example.org/?price=250₽";
         links[2].url = url.into();
         t.core
             .update_settings(&admin(), links_patch(links.clone()))

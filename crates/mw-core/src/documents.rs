@@ -703,16 +703,13 @@ impl Core {
             values.insert("cell.code".to_owned(), code.clone());
             values.insert("cell.shelf".to_owned(), shelf);
             values.insert("cell.number".to_owned(), number);
-            for value in values.values_mut() {
-                if let Cow::Owned(text) = doc_text(value) {
-                    *value = text;
-                }
-            }
-            DocumentData {
+            let mut data = DocumentData {
                 values,
                 barcode: Some(code),
                 ..Default::default()
-            }
+            };
+            Self::format_fields(&mut data);
+            data
         };
         let cell_sticker = |shelf: i32, cell: i32| {
             sticker(
@@ -929,8 +926,11 @@ impl Core {
     }
 
     fn format_fields(data: &mut DocumentData) {
-        for value in data.values.values_mut() {
-            if let Cow::Owned(text) = doc_text(value) {
+        for (key, value) in &mut data.values {
+            // В QR должен попасть исходный адрес, даже если в нём есть знак валюты.
+            if !is_firm_link(key)
+                && let Cow::Owned(text) = doc_text(value)
+            {
                 *value = text;
             }
         }
@@ -1083,9 +1083,7 @@ impl Core {
             .await?;
         let mut data = sample_data(kind);
         // Ссылки образца — из настроек: выключенных нет, у включённых без адреса пример.
-        data.values.retain(|key, _| {
-            !key.starts_with(LINK_KEY_PREFIX) && !LEGACY_LINKS.iter().any(|l| l.key == key)
-        });
+        data.values.retain(|key, _| !is_firm_link(key));
         // Если адрес или график заданы, на второй строке не должно остаться примера.
         if point
             .as_ref()
@@ -1118,6 +1116,10 @@ impl Core {
         };
         Ok(service_point::Entity::find_by_id(id).one(&self.db).await?)
     }
+}
+
+fn is_firm_link(key: &str) -> bool {
+    key.starts_with(LINK_KEY_PREFIX) || LEGACY_LINKS.iter().any(|link| link.key == key)
 }
 
 /// Значки из того же снимка настроек, что и адреса. Не передаём их как текстовые поля.
@@ -1781,6 +1783,33 @@ mod tests {
         assert_eq!(v["firm.google_maps"], "");
     }
 
+    #[test]
+    fn currency_words_do_not_change_firm_qr_urls() {
+        // На границе вместимости QR со значком «руб.» вместо ₽ делает ссылку непечатаемой.
+        let url = format!("https://x/{}₽", "測".repeat(420));
+        assert_eq!(url.len(), 1273);
+        let mut links = links_with_urls();
+        links[2].url = url.clone();
+        links[2].qr_icon = Some("telegram".into());
+        let settings = AppSettings {
+            firm_links: mw_domain::links::normalize_links(links).unwrap(),
+            firm_details: "Стоимость 100 ₽".into(),
+            ..AppSettings::default()
+        };
+        let mut data = DocumentData {
+            values: firm_values(&settings, None),
+            ..Default::default()
+        };
+        Core::format_fields(&mut data);
+        assert_eq!(data.values["firm.details"], "Стоимость 100 руб.");
+        for key in ["link.telegram", "firm.telegram"] {
+            assert!(
+                data.values[key] == url,
+                "{key} должен содержать исходный адрес"
+            );
+        }
+    }
+
     /// Ключи реестра и ключи ссылок: `link.<id>` включённых ссылок и старые `firm.*` из `legacy`.
     fn keys_with_links(links: &[&str], legacy: &[&str]) -> BTreeSet<String> {
         fields_for(DocumentKind::IntakeAct)
@@ -2408,6 +2437,9 @@ mod tests {
     async fn document_fields_exact_rack_and_cells() {
         for (label, db) in mw_db::testing::all_backends().await {
             let core = core_on_22_november(db).await;
+            let mut settings = core.settings();
+            settings.firm_links[2].url = "https://example.org/?price=250₽".into();
+            settings.firm_links[2].qr_icon = Some("telegram".into());
             let rack = core
                 .create_stock_rack(
                     &admin(),
@@ -2430,7 +2462,7 @@ mod tests {
                         options: RenderOptions::default(),
                         pages: None,
                     },
-                    &core.settings(),
+                    &settings,
                 )
                 .await
                 .unwrap();
@@ -2447,6 +2479,8 @@ mod tests {
             for (data, (code, shelf, number)) in docs.iter().zip(cases) {
                 let mut expected = initial_own_fields();
                 expected.extend([
+                    ("link.telegram", "https://example.org/?price=250₽"),
+                    ("firm.telegram", "https://example.org/?price=250₽"),
                     ("cell.rack", "Шлейфы"),
                     ("cell.code", code),
                     ("cell.shelf", shelf),
