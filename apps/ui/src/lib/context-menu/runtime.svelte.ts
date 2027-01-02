@@ -98,7 +98,7 @@ async function run(menu: OpenMenu, action: ResolvedItem) {
 		const items = await action.loadChoices(controller.signal, valid);
 		if (items?.length && valid()) current = { ...menu, items };
 	} catch {
-		if (!controller?.signal.aborted)
+		if (!controller || (!controller.signal.aborted && menu.valid()))
 			toast.show({ message: 'Не удалось выполнить действие.', tone: 'danger' });
 	} finally {
 		if (pending && pending.controller === controller) {

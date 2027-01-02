@@ -1,4 +1,5 @@
-import { workspaceKeys } from '#lib/design/workspace-keys.svelte.js';
+import { shortcutHint, workspaceKeys } from '#lib/design/workspace-keys.svelte.js';
+import { ru } from '#lib/i18n/ru.js';
 import { actionLabels, conditions, fields } from './catalog.js';
 import { renderTemplate, templateFields } from './templates.js';
 import {
@@ -32,7 +33,38 @@ function only(value: Record<string, unknown>, ...keys: string[]) {
 function nonempty(value: unknown, limit: number): value is string {
 	return typeof value === 'string' && value.trim().length > 0 && value.length <= limit;
 }
-function validateSection(section: MenuSection, items: unknown, checkCurrent: boolean) {
+export function walkEntries(items: MenuEntry[]): MenuEntry[] {
+	return items.flatMap((item) =>
+		item.kind === 'group' ? [item, ...walkEntries(item.children)] : [item]
+	);
+}
+
+/** При назначении клавиш проверяем выбранное сочетание, при открытии меню — весь профиль. */
+export function menuShortcutConflict(profile: MenuProfile, candidate?: string) {
+	for (const [section, entries] of Object.entries(profile.sections)) {
+		if (!isSection(section)) continue;
+		for (const entry of walkEntries(entries)) {
+			if (!('shortcut' in entry) || !entry.shortcut) continue;
+			const action = candidate === undefined ? workspaceKeys.actionFor(entry.shortcut) : undefined;
+			if (!action && entry.shortcut !== candidate) continue;
+			const label =
+				entry.label?.trim() ||
+				(entry.kind === 'command'
+					? (actionLabels(section)[entry.action] ??
+						'Статус № ' + entry.action.slice('status:'.length))
+					: 'Без названия');
+			const shortcut = shortcutHint(entry.shortcut).title;
+			const item = `«${label}» в меню «${sectionNames[section]}»`;
+			return {
+				message: action
+					? `Сочетание ${shortcut} для пункта ${item} занято действием «${ru.shortcuts[action]}». Измените сочетание перед сохранением.`
+					: `Сочетание ${shortcut} занято пунктом ${item}.`
+			};
+		}
+	}
+}
+
+function validateSection(section: MenuSection, items: unknown) {
 	const shortcuts = new Set<string>();
 	const labels = actionLabels(section);
 	function verify(rows: unknown, depth: number) {
@@ -61,7 +93,7 @@ function validateSection(section: MenuSection, items: unknown, checkCurrent: boo
 				const key = entry.shortcut;
 				requireValue(
 					typeof key === 'string' &&
-						workspaceKeys.acceptsMenuShortcut(key, checkCurrent) &&
+						workspaceKeys.acceptsMenuShortcut(key, false) &&
 						!shortcuts.has(key),
 					'Сочетание занято или недоступно. Выберите другое.'
 				);
@@ -111,9 +143,14 @@ export function parseProfile(raw: string, checkCurrent = true): MenuProfile {
 	only(data, 'version', 'sections');
 	for (const [section, entries] of Object.entries(data.sections)) {
 		requireValue(isSection(section));
-		validateSection(section, entries, checkCurrent);
+		validateSection(section, entries);
 	}
-	return data as unknown as MenuProfile;
+	const profile = data as unknown as MenuProfile;
+	if (checkCurrent) {
+		const issue = menuShortcutConflict(profile);
+		if (issue) throw new Error(issue.message);
+	}
+	return profile;
 }
 
 export function compact(items: ResolvedItem[]): ResolvedItem[] {
@@ -152,7 +189,14 @@ export function resolveMenu(
 				: undefined;
 		if (entry.kind === 'text') {
 			const keys = templateFields(entry.template);
-			if (keys.some((k) => !Object.hasOwn(row.fields, k) && !row.lazy?.includes(k))) return null;
+			if (
+				keys.some(
+					(k) =>
+						!row.lazy?.includes(k) &&
+						(!Object.hasOwn(row.fields, k) || typeof row.fields[k] !== 'string')
+				)
+			)
+				return null;
 			if (
 				!keys.some((k) => row.lazy?.includes(k)) &&
 				!renderTemplate(entry.template, row.fields, entry.omitEmpty)

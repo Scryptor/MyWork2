@@ -57,6 +57,13 @@ it('не выводит недоступные команды, чужие пол
 	items.at(-1)?.run?.();
 	expect(copy).toHaveBeenCalledWith(number);
 });
+it('показывает смешанный шаблон с пустым полем, скрывает его при отсутствии источника', () => {
+	const entry: MenuEntry = { ...number, template: '№ {заказ.номер}\nМастер {заказ.мастер}' };
+	expect(orderMenu([entry])).toHaveLength(1);
+	const fields = { ...row.fields };
+	Reflect.set(fields, 'заказ.мастер', undefined);
+	expect(resolveMenu({ ...row, fields }, [entry], { copy })).toEqual([]);
+});
 it('импорт сохраняет пустые меню и названия, в том числе в подменю', () => {
 	const entries = [
 		{
@@ -67,6 +74,17 @@ it('импорт сохраняет пустые меню и названия, �
 	];
 	expect(parseProfile(profile(entries)).sections.orders).toEqual(entries);
 	expect(parseProfile(profile([])).sections.orders).toEqual([]);
+});
+it('называет занятое сочетание и пункт вложенного меню при проверке перед записью', () => {
+	const raw = profile([
+		{
+			kind: 'group',
+			label: 'Карточка',
+			children: [{ kind: 'command', action: 'open', shortcut: 'Alt+1' }]
+		}
+	]);
+	expect(parseProfile(raw, false).sections.orders).toHaveLength(1);
+	expect(() => parseProfile(raw)).toThrow(/(?:Alt\+|⌥)1.*Открыть заказ.*Заказы/);
 });
 describe('проверяет схему целиком до применения', () => {
 	it.each([

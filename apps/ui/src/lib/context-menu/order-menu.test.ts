@@ -1,11 +1,24 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { AppSettings } from '$api/AppSettings';
 import type { Client } from '$api/Client';
+import type { DeviceHistory } from '$api/DeviceHistory';
+import type { OrderPage } from '$api/OrderPage';
 import type { ServerInfo } from '$api/ServerInfo';
+import { goto } from '$app/navigation';
 import { getClient } from '#lib/api/clients.js';
+import { deviceHistory } from '#lib/api/devices.js';
+import { listOrders } from '#lib/api/orders.js';
 import { app } from '#lib/app/context.svelte.js';
-import { client, clientListItem, item, STATUSES, user } from '#lib/app/fixtures.test-helper.js';
+import {
+	client,
+	clientListItem,
+	device,
+	item,
+	STATUSES,
+	user
+} from '#lib/app/fixtures.test-helper.js';
 import { resetSession } from '#lib/app/session-reset.js';
+import { intake } from '#lib/intake/intake.svelte.js';
 import { toast } from '#lib/ui/toast/toast.svelte.js';
 import { menuClipboard } from './clipboard.svelte.js';
 import { clientMenu } from './client-actions.js';
@@ -13,6 +26,8 @@ import { orderMenu } from './order-menu.js';
 import { menuRuntime, rowMenu } from './runtime.svelte.js';
 
 vi.mock('#lib/api/clients.js', () => ({ getClient: vi.fn() }));
+vi.mock('#lib/api/devices.js', () => ({ deviceHistory: vi.fn() }));
+vi.mock('#lib/api/orders.js', () => ({ listOrders: vi.fn() }));
 vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
 
 const phones = [
@@ -41,6 +56,8 @@ beforeEach(() => {
 	writeText.mockReset().mockResolvedValue();
 	vi.stubGlobal('navigator', { clipboard: { writeText } });
 	vi.mocked(getClient).mockReset().mockResolvedValue(client(43, { phones }));
+	vi.mocked(listOrders).mockReset();
+	vi.mocked(deviceHistory).mockReset();
 	document.body.append(grid);
 	binding = rowMenu(grid, () => orderMenu(order, 'phone', options));
 });
@@ -51,16 +68,107 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
-function choose(group: string, command: string) {
+function choose(label: string, command?: string) {
 	grid.dispatchEvent(new MouseEvent('contextmenu', { cancelable: true }));
 	const menu = menuRuntime.current!;
-	const entry = menu.items
-		.find((i) => i.label === group)
-		?.children?.find((i) => i.label === command);
+	const top = menu.items.find((i) => i.label === label);
+	const entry = command ? top?.children?.find((i) => i.label === command) : top;
 	expect(entry).toBeDefined();
 	expect(getClient).not.toHaveBeenCalled();
 	return menuRuntime.select(menu, entry!);
 }
+
+it.each(['ответ', 'смена строки', 'ошибка после удаления'])(
+	'«Последний заказ» открывает панель только для актуальной строки — %s',
+	async (outcome) => {
+		const last = vi.fn();
+		const pending = Promise.withResolvers<OrderPage>();
+		vi.mocked(listOrders).mockReturnValueOnce(pending.promise);
+		binding.update(() =>
+			clientMenu(clientListItem(43, { orders_count: 1 }), {
+				open: vi.fn(),
+				devices: vi.fn(),
+				last,
+				similar: vi.fn()
+			})
+		);
+		const selected = choose('Последний заказ');
+		if (outcome === 'смена строки')
+			grid.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+		if (outcome === 'ошибка после удаления') {
+			grid.remove();
+			pending.reject(new Error('Запрос отклонён'));
+		} else pending.resolve({ items: [order], total: 1 });
+		await selected;
+		if (outcome === 'ответ') expect(last).toHaveBeenCalledExactlyOnceWith(7);
+		else expect(last).not.toHaveBeenCalled();
+		expect(toast.items).toHaveLength(0);
+		expect(listOrders).toHaveBeenCalledExactlyOnceWith(
+			{ client_id: 43, sort: 'received_at', descending: true, limit: 1 },
+			expect.any(AbortSignal)
+		);
+		if (outcome === 'смена строки')
+			expect(vi.mocked(listOrders).mock.calls[0]![1]?.aborted).toBe(true);
+	}
+);
+
+it.each(['ответ', 'переход', 'другая строка'])(
+	'«Принять повторно» открывает приём только для актуального заказа — %s',
+	async (outcome) => {
+		app.me.permissions.push('orders_create');
+		const pending = Promise.withResolvers<DeviceHistory>();
+		vi.mocked(deviceHistory).mockReturnValueOnce(pending.promise);
+		binding.update(() => orderMenu({ ...order, status_id: 4 }, 'device', options));
+		const selected = choose('Принять повторно…');
+		if (outcome === 'переход') menuRuntime.reset();
+		if (outcome === 'другая строка')
+			grid.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+		pending.resolve({ device: device(), visits: [], note: '', serial_matches: [] });
+		await selected;
+		if (outcome === 'ответ') {
+			expect(intake.isOpen).toBe(true);
+			expect(intake.prefill).toEqual({ clientId: 43, device: device() });
+		} else expect(intake.isOpen).toBe(false);
+		expect(deviceHistory).toHaveBeenCalledExactlyOnceWith(
+			7,
+			{ client_id: 43 },
+			expect.any(AbortSignal)
+		);
+		expect(vi.mocked(deviceHistory).mock.calls[0]![2]?.aborted).toBe(outcome !== 'ответ');
+	}
+);
+
+it.each(['заказ', 'клиент'])(
+	'не подменяет отсутствующее поле пустым значением из карточки клиента — %s',
+	async (source) => {
+		app.me.permissions.push('clients_view');
+		const old = { ...order };
+		Reflect.deleteProperty(old, 'details');
+		const row =
+			source === 'заказ'
+				? orderMenu(old, 'phone', options)
+				: clientMenu(clientListItem(43), {
+						open: vi.fn(),
+						devices: vi.fn(),
+						last: vi.fn(),
+						similar: vi.fn()
+					});
+		const card = client(43, { address: null });
+		const signal = new AbortController().signal;
+		vi.mocked(getClient).mockResolvedValue(card);
+		await expect(row.loadFields!(['клиент.адрес'], signal)).resolves.toMatchObject({
+			'клиент.адрес': ''
+		});
+		Reflect.deleteProperty(card, 'address');
+		await expect(row.loadFields!(['клиент.адрес'], signal)).rejects.toThrow('Поле недоступно');
+	}
+);
+
+it('переход по модели подписан как поиск по названию и передаёт название в строку поиска', async () => {
+	binding.update(() => orderMenu({ ...order, model: 'M42' }, 'model', options));
+	await choose('Поиск по названию модели');
+	expect(goto).toHaveBeenCalledWith(expect.stringContaining('q=M42'));
+});
 
 it.each(['заказ', 'клиент'])(
 	'не подставляет чужую карточку в шаблон из списка «%s»',

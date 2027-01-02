@@ -408,6 +408,9 @@ test.describe('server settings', () => {
 		await saved;
 		await page.goto(`/orders?q=${encodeURIComponent(m)}&chips=all`);
 		await expect(row).toContainText(/3\s500\s₽/);
+		// После появления строки ещё может идти фоновое чтение через request.
+		// Дождёмся обработчика до закрытия его контекста в конце теста.
+		await page.unrouteAll({ behavior: 'wait' });
 	});
 
 	// The counter only goes up and every order takes a number from it, so two browsers on one server would

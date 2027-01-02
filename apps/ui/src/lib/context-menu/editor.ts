@@ -1,6 +1,6 @@
 import type { Status } from '$api/Status';
 import { actionLabels, defaults } from './catalog.js';
-import { MAX_MENU_DEPTH } from './model.js';
+import { MAX_MENU_DEPTH, walkEntries } from './model.js';
 import { presets } from './templates.js';
 import {
 	sectionNames,
@@ -49,12 +49,6 @@ export function entryName(entry: MenuEntry, labels: Record<string, string>) {
 	if (entry.kind === 'command')
 		return labels[entry.action] ?? 'Недоступный статус № ' + entry.action.slice('status:'.length);
 	return 'Без названия';
-}
-
-export function walkEntries(items: MenuEntry[]): MenuEntry[] {
-	return items.flatMap((item) =>
-		item.kind === 'group' ? [item, ...walkEntries(item.children)] : [item]
-	);
 }
 
 export function templateOptions(section: MenuSection) {

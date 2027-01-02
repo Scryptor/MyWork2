@@ -2,13 +2,69 @@ import { render, screen } from '@testing-library/svelte';
 import { flushSync } from 'svelte';
 import { afterEach, expect, it, vi } from 'vitest';
 import { installScanner, SCAN_GAP_MS } from '#lib/design/scanner.js';
-import { workspaceKeys } from '#lib/design/workspace-keys.svelte.js';
+import { menuPreferences } from '#lib/context-menu/preferences.svelte.js';
+import { SHORTCUTS_KEY, workspaceKeys } from '#lib/design/workspace-keys.svelte.js';
 import Page from '../../routes/(app)/settings/shortcuts/+page.svelte';
 
 afterEach(() => {
 	vi.useRealTimers();
+	menuPreferences.reset();
 	workspaceKeys.reset();
+	localStorage.clear();
 });
+
+it.each(['назначение', 'сброс'])(
+	'не занимает сочетание вложенного пункта меню — %s',
+	async (action) => {
+		const reset = action === 'сброс';
+		if (reset) workspaceKeys.change('malfunction', 'Alt+9');
+		const shortcut = reset ? 'Alt+1' : 'Alt+8';
+		await menuPreferences.load(null);
+		await menuPreferences.save({
+			version: 1,
+			sections: {
+				orders: [
+					{
+						kind: 'group',
+						label: 'Клиент',
+						children: [
+							{ kind: 'text', label: 'Для согласования', template: '{заказ.номер}', shortcut }
+						]
+					}
+				]
+			}
+		});
+		const original = localStorage.getItem(SHORTCUTS_KEY);
+		render(Page);
+		if (reset) screen.getByRole('button', { name: 'Вернуть стандартные сочетания' }).click();
+		else {
+			const button = screen.getByRole('button', {
+				name: 'Изменить сочетание «Справка по клавишам»'
+			});
+			button.click();
+			flushSync();
+			button.dispatchEvent(
+				new KeyboardEvent('keydown', {
+					key: '8',
+					code: 'Digit8',
+					altKey: true,
+					bubbles: true,
+					cancelable: true
+				})
+			);
+		}
+		flushSync();
+		expect(workspaceKeys.value.help).toBe('?');
+		expect(workspaceKeys.value.malfunction).toBe(reset ? 'Alt+9' : 'Alt+1');
+		expect(localStorage.getItem(SHORTCUTS_KEY)).toBe(original);
+		const alert = screen.getByRole('alert');
+		expect(alert).toHaveTextContent(shortcut);
+		expect(alert).toHaveTextContent('Для согласования');
+		expect(alert).toHaveTextContent('Заказы');
+		menuPreferences.reset();
+		expect(workspaceKeys.change('help', shortcut)).toBeNull();
+	}
+);
 
 function recorder() {
 	render(Page);

@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { ApiError } from '#lib/api/client.js';
 import { getMenuPreferences, putMenuPreferences } from '#lib/api/context-menus.js';
+import { workspaceKeys } from '#lib/design/workspace-keys.svelte.js';
 import { downloadText } from '#lib/platform/download.js';
 import { SETTINGS_SECTIONS } from '#lib/settings/sections.js';
 import type { LeaveNavigation } from '#lib/navigation/leave-guard.svelte.js';
@@ -53,6 +54,7 @@ beforeEach(async () => {
 });
 afterEach(() => {
 	menuPreferences.reset();
+	workspaceKeys.reset();
 	localStorage.clear();
 });
 
@@ -216,7 +218,12 @@ it('не назначает сочетание рабочего места ил�
 			code: 'Digit' + digit,
 			key: digit
 		});
-		if (digit !== '9') expect(screen.getByRole('alert')).toHaveTextContent(/занято/);
+		if (digit !== '9') {
+			const alert = screen.getByRole('alert');
+			expect(alert).toHaveTextContent(/занято/);
+			expect(alert).toHaveTextContent('Alt+' + digit);
+			expect(alert).toHaveTextContent(digit === '1' ? 'Неисправность' : 'Открыть заказ');
+		}
 	}
 	expect(screen.queryByRole('alert')).toBeNull();
 	await save();
@@ -225,6 +232,52 @@ it('не назначает сочетание рабочего места ил�
 		shortcut: 'Alt+9'
 	});
 });
+
+it.each(['загрузка', 'импорт'])(
+	'сочетание занято на другом компьютере — %s, экспорт и исправление',
+	async (source) => {
+		const raw = JSON.stringify(
+			profile([
+				{
+					kind: 'text',
+					label: 'Для согласования',
+					template: '{заказ.номер}',
+					shortcut: 'Alt+8'
+				}
+			])
+		);
+		workspaceKeys.change('help', 'Alt+8');
+		if (source === 'загрузка') {
+			vi.mocked(getMenuPreferences).mockResolvedValueOnce({ version: 2, document: raw });
+			vi.mocked(putMenuPreferences).mockImplementationOnce(async (body) => ({
+				...body,
+				version: 3
+			}));
+			await menuPreferences.load(1);
+		}
+		render(Page);
+		if (source === 'импорт') await upload(raw);
+		await click('Экспорт');
+		expect(downloadText).toHaveBeenCalledExactlyOnceWith('MyWork-context-menus.json', raw);
+		const alert = screen.getByRole('alert');
+		expect(alert).toHaveTextContent('Alt+8');
+		expect(alert).toHaveTextContent('Заказы');
+		expect(alert).toHaveTextContent('Для согласования');
+		expect(alert).toHaveTextContent('Справка по клавишам');
+		expect(button('Сохранить')).toBeDisabled();
+		expect(putMenuPreferences).not.toHaveBeenCalled();
+		await click('Для согласования');
+		await click('Назначить сочетание');
+		await fireEvent.keyDown(button('Назначить сочетание'), {
+			altKey: true,
+			key: '9',
+			code: 'Digit9'
+		});
+		expect(screen.queryByRole('alert')).toBeNull();
+		await save();
+		expect(menuPreferences.profile.sections.orders?.[0]).toMatchObject({ shortcut: 'Alt+9' });
+	}
+);
 
 it('отклоняет чужую команду без потери черновика и загружает проверенный файл только в редактор', async () => {
 	render(Page);
@@ -321,6 +374,31 @@ it('позволяет остаться с черновиком или выйт�
 	await fireEvent.click(await screen.findByRole('button', { name: 'Уйти без сохранения' }));
 	await waitFor(() => expect(navigation.goto).toHaveBeenCalledWith(new URL('/orders', page.url)));
 	expect(menuPreferences.profile.sections.orders).toEqual([]);
+});
+
+it('при конфликте вкладок сохраняет черновик до явной загрузки меню с компьютера', async () => {
+	vi.mocked(getMenuPreferences).mockRejectedValue(new ApiError(404, 'not_found', '', null));
+	await menuPreferences.load(1);
+	await menuPreferences.save(profile());
+	render(Page);
+	await click('Добавить пункт «Открыть заказ»');
+	const latest = profile([{ kind: 'command', action: 'card' }]);
+	const key = 'mw.contextMenus.v1.1';
+	localStorage.setItem(key, JSON.stringify(latest));
+	await click('Сохранить');
+	expect(screen.getByRole('alert')).toHaveTextContent(/другой вкладке/);
+	expect(button('Сохранить')).toBeDisabled();
+	expect(button('Открыть заказ')).toBeEnabled();
+	expect(menuPreferences.profile).toEqual(profile());
+	expect(localStorage.getItem(key)).toBe(JSON.stringify(latest));
+	await click('Экспорт');
+	expect(JSON.parse(vi.mocked(downloadText).mock.calls[0]![1])).toMatchObject({
+		sections: { orders: [{ kind: 'command', action: 'open' }] }
+	});
+	await click('Загрузить с компьютера');
+	expect(await screen.findByRole('button', { name: 'Открыть полную карточку' })).toBeEnabled();
+	expect(screen.queryByRole('alert')).toBeNull();
+	expect(menuPreferences.profile).toEqual(latest);
 });
 
 it('после конфликта не перезаписывает профиль и позволяет загрузить сохранённую версию', async () => {

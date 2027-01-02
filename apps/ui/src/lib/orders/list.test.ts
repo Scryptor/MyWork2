@@ -398,6 +398,80 @@ describe('createOrderList', () => {
 });
 
 describe('withOrder', () => {
+	it('обновляет сведения об устройстве и мастере одновременно с ценой, сохраняя поля списка', () => {
+		const row = item(7);
+		row.details = {
+			...row.details,
+			work_done: 'Осмотр',
+			client_address: 'Садовая',
+			client_source: 'Сайт',
+			storage: 'А-4',
+			parts_cost: 1900,
+			costs: 2400,
+			profit: 500,
+			master_pay: 200
+		};
+		const saved = order(7, {
+			serial_kind: 'sn',
+			color: 'Белый',
+			completeness: 'Кабель',
+			device_condition: 'Скол',
+			work_done: 'Замена экрана',
+			warranty: '30 дней',
+			internal_comment: 'Проверить',
+			master: 'Мастер',
+			master_user_id: 8,
+			device_password: 'образец',
+			device_pattern: '1258',
+			final_price: 13000,
+			service_point_id: 4,
+			extra_costs: 1200,
+			updated_at: '2026-11-18T12:00:00',
+			client_part_info: { name: 'Экран', pending: true },
+			device: {
+				device_id: 'sample',
+				device_version: 1,
+				related_order_id: 2,
+				warranty_state: 'pending',
+				conclusion: ''
+			},
+			version: 3
+		});
+		const updated = withOrder(row, saved);
+		expect(row.details.work_done).toBe('Осмотр');
+		expect(updated).toEqual({
+			...row,
+			serial_kind: 'sn',
+			master: 'Мастер',
+			master_user_id: 8,
+			final_price: 13000,
+			service_point_id: 4,
+			version: 3,
+			details: {
+				...row.details,
+				color: 'Белый',
+				completeness: 'Кабель',
+				device_condition: 'Скол',
+				work_done: 'Замена экрана',
+				warranty: '30 дней',
+				internal_comment: 'Проверить',
+				extra_costs: 1200,
+				updated_at: '2026-11-18T12:00:00',
+				pickup_point_id: 4,
+				client_part: { name: 'Экран', pending: true },
+				warranty_state: 'pending'
+			}
+		});
+	});
+
+	it('не создаёт неполные колонки для строки прежнего сервера', () => {
+		const row = item(7);
+		Reflect.deleteProperty(row, 'details');
+		const updated = withOrder(row, order(7, { work_done: 'Замена', master_user_id: 8 }));
+		expect(updated.details).toBeUndefined();
+		expect(updated.master_user_id).toBe(8);
+	});
+
 	it('обновляет подписи после выдачи и приёма по гарантии', () => {
 		const received_by = { user_id: 1, name: 'Анна', at: '2026-11-15T10:24:00' };
 		const issued_by = { user_id: 2, name: 'Игорь', at: '2026-11-20T12:00:00' };

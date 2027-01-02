@@ -7,8 +7,8 @@ import { formatDate } from '#lib/format/date.js';
 import { formatPhone } from '#lib/format/phone.js';
 import { intake } from '#lib/intake/intake.svelte.js';
 import { sessionGuard } from '#lib/orders/write-context.js';
-import { phoneList } from './order-fields.js';
-import { getMenuClient, phoneCommands } from './contacts.js';
+import { loadClientFields, phoneList } from './order-fields.js';
+import { phoneCommands } from './contacts.js';
 import type { RowContext } from './types.js';
 
 export function clientMenu(
@@ -21,9 +21,9 @@ export function clientMenu(
 	}
 ): RowContext {
 	const first = c.phones[0];
-	const present = sessionGuard();
 	return {
 		section: 'clients',
+		valid: sessionGuard(),
 		conditions: [
 			...(first ? ['phone'] : []),
 			...(c.orders_count ? ['orders'] : []),
@@ -40,23 +40,24 @@ export function clientMenu(
 			'клиент.последний_заказ': c.last_order_at ? formatDate(c.last_order_at) : ''
 		},
 		lazy: ['клиент.адрес', 'клиент.заметка'],
-		async loadFields(_, signal) {
-			const client = await getMenuClient(c.id, signal);
-			return { 'клиент.адрес': client.address ?? '', 'клиент.заметка': client.note ?? '' };
-		},
+		loadFields: (keys, signal) => loadClientFields(c.id, keys, signal),
 		commands: {
 			...phoneCommands(c.phones),
 			open: { run: actions.open },
 			orders: c.orders_count > 0 && { run: () => goto(resolve(`orders?client=${c.id}&chips=all`)) },
 			last: c.orders_count > 0 && {
-				run: async () => {
-					const { items } = await listOrders({
-						client_id: c.id,
-						sort: 'received_at',
-						descending: true,
-						limit: 1
-					});
-					if (present() && items[0]) return actions.last(items[0].id);
+				async loadChoices(signal, valid) {
+					const { items } = await listOrders(
+						{
+							client_id: c.id,
+							sort: 'received_at',
+							descending: true,
+							limit: 1
+						},
+						signal
+					);
+					if (valid() && items[0]) await actions.last(items[0].id);
+					return undefined;
 				}
 			},
 			intake: app.can('orders_create') && { run: () => intake.open({ clientId: c.id }) },

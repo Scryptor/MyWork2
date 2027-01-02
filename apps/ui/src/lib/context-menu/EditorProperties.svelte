@@ -2,7 +2,12 @@
 	import Keyboard from '@lucide/svelte/icons/keyboard';
 	import X from '@lucide/svelte/icons/x';
 	import { tick, type Snippet } from 'svelte';
-	import { captureShortcut, workspaceKeys } from '#lib/design/workspace-keys.svelte.js';
+	import {
+		captureShortcut,
+		shortcutHint,
+		workspaceKeys
+	} from '#lib/design/workspace-keys.svelte.js';
+	import { ru } from '#lib/i18n/ru.js';
 	import Button from '#lib/ui/Button.svelte';
 	import Checkbox from '#lib/ui/Checkbox.svelte';
 	import IconButton from '#lib/ui/IconButton.svelte';
@@ -11,8 +16,8 @@
 	import TextInput from '#lib/ui/TextInput.svelte';
 	import Textarea from '#lib/ui/Textarea.svelte';
 	import { conditions, fields } from './catalog.js';
-	import { entryName, walkEntries } from './editor.js';
-	import { MAX_TEMPLATE_LENGTH } from './model.js';
+	import { entryName } from './editor.js';
+	import { MAX_TEMPLATE_LENGTH, walkEntries } from './model.js';
 	import { isMac } from '#lib/design/hotkeys.svelte.js';
 	import { templateFields } from './templates.js';
 	import { iconNames, type MenuEntry, type MenuIcon, type MenuSection } from './types.js';
@@ -89,9 +94,15 @@
 			(i) => i !== shortcut && 'shortcut' in i && i.shortcut === spec
 		);
 		if (!workspaceKeys.acceptsMenuShortcut(spec) || duplicate) {
-			issue = duplicate
-				? 'Сочетание занято пунктом «' + entryName(duplicate, labels) + '».'
-				: 'Сочетание занято или недоступно. Нажмите ' +
+			const action = workspaceKeys.actionFor(spec);
+			const key = shortcutHint(spec).title;
+			if (duplicate)
+				issue = 'Сочетание ' + key + ' занято пунктом «' + entryName(duplicate, labels) + '».';
+			else if (action)
+				issue = 'Сочетание ' + key + ' занято действием «' + ru.shortcuts[action] + '».';
+			else
+				issue =
+					'Сочетание занято или недоступно. Нажмите ' +
 					(isMac() ? '⌘ или ⌥' : 'Ctrl или Alt') +
 					' с буквой или цифрой.';
 			return;

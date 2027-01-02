@@ -14,7 +14,8 @@ const defaults = {
 };
 export type ShortcutAction = keyof typeof defaults;
 type Shortcuts = Readonly<typeof defaults>;
-export type ShortcutIssue = ShortcutAction | 'reserved' | 'modifier';
+type MenuIssue = { message: string };
+export type ShortcutIssue = ShortcutAction | 'reserved' | 'modifier' | MenuIssue;
 export const shortcutActions = Object.keys(defaults) as ShortcutAction[];
 
 // Only these actions are active while typing, including inside the order forms.
@@ -94,8 +95,16 @@ export function parseShortcuts(raw: string | null): Shortcuts {
 }
 
 let value = $state.raw<Shortcuts>(parseShortcuts(readStorage(SHORTCUTS_KEY)));
+let menuIssue: ((spec: string) => MenuIssue | undefined) | undefined;
 
 export const workspaceKeys = {
+	/** Модуль личных меню подключает проверку по профилю текущего сеанса. */
+	setMenuCheck(check: (spec: string) => MenuIssue | undefined) {
+		menuIssue = check;
+	},
+	actionFor(spec: string) {
+		return shortcutActions.find((id) => value[id] === spec);
+	},
 	/** Меню строки не должно перехватывать текст сканера или клавиши рабочего места. */
 	acceptsMenuShortcut(spec: string, checkCurrent = true): boolean {
 		return (
@@ -112,13 +121,18 @@ export const workspaceKeys = {
 		return shortcutActions.some((id) => value[id] !== defaults[id]);
 	},
 	change(action: ShortcutAction, spec: string): ShortcutIssue | null {
-		const issue = check(value, action, spec);
+		const issue = check(value, action, spec) ?? menuIssue?.(spec);
 		if (issue) return issue;
 		value = { ...value, [action]: spec };
 		writeStorage(SHORTCUTS_KEY, JSON.stringify(value));
 		return null;
 	},
-	reset(): void {
+	reset(): MenuIssue | undefined {
+		for (const action of shortcutActions) {
+			if (value[action] === defaults[action]) continue;
+			const issue = menuIssue?.(defaults[action]);
+			if (issue) return issue;
+		}
 		value = defaults;
 		removeStorage(SHORTCUTS_KEY);
 	}

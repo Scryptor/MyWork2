@@ -13,7 +13,10 @@ beforeEach(() => {
 	vi.resetAllMocks();
 	localStorage.clear();
 });
-afterEach(() => localStorage.clear());
+afterEach(() => {
+	localStorage.clear();
+	vi.unstubAllGlobals();
+});
 it('без входа работает локально, личные настройки не смешиваются с общими', async () => {
 	const p = createPreferences();
 	await p.load(null);
@@ -35,6 +38,59 @@ it('отложенный ответ предыдущей сессии не по�
 	await first;
 	expect(p.profile.sections.orders).toBeUndefined();
 });
+
+it.each([null, 4])(
+	'две вкладки сохраняют локальные меню с проверкой исходной редакции, сотрудник %s',
+	async (id) => {
+		vi.mocked(getMenuPreferences).mockRejectedValue(new ApiError(404, 'not_found', '', null));
+		const first = createPreferences();
+		const second = createPreferences();
+		await first.load(id);
+		await second.load(id);
+		const original = second.profile;
+		const other: MenuProfile = { version: 1, sections: { clients: [] } };
+		await first.save(a);
+		await expect(second.save(other)).rejects.toThrow('другой вкладке');
+		expect(second.profile).toBe(original);
+		expect(localStorage.getItem('mw.contextMenus.v1.' + (id ?? 'local'))).toBe(JSON.stringify(a));
+		await second.save(a);
+		expect(second.profile).toEqual(a);
+		await second.save(other);
+		await first.load(id);
+		expect(first.profile).toEqual(other);
+		expect(putMenuPreferences).not.toHaveBeenCalled();
+	}
+);
+
+it.each(['запись в другой вкладке', 'смена сеанса'])(
+	'проверяет хранилище и сеанс после ожидания Web Locks — %s',
+	async (change) => {
+		const ready = Promise.withResolvers<void>();
+		const request = vi.fn(async (_key: string, write: () => void) => {
+			await ready.promise;
+			write();
+		});
+		vi.stubGlobal('navigator', { locks: { request } });
+		const p = createPreferences();
+		const key = 'mw.contextMenus.v1.local';
+		await p.load(null);
+		const saving = p.save(a);
+		expect(request).toHaveBeenCalledExactlyOnceWith(key, expect.any(Function));
+		if (change === 'смена сеанса') {
+			vi.mocked(getMenuPreferences).mockRejectedValue(new ApiError(404, 'not_found', '', null));
+			await p.load(2);
+			ready.resolve();
+			await saving;
+			expect(localStorage.length).toBe(0);
+		} else {
+			localStorage.setItem(key, '{"version":2}');
+			ready.resolve();
+			await expect(saving).rejects.toThrow('другой вкладке');
+			expect(localStorage.getItem(key)).toBe('{"version":2}');
+		}
+		expect(p.profile.sections.orders).toBeUndefined();
+	}
+);
 it('отказ 409 оставляет исходную версию и данные без подмены локальным вариантом', async () => {
 	const p = createPreferences();
 	vi.mocked(getMenuPreferences).mockResolvedValue({ ...empty, version: 3 });

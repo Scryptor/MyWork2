@@ -36,7 +36,7 @@ function filterBy(o: OrderListItem, column?: string): MenuCommand | undefined {
 		case 'device':
 		case 'model':
 			if (o.model.trim() && o.model !== '-')
-				return filter('Заказы с этой моделью', {
+				return filter('Поиск по названию модели', {
 					query: o.model,
 					filters: o.brand ? { brand: o.brand } : {}
 				});
@@ -128,10 +128,11 @@ export function orderMenu(
 			history: { run: () => deviceWindow.open({ id: o.id, clientId: o.client_id }) },
 			again: canIntake &&
 				issued && {
-					run: async () => {
-						const result = await deviceHistory(o.id, { client_id: o.client_id });
-						if (fromSession() && options.neighbors().includes(o.id))
+					async loadChoices(signal, valid) {
+						const result = await deviceHistory(o.id, { client_id: o.client_id }, signal);
+						if (valid() && options.neighbors().includes(o.id))
 							intake.open({ clientId: o.client_id, device: result.device });
+						return undefined;
 					}
 				},
 			statusLink: data.lazy.includes('заказ.ссылка_статуса') && {

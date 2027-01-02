@@ -64,7 +64,13 @@
 	function assign(action: ShortcutAction, spec: string) {
 		const issue = workspaceKeys.change(action, spec);
 		if (!issue) return stop();
-		error = issue === 'reserved' || issue === 'modifier' ? t[issue] : t.conflict(t[issue]);
+		if (typeof issue === 'object') error = issue.message;
+		else error = issue === 'reserved' || issue === 'modifier' ? t[issue] : t.conflict(t[issue]);
+	}
+
+	function reset() {
+		stop();
+		error = workspaceKeys.reset()?.message ?? '';
 	}
 </script>
 
@@ -98,9 +104,8 @@
 				</div>
 			{/each}
 		</dl>
-		<Button disabled={!workspaceKeys.changed} onclick={() => workspaceKeys.reset()}
-			>{t.reset}</Button
-		>
+		<Button disabled={!workspaceKeys.changed} onclick={reset}>{t.reset}</Button>
+		{#if !recording && error}<Callout tone="danger">{error}</Callout>{/if}
 	</div>
 </Card>
 

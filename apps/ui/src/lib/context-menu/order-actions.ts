@@ -72,7 +72,7 @@ export function orderActions(
 		}
 		commands.status = { children };
 	}
-	if (editable) {
+	if (editable && !boughtOut) {
 		const chooser = orderMasterChoices(masters, can('order_master_assign'), userId, o);
 		const items = chooser.items
 			.filter((i) => !i.disabled)
@@ -90,6 +90,8 @@ export function orderActions(
 		const mine = items.find((i) => userId !== null && i.id === userId && !i.disabled);
 		if (!chooser.disabled && mine) commands.take = { run: mine.run };
 		if (can('order_master_assign')) commands.assign = { children: items };
+	}
+	if (editable) {
 		const call = {
 			label: 'Позвонить',
 			checked: o.need_call,

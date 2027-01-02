@@ -617,8 +617,31 @@ export function orderAmountText(row: OrderListItem): string {
 	return estimate ? `≈ ${estimate}` : '—';
 }
 
+/** Поля списка, которые можно взять прямо из карточки без запросов к складу, кассе и отчётам. */
+export function orderDetailsFromCard(o: Order) {
+	return {
+		color: o.color,
+		device_condition: o.device_condition,
+		completeness: o.completeness,
+		work_done: o.work_done,
+		internal_comment: o.internal_comment,
+		warranty: o.warranty,
+		warranty_state: o.device?.warranty_state ?? null,
+		pickup_point_id: o.pickup_point_id === null ? o.service_point_id : o.pickup_point_id,
+		client_part:
+			o.client_part_info === undefined && o.client_part !== undefined
+				? o.client_part === null
+					? null
+					: { name: o.client_part, pending: false }
+				: o.client_part_info,
+		updated_at: o.updated_at,
+		extra_costs: o.extra_costs
+	} satisfies Partial<OrderListItem['details']>;
+}
+
 type PointName = (id: number) => string;
-type ColumnValue = (row: OrderListItem, pointName: PointName) => string | number | null | undefined;
+type ColumnRow = Omit<OrderListItem, 'details'> & { details: Partial<OrderListItem['details']> };
+type ColumnValue = (row: ColumnRow, pointName: PointName) => string | number | null | undefined;
 
 const moneyText = (value: number | null | undefined) => (value == null ? null : formatMoney(value));
 
@@ -670,7 +693,7 @@ const detailValues: Record<DetailColumnId, ColumnValue> = {
 };
 
 /** Ноль дней или рублей отличаем от неизвестного значения. */
-export function orderColumnText(id: string, row: OrderListItem, pointName: PointName): string {
+export function orderColumnText(id: string, row: ColumnRow, pointName: PointName): string {
 	if (!isDetailColumn(id)) return '—';
 	const value = detailValues[id](row, pointName);
 	return String(value ?? '').trim() || '—';

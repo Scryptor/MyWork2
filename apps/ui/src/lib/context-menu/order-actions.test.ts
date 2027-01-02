@@ -73,7 +73,7 @@ it('прямая смена статуса использует ту же выд
 	expect(pending.issue || pending.prepay).toBeFalsy();
 	expect(pending['status:8']).toBeTruthy();
 });
-it('по выкупу нет повторной выдачи, гарантии, возврата, приёма платежа и удаления', () => {
+it('по выкупу сохраняет отметки, скрывает назначение мастера, выдачу, гарантию, возврат, платёж и удаление', () => {
 	const { commands } = actions({
 		status_id: 4,
 		settlement: {
@@ -87,8 +87,9 @@ it('по выкупу нет повторной выдачи, гарантии, 
 			waiver: 0
 		}
 	});
-	for (const key of ['issue', 'resume', 'warranty', 'pay', 'delete'])
-		expect(commands[key]).toBeFalsy();
+	for (const key of ['issue', 'resume', 'warranty', 'pay', 'delete', 'take', 'assign'])
+		expect.soft(commands[key]).toBeFalsy();
+	for (const key of ['marks', 'callFlag', 'partsFlag']) expect(commands[key]).toBeTruthy();
 });
 it('копирование и звонок для одного номера работают напрямую, для двух дают выбор', () => {
 	const one = { phone: '79000000011', country: 'RU', note: 'основной' };

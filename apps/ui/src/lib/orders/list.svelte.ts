@@ -9,6 +9,7 @@ import { serverClock } from '#lib/api/server-clock.svelte.js';
 import { createPagedList } from '#lib/app/paged-list.svelte.js';
 
 import { onOrderChanged, onOrderPaid, onOrderPartsChanged, type PaymentSums } from './events.js';
+import { orderDetailsFromCard } from './view.js';
 
 export { PAGE_SIZE } from '#lib/app/paged-list.svelte.js';
 
@@ -19,6 +20,7 @@ export { PAGE_SIZE } from '#lib/app/paged-list.svelte.js';
 export function withOrder(row: OrderListItem, o: Order, kind?: StatusKind): OrderListItem {
 	return {
 		...row,
+		...(row.details && { details: { ...row.details, ...orderDetailsFromCard(o) } }),
 		partner_order_number: o.partner_order_number,
 		received_at: o.received_at,
 		issued_at: o.issued_at,
@@ -30,8 +32,10 @@ export function withOrder(row: OrderListItem, o: Order, kind?: StatusKind): Orde
 		brand: o.brand,
 		model: o.model,
 		serial: o.serial,
+		serial_kind: o.serial_kind,
 		malfunction: o.malfunction,
 		master: o.master,
+		master_user_id: o.master_user_id,
 		estimate_from: o.estimate_from,
 		estimate_to: o.estimate_to,
 		// Платежи не меняют версию заказа. После возврата в работу все они снова до выдачи.

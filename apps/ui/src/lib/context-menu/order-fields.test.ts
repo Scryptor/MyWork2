@@ -3,9 +3,11 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import type { Order } from '$api/Order';
 import type { OrderListItem } from '$api/OrderListItem';
 import { getOrder, orderComments } from '#lib/api/orders.js';
+import { order } from '#lib/app/fixtures.test-helper.js';
 import { makeOrders } from '#lib/demo/fake.js';
 import { fields } from './catalog.js';
-import { forCustomer, renderTemplate } from './templates.js';
+import { resolveMenu } from './model.js';
+import { forCustomer, renderTemplate, textEntry } from './templates.js';
 import { orderFields, type FieldOptions } from './order-fields.js';
 
 vi.mock('#lib/api/orders.js', () => ({ getOrder: vi.fn(), orderComments: vi.fn() }));
@@ -48,6 +50,85 @@ const options: FieldOptions = {
 };
 const client = (r: OrderListItem) =>
 	renderTemplate(forCustomer.template, orderFields(r, options).fields);
+const old = { ...row };
+Reflect.deleteProperty(old, 'details');
+
+it('не предлагает неполный текст с номером и недоступным полем старого сервера', () => {
+	const source = orderFields(old, options);
+	const menu = resolveMenu(
+		{ section: 'orders', commands: {}, ...source },
+		[
+			'номер',
+			'расходы',
+			'себестоимость',
+			'стоимость_запчастей',
+			'дней_в_ремонте',
+			'дней_в_статусе',
+			'дата_предоплаты',
+			'дата_платежа',
+			'способ_оплаты',
+			'прибыль',
+			'начислено_мастеру',
+			'место'
+		].map((key) => textEntry(key, '№ {заказ.номер}\nЗначение {заказ.' + key + '}')),
+		{ copy: vi.fn() }
+	);
+	expect(menu.map((entry) => entry.label)).toEqual(['номер', 'расходы']);
+	expect(getOrder).not.toHaveBeenCalled();
+});
+
+it('для старого списка получает только запрошенные поля карточки, включая нулевые расходы', async () => {
+	const signal = new AbortController().signal;
+	const source = orderFields(old, options);
+	vi.mocked(getOrder).mockResolvedValue(
+		order(133, {
+			version: row.version,
+			extra_costs: 0,
+			work_done: 'Замена разъёма',
+			device_password: 'образец',
+			pickup_point_id: 3,
+			updated_at: '2026-11-28T08:13:00',
+			client_part_info: { name: 'Разъём', pending: true }
+		})
+	);
+	const extra = await source.loadFields(
+		[
+			'заказ.расходы',
+			'заказ.работы',
+			'заказ.изменён',
+			'заказ.точка_выдачи',
+			'заказ.запчасть_клиента',
+			'заказ.гарантия'
+		],
+		signal
+	);
+	expect(extra).toEqual({
+		'заказ.расходы': '0 ₽',
+		'заказ.работы': 'Замена разъёма',
+		'заказ.изменён': '28 ноября 2026, 08:13',
+		'заказ.точка_выдачи': 'Роща',
+		'заказ.запчасть_клиента': 'Клиент сам заказал · Разъём',
+		'заказ.гарантия': ''
+	});
+	expect(
+		renderTemplate('№ {заказ.номер}\nРасходы {заказ.расходы}\nГарантия {заказ.гарантия}', {
+			...source.fields,
+			...extra
+		})
+	).toBe('№ 133\nРасходы 0 ₽');
+	expect(getOrder).toHaveBeenCalledExactlyOnceWith(133, signal);
+});
+
+it('при отсутствии запрошенного поля в самой карточке отклоняет весь запрос', async () => {
+	const card = order(133, { version: row.version });
+	Reflect.deleteProperty(card, 'extra_costs');
+	vi.mocked(getOrder).mockResolvedValue(card);
+	await expect(
+		orderFields(old, options).loadFields(['заказ.расходы'], new AbortController().signal)
+	).rejects.toThrow('Поле недоступно');
+	expect(getOrder).toHaveBeenCalledOnce();
+});
+
 it('сообщение содержит принятую дату, состояние, оригинальный текст и итог с доплатой и скидкой', () => {
 	expect(client(row)).toBe(
 		[

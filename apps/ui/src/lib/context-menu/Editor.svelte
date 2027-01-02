@@ -16,13 +16,14 @@
 	import { menuDraft, menuProfile, sectionOptions } from './editor.js';
 	import {
 		isSection,
+		menuShortcutConflict,
 		parseProfile,
 		PROFILE_LIMIT,
 		type MenuProfile,
 		type MenuSection,
 		type MenuEntry
 	} from './model.js';
-	import { menuPreferences } from './preferences.svelte.js';
+	import { LocalMenuConflict, menuPreferences } from './preferences.svelte.js';
 	import EditorSection from './EditorSection.svelte';
 
 	let {
@@ -36,9 +37,10 @@
 	let original = $state.raw(menuPreferences.profile);
 	let baseline = $state(untrack(() => JSON.stringify(menuProfile(menus))));
 	const draft = $derived(menuProfile(menus));
+	const shortcutIssue = $derived(menuShortcutConflict(draft));
 	const dirty = $derived(JSON.stringify(draft) !== baseline);
 	let busy = $state<'save' | 'import' | 'load' | null>(null);
-	let conflict = $state(false);
+	let conflict = $state<LocalMenuConflict | ApiError | null>(null);
 	let message = $state('');
 	let saved = $state(false);
 	let replaceUnreadable = $state(false);
@@ -70,7 +72,7 @@
 		selected = {};
 		baseline = JSON.stringify(menuProfile(menus));
 		message = '';
-		conflict = false;
+		conflict = null;
 		saved = false;
 	}
 
@@ -110,8 +112,9 @@
 			baseline = JSON.stringify(draft);
 			saved = true;
 		} catch (error) {
-			conflict = error instanceof ApiError && error.status === 409;
-			if (!conflict) message = reason(error);
+			if (error instanceof LocalMenuConflict || (error instanceof ApiError && error.status === 409))
+				conflict = error;
+			else message = reason(error);
 		} finally {
 			busy = null;
 		}
@@ -133,7 +136,7 @@
 		message = '';
 		try {
 			if (file.size > PROFILE_LIMIT) throw new Error('Размер файла превышает 256 КиБ.');
-			pending = parseProfile(await file.text());
+			pending = parseProfile(await file.text(), false);
 			if (!dirty) applyImport();
 		} catch (error) {
 			message = reason(error);
@@ -146,7 +149,7 @@
 		message = '';
 		try {
 			const raw = JSON.stringify(draft);
-			parseProfile(raw);
+			parseProfile(raw, false);
 			downloadText('MyWork-context-menus.json', raw);
 		} catch (error) {
 			message = reason(error);
@@ -210,7 +213,8 @@
 			busy={busy === 'save'}
 			disabled={!!busy ||
 				(!dirty && !menuPreferences.unreadable) ||
-				conflict ||
+				!!conflict ||
+				!!shortcutIssue ||
 				menuPreferences.loading ||
 				!!menuPreferences.error}
 			onclick={() => void save()}>Сохранить</Button
@@ -223,12 +227,19 @@
 {:else}
 	{#if menuPreferences.error || conflict}
 		<Callout tone="danger">
-			{menuPreferences.error || 'Меню изменены на другом рабочем месте.'}
+			{menuPreferences.error ||
+				(conflict instanceof LocalMenuConflict
+					? conflict.message
+					: 'Меню изменены на другом рабочем месте.')}
 			{#if dirty}
 				Черновик можно экспортировать. При загрузке он будет заменён.{/if}
 			<div class="retry">
 				<Button size="sm" onclick={reload} disabled={!!busy}
-					>{conflict ? 'Загрузить с сервера' : 'Повторить загрузку'}</Button
+					>{conflict instanceof LocalMenuConflict
+						? 'Загрузить с компьютера'
+						: conflict
+							? 'Загрузить с сервера'
+							: 'Повторить загрузку'}</Button
 				>
 			</div>
 		</Callout>
@@ -240,6 +251,8 @@
 	{/if}
 	{#if message}
 		<Callout tone="danger">{message}</Callout>
+	{:else if shortcutIssue}
+		<Callout tone="danger">{shortcutIssue.message}</Callout>
 	{:else if saved && !dirty}
 		<p class="success" role="status">Меню сохранены</p>
 	{/if}

@@ -15,6 +15,7 @@ import {
 	handoffName,
 	needsReview,
 	orderColumnText,
+	orderDetailsFromCard,
 	orderTotal,
 	remaining
 } from '#lib/orders/view.js';
@@ -35,6 +36,23 @@ export function phoneList(phones: ClientPhone[]) {
 		.map((p) => [formatPhone(p.phone, p.country), p.note].filter(Boolean).join(' · '))
 		.join('\n');
 }
+export async function loadClientFields(id: number, keys: string[], signal: AbortSignal) {
+	const client = await getMenuClient(id, signal);
+	const values: FieldValues = {};
+	if (keys.includes('клиент.телефоны')) values['клиент.телефоны'] = phoneList(client.phones);
+	const text = {
+		'клиент.адрес': 'address',
+		'клиент.заметка': 'note',
+		'клиент.источник': 'source'
+	} as const;
+	for (const [key, column] of Object.entries(text)) {
+		if (!keys.includes(key)) continue;
+		if (client[column] === undefined) throw new Error('Поле недоступно');
+		values[key] = client[column] ?? '';
+	}
+	return values;
+}
+
 async function comments(id: number, all: boolean, signal: AbortSignal) {
 	const records: OrderComment[] = [];
 	let before: number | undefined;
@@ -58,14 +76,48 @@ async function comments(id: number, all: boolean, signal: AbortSignal) {
 const money = (value: number | null) => (value == null ? '' : formatMoney(value));
 const flag = (checked: boolean) => (checked ? 'Да' : 'Нет');
 
+const listFields = {
+	'заказ.стоимость_запчастей': 'parts_cost',
+	'заказ.себестоимость': 'costs',
+	'заказ.дней_в_ремонте': 'repair_days',
+	'заказ.дней_в_статусе': 'status_days',
+	'заказ.дата_предоплаты': 'prepaid_on',
+	'заказ.дата_платежа': 'last_payment_on',
+	'заказ.способ_оплаты': 'payment_method',
+	'заказ.прибыль': 'profit',
+	'заказ.начислено_мастеру': 'master_pay',
+	'заказ.место': 'storage'
+} as const;
+const cardFields = {
+	'заказ.цвет': 'color',
+	'заказ.комплектность': 'completeness',
+	'заказ.состояние': 'device_condition',
+	'заказ.работы': 'work_done',
+	'заказ.гарантия': 'warranty',
+	'заказ.внутренний_комментарий': 'internal_comment',
+	'заказ.точка_выдачи': 'pickup_point_id',
+	'заказ.расходы': 'extra_costs',
+	'заказ.изменён': 'updated_at',
+	'заказ.запчасть_клиента': 'client_part'
+} as const;
+
 export function orderFields(
 	o: OrderListItem,
 	{ permissions, pointName, status, firm }: FieldOptions
 ) {
 	const allowed = (column: string) => canShowOrderColumn(column, permissions);
-	const detail = (column: string) => {
-		const value = orderColumnText(column, o, pointName);
+	const detail = (column: string, details: Partial<OrderListItem['details']>) => {
+		const value = orderColumnText(column, details === o.details ? o : { ...o, details }, pointName);
 		return value === '—' ? '' : value;
+	};
+	const cardValue = (
+		column: (typeof cardFields)[keyof typeof cardFields],
+		details: ReturnType<typeof orderDetailsFromCard>
+	) => {
+		const value = details[column];
+		if (value === undefined) throw new Error('Поле недоступно');
+		if (typeof value === 'string' && column !== 'updated_at') return value;
+		return detail(column === 'pickup_point_id' ? 'pickup_point' : column, details);
 	};
 	const time = parseLocalDateTime(o.received_at);
 	const total = orderTotal(o);
@@ -83,7 +135,6 @@ export function orderFields(
 		'заказ.статус': status,
 		'заказ.мастер': o.master,
 		'заказ.точка': o.service_point_id === null ? '' : pointName(o.service_point_id),
-		'заказ.точка_выдачи': detail('pickup_point'),
 		'заказ.устройство': deviceOf(o),
 		'заказ.тип_устройства': o.device_type,
 		'заказ.бренд': o.brand,
@@ -107,16 +158,6 @@ export function orderFields(
 		'заказ.оплачено': money(o.paid),
 		'заказ.остаток':
 			needsReview(o.settlement, balance) || balance === null || balance < 0 ? '' : money(balance),
-		'заказ.расходы': detail('extra_costs'),
-		'заказ.стоимость_запчастей': detail('parts_cost'),
-		'заказ.себестоимость': detail('costs'),
-		'заказ.дней_в_ремонте': detail('repair_days'),
-		'заказ.дней_в_статусе': detail('status_days'),
-		'заказ.дата_предоплаты': detail('prepaid_on'),
-		'заказ.дата_платежа': detail('last_payment_on'),
-		'заказ.способ_оплаты': detail('payment_method'),
-		'заказ.изменён': detail('updated_at'),
-		'заказ.запчасть_клиента': detail('client_part'),
 		'клиент.фио': o.client_name,
 		'клиент.телефон': formatPhone(o.client_phone, o.client_phone_country),
 		'клиент.номер': String(o.client_id),
@@ -134,29 +175,20 @@ export function orderFields(
 		'клиент.телефоны'
 	];
 	if (firm.status_url?.trim()) lazy.push('заказ.ссылка_статуса');
-	if (allowed('profit')) {
-		fields['заказ.прибыль'] = detail('profit');
-		fields['заказ.начислено_мастеру'] = detail('master_pay');
+	for (const [key, column] of Object.entries(listFields)) {
+		if (o.details?.[column] !== undefined && allowed(column))
+			fields[key] = detail(column, o.details);
 	}
-	if (allowed('storage')) fields['заказ.место'] = detail('storage');
 	if (allowed('client_address')) {
 		lazy.push('клиент.заметка');
-		if (o.details) {
-			fields['клиент.адрес'] = o.details.client_address ?? '';
-			fields['клиент.источник'] = o.details.client_source ?? '';
-		} else lazy.push('клиент.адрес', 'клиент.источник');
+		if (o.details?.client_address === undefined) lazy.push('клиент.адрес');
+		else fields['клиент.адрес'] = o.details.client_address ?? '';
+		if (o.details?.client_source === undefined) lazy.push('клиент.источник');
+		else fields['клиент.источник'] = o.details.client_source ?? '';
 	}
 	// Старые серверы не передают подробности в списке. Дочитываем их только для выбранного шаблона.
-	const deviceKeys = {
-		'заказ.цвет': 'color',
-		'заказ.комплектность': 'completeness',
-		'заказ.состояние': 'device_condition',
-		'заказ.работы': 'work_done',
-		'заказ.гарантия': 'warranty',
-		'заказ.внутренний_комментарий': 'internal_comment'
-	} as const;
-	for (const [key, column] of Object.entries(deviceKeys)) {
-		if (o.details) fields[key] = o.details[column];
+	for (const [key, column] of Object.entries(cardFields)) {
+		if (o.details?.[column] !== undefined) fields[key] = cardValue(column, o.details);
 		else lazy.push(key);
 	}
 	async function loadFields(keys: string[], signal: AbortSignal) {
@@ -166,22 +198,20 @@ export function orderFields(
 		if (
 			wants('заказ.пароль') ||
 			wants('заказ.графический_ключ') ||
-			keys.some((k) => Object.hasOwn(deviceKeys, k))
+			keys.some((k) => Object.hasOwn(cardFields, k))
 		) {
 			const card = await getOrder(o.id, signal);
+			signal.throwIfAborted();
 			if (card.id !== o.id || card.version !== o.version || card.deleted_at)
 				throw new Error('Заказ изменён');
 			if (wants('заказ.пароль')) values['заказ.пароль'] = card.device_password;
 			if (wants('заказ.графический_ключ')) values['заказ.графический_ключ'] = card.device_pattern;
-			for (const [key, column] of Object.entries(deviceKeys))
-				if (wants(key)) values[key] = card[column];
+			const details = orderDetailsFromCard(card);
+			for (const [key, column] of Object.entries(cardFields))
+				if (wants(key)) values[key] = cardValue(column, details);
 		}
 		if (keys.some((k) => k.startsWith('клиент.'))) {
-			const client = await getMenuClient(o.client_id, signal);
-			if (wants('клиент.телефоны')) values['клиент.телефоны'] = phoneList(client.phones);
-			if (wants('клиент.заметка')) values['клиент.заметка'] = client.note ?? '';
-			if (wants('клиент.адрес')) values['клиент.адрес'] = client.address ?? '';
-			if (wants('клиент.источник')) values['клиент.источник'] = client.source ?? '';
+			Object.assign(values, await loadClientFields(o.client_id, keys, signal));
 		}
 		if (wants('заказ.ссылка_статуса')) {
 			const link = await getOrderStatusLink(o.id, signal);
