@@ -2,9 +2,10 @@
 	import Download from '@lucide/svelte/icons/download';
 	import Upload from '@lucide/svelte/icons/upload';
 	import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
-	import { untrack } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
 	import type { Status } from '$api/Status';
 	import { ApiError, errorReason } from '#lib/api/client.js';
+	import { trackQueue } from '#lib/app/session-reset.js';
 	import { leaveGuard } from '#lib/navigation/leave-guard.svelte.js';
 	import { downloadText } from '#lib/platform/download.js';
 	import Button from '#lib/ui/Button.svelte';
@@ -48,16 +49,28 @@
 	let pending = $state.raw<MenuProfile | null>(null);
 	let leave = $state<((discard: boolean) => void) | null>(null);
 
+	function askLeave() {
+		if (busy || leave) return Promise.resolve(false);
+		if (!dirty) return Promise.resolve(true);
+		return new Promise<boolean>((resolve) => {
+			leave = resolve;
+		});
+	}
 	leaveGuard({
 		editor: () => menuPreferences,
 		unsaved: () => dirty,
 		skip: ({ to, from }) => !!to && to.url.pathname === from?.url.pathname,
-		saved: () =>
-			busy
-				? Promise.resolve(false)
-				: new Promise<boolean>((resolve) => {
-						leave = resolve;
-					})
+		saved: askLeave
+	});
+	const forget = trackQueue({
+		beforeSessionEnd: askLeave,
+		unsaved: () => false,
+		flush: async () => true,
+		discard: () => finishLeave(false)
+	});
+	onDestroy(() => {
+		forget();
+		finishLeave(false);
 	});
 
 	function finishLeave(discard: boolean) {

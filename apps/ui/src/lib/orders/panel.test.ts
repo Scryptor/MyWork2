@@ -154,3 +154,32 @@ it('действие из меню привязано к одному откры
 	await orderPanel.close();
 	expect(orderPanel.action).toBeNull();
 });
+
+it('переход отменяет команду и до открытия заказа, и в ожидании его данных', async () => {
+	await orderPanel.open(1);
+	const saving = Promise.withResolvers<boolean>();
+	const off = orderPanel.guard(() => saving.promise);
+	const opening = orderPanel.open(2, { action: { kind: 'print', document: 'sticker' } });
+	orderPanel.cancelAction();
+	saving.resolve(true);
+	await expect(opening).resolves.toBe(false);
+	off();
+	expect(orderPanel.id).toBe(1);
+	await orderPanel.open(2, { action: { kind: 'status', statusId: 3, version: 1 } });
+	orderPanel.cancelAction();
+	expect(orderPanel.id).toBe(2);
+	expect(orderPanel.action).toBeNull();
+});
+
+it('позднее разрешение закрыть панель не прерывает новое открытие', async () => {
+	await orderPanel.open(1);
+	const saving = Promise.withResolvers<boolean>();
+	const off = orderPanel.guard(() => saving.promise);
+	const closing = orderPanel.close();
+	await orderPanel.open(1, { action: { kind: 'comment' } });
+	saving.resolve(true);
+	await expect(closing).resolves.toBe(false);
+	off();
+	expect(orderPanel.id).toBe(1);
+	expect(orderPanel.action).toEqual({ kind: 'comment' });
+});

@@ -29,11 +29,13 @@ export function orderActions(
 	const canChange = editable && !boughtOut && !!kind;
 	const warranty = o.details?.warranty_state;
 	const pending = warranty === 'pending';
-	const cash = can('cash') && !o.deleted_at && !boughtOut && !pending && warranty !== 'covered';
+	const cash =
+		!!kind && can('cash') && !o.deleted_at && !boughtOut && !pending && warranty !== 'covered';
+	const free = o.master_user_id === null && !/\p{Alphabetic}/u.test(o.master);
 	const conditions = [
-		issued ? 'issued' : 'active',
+		kind && (issued ? 'issued' : 'active'),
 		kind === 'ready' && 'ready',
-		!o.master_user_id && !/\p{Alphabetic}/u.test(o.master) && 'free',
+		free && 'free',
 		o.client_phone && 'phone',
 		isDebt(o.settlement, remaining(o, o.paid)) && 'debt',
 		warranty && 'warranty',
@@ -78,7 +80,7 @@ export function orderActions(
 			.filter((i) => !i.disabled)
 			.map((i) => {
 				const id = masterOf(i.value);
-				const own = id === o.master_user_id;
+				const own = id === null ? free : id === o.master_user_id;
 				return {
 					id,
 					label: i.label,

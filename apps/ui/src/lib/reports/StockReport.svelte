@@ -154,18 +154,23 @@
 										stock: { run: () => goto(resolve(stockItemHref(entry.stock_item_id))) }
 									})}
 							>
-								<div>
-									<a href={resolve(stockItemHref(entry.stock_item_id))}>{entry.item_name}</a>
-									<span class="muted"
+								<div data-report-cell>
+									<a data-menu-column="item" href={resolve(stockItemHref(entry.stock_item_id))}
+										>{entry.item_name}</a
+									>
+									<span class="muted" data-menu-column="reference"
 										>№{entry.id} · {formatFull(entry.created_at)} · {entry.point}</span
 									>
 								</div>
-								{#if entry.note}<span>{entry.note}</span>{/if}
-								<strong class="num"
-									>{ru.stock.pieces(entry.quantity)} · {formatMoney(
-										entry.unit_price * entry.quantity
-									)}</strong
-								>
+								{#if entry.note}<span data-report-cell data-menu-column="note">{entry.note}</span
+									>{/if}
+								<strong class="num" data-report-cell>
+									<span data-menu-column="quantity">{ru.stock.pieces(entry.quantity)}</span>
+									·
+									<span data-menu-column="total"
+										>{formatMoney(entry.unit_price * entry.quantity)}</span
+									>
+								</strong>
 							</li>
 						{/each}
 					</ul>
@@ -178,8 +183,10 @@
 					{#snippet actions()}<span class="muted num">{list.total}</span>{/snippet}
 					<ul>
 						{#each list.rows as row (row.id)}
+							<!-- svelte-ignore a11y_no_noninteractive_tabindex (у удалённой позиции нет ссылки) -->
 							<li
 								class="event"
+								tabindex={row.deleted && !canReverse(row) ? 0 : -1}
 								use:rowMenu={(target) =>
 									reportMenu(target, {
 										stock: !row.deleted && {
@@ -187,40 +194,53 @@
 										}
 									})}
 							>
-								<div>
+								<div data-report-cell>
 									{#if row.deleted}
-										<strong>{row.item_name}</strong>
+										<strong data-menu-column="item">{row.item_name}</strong>
 										<span class="muted">Позиция удалена</span>
 									{:else}
-										<a href={resolve(stockItemHref(row.stock_item_id))}>{row.item_name}</a>
+										<a data-menu-column="item" href={resolve(stockItemHref(row.stock_item_id))}
+											>{row.item_name}</a
+										>
 									{/if}
-									<span class="muted">Арт. {row.stock_item_id} · {row.point}</span>
+									<span class="muted" data-menu-column="reference"
+										>Арт. {row.stock_item_id} · {row.point}</span
+									>
 								</div>
-								<div>
-									<strong
+								<div data-report-cell>
+									<strong data-menu-column="kind"
 										>{row.reverses_id ? 'Отмена №' + row.reverses_id + ' · ' : ''}{kinds[
 											row.kind
 										]}{row.settles_id ? ' · возврат №' + row.settles_id : ''}</strong
 									>
-									<span class="muted"
+									<span class="muted" data-menu-column="operation"
 										>№{row.id} · {formatFull(row.created_at)} · {row.employee}</span
 									>
-									{#if row.note}<span>{row.note}</span>{/if}
+									{#if row.note}<span data-menu-column="note">{row.note}</span>{/if}
 								</div>
-								<div class="numbers">
-									<strong class="num">{row.delta ? pieces(row.delta) : 'Без движения'}</strong>
-									<span class="muted num"
-										>{ru.stock.pieces(row.quantity)} × {formatMoney(row.unit_price)}</span
-									>
+								<div class="numbers" data-report-cell>
+									<strong class="num" data-menu-column="delta">
+										{row.delta ? pieces(row.delta) : 'Без движения'}
+									</strong>
+									<span class="muted num">
+										<span data-menu-column="quantity">{ru.stock.pieces(row.quantity)}</span>
+										× <span data-menu-column="price">{formatMoney(row.unit_price)}</span>
+									</span>
 								</div>
-								<div class="numbers">
-									{#if row.cash}<span class="num" class:positive={row.cash > 0}
-											>Касса {signed(row.cash)}</span
-										>{/if}
-									{#if row.loss}<span class="num" class:loss={row.loss > 0}
-											>Потери {formatMoney(row.loss)}</span
-										>{/if}
-									{#if !row.loss && !row.cash}<span class="muted">Без оплаты</span>{/if}
+								<div class="numbers" data-report-cell>
+									{#if row.cash}
+										<span class="num" class:positive={row.cash > 0}>
+											Касса <span data-menu-column="cash">{signed(row.cash)}</span>
+										</span>
+									{/if}
+									{#if row.loss}
+										<span class="num" class:loss={row.loss > 0}>
+											Потери <span data-menu-column="loss">{formatMoney(row.loss)}</span>
+										</span>
+									{/if}
+									{#if !row.loss && !row.cash}
+										<span class="muted" data-menu-column="payment">Без оплаты</span>
+									{/if}
 								</div>
 								{#if canReverse(row)}
 									<Button

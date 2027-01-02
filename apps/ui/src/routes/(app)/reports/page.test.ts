@@ -5,7 +5,11 @@ import { tick } from 'svelte';
 import { serverClock } from '#lib/api/server-clock.svelte.js';
 import { parseLocalDateTime } from '#lib/format/date.js';
 import { orderPanel } from '#lib/orders/panel.svelte.js';
-import { emitOrderChanged } from '#lib/orders/events.js';
+import { emitOrderChanged, emitOrderPaid } from '#lib/orders/events.js';
+import { menuCommand } from '#lib/reports/menu.test-helper.js';
+import { menuRuntime } from '#lib/context-menu/runtime.svelte.js';
+import userEvent from '@testing-library/user-event';
+import type { DebtReport } from '$api/DebtReport';
 import { order } from '#lib/app/fixtures.test-helper.js';
 import type { ReportTotals } from '$api/ReportTotals';
 import { ApiError } from '#lib/api/client.js';
@@ -13,6 +17,7 @@ import Page from './+page.svelte';
 
 const api = vi.hoisted(() => ({
 	orderReport: vi.fn(),
+	debtReport: vi.fn(),
 	orderReportDetails: vi.fn(),
 	receiptsReport: vi.fn(),
 	movesReport: vi.fn(),
@@ -180,6 +185,41 @@ it.each(['buyout', 'warranty_rejected', null] as const)(
 		expect(orderReport).toHaveBeenCalledTimes(field ? 2 : 1);
 	}
 );
+
+it('оплата в открытой панели сразу отменяет напоминание, пока отчёт перечитывается', async () => {
+	userEvent.setup();
+	url.search = '?tab=debts';
+	const next = Promise.withResolvers<DebtReport>();
+	api.debtReport
+		.mockResolvedValueOnce({
+			clients: [
+				{
+					client_id: 3,
+					client_name: 'Пример',
+					total: 70000,
+					orders: [{ id: 12, remaining: 70000, issued_at: null }]
+				}
+			],
+			total: 70000,
+			review: []
+		})
+		.mockReturnValueOnce(next.promise);
+	render(Page, {}, { wrapper: Tooltip.Provider });
+	const button = await screen.findByRole('button', { name: '№ 12' });
+	await orderPanel.open(12);
+	await tick();
+	const copy = await menuCommand(button, 'Скопировать сообщение о долге');
+	await navigator.clipboard.writeText('До оплаты');
+	emitOrderPaid(12, { paid: 70000, prepayment: 0, written: true });
+	await tick();
+	await copy();
+	expect(await navigator.clipboard.readText()).toBe('До оплаты');
+	await waitFor(() => expect(api.debtReport).toHaveBeenCalledTimes(2));
+	await fireEvent.contextMenu(button);
+	expect(menuRuntime.current).toBeNull();
+	next.resolve({ clients: [], total: 0, review: [] });
+	await waitFor(() => expect(button).not.toBeInTheDocument());
+});
 
 it.each(['orders', 'moves', 'receipts'] as const)(
 	'обновляет %s после закрытия панели и локального изменения заказа',

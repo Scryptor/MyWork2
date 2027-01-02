@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { createRawSnippet, tick } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { prefs } from '#lib/design/prefs.svelte.js';
+import { menuRuntime } from '#lib/context-menu/runtime.svelte.js';
 import DataTable from './DataTableHarness.test-helper.svelte';
 import SelectionHarness from './DataTableSelectionHarness.test-helper.svelte';
 import type { Column } from './types.js';
@@ -594,6 +595,36 @@ describe('DataTable column edge', () => {
 		pointer(window, 'pointerup', 140);
 		expect(JSON.parse(localStorage.getItem('mw.table.test-edge')!).widths.name).toBe(240);
 	});
+});
+
+it('обновление соседней строки сохраняет меню, смена суммы без смены версии отменяет команду', async () => {
+	const open = vi.fn();
+	const props = {
+		rows: ROWS.map((row) => ({ ...row, version: 1, paid: 0 })),
+		columns: COLUMNS,
+		rowId: (r: unknown) => (r as Item).id,
+		storageKey: 'orders',
+		ariaLabel: 'Заказы',
+		contextMenu: () => ({
+			section: 'orders' as const,
+			fields: {},
+			commands: { open: { run: open } }
+		})
+	};
+	const { rerender } = render(DataTable, { props });
+	const cell = within((await bodyRows())[1]!).getByText('Строка 2');
+	await fireEvent.contextMenu(cell);
+	const menu = menuRuntime.current!;
+	const changed = (id: number) => props.rows.map((r) => ({ ...r, paid: r.id === id ? 5500 : 0 }));
+	await rerender({ ...props, rows: changed(3) });
+	expect(menu.valid()).toBe(true);
+	await rerender({ ...props, rows: changed(2) });
+	expect(menu.valid()).toBe(false);
+	await menuRuntime.select(
+		menu,
+		menu.items.find((i) => i.label === 'Открыть заказ')!
+	);
+	expect(open).not.toHaveBeenCalled();
 });
 
 it('ПКМ выбирает ровно строку под указателем и оставляет галочки и открытый заказ на месте', async () => {

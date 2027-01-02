@@ -1,5 +1,6 @@
 import { expect, type APIRequestContext, type Page } from '@playwright/test';
 import type { AppSettings } from '$api/AppSettings';
+import type { TemplatePreview } from '$api/TemplatePreview';
 import type { TermsDraft } from '$api/TermsDraft';
 import { createOrder, uniq } from './support/api';
 import { fetchTemplate, props, restoreStandard, templateTest, textsOf } from './support/templates';
@@ -85,8 +86,23 @@ test.describe('ввод на листе', () => {
 		await expect(field).toHaveValue('Акт приёма № {заказ.номер} от {документ.дата}');
 		await expect(preview(page).getByRole('img', { name: 'Результат подстановки' })).toBeVisible();
 		const text = uniq('Новый акт') + ' № {заказ.номер}';
+		// Кнопка доступна только после проверки черновика сервером. Ответ
+		// по первой редакции заголовка не подтверждает новое оформление.
+		const previewOf = (formatted: boolean) =>
+			page.waitForResponse((response) => {
+				if (!response.url().endsWith(endpoint + '/preview')) return false;
+				const { template } = response.request().postDataJSON() as TemplatePreview;
+				return template.blocks.some(
+					({ body, print }) =>
+						body.type === 'text' &&
+						body.text === text &&
+						(!formatted || (body.size_pt === 12 && !body.frame && print?.before_mm === 1.5))
+				);
+			});
+		const edited = previewOf(false);
 		await field.fill(text);
 		await field.press('ArrowLeft');
+		expect((await edited).ok()).toBe(true);
 		await expect(save(page)).toBeEnabled();
 		await expect(field).toBeFocused();
 		expect(await field.evaluate((e) => (e as HTMLTextAreaElement).selectionStart)).toBe(
@@ -102,10 +118,12 @@ test.describe('ввод на листе', () => {
 		const size = props(page).getByRole('textbox', { name: 'Размер, пт' });
 		await size.fill('12');
 		await props(page).getByRole('switch', { name: 'В рамке' }).click();
+		const formatted = previewOf(true);
 		await props(page).getByRole('textbox', { name: 'Отступ перед блоком, мм' }).fill('1,5');
 		await size.fill('123');
 		await expect(save(page)).toBeDisabled();
 		await size.fill('12');
+		expect((await formatted).ok()).toBe(true);
 		await expect(save(page)).toBeEnabled();
 		expect(writes).toEqual([]);
 		await save(page).click();

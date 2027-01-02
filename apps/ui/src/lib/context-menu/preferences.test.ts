@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ApiError } from '#lib/api/client.js';
 import { getMenuPreferences, putMenuPreferences } from '#lib/api/context-menus.js';
 import { createPreferences } from './preferences.svelte.js';
+import { useMenuLocks } from './locks.test-helper.js';
 import type { MenuProfile } from './model.js';
 vi.mock('#lib/api/context-menus.js', () => ({
 	getMenuPreferences: vi.fn(),
@@ -9,6 +10,7 @@ vi.mock('#lib/api/context-menus.js', () => ({
 }));
 const a: MenuProfile = { version: 1, sections: { orders: [] } };
 const empty = { version: 0, document: '' };
+useMenuLocks();
 beforeEach(() => {
 	vi.resetAllMocks();
 	localStorage.clear();
@@ -91,6 +93,17 @@ it.each(['запись в другой вкладке', 'смена сеанса
 		expect(p.profile.sections.orders).toBeUndefined();
 	}
 );
+it('без обоих механизмов блокировки сохраняет прежний профиль на диске', async () => {
+	const p = createPreferences();
+	await p.load(null);
+	await p.save(a);
+	vi.stubGlobal('navigator', {});
+	vi.stubGlobal('indexedDB', undefined);
+	await expect(p.save({ version: 1, sections: {} })).rejects.toThrow('Экспортируйте черновик');
+	expect(localStorage.getItem('mw.contextMenus.v1.local')).toBe(JSON.stringify(a));
+	expect(p.profile).toEqual(a);
+});
+
 it('отказ 409 оставляет исходную версию и данные без подмены локальным вариантом', async () => {
 	const p = createPreferences();
 	vi.mocked(getMenuPreferences).mockResolvedValue({ ...empty, version: 3 });

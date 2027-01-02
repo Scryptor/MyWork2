@@ -16,11 +16,13 @@
 
 	let {
 		report,
+		stale = false,
 		clientId,
 		onclient,
 		onorder
 	}: {
 		report: DebtReport;
+		stale?: boolean;
 		clientId: number | undefined;
 		onclient: (id: number) => void;
 		onorder: (id: number, ids: number[], payment?: boolean) => void;
@@ -37,6 +39,7 @@
 		report.clients.find((c) => c.client_id === clientId) ?? report.clients[0]
 	);
 	function menu(target: Element, id: number, checking: boolean) {
+		if (stale) return null;
 		const anchor = target.closest('tr');
 		const rows = () => (checking ? review : (selected?.orders ?? []));
 		const debtor = () => (checking ? review.find((row) => row.id === id) : selected);
@@ -59,6 +62,7 @@
 				valid() {
 					const current = debtor();
 					return (
+						!stale &&
 						anchor.isConnected &&
 						current?.client_id === client_id &&
 						current.client_name === client_name &&
@@ -90,10 +94,14 @@
 							<tr
 								class:chosen={c.client_id === client.client_id}
 								use:rowMenu={(target) =>
-									reportMenu(target, {
-										client: { run: clientAction(c.client_id) },
-										details: { run: () => onclient(c.client_id) }
-									})}
+									reportMenu(
+										target,
+										{
+											client: { run: clientAction(c.client_id) },
+											details: { run: () => onclient(c.client_id) }
+										},
+										() => !stale
+									)}
 							>
 								<th scope="row">
 									<button

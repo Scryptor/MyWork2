@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { ApiError } from '#lib/api/client.js';
 import { getMenuPreferences, putMenuPreferences } from '#lib/api/context-menus.js';
+import { confirmSessionEnd } from '#lib/app/session-reset.js';
 import { workspaceKeys } from '#lib/design/workspace-keys.svelte.js';
 import { downloadText } from '#lib/platform/download.js';
 import { SETTINGS_SECTIONS } from '#lib/settings/sections.js';
@@ -11,6 +12,9 @@ import { defaults } from './catalog.js';
 import { menuPreferences } from './preferences.svelte.js';
 import type { MenuEntry, MenuProfile } from './types.js';
 import Page from './MenuEditorHarness.test-helper.svelte';
+import { useMenuLocks } from './locks.test-helper.js';
+
+useMenuLocks();
 
 const page = vi.hoisted(() => ({ url: new URL('http://localhost/settings/context-menus') }));
 const navigation = vi.hoisted(() => ({ beforeNavigate: vi.fn(), goto: vi.fn() }));
@@ -376,6 +380,24 @@ it('позволяет остаться с черновиком или выйт�
 	expect(menuPreferences.profile.sections.orders).toEqual([]);
 });
 
+it('перед выходом из учётной записи спрашивает о черновике даже после конфликта', async () => {
+	await server();
+	vi.mocked(putMenuPreferences).mockRejectedValueOnce(
+		new ApiError(409, 'conflict', 'Устаревшая версия', null)
+	);
+	await click('Сохранить');
+	await screen.findByText(/Меню изменены на другом рабочем месте/);
+	const first = confirmSessionEnd();
+	await fireEvent.click(await screen.findByRole('button', { name: 'Остаться' }));
+	await expect(first).resolves.toBe(false);
+	expect(button('Открыть заказ')).toBeEnabled();
+	const second = confirmSessionEnd();
+	await fireEvent.click(await screen.findByRole('button', { name: 'Уйти без сохранения' }));
+	await expect(second).resolves.toBe(true);
+	expect(screen.queryByText('Есть несохранённые изменения')).toBeNull();
+	expect(putMenuPreferences).toHaveBeenCalledOnce();
+});
+
 it('при конфликте вкладок сохраняет черновик до явной загрузки меню с компьютера', async () => {
 	vi.mocked(getMenuPreferences).mockRejectedValue(new ApiError(404, 'not_found', '', null));
 	await menuPreferences.load(1);
@@ -386,7 +408,7 @@ it('при конфликте вкладок сохраняет черновик
 	const key = 'mw.contextMenus.v1.1';
 	localStorage.setItem(key, JSON.stringify(latest));
 	await click('Сохранить');
-	expect(screen.getByRole('alert')).toHaveTextContent(/другой вкладке/);
+	expect(await screen.findByRole('alert')).toHaveTextContent(/другой вкладке/);
 	expect(button('Сохранить')).toBeDisabled();
 	expect(button('Открыть заказ')).toBeEnabled();
 	expect(menuPreferences.profile).toEqual(profile());

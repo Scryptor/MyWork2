@@ -18,6 +18,7 @@
 	import { watchListChanges } from '#lib/api/order-events.js';
 	import { handoffPeople } from '#lib/api/orders.js';
 	import { orderMenu } from '#lib/context-menu/order-menu.js';
+	import { sameValue } from '#lib/orders/merge.js';
 	import { listMasters } from '#lib/api/masters.js';
 	import { serverClock } from '#lib/api/server-clock.svelte.js';
 	import { app } from '#lib/app/context.svelte.js';
@@ -421,9 +422,15 @@
 			refresh: () => list.refresh(),
 			locked: () => selectionLocked
 		});
-		return display.phone
-			? { ...context, valid: () => list.rows.includes(order) && context.valid?.() !== false }
-			: context;
+		if (!display.phone) return context;
+		return {
+			...context,
+			valid: () =>
+				sameValue(
+					list.rows.find((row) => row.id === order.id),
+					order
+				) && context.valid?.() !== false
+		};
 	}
 	const showNumbers = $derived(
 		!!view.query.trim() && list.rows.some((o) => o.partner_order_number)

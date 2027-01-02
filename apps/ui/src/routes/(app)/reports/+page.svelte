@@ -157,9 +157,11 @@
 
 	let report = $state.raw<OrderReport | null>(null);
 	let outstanding = $state.raw<DebtReport | null>(null);
+	let debtsStale = $state(false);
 	let received = $state.raw<ReceiptsReport | null>(null);
 	let transfers = $state.raw<MovesReport | null>(null);
 	let loading = $state(false);
+	const stale = $derived(loading || (debts && debtsStale));
 	let error = $state<string | null>(null);
 	let controller: AbortController | null = null;
 
@@ -182,11 +184,15 @@
 
 	let revision = $state(0);
 	$effect(() => {
-		if (!canView || stock || reversed || orderPanel.id !== null) return;
-		// Объединяем местное изменение и его сетевое уведомление. Без входа доступны
-		// только местные события. Пока открыта панель, обновление ждёт её закрытия.
+		if (!canView || stock || reversed || (!debts && orderPanel.id !== null)) return;
+		// После оплаты нельзя копировать старый долг даже в ожидании обновления
+		// или с открытой панелью. Другие отчёты ждут закрытия панели.
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		function refresh() {
+			if (debts) {
+				debtsStale = true;
+				controller?.abort();
+			}
 			if (timer !== undefined) return;
 			timer = setTimeout(() => {
 				timer = undefined;
@@ -206,7 +212,7 @@
 	let wasViewingOrder = false;
 	$effect(() => {
 		const viewing = orderPanel.id !== null;
-		if (wasViewingOrder && !viewing) untrack(() => revision++);
+		if (wasViewingOrder && !viewing && !debts) untrack(() => revision++);
 		wasViewingOrder = viewing;
 	});
 
@@ -223,8 +229,9 @@
 		try {
 			if (tab === 'debts') {
 				const next = await debtReport(mine.signal);
-				if (controller !== mine) return;
+				if (controller !== mine || mine.signal.aborted) return;
 				outstanding = next;
+				debtsStale = false;
 			} else if (tab === 'receipts') {
 				const next = await receiptsReport(ask2, mine.signal);
 				if (controller !== mine) return;
@@ -374,10 +381,11 @@
 					})}
 			/>
 		{:else if debts ? outstanding : moves ? transfers : receipts ? received : report && loadedKey === queryKey}
-			<div class="body" class:stale={loading} aria-busy={loading}>
+			<div class="body" class:stale aria-busy={stale}>
 				{#if debts && outstanding}
 					<DebtsReport
 						report={outstanding}
+						{stale}
 						clientId={view.clientId}
 						onclient={(clientId) => navigate((v) => ({ ...v, clientId }), true)}
 						onorder={(id, ids, payment) =>

@@ -87,6 +87,22 @@ function mockPanelReads(
 	});
 }
 
+it('повтор загрузки заказа после ошибки не выполняет прошлую команду смены статуса', async () => {
+	const read = Promise.withResolvers<Order>();
+	mockPanelReads(sums(), read.promise);
+	render(OrderPanel, {}, { wrapper: Tooltip.Provider });
+	await orderPanel.open(8, { action: { kind: 'status', statusId: 3, version: 1 } });
+	await waitFor(() => expect(request).toHaveBeenCalledWith('GET', '/orders/8', expect.anything()));
+	read.reject(new Error('Нет связи'));
+	const retry = await screen.findByRole('button', { name: 'Повторить' });
+	expect(orderPanel.action).toBeNull();
+	await orderPanel.open(8, { action: { kind: 'status', statusId: 3, version: 1 } });
+	mockPanelReads(sums(), Promise.resolve(order(8)));
+	await userEvent.click(retry);
+	await screen.findByRole('textbox', { name: 'Неисправность' });
+	expect(request.mock.calls.filter(([method]) => method === 'POST')).toEqual([]);
+});
+
 it.each([true, false])('предоплата ждёт собственное автосохранение, успех — %s', async (ok) => {
 	const saving = Promise.withResolvers<Order>();
 	mockPanelReads(sums());

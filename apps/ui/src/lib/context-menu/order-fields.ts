@@ -24,6 +24,7 @@ import type { FieldValues } from './types.js';
 
 export interface FieldOptions {
 	permissions: readonly Permission[];
+	statusLinks: boolean;
 	pointName: (id: number) => string;
 	status: string;
 	firm: Pick<
@@ -39,6 +40,14 @@ export function phoneList(phones: ClientPhone[]) {
 export async function loadClientFields(id: number, keys: string[], signal: AbortSignal) {
 	const client = await getMenuClient(id, signal);
 	const values: FieldValues = {};
+	// Если уже читаем карточку, все запрошенные контакты берём из одного ответа.
+	if (keys.includes('клиент.фио')) values['клиент.фио'] = client.full_name;
+	if (keys.includes('клиент.чёрный_список'))
+		values['клиент.чёрный_список'] = flag(client.blacklisted);
+	if (keys.includes('клиент.телефон')) {
+		const first = client.phones[0];
+		values['клиент.телефон'] = first ? formatPhone(first.phone, first.country) : '';
+	}
 	if (keys.includes('клиент.телефоны')) values['клиент.телефоны'] = phoneList(client.phones);
 	const text = {
 		'клиент.адрес': 'address',
@@ -47,8 +56,9 @@ export async function loadClientFields(id: number, keys: string[], signal: Abort
 	} as const;
 	for (const [key, column] of Object.entries(text)) {
 		if (!keys.includes(key)) continue;
-		if (client[column] === undefined) throw new Error('Поле недоступно');
-		values[key] = client[column] ?? '';
+		const value = client[column];
+		if (typeof value !== 'string') throw new Error('Поле недоступно');
+		values[key] = value;
 	}
 	return values;
 }
@@ -103,7 +113,7 @@ const cardFields = {
 
 export function orderFields(
 	o: OrderListItem,
-	{ permissions, pointName, status, firm }: FieldOptions
+	{ permissions, statusLinks, pointName, status, firm }: FieldOptions
 ) {
 	const allowed = (column: string) => canShowOrderColumn(column, permissions);
 	const detail = (column: string, details: Partial<OrderListItem['details']>) => {
@@ -150,7 +160,7 @@ export function orderFields(
 					? 'Предварительная оценка — ' + estimate
 					: '',
 		'заказ.оценка': estimate,
-		'заказ.стоимость': money(o.final_price),
+		'заказ.стоимость': money(total),
 		'заказ.скидка': money(o.discount),
 		'заказ.срочность': money(o.urgency_fee),
 		'заказ.к_оплате': money(total),
@@ -174,7 +184,7 @@ export function orderFields(
 		'заказ.комментарии',
 		'клиент.телефоны'
 	];
-	if (firm.status_url?.trim()) lazy.push('заказ.ссылка_статуса');
+	if (statusLinks && firm.status_url?.trim()) lazy.push('заказ.ссылка_статуса');
 	for (const [key, column] of Object.entries(listFields)) {
 		if (o.details?.[column] !== undefined && allowed(column))
 			fields[key] = detail(column, o.details);
@@ -182,16 +192,16 @@ export function orderFields(
 	if (allowed('client_address')) {
 		lazy.push('клиент.заметка');
 		if (o.details?.client_address === undefined) lazy.push('клиент.адрес');
-		else fields['клиент.адрес'] = o.details.client_address ?? '';
+		else if (o.details.client_address !== null) fields['клиент.адрес'] = o.details.client_address;
 		if (o.details?.client_source === undefined) lazy.push('клиент.источник');
-		else fields['клиент.источник'] = o.details.client_source ?? '';
+		else if (o.details.client_source !== null) fields['клиент.источник'] = o.details.client_source;
 	}
 	// Старые серверы не передают подробности в списке. Дочитываем их только для выбранного шаблона.
 	for (const [key, column] of Object.entries(cardFields)) {
 		if (o.details?.[column] !== undefined) fields[key] = cardValue(column, o.details);
 		else lazy.push(key);
 	}
-	async function loadFields(keys: string[], signal: AbortSignal) {
+	async function loadFields(keys: string[], signal: AbortSignal, requested = keys) {
 		const values: FieldValues = {};
 		if (keys.some((k) => !lazy.includes(k))) throw new Error('Поле недоступно');
 		const wants = (k: string) => keys.includes(k);
@@ -211,7 +221,7 @@ export function orderFields(
 				if (wants(key)) values[key] = cardValue(column, details);
 		}
 		if (keys.some((k) => k.startsWith('клиент.'))) {
-			Object.assign(values, await loadClientFields(o.client_id, keys, signal));
+			Object.assign(values, await loadClientFields(o.client_id, requested, signal));
 		}
 		if (wants('заказ.ссылка_статуса')) {
 			const link = await getOrderStatusLink(o.id, signal);

@@ -27,6 +27,7 @@ export type LeaveGuard = () => Promise<boolean>;
  */
 class OrderPanel {
 	action = $state.raw<PanelAction | null>(null);
+	#actionRevision = 0;
 	id = $state<number | null>(null);
 	expanded = $state(false);
 	warrantyFor = $state<number | null>(null);
@@ -35,6 +36,17 @@ class OrderPanel {
 	#guard: LeaveGuard | null = null;
 	/** The order of the full card on screen: it has its own editor there. */
 	#card: number | null = null;
+
+	/** Смена страницы отменяет и ожидание открытия, и команду, уже ждущую сохранения. */
+	cancelAction(): void {
+		this.#actionRevision++;
+		this.action = null;
+	}
+
+	actionGuard(): () => boolean {
+		const revision = this.#actionRevision;
+		return () => revision === this.#actionRevision;
+	}
 
 	/** The panel saves its order before another one is shown or the panel closes; returns the removal. */
 	guard(fn: LeaveGuard): () => void {
@@ -46,6 +58,8 @@ class OrderPanel {
 
 	/** Leaves the open order for `to` (null: closes) once the guard allows; resolves to whether it did. */
 	#leave(to: number | null, go: () => void): Promise<boolean> {
+		this.cancelAction();
+		const active = this.actionGuard();
 		const guard = this.#guard;
 		if (!guard || this.id === null || this.id === to) {
 			go();
@@ -53,6 +67,7 @@ class OrderPanel {
 		}
 		return guard().then(
 			(ok) => {
+				if (!active()) return false;
 				if (ok) go();
 				return ok;
 			},
@@ -89,7 +104,6 @@ class OrderPanel {
 	}
 
 	#shut(): void {
-		this.action = null;
 		this.id = null;
 		this.expanded = false;
 		this.warrantyFor = null;
@@ -99,6 +113,7 @@ class OrderPanel {
 
 	/** The user signed out: no order is open, no guard or card is left from their screens. */
 	reset(): void {
+		this.cancelAction();
 		this.#shut();
 		this.#guard = null;
 		this.#card = null;

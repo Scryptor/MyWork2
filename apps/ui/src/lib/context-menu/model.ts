@@ -6,6 +6,7 @@ import {
 	iconNames,
 	sectionNames,
 	type MenuEntry,
+	type MenuCommand,
 	type MenuProfile,
 	type MenuSection,
 	type ResolvedItem,
@@ -210,15 +211,17 @@ export function resolveMenu(
 			};
 		}
 		if (entry.action === 'setup' && (row.commands.setup === false || !handlers.setup)) return null;
-		const action =
+		const action: MenuCommand | null | false | undefined =
 			entry.action === 'setup'
 				? { run: handlers.setup }
 				: Object.hasOwn(row.commands, entry.action)
 					? row.commands[entry.action]
 					: null;
 		if (!action) return null;
+		const copy = action.copy;
 		return {
 			...action,
+			...(copy && { run: () => handlers.copy(copy) }),
 			label: entry.label || action.label || labels[entry.action],
 			icon: icon ?? action.icon,
 			shortcut

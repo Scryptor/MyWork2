@@ -235,6 +235,39 @@ async function save(page: Page) {
 	await expect(page.getByText('Меню сохранены', { exact: true })).toBeVisible();
 }
 
+test('без Web Locks две вкладки сохраняют одну редакцию и оставляют второй черновик', async ({
+	page,
+	context
+}) => {
+	await context.addInitScript(() => {
+		Object.defineProperty(navigator, 'locks', { value: undefined });
+	});
+	const other = await context.newPage();
+	const tabs = [page, other];
+	await Promise.all(
+		tabs.map(async (tab, index) => {
+			await tab.goto('/settings/context-menus');
+			await addCommand(tab, 'Вкладка ' + index, '{заказ.номер}');
+		})
+	);
+	await Promise.all(tabs.map((tab) => button(tab, 'Сохранить').click()));
+	const outcomes = await Promise.all(
+		tabs.map(async (tab) => {
+			const saved = tab.getByText('Меню сохранены', { exact: true });
+			const conflict = tab.getByText(/Меню изменены в другой вкладке/);
+			await expect(saved.or(conflict)).toBeVisible();
+			return saved.isVisible();
+		})
+	);
+	expect(outcomes.filter(Boolean)).toHaveLength(1);
+	const winner = outcomes.indexOf(true);
+	const loser = tabs[1 - winner]!;
+	await expect(button(loser, 'Вкладка ' + (1 - winner))).toBeVisible();
+	await button(loser, 'Загрузить с компьютера').click();
+	await expect(button(loser, 'Вкладка ' + winner)).toBeVisible();
+	await expect(button(loser, 'Вкладка ' + (1 - winner))).toHaveCount(0);
+});
+
 test('настройка с поля заказа переживает перезагрузку и читает пароль только по выбору', async ({
 	page,
 	request

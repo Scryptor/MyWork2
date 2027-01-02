@@ -8,6 +8,7 @@ interface Preview {
 	title: string;
 	text: string;
 	manual: boolean;
+	valid?: () => boolean;
 }
 let preview = $state.raw<Preview | null>(null);
 let job: AbortController | undefined;
@@ -32,7 +33,7 @@ function writePending(result: Promise<string>): Promise<void> {
 
 export async function copyText(
 	source: string | PendingText,
-	options: { title?: string; preview?: boolean } = {}
+	options: { title?: string; preview?: boolean; valid?: () => boolean } = {}
 ) {
 	reset();
 	const { signal } = (job = new AbortController());
@@ -56,7 +57,7 @@ export async function copyText(
 		}
 		const text = await result;
 		if (signal.aborted) return;
-		if (options.preview || manual) preview = { title, text, manual };
+		if (options.preview || manual) preview = { title, text, manual, valid: options.valid };
 		else toast.show({ message: 'Скопировано', tone: 'success' });
 	} catch {
 		if (!signal.aborted)
@@ -71,10 +72,10 @@ export function copyTemplate(row: RowContext, entry: TextEntry) {
 	const required = keys.filter((key) => row.lazy?.includes(key));
 	const format = (values: RowContext['fields']) =>
 		renderTemplate(entry.template, values, entry.omitEmpty);
-	const options = { title: entry.label, preview: entry.preview };
+	const options = { title: entry.label, preview: entry.preview, valid: row.valid };
 	if (!required.length) return copyText(format(row.fields), options);
 	return copyText(async (signal) => {
-		const extra = await row.loadFields?.(required, signal);
+		const extra = await row.loadFields?.(required, signal, keys);
 		if (
 			!extra ||
 			!required.every((key) => typeof extra[key] === 'string') ||
@@ -91,6 +92,12 @@ export const menuClipboard = {
 	},
 	reset,
 	confirm() {
-		if (preview) return copyText(preview.text, { title: preview.title });
+		if (!preview) return;
+		if (preview.valid?.() === false) {
+			reset();
+			toast.show({ message: 'Запись изменилась. Откройте меню заново.', tone: 'danger' });
+			return;
+		}
+		return copyText(preview.text, { title: preview.title, valid: preview.valid });
 	}
 };

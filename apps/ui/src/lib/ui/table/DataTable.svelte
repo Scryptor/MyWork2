@@ -6,6 +6,7 @@
 	import { SvelteMap } from 'svelte/reactivity';
 	import { rowMenu } from '#lib/context-menu/runtime.svelte.js';
 	import type { RowContext } from '#lib/context-menu/types.js';
+	import { sameValue } from '#lib/orders/merge.js';
 	import { display, prefs } from '#lib/design/prefs.svelte.js';
 	import { ROW_REM } from './sizes.js';
 	import { ru } from '#lib/i18n/ru.js';
@@ -514,7 +515,22 @@
 		if (!anchor) return null;
 		const context = contextMenu(row, column);
 		if (!context) return null;
-		return { ...context, anchor, valid: () => rows[index] === row && context.valid?.() !== false };
+		const key = rowId(row);
+		return {
+			...context,
+			anchor,
+			valid() {
+				// После обновления списка объект новый даже у неизменившейся строки.
+				// Одной версии мало, например оплата меняет остаток без смены версии.
+				const current = rows[index];
+				return (
+					current !== undefined &&
+					rowId(current) === key &&
+					sameValue(current, row) &&
+					context.valid?.() !== false
+				);
+			}
+		};
 	}
 </script>
 

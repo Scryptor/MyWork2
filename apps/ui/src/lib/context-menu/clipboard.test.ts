@@ -42,6 +42,18 @@ it('при запрете записи оставляет обычный тек�
 	await copyText('Верх\nНиз');
 	expect(menuClipboard.preview).toMatchObject({ text: 'Верх\nНиз', manual: true });
 });
+it('смена строки при открытом предпросмотре отменяет подтверждение', async () => {
+	let valid = true;
+	await copyTemplate(
+		{ ...row, valid: () => valid },
+		textEntry('Номер', '{заказ.номер}', { preview: true })
+	);
+	expect(menuClipboard.preview?.text).toBe('817');
+	valid = false;
+	await menuClipboard.confirm();
+	expect(writeText).not.toHaveBeenCalled();
+	expect(menuClipboard.preview).toBeNull();
+});
 it('не записывает частичный ответ, данные отказавшего запроса или предыдущего пользователя', async () => {
 	await copyTemplate({ ...row, loadFields: async () => ({}) }, entry);
 	await copyTemplate(

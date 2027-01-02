@@ -4776,7 +4776,7 @@ checksum = "13d2233c9842d08cfe13f9eac96e207ca6a2ea10b80259ebe8ad0268be27d2af"
 
 [[package]]
 name = "mw-api"
-version = "3.3.0"
+version = "3.4.0"
 dependencies = [
  "axum",
  "axum-extra",
@@ -4803,7 +4803,7 @@ dependencies = [
 
 [[package]]
 name = "mw-core"
-version = "3.3.0"
+version = "3.4.0"
 dependencies = [
  "argon2",
  "base64 0.22.1",
@@ -4843,7 +4843,7 @@ dependencies = [
 
 [[package]]
 name = "mw-db"
-version = "3.3.0"
+version = "3.4.0"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -4860,7 +4860,7 @@ dependencies = [
 
 [[package]]
 name = "mw-desktop"
-version = "3.3.0"
+version = "3.4.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -4920,7 +4920,7 @@ dependencies = [
 
 [[package]]
 name = "mw-docs"
-version = "3.3.0"
+version = "3.4.0"
 dependencies = [
  "comemo",
  "fontdb",
@@ -4939,7 +4939,7 @@ dependencies = [
 
 [[package]]
 name = "mw-domain"
-version = "3.3.0"
+version = "3.4.0"
 dependencies = [
  "mw-qr",
  "regex",
@@ -4953,7 +4953,7 @@ dependencies = [
 
 [[package]]
 name = "mw-legacy"
-version = "3.3.0"
+version = "3.4.0"
 dependencies = [
  "chrono",
  "encoding_rs",
@@ -4996,7 +4996,7 @@ dependencies = [
 
 [[package]]
 name = "mw-qr"
-version = "3.3.0"
+version = "3.4.0"
 dependencies = [
  "base64 0.22.1",
  "image",
@@ -5007,7 +5007,7 @@ dependencies = [
 
 [[package]]
 name = "mw-server"
-version = "3.3.0"
+version = "3.4.0"
 dependencies = [
  "axum",
  "chrono",
@@ -5035,7 +5035,7 @@ dependencies = [
 
 [[package]]
 name = "mw-thermal"
-version = "3.3.0"
+version = "3.4.0"
 dependencies = [
  "barcoders",
  "chrono",

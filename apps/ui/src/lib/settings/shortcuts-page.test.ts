@@ -3,8 +3,11 @@ import { flushSync } from 'svelte';
 import { afterEach, expect, it, vi } from 'vitest';
 import { installScanner, SCAN_GAP_MS } from '#lib/design/scanner.js';
 import { menuPreferences } from '#lib/context-menu/preferences.svelte.js';
+import { useMenuLocks } from '#lib/context-menu/locks.test-helper.js';
 import { SHORTCUTS_KEY, workspaceKeys } from '#lib/design/workspace-keys.svelte.js';
 import Page from '../../routes/(app)/settings/shortcuts/+page.svelte';
+
+useMenuLocks();
 
 afterEach(() => {
 	vi.useRealTimers();

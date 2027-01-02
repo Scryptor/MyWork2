@@ -16,7 +16,7 @@ import { defaultView, viewToSearch, type OrdersView } from '#lib/orders/view.js'
 import { sessionGuard } from '#lib/orders/write-context.js';
 import { documentName, menuDocuments, shortcutKind } from '#lib/print/print.svelte.js';
 import { toast } from '#lib/ui/toast/toast.svelte.js';
-import { copyTemplate } from './clipboard.svelte.js';
+import { statusLinksSupported } from './preferences.svelte.js';
 import { orderPhoneCommands } from './contacts.js';
 import { orderActions } from './order-actions.js';
 import { orderFields } from './order-fields.js';
@@ -101,6 +101,7 @@ export function orderMenu(
 	});
 	const data = orderFields(o, {
 		permissions,
+		statusLinks: statusLinksSupported(),
 		pointName: options.pointName,
 		firm: app.settings,
 		status: app.statusById(o.status_id)?.name ?? ''
@@ -110,7 +111,7 @@ export function orderMenu(
 	const issued = conditions.includes('issued');
 	const buyout = o.settlement?.kind === 'buyout';
 	const documents = menuDocuments(o.issued_at !== null || !!o.details?.warranty_state, buyout);
-	const target: RowContext = {
+	return {
 		section: 'orders',
 		valid: fromSession,
 		conditions,
@@ -119,7 +120,11 @@ export function orderMenu(
 			...commands,
 			...(o.client_phone.trim() ? orderPhoneCommands(o.client_id) : {}),
 			open: { run: () => focus() },
-			card: { run: () => goto(resolve(`orders/${o.id}`)) },
+			card: {
+				async run() {
+					if ((await orderPanel.close()) && fromSession()) await goto(resolve(`orders/${o.id}`));
+				}
+			},
 			related: filterBy(o, column),
 			client: canVisit && { run: () => goto(resolve(clientHref(o.client_id))) },
 			orders: { run: () => goto(resolve(`orders?client=${o.client_id}&chips=all`)) },
@@ -136,7 +141,7 @@ export function orderMenu(
 					}
 				},
 			statusLink: data.lazy.includes('заказ.ссылка_статуса') && {
-				run: () => copyTemplate(target, textEntry('Ссылка на статус', '{заказ.ссылка_статуса}'))
+				copy: textEntry('Ссылка на статус', '{заказ.ссылка_статуса}')
 			},
 			print: {
 				children: [
@@ -161,5 +166,4 @@ export function orderMenu(
 			}
 		}
 	};
-	return target;
 }

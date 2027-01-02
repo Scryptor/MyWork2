@@ -12,6 +12,7 @@
 	import { serverClock } from '#lib/api/server-clock.svelte.js';
 	import ClientPanel from '#lib/clients/ClientPanel.svelte';
 	import { clientMenu } from '#lib/context-menu/client-actions.js';
+	import { sameValue } from '#lib/orders/merge.js';
 	import { orderPanel } from '#lib/orders/panel.svelte.js';
 	import MergeDialog from '#lib/clients/MergeDialog.svelte';
 	import ExportClientsMenu from '#lib/export/ExportClientsMenu.svelte';
@@ -151,9 +152,15 @@
 			last: (id) => orderPanel.open(id, { back: orderBack(c.id) }),
 			similar: () => goto(resolve(`clients?${clientsSearch(view, c.id)}&similar=1`))
 		});
-		return display.phone
-			? { ...context, valid: () => list.rows.includes(c) && context.valid?.() !== false }
-			: context;
+		if (!display.phone) return context;
+		return {
+			...context,
+			valid: () =>
+				sameValue(
+					list.rows.find((row) => row.id === c.id),
+					c
+				) && context.valid?.() !== false
+		};
 	}
 	const COLUMNS = $derived(
 		clientColumns({

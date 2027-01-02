@@ -1,8 +1,13 @@
 import { ApiError } from '#lib/api/client.js';
-import { getMenuPreferences, putMenuPreferences } from '#lib/api/context-menus.js';
+import {
+	getMenuPreferences,
+	localStatusLinksSupported,
+	putMenuPreferences
+} from '#lib/api/context-menus.js';
 import { onSessionReset } from '#lib/app/session-reset.js';
 import { readStorage, writeStorage } from '#lib/design/storage.js';
 import { workspaceKeys } from '#lib/design/workspace-keys.svelte.js';
+import { withMenuLock } from './local-lock.js';
 import { defaultProfile, menuShortcutConflict, parseProfile, type MenuProfile } from './model.js';
 
 export class LocalMenuConflict extends Error {
@@ -91,7 +96,7 @@ export function createPreferences() {
 			version = saved.version;
 		} else {
 			const original = localVersion;
-			const write = () => {
+			await withMenuLock(key, () => {
 				if (current !== generation) return;
 				const latest = readStorage(key);
 				if (latest === raw) return;
@@ -99,10 +104,7 @@ export function createPreferences() {
 				writeStorage(key, raw);
 				if (readStorage(key) !== raw)
 					throw new Error('Не удалось сохранить меню на этом компьютере.');
-			};
-			// Вкладки одного профиля сверяют версию и пишут под одной блокировкой.
-			if (navigator.locks) await navigator.locks.request(key, write);
-			else write();
+			});
 			if (current !== generation) return;
 			localVersion = raw;
 		}
@@ -131,5 +133,33 @@ export function createPreferences() {
 	};
 }
 export const menuPreferences = createPreferences();
-workspaceKeys.setMenuCheck((spec) => menuShortcutConflict(menuPreferences.profile, spec));
+
+// Ссылка и личные меню появились в одной версии сервера. В режиме без входа
+// проверяем наличие ссылки один раз при включённой публикации статуса.
+let localLinks = $state(false);
+export function watchLocalStatusLinks() {
+	const controller = new AbortController();
+	const { signal } = controller;
+	void localStatusLinksSupported(signal)
+		.then((supported) => {
+			if (!signal.aborted) localLinks = supported;
+		})
+		.catch(() => {
+			if (!signal.aborted) localLinks = false;
+		});
+	return () => {
+		controller.abort();
+		localLinks = false;
+	};
+}
+export function statusLinksSupported() {
+	return menuPreferences.mode === 'server' || (menuPreferences.mode === 'local' && localLinks);
+}
+
+workspaceKeys.setMenuCheck((spec) => {
+	if (menuPreferences.loading) return { message: 'Дождитесь загрузки личных меню.' };
+	if (menuPreferences.error || menuPreferences.unreadable)
+		return { message: 'Сначала загрузите контекстные меню, чтобы проверить сочетания клавиш.' };
+	return menuShortcutConflict(menuPreferences.profile, spec);
+});
 onSessionReset(menuPreferences.reset);

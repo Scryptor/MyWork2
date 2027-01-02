@@ -33,6 +33,7 @@
 		manage,
 		onopen,
 		onprint,
+		onrename,
 		onexample,
 		onnew,
 		onchanged
@@ -43,6 +44,7 @@
 		manage: boolean;
 		onopen: (v: LabelTemplate) => void;
 		onprint?: (v: LabelTemplate) => void;
+		onrename: (before: LabelTemplate, after: LabelTemplate) => void;
 		onexample: (v: LabelSpec | null) => void;
 		onnew: (id: string) => void;
 		onchanged: () => void;
@@ -163,7 +165,8 @@
 		original={editing.copy ? null : template}
 		{manage}
 		onclose={() => (editing = null)}
-		onsave={() => {
+		onsave={(saved) => {
+			if (saved.id === template.id) onrename(template, saved);
 			editing = null;
 			onchanged();
 			void refresh();

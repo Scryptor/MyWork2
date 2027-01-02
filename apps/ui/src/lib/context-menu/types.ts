@@ -60,6 +60,8 @@ export interface MenuProfile {
 export type FieldValues = Record<string, string>;
 export interface MenuCommand {
 	run?: () => unknown;
+	/** Встроенная команда копирования получает все проверки строки из окружения меню. */
+	copy?: TextEntry;
 	/** Запускается только при выборе. Единственный вариант можно выполнить сразу. */
 	loadChoices?: (signal: AbortSignal, valid: () => boolean) => Promise<ResolvedItem[] | undefined>;
 	children?: ResolvedItem[];
@@ -83,7 +85,7 @@ export interface RowContext {
 	conditions?: string[];
 	/** Дополнительные поля карточки загружаются только после выбора команды. */
 	lazy?: string[];
-	loadFields?: (keys: string[], signal: AbortSignal) => Promise<FieldValues>;
+	loadFields?: (keys: string[], signal: AbortSignal, requested?: string[]) => Promise<FieldValues>;
 	/** Элемент строки в виртуальной таблице. */
 	anchor?: HTMLElement;
 	valid?: () => boolean;

@@ -93,7 +93,14 @@ export class OrderActions {
 	#issueOrder: Order | null = null;
 	/** The issued status picked in the status control; null: the first issued one (`issueOrder`). */
 	issueTo = $state<number | null>(null);
-	returnOpen = $state(false);
+	#returnFrom = $state.raw<Pick<Order, 'id' | 'version'> | null>(null);
+	get returnOpen(): boolean {
+		return this.#returnFrom !== null;
+	}
+	set returnOpen(open: boolean) {
+		const order = this.editor?.order;
+		this.#returnFrom = open && order ? { id: order.id, version: order.version } : null;
+	}
 	warrantyOpen = $state(false);
 	deleteOpen = $state(false);
 	#review = $state.raw<OrderEditor | null>(null);
@@ -260,10 +267,14 @@ export class OrderActions {
 		];
 	}
 
-	async pickStatus(id: number, previous: number): Promise<void> {
+	async pickStatus(
+		id: number,
+		previous: number,
+		menu?: { expectedVersion: number; active: () => boolean }
+	): Promise<void> {
 		const ed = this.editor;
 		const s = app.statusById(id);
-		if (!ed || !s || this.boughtOut) return;
+		if (!ed || !s || this.boughtOut || (menu && !menu.active())) return;
 		// An issued status is not set here: «Выдать» checks what is required first (spec 6.4).
 		if (s.kind === 'issued') {
 			this.openIssue(id);
@@ -273,18 +284,22 @@ export class OrderActions {
 		this.#picked = { ed, id };
 		try {
 			const o = await ed.run((v) => {
-				// После конфликта редактор мог получить уже выданный заказ.
-				// При двух быстрых выборах первый мог как пройти, так и получить отказ.
+				// В карточке возможны два быстрых выбора. Команда из строки относится
+				// только к тому открытию и той версии, которые видел сотрудник.
 				const current = ed.order.status_id;
-				if (current !== shown && current !== previous && current !== id)
+				if (
+					(menu && (!menu.active() || ed.order.version !== v)) ||
+					(current !== shown && current !== previous && current !== id)
+				)
 					throw new ApiError(422, 'validation', t.statusMoved, null);
 				return changeStatus(ed.order.id, v, { status_id: id });
-			});
+			}, menu);
 			if (app.statusById(previous)?.kind === 'issued') void this.#reloadPayments(o.id);
 			if (ed === this.editor) this.#review = s.kind === 'ready' && previous !== id ? ed : null;
 			undo.push(t.statusChanged(o.id, s.name), () => this.#undoStatus(o.id, previous));
 		} catch (e) {
-			toast.show({ message: t.statusFailed(errorMessage(e)), tone: 'danger' });
+			if (!menu || menu.active())
+				toast.show({ message: t.statusFailed(errorMessage(e)), tone: 'danger' });
 		} finally {
 			// A later pick still waiting keeps showing.
 			if (this.#picked?.ed === ed && this.#picked.id === id) this.#picked = null;
@@ -526,9 +541,14 @@ export class OrderActions {
 	async returnToWork(statusId: number): Promise<void> {
 		const ed = this.editor;
 		if (!ed || this.boughtOut) return;
+		const shown = this.#returnFrom ?? ed.order;
+		if (!this.issued || ed.order.id !== shown.id || ed.order.version !== shown.version)
+			throw new ApiError(409, 'conflict', t.statusMoved, null);
 		const id = ed.order.id;
 		const issuedStatus = ed.order.status_id;
-		await ed.run((v) => changeStatus(id, v, { status_id: statusId }));
+		await ed.run((v) => changeStatus(id, v, { status_id: statusId }), {
+			expectedVersion: shown.version
+		});
 		if (ed === this.editor) this.#review = app.statusById(statusId)?.kind === 'ready' ? ed : null;
 		void this.#reloadPayments(id);
 		this.returnOpen = false;
@@ -594,10 +614,16 @@ export class OrderActions {
 	 * Prints a document of the order shown, once what is typed is saved: the server prints what it has.
 	 * When the save fails (or waits for a conflict to be decided) nothing is printed: a notice says why.
 	 */
-	async print(kind: DocumentKind, intakeCopies?: IntakeCopies): Promise<void> {
+	async print(
+		kind: DocumentKind,
+		intakeCopies?: IntakeCopies,
+		active?: () => boolean
+	): Promise<void> {
 		const ed = this.editor;
 		if (!ed) return;
-		if (!(await ed.flush())) {
+		const saved = await ed.flush();
+		if (active && !active()) return;
+		if (!saved) {
 			toast.show({
 				message: ru.print.notPrintedUnsaved(ed.order.id, unsavedReason(ed)),
 				tone: 'danger'
@@ -615,11 +641,14 @@ export class OrderActions {
 	async preview(
 		kind: DocumentKind,
 		kinds: readonly DocumentKind[],
-		checklist?: 'intake' | 'outgoing'
+		checklist?: 'intake' | 'outgoing',
+		active?: () => boolean
 	): Promise<void> {
 		const ed = this.editor;
 		if (!ed) return;
-		if (!(await ed.flush())) {
+		const saved = await ed.flush();
+		if (active && !active()) return;
+		if (!saved) {
 			toast.show({
 				message: ru.print.previewUnsaved(ed.order.id, unsavedReason(ed)),
 				tone: 'neutral'

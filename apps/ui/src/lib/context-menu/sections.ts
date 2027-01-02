@@ -4,7 +4,6 @@ import { methods, operationLabel, type cashAccess } from '#lib/cash/view.js';
 import { formatDate, formatPaymentTime } from '#lib/format/date.js';
 import { formatMoney } from '#lib/format/money.js';
 import { dialNumber } from '#lib/format/phone.js';
-import { copyTemplate } from './clipboard.svelte.js';
 import { getMenuClient } from './contacts.js';
 import { textEntry } from './templates.js';
 import type { RowContext } from './types.js';
@@ -81,14 +80,14 @@ interface DebtActions {
 }
 export function debtMenu(row: Debt, { open, client, pay, line, valid }: DebtActions): RowContext {
 	const confirmed = !row.review && row.remaining !== null && row.remaining > 0;
-	const menu: RowContext = {
+	return {
 		section: 'debts',
 		valid,
 		fields: {
 			'отчёт.строка': line,
 			'заказ.номер': String(row.id),
 			'клиент.фио': row.client_name,
-			'долг.сумма': confirmed && row.remaining !== null ? formatMoney(row.remaining) : ''
+			...(confirmed && row.remaining !== null ? { 'долг.сумма': formatMoney(row.remaining) } : {})
 		},
 		conditions: confirmed ? ['debt'] : ['review'],
 		lazy: client ? ['клиент.телефон'] : [],
@@ -101,10 +100,9 @@ export function debtMenu(row: Debt, { open, client, pay, line, valid }: DebtActi
 			order: { run: open },
 			client: client && { run: client },
 			phone: client && {
-				run: () => copyTemplate(menu, textEntry('Телефон клиента', '{клиент.телефон}'))
+				copy: textEntry('Телефон клиента', '{клиент.телефон}')
 			},
 			pay: confirmed && pay && { run: pay }
 		}
 	};
-	return menu;
 }

@@ -38,6 +38,8 @@
 	} = $props();
 	const signed = (n: number) => (n > 0 ? '+' : '') + formatMoney(n);
 	const isShift = (row: CashLine) => row.kind === 'shift_open' || row.kind === 'shift_close';
+	const rowTabIndex = (row: CashLine) =>
+		row.order_id === null && !cashOperation(row, access) ? 0 : -1;
 	function menu(row: CashLine) {
 		const point = scope;
 		const operation = cashOperation(row, access);
@@ -145,7 +147,8 @@
 {:else if display.narrow}
 	<ul class="compact" aria-label="Операции кассы">
 		{#each rows as row (row.id)}
-			<li use:rowMenu={() => menu(row)}>
+			<!-- svelte-ignore a11y_no_noninteractive_tabindex (Shift+F10 в строке без кнопок) -->
+			<li tabindex={rowTabIndex(row)} use:rowMenu={() => menu(row)}>
 				<div class="compact-top">
 					<div>{@render when(row)}</div>
 					<div class="amount">{@render amount(row)}</div>
@@ -171,7 +174,7 @@
 			</thead>
 			<tbody>
 				{#each rows as row (row.id)}
-					<tr use:rowMenu={() => menu(row)}>
+					<tr tabindex={rowTabIndex(row)} use:rowMenu={() => menu(row)}>
 						<td>{@render when(row)}</td>
 						<td>{@render description(row)}</td>
 						<td>{@render reference(row)}</td>

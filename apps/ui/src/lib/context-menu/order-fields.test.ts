@@ -31,6 +31,8 @@ const row: OrderListItem = {
 	estimate_to: 55000,
 	details: {
 		...base.details,
+		client_address: '',
+		client_source: '',
 		internal_comment: 'служебная запись',
 		device_condition: 'Нет заглушки',
 		work_done: 'Заменён разъём'
@@ -38,6 +40,7 @@ const row: OrderListItem = {
 };
 const options: FieldOptions = {
 	permissions: ['reports_view', 'clients_view', 'stock_view'],
+	statusLinks: true,
 	pointName: () => 'Роща',
 	status: 'Диагностика',
 	firm: {
@@ -130,6 +133,7 @@ it('при отсутствии запрошенного поля в самой 
 });
 
 it('сообщение содержит принятую дату, состояние, оригинальный текст и итог с доплатой и скидкой', () => {
+	expect(orderFields(row, options).fields['заказ.стоимость']).toBe('750 ₽');
 	expect(client(row)).toBe(
 		[
 			'Заказ № 133',
@@ -144,6 +148,16 @@ it('сообщение содержит принятую дату, состоя�
 	);
 	expect(getOrder).not.toHaveBeenCalled();
 	expect(orderComments).not.toHaveBeenCalled();
+});
+it('скрытые сервером поля клиента нельзя добавить к номеру заказа как пустые строки', () => {
+	const details = { ...row.details, client_address: null, client_source: null };
+	const source = orderFields({ ...row, details }, options);
+	const menu = resolveMenu(
+		{ section: 'orders', commands: {}, ...source },
+		['адрес', 'источник'].map((key) => textEntry(key, '№ {заказ.номер}\n{клиент.' + key + '}')),
+		{ copy: vi.fn() }
+	);
+	expect(menu).toEqual([]);
 });
 it('показывает ноль, затем диапазон оценки, не придумывает цену и не выводит пустые подписи', () => {
 	expect(client({ ...row, final_price: 0, urgency_fee: 0 })).toContain('Стоимость — 0 ₽');

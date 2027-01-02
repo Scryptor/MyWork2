@@ -20,7 +20,7 @@
 	import ZoomOut from '@lucide/svelte/icons/zoom-out';
 	import { onDestroy, untrack } from 'svelte';
 	import { afterNavigate, goto } from '$app/navigation';
-	import { menuPreferences } from '#lib/context-menu/preferences.svelte.js';
+	import { menuPreferences, watchLocalStatusLinks } from '#lib/context-menu/preferences.svelte.js';
 	import { menuRuntime } from '#lib/context-menu/runtime.svelte.js';
 	import ContextMenu from '#lib/ui/ContextMenu.svelte';
 	import { resolve } from '$app/paths';
@@ -133,6 +133,10 @@
 	const here = () => page.url.pathname + page.url.search;
 	let signedOut = $state(false);
 	const menuOwner = $derived(signedOut ? undefined : app.me.user_id);
+	const localPublication = $derived(menuOwner === null && !!app.settings.status_url?.trim());
+	$effect(() => {
+		if (localPublication) return untrack(watchLocalStatusLinks);
+	});
 	$effect(() => {
 		const user = menuOwner;
 		if (user === undefined) return;
@@ -142,7 +146,10 @@
 		);
 	});
 	afterNavigate(menuRuntime.reset);
-	onDestroy(menuRuntime.reset);
+	onDestroy(() => {
+		menuRuntime.reset();
+		orderPanel.cancelAction();
+	});
 
 	// A session that ends while the program is open (expired, closed elsewhere): sign in again here.
 	$effect(() => {

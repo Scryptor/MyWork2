@@ -5,6 +5,9 @@ import type { DeviceHistory } from '$api/DeviceHistory';
 import type { OrderPage } from '$api/OrderPage';
 import type { ServerInfo } from '$api/ServerInfo';
 import { goto } from '$app/navigation';
+import { ApiError } from '#lib/api/client.js';
+import * as clientApi from '#lib/api/client.js';
+import * as api from '#lib/api/context-menus.js';
 import { getClient } from '#lib/api/clients.js';
 import { deviceHistory } from '#lib/api/devices.js';
 import { listOrders } from '#lib/api/orders.js';
@@ -19,10 +22,12 @@ import {
 } from '#lib/app/fixtures.test-helper.js';
 import { resetSession } from '#lib/app/session-reset.js';
 import { intake } from '#lib/intake/intake.svelte.js';
+import { orderPanel } from '#lib/orders/panel.svelte.js';
 import { toast } from '#lib/ui/toast/toast.svelte.js';
 import { menuClipboard } from './clipboard.svelte.js';
 import { clientMenu } from './client-actions.js';
 import { orderMenu } from './order-menu.js';
+import { menuPreferences } from './preferences.svelte.js';
 import { menuRuntime, rowMenu } from './runtime.svelte.js';
 
 vi.mock('#lib/api/clients.js', () => ({ getClient: vi.fn() }));
@@ -65,6 +70,7 @@ afterEach(() => {
 	binding.destroy();
 	grid.remove();
 	resetSession();
+	vi.restoreAllMocks();
 	vi.unstubAllGlobals();
 });
 
@@ -153,16 +159,98 @@ it.each(['заказ', 'клиент'])(
 						last: vi.fn(),
 						similar: vi.fn()
 					});
-		const card = client(43, { address: null });
+		const card = client(43, { address: '' });
 		const signal = new AbortController().signal;
 		vi.mocked(getClient).mockResolvedValue(card);
 		await expect(row.loadFields!(['клиент.адрес'], signal)).resolves.toMatchObject({
 			'клиент.адрес': ''
 		});
+		card.address = null;
+		await expect(row.loadFields!(['клиент.адрес'], signal)).rejects.toThrow('Поле недоступно');
 		Reflect.deleteProperty(card, 'address');
 		await expect(row.loadFields!(['клиент.адрес'], signal)).rejects.toThrow('Поле недоступно');
 	}
 );
+
+it.each(['Садовая', null])('контакты берутся из одной карточки, адрес %s', async (address) => {
+	binding.update(() =>
+		clientMenu(clientListItem(43, { full_name: 'Прежнее имя', phones }), {
+			open: vi.fn(),
+			devices: vi.fn(),
+			last: vi.fn(),
+			similar: vi.fn()
+		})
+	);
+	vi.mocked(getClient).mockResolvedValueOnce(
+		client(43, { full_name: 'Новое имя', phones: phones.slice(1), address })
+	);
+	await choose('Скопировать контакты');
+	if (address === null) {
+		expect(writeText).not.toHaveBeenCalled();
+		expect(toast.items.at(-1)?.tone).toBe('danger');
+	} else {
+		expect(writeText).toHaveBeenCalledExactlyOnceWith('Новое имя\n212131 · офис\nСадовая');
+	}
+});
+
+it.each([true, false])(
+	'без входа сверяет маршрут ссылки с локальным описанием API — %s',
+	async (supported) => {
+		const paths = supported ? { '/api/v1/orders/{id}/status-link': { get: {} } } : {};
+		const read = vi.spyOn(clientApi, 'request').mockResolvedValueOnce({ paths });
+		const signal = new AbortController().signal;
+		await expect(api.localStatusLinksSupported(signal)).resolves.toBe(supported);
+		expect(read).toHaveBeenCalledExactlyOnceWith('GET', '/openapi.json', { signal });
+	}
+);
+
+it('на старом сервере с адресом публикации скрывает и ссылку, и подстановку для шаблона', async () => {
+	app.settings.status_url = 'https://example.test';
+	vi.spyOn(api, 'getMenuPreferences').mockRejectedValueOnce(
+		new ApiError(404, 'not_found', '', null)
+	);
+	await menuPreferences.load(1);
+	const row = orderMenu(order, 'status', options);
+	expect(row.commands.statusLink).toBeFalsy();
+	expect(row.lazy).not.toContain('заказ.ссылка_статуса');
+});
+
+it.each([true, false])(
+	'ссылку можно скопировать только пока строка на месте — %s',
+	async (stays) => {
+		app.settings.status_url = 'https://example.test';
+		vi.spyOn(api, 'getMenuPreferences').mockResolvedValueOnce({ version: 0, document: '' });
+		await menuPreferences.load(1);
+		let present = true;
+		binding.update(() => ({ ...orderMenu(order, 'status', options), valid: () => present }));
+		const link = Promise.withResolvers<{ url: string }>();
+		const getLink = vi.spyOn(api, 'getOrderStatusLink').mockReturnValueOnce(link.promise);
+		const copying = choose('Скопировать', 'Скопировать ссылку на статус');
+		expect(getLink).toHaveBeenCalledExactlyOnceWith(7, expect.any(AbortSignal));
+		present = stays;
+		link.resolve({ url: 'https://example.test/test' });
+		await copying;
+		if (stays) expect(writeText).toHaveBeenCalledExactlyOnceWith('https://example.test/test');
+		else expect(writeText).not.toHaveBeenCalled();
+	}
+);
+
+it('полная карточка ждёт сохранения панели и не открывается при отказе', async () => {
+	await orderPanel.open(order.id);
+	const saving = Promise.withResolvers<boolean>();
+	const off = orderPanel.guard(() => saving.promise);
+	vi.mocked(goto).mockClear();
+	const opening = choose('Открыть полную карточку');
+	expect(goto).not.toHaveBeenCalled();
+	saving.resolve(false);
+	await opening;
+	off();
+	expect(goto).not.toHaveBeenCalled();
+	expect(orderPanel.id).toBe(order.id);
+	await choose('Открыть полную карточку');
+	expect(orderPanel.id).toBeNull();
+	expect(goto).toHaveBeenCalledWith(expect.stringContaining('orders/7'));
+});
 
 it('переход по модели подписан как поиск по названию и передаёт название в строку поиска', async () => {
 	binding.update(() => orderMenu({ ...order, model: 'M42' }, 'model', options));

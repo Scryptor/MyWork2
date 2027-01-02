@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/svelte';
+import userEvent from '@testing-library/user-event';
 import { Tooltip } from 'bits-ui';
 import { expect, it, vi } from 'vitest';
 import type { CashLine } from '$api/CashLine';
@@ -33,6 +34,29 @@ const row: CashLine = {
 	warranty_order_id: null
 };
 const full = cashAccess(['cash_view', 'cash', 'cash_manage'], true);
+
+it('у сотрудника с правом просмотра доступно меню операции без кнопок с клавиатуры', async () => {
+	const ui = userEvent.setup();
+	render(
+		Journal,
+		{
+			rows: [{ ...row, kind: 'expense', order_id: null, refundable: 0, can_reverse: false }],
+			total: 1,
+			scope: 1,
+			access: cashAccess(['cash_view'], true),
+			loading: false,
+			onorder: vi.fn(),
+			onaction: vi.fn()
+		},
+		{ wrapper: Tooltip.Provider }
+	);
+	await ui.tab();
+	await ui.keyboard('{Shift>}{F10}{/Shift}');
+	const menu = menuRuntime.current!;
+	expect(menu.items.map((item) => item.label)).toContain('Скопировать сумму');
+	menuRuntime.close(menu, true);
+	expect(menu.owner).toHaveFocus();
+});
 
 it.each([
 	['изменения доступной суммы', row, { rows: [{ ...row, refundable: 20000 }] }],

@@ -143,7 +143,9 @@
 	<div>
 		{#each jobs as job (job.id)}
 			{@const allow = jobActions(job)}
-			<div class="lbl-line lbl-row" use:rowMenu={() => menu(job)}>
+			{@const hasAction = allow.resume || allow.cancel || (onrepeat && allow.repeat)}
+			<!-- svelte-ignore a11y_no_noninteractive_tabindex (Shift+F10 в строке без кнопок) -->
+			<div class="lbl-line lbl-row" tabindex={hasAction ? -1 : 0} use:rowMenu={() => menu(job)}>
 				<div class="lbl-fill">
 					<strong data-menu-column="printer">№ {job.id} · {job.printer_name}</strong>
 					<div class="lbl-muted">{formatFull(job.created_at)} · {job.author_name}</div>

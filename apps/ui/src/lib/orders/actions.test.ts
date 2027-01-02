@@ -472,6 +472,30 @@ describe('payments at issue', () => {
 		expect(toast.items.some(({ action }) => action)).toBe(false);
 	});
 
+	it('из меню не повторяет смену статуса после чужой правки модели', async () => {
+		const { actions, ed } = setup();
+		orders.changeStatus.mockRejectedValueOnce(new ApiError(409, 'conflict', 'Заказ изменён', null));
+		orders.getOrder.mockResolvedValueOnce({ ...initial, model: 'Новая модель', version: 2 });
+		await actions.pickStatus(2, 3, { expectedVersion: 1, active: () => true });
+		expect(orders.changeStatus).toHaveBeenCalledExactlyOnceWith(7, 1, { status_id: 2 });
+		expect(ed.order).toMatchObject({ model: 'Новая модель', version: 2, status_id: 3 });
+		expect(toast.items.some(({ action }) => action)).toBe(false);
+	});
+
+	it('при уходе со страницы во время сохранения отменяет ещё не отправленные команды', async () => {
+		const { actions } = setup();
+		let active = true;
+		const current = () => active;
+		const status = actions.pickStatus(2, 3, { expectedVersion: 1, active: current });
+		const printing = actions.print('sticker', undefined, current);
+		const preview = actions.preview('sticker', ['sticker'], undefined, current);
+		active = false;
+		await Promise.all([status, printing, preview]);
+		expect(orders.changeStatus).not.toHaveBeenCalled();
+		expect(print.printDocument).not.toHaveBeenCalled();
+		expect(print.openPreview).not.toHaveBeenCalled();
+	});
+
 	it('повторяет смену статуса после чужой правки модели', async () => {
 		const { actions, ed } = setup();
 		const changed = { ...initial, model: 'Новая модель', version: 2 };
@@ -965,6 +989,17 @@ describe('payments at issue', () => {
 		payments.error = null;
 		payments.adding = true;
 		expect(actions.paid).toBeNull();
+	});
+
+	it('не затирает решение коллеги при возврате в работу и повторном подтверждении', async () => {
+		const { actions, ed } = setup(issued);
+		actions.returnOpen = true;
+		orders.changeStatus.mockRejectedValueOnce(new ApiError(409, 'conflict', 'Заказ изменён', null));
+		orders.getOrder.mockResolvedValueOnce({ ...initial, status_id: 2, version: 3 });
+		await expect(actions.returnToWork(3)).rejects.toMatchObject({ status: 409 });
+		await expect(actions.returnToWork(3)).rejects.toMatchObject({ status: 409 });
+		expect(orders.changeStatus).toHaveBeenCalledExactlyOnceWith(7, 2, { status_id: 3 });
+		expect(ed.order).toMatchObject({ status_id: 2, version: 3 });
 	});
 
 	it('returning to work and undoing the return read the restaged payments', async () => {

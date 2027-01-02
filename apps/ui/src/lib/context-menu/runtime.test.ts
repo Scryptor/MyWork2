@@ -1,8 +1,12 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { menuRuntime, rowMenu } from './runtime.svelte.js';
 import { resetSession } from '#lib/app/session-reset.js';
+import * as api from '#lib/api/context-menus.js';
+import { workspaceKeys } from '#lib/design/workspace-keys.svelte.js';
 import type { RowContext } from './types.js';
 import { menuPreferences } from './preferences.svelte.js';
+import { useMenuLocks } from './locks.test-helper.js';
+useMenuLocks();
 const button = document.createElement('button');
 const grid = document.createElement('div');
 grid.append(button);
@@ -16,8 +20,33 @@ function trigger(target: HTMLElement) {
 const context: RowContext = { section: 'orders', commands: { open: { run: open } }, fields: {} };
 afterEach(() => {
 	resetSession();
+	vi.restoreAllMocks();
+	workspaceKeys.reset();
 	open.mockClear();
 	localStorage.clear();
+});
+it('пока загружается профиль, не выдаёт стандартную команду и не занимает личное сочетание', async () => {
+	const read = Promise.withResolvers<{ version: number; document: string }>();
+	vi.spyOn(api, 'getMenuPreferences').mockReturnValueOnce(read.promise);
+	const action = rowMenu(grid, () => context);
+	try {
+		trigger(button);
+		const previous = menuRuntime.current!;
+		const loading = menuPreferences.load(4);
+		expect(workspaceKeys.change('help', 'Alt+8')).toMatchObject({ message: expect.any(String) });
+		expect(workspaceKeys.value.help).toBe('?');
+		await menuRuntime.select(previous, previous.items[0]!);
+		expect(open).not.toHaveBeenCalled();
+		trigger(button);
+		expect(menuRuntime.current).toBeNull();
+		const orders = [{ kind: 'command', action: 'open', label: 'Карточка', shortcut: 'Alt+8' }];
+		read.resolve({ version: 1, document: JSON.stringify({ version: 1, sections: { orders } }) });
+		await loading;
+		trigger(button);
+		expect(menuRuntime.current?.items[0]).toMatchObject({ label: 'Карточка', shortcut: 'Alt+8' });
+	} finally {
+		action.destroy();
+	}
 });
 it('показывает настройки только с подключённым обработчиком и разрешением строки', () => {
 	const action = rowMenu(grid, () => context);
@@ -89,6 +118,32 @@ it('ярлык работает для текущей строки, не заб�
 	press(button, true);
 	expect(open).toHaveBeenCalledOnce();
 	action.destroy();
+});
+it('клавиатура учитывает выделение только внутри ячейки активной строки', () => {
+	const anchor = document.createElement('div');
+	const cell = document.createElement('div');
+	cell.setAttribute('role', 'gridcell');
+	cell.textContent = 'Пример текста';
+	anchor.append(cell);
+	grid.append(anchor);
+	const action = rowMenu(grid, () => ({ ...context, anchor }));
+	const selection = window.getSelection()!;
+	const show = () => {
+		grid.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'F10', shiftKey: true }));
+		return menuRuntime.current?.items.map((item) => item.label);
+	};
+	try {
+		selection.setBaseAndExtent(cell.firstChild!, 0, cell.firstChild!, 6);
+		expect(show()).toContain('Скопировать выделенное');
+		grid.append(cell);
+		selection.setBaseAndExtent(cell.firstChild!, 0, cell.firstChild!, 6);
+		expect(show()).not.toContain('Скопировать выделенное');
+	} finally {
+		selection.removeAllRanges();
+		anchor.remove();
+		cell.remove();
+		action.destroy();
+	}
 });
 it('по назначенному сочетанию открывает список выбора команды с вариантами', async () => {
 	await menuPreferences.load(null);

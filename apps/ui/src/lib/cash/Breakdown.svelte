@@ -1,7 +1,9 @@
 <script lang="ts">
 	import type { CashGroup } from '$api/CashGroup';
 	import { rowMenu } from '#lib/context-menu/runtime.svelte.js';
+	import type { RowContext } from '#lib/context-menu/types.js';
 	import { lineText } from '#lib/context-menu/reports.js';
+	import { sameValue } from '#lib/orders/merge.js';
 	import { formatMoney } from '#lib/format/money.js';
 	import EmptyState from '#lib/ui/EmptyState.svelte';
 	import { operationColumns, tabs, type Tab } from './view.js';
@@ -12,6 +14,24 @@
 	}: { tab: Exclude<Tab, 'journal'>; rows: CashGroup[]; onselect: (key: string) => void } =
 		$props();
 	const opening = $derived(tab === 'by_method' || tab === 'by_point');
+	function menu(target: Element, row: CashGroup): RowContext | null {
+		const anchor = target.closest('tr');
+		if (!anchor) return null;
+		const line = lineText(anchor);
+		const group = tab;
+		return {
+			section: 'cashSummary',
+			commands: { journal: { run: () => onselect(row.key) } },
+			fields: { 'сводка.название': row.label, 'сводка.строка': line },
+			valid: () =>
+				tab === group &&
+				sameValue(
+					rows.find((item) => item.key === row.key),
+					row
+				) &&
+				lineText(anchor) === line
+		};
+	}
 </script>
 
 {#if rows.length}
@@ -27,16 +47,7 @@
 			</thead>
 			<tbody>
 				{#each rows as row (row.key)}
-					<tr
-						use:rowMenu={(target) => ({
-							section: 'cashSummary',
-							commands: { journal: { run: () => onselect(row.key) } },
-							fields: {
-								'сводка.название': row.label,
-								'сводка.строка': lineText(target.closest('tr')!)
-							}
-						})}
-					>
+					<tr use:rowMenu={(target) => menu(target, row)}>
 						<th scope="row"
 							><button type="button" onclick={() => onselect(row.key)}>{row.label}</button></th
 						>

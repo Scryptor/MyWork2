@@ -282,6 +282,17 @@
 			station?.rememberPaper(quick.template);
 		}
 	}
+	function renamed(before: LabelTemplate, after: LabelTemplate) {
+		// Только тот же самый исходник. Если редактор был открыт ещё до
+		// чужой правки, он по-прежнему должен получить конфликт при сохранении.
+		const matches = (source: LabelTemplate | null) =>
+			source?.id === before.id && source.version === before.version;
+		if (matches(original)) original = after;
+		if (matches(quickOriginal)) quickOriginal = after;
+		const key = before.spec.template;
+		const cached = drafts.get(key);
+		if (cached && matches(cached.original)) drafts.set(key, { ...cached, original: after });
+	}
 	function saved(v: LabelTemplate) {
 		station?.rememberPaper(v.spec.template);
 		if (tab === 'editor') {
@@ -397,6 +408,7 @@
 									{manage}
 									onopen={(t) => pick(t.spec, t)}
 									onprint={canPrint ? (t) => pick(t.spec, t, true) : undefined}
+									onrename={renamed}
 									onexample={(s) => pick(s)}
 									onnew={(id) => pick(draft(data.forms, id))}
 									onchanged={() => void reloadRolls()}
@@ -429,7 +441,10 @@
 					{manage}
 					onclose={() => (saving = false)}
 					onsave={saved}
-					onopen={(t) => openSpec(t.spec, t, t.profile)}
+					onopen={(t) => {
+						saving = false;
+						pick(t.spec, t);
+					}}
 				/>
 			{/if}
 			{#if repeat}

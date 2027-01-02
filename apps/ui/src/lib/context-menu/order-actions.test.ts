@@ -56,6 +56,20 @@ it('ручное добавление команды не обходит пра�
 	expect(actions({ master_user_id: 9 }, ['orders_edit']).commands.take).toBeFalsy();
 	expect(actions({ master: 'Имя без учётной записи' }, ['orders_edit']).commands.take).toBeFalsy();
 });
+it('мастер с правом назначения может снять перенесённое имя без номера пользователя', () => {
+	patch.mockClear();
+	const { commands, conditions } = actions({ master: 'Мастер без номера', master_user_id: null });
+	expect(conditions).not.toContain('free');
+	const clear = commands.assign && commands.assign.children?.[0];
+	expect(clear).toMatchObject({ checked: false, disabled: false });
+	if (clear) clear.run?.();
+	expect(patch).toHaveBeenCalledExactlyOnceWith({ master_user_id: null });
+});
+it('не предлагает предоплату и оплату, пока вид статуса неизвестен', () => {
+	const { commands, conditions } = actions({ status_id: 999 });
+	expect(commands.prepay || commands.pay).toBeFalsy();
+	expect(conditions).not.toContain('active');
+});
 it('прямая смена статуса использует ту же выдачу, гарантийная приёмка и архив не подставляются', () => {
 	const opened = actions().commands;
 	expect(opened['status:8']).toBeFalsy();

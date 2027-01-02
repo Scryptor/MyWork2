@@ -5,6 +5,7 @@ import type { StockReport } from '$api/StockReport';
 import type { StockReportRow } from '$api/StockReportRow';
 import { ApiError } from '#lib/api/client.js';
 import StockReportView from './StockReport.svelte';
+import { menuCommand } from './menu.test-helper.js';
 
 const api = vi.hoisted(() => ({
 	stockReport: vi.fn(),
@@ -87,6 +88,26 @@ it('видны итоги периода, предыдущий открытый 
 		{ ...query, offset: 0, limit: 100 },
 		expect.any(AbortSignal)
 	);
+});
+
+it('в возвратах и движениях копирует сумму отдельно, в строке нет кнопки отмены', async () => {
+	userEvent.setup();
+	render(StockReportView, { query });
+	for (const [name, text] of [
+		['Открытые возвраты', '750 ₽'],
+		['Операции за период', '1 500 ₽'],
+		['Операции за период', '300 ₽']
+	] as const) {
+		const region = await screen.findByRole('region', { name });
+		const cell = within(region).getByText(text, { exact: true });
+		const copy = await menuCommand(cell, 'Скопировать значение ячейки');
+		await copy();
+		expect((await navigator.clipboard.readText()).replace(/\s/g, ' ')).toBe(text);
+	}
+	const line = await menuCommand(screen.getByText('Дефект крепления'), 'Скопировать строку');
+	await line();
+	expect(await navigator.clipboard.readText()).toContain('Плата тестовая');
+	expect(await navigator.clipboard.readText()).not.toContain('Отменить');
 });
 
 it('при слишком большой сумме не подменяет потери нулём и сохраняет отмену', async () => {

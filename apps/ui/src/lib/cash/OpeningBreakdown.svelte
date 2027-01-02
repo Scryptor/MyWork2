@@ -99,6 +99,7 @@
 					<tbody>
 						{#each list.rows as row (row.id)}
 							<tr
+								tabindex={row.order_id === null ? 0 : -1}
 								use:rowMenu={() =>
 									cashMenu(row, null, {
 										onorder: (id) => onorder(id, () => list.rows)

@@ -40,7 +40,7 @@ export function clientMenu(
 			'клиент.последний_заказ': c.last_order_at ? formatDate(c.last_order_at) : ''
 		},
 		lazy: ['клиент.адрес', 'клиент.заметка'],
-		loadFields: (keys, signal) => loadClientFields(c.id, keys, signal),
+		loadFields: (keys, signal, requested = keys) => loadClientFields(c.id, requested, signal),
 		commands: {
 			...phoneCommands(c.phones),
 			open: { run: actions.open },

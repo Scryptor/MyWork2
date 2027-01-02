@@ -841,4 +841,40 @@ test('типовой рулон из шаблонов сохраняет заз�
 	)!;
 	expect(updated.profile).toMatchObject({ width_mm: 43, height_mm: 25, q_length: 25, q_gap: 2 });
 	expect(updated.version).toBe(saved.version + 1);
+
+	// Переименование из меню библиотеки не заменяет текст в открытой форме.
+	await text.fill('ATmega16');
+	await templates.click();
+	await card.getByText(name, { exact: true }).click({ button: 'right' });
+	await page.getByRole('menuitem', { name: 'Переименовать…' }).click();
+	const renamed = name + ' новая';
+	await rename.getByRole('textbox', { name: 'Название шаблона' }).fill(renamed);
+	await rename.getByRole('button', { name: 'Обновить шаблон' }).click();
+	await expect(card.getByText(renamed, { exact: true })).toBeVisible();
+	await page.getByRole('tab', { name: 'Быстрая печать' }).click();
+	await expect(text).toHaveValue('ATmega16');
+	await page.getByRole('button', { name: 'Сохранить шаблон', exact: true }).click();
+	await expect(edit.getByRole('textbox', { name: 'Название шаблона' })).toHaveValue(renamed);
+	await edit.getByRole('button', { name: 'Обновить шаблон' }).click();
+	await expect(edit).toBeHidden();
+	const latest = (await ok<LabelTemplate[]>(await request.get(path + 'templates'))).find(
+		(t) => t.id === saved.id
+	)!;
+	expect(latest).toMatchObject({ name: renamed, version: updated.version + 2 });
+	expect(latest.spec.values.text).toBe('ATmega16');
+
+	// Чужую редакцию нельзя подставить вместо черновика без подтверждения.
+	await text.fill('ATmega32');
+	const { id, version, shared, spec, profile } = latest;
+	await ok<LabelTemplate>(
+		await request.post(path + 'templates', {
+			data: { id, version, shared, spec, profile, name: renamed + ' 2' }
+		})
+	);
+	await page.getByRole('button', { name: 'Сохранить шаблон', exact: true }).click();
+	await edit.getByRole('button', { name: 'Обновить шаблон' }).click();
+	await edit.getByRole('button', { name: 'Открыть актуальный вариант' }).click();
+	const replace = page.getByRole('alertdialog', { name: 'Заменить этикетку?' });
+	await replace.getByRole('button', { name: 'Отмена' }).click();
+	await expect(text).toHaveValue('ATmega32');
 });

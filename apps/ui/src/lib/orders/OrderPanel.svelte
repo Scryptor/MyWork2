@@ -34,6 +34,7 @@
 	import OrderDates from './OrderDates.svelte';
 	import OrderDialogs from './OrderDialogs.svelte';
 	import { orderPanel } from './panel.svelte.js';
+	import { sessionGuard } from './write-context.js';
 	import { errorMessage } from '#lib/api/client.js';
 	import { toast } from '#lib/ui/toast/toast.svelte.js';
 	import { menuDocuments, savePdf } from '#lib/print/print.svelte.js';
@@ -60,6 +61,7 @@
 		keepPrevious: true,
 		onswap() {
 			orderActions.finishReview();
+			orderActions.returnOpen = false;
 			orderActions.warrantyOpen = false;
 		},
 		async onopen(current) {
@@ -122,16 +124,18 @@
 		if (!action || !section || !current || current.order.id !== orderPanel.id) return;
 		if ((action.kind === 'pay' || action.kind === 'prepay') && (!payments || payments.loading))
 			return;
+		const sameOpening = orderPanel.actionGuard();
+		const sameSession = sessionGuard();
+		const active = () =>
+			sameOpening() &&
+			sameSession() &&
+			current === editor &&
+			current.order.id === orderPanel.id &&
+			section === workspace;
 		orderPanel.action = null;
 		void tick()
 			.then(async () => {
-				if (
-					current !== editor ||
-					current.order.id !== orderPanel.id ||
-					section !== workspace ||
-					orderPanel.action
-				)
-					return;
+				if (!active()) return;
 				const record = current.order;
 				switch (action.kind) {
 					case 'issue':
@@ -157,7 +161,10 @@
 							toast.show({ message: t.statusMoved, tone: 'danger' });
 							return;
 						}
-						await orderActions.pickStatus(action.statusId, record.status_id);
+						await orderActions.pickStatus(action.statusId, record.status_id, {
+							expectedVersion: action.version,
+							active
+						});
 						break;
 					case 'print':
 					case 'preview':
@@ -167,9 +174,11 @@
 							orderActions.boughtOut
 						);
 						if (!kinds.includes(action.document)) return;
-						if (action.kind === 'print') await orderActions.print(action.document);
-						else if (action.kind === 'preview') await orderActions.preview(action.document, kinds);
-						else if ((await current.flush()) && editor === current && orderPanel.id === record.id)
+						if (action.kind === 'print')
+							await orderActions.print(action.document, undefined, active);
+						else if (action.kind === 'preview')
+							await orderActions.preview(action.document, kinds, undefined, active);
+						else if ((await current.flush()) && active())
 							await savePdf(action.document, { orderId: record.id });
 						break;
 					}
@@ -187,10 +196,16 @@
 		untrack(() => void load(id));
 	});
 
-	function load(id: number | null) {
+	async function load(id: number | null) {
 		orderActions.deleteOpen = false;
 		if (id === null) refocusId = null;
-		return opened.open(id);
+		await opened.open(id);
+		if (orderPanel.id === id && (opened.loadError || opened.notFound)) orderPanel.cancelAction();
+	}
+
+	function retry() {
+		orderPanel.cancelAction();
+		void load(orderPanel.id);
 	}
 
 	async function restoreFocus() {
@@ -259,6 +274,7 @@
 
 	// Closing or reloading the tab while edits wait or failed gets the browser's own question.
 	beforeNavigate((nav) => {
+		orderPanel.cancelAction();
 		if (nav.willUnload) workspace?.commitDeviceNotes();
 		if (nav.willUnload && (editor?.unsaved || hasCommentDrafts())) nav.cancel();
 	});
@@ -473,7 +489,7 @@
 			<Callout tone="danger" title={t.loadFailed}>
 				{opened.loadError}
 				{#snippet actions()}
-					<Button size="sm" onclick={() => void load(orderPanel.id)}>{ru.common.retry}</Button>
+					<Button size="sm" onclick={retry}>{ru.common.retry}</Button>
 				{/snippet}
 			</Callout>
 		{:else}

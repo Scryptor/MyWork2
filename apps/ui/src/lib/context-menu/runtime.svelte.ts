@@ -127,10 +127,23 @@ export const menuRuntime = {
 	}
 };
 
-function withCell(row: RowContext, target: Element) {
-	const cell = target.closest<HTMLElement>('[data-menu-column],td,th,[role="gridcell"]');
-	const value = (cell?.innerText ?? cell?.textContent ?? '').trim();
+function withCell(row: RowContext, target: Element, keyboard: boolean) {
+	const selector = '[data-menu-column],td,th,[role="gridcell"]';
+	let cell = target.closest<HTMLElement>(selector);
 	const selection = window.getSelection();
+	// В виртуальной таблице клавиши получает сетка, а выделен текст в ячейке.
+	if (!cell && keyboard && selection && !selection.isCollapsed && row.anchor) {
+		const start = selection.anchorNode;
+		const element = start instanceof Element ? start : start?.parentElement;
+		const selectedCell = element?.closest<HTMLElement>(selector);
+		if (
+			selectedCell &&
+			row.anchor.contains(selectedCell) &&
+			selectedCell.contains(selection.focusNode)
+		)
+			cell = selectedCell;
+	}
+	const value = (cell?.innerText ?? cell?.textContent ?? '').trim();
 	const selected =
 		selection &&
 		!selection.isCollapsed &&
@@ -185,13 +198,27 @@ export function rowMenu(owner: HTMLElement, getRow: GetRow) {
 		if (shortcut && !Object.keys(menuPreferences.profile.sections).length) return;
 		const raw = getRow(target, keyboard);
 		if (!raw) return;
-		const row = withCell(raw, target);
-		const anchor = row.anchor ?? owner;
-		const valid = () => owner.isConnected && anchor.isConnected && row.valid?.() !== false;
+		if (menuPreferences.loading) {
+			if (!shortcut) {
+				event.preventDefault();
+				event.stopPropagation();
+				toast.show({ message: 'Дождитесь загрузки личных меню.', tone: 'neutral' });
+			}
+			return;
+		}
+		const profile = menuPreferences.profile;
+		const anchor = raw.anchor ?? owner;
+		const valid = () =>
+			owner.isConnected &&
+			anchor.isConnected &&
+			profile === menuPreferences.profile &&
+			!menuPreferences.loading &&
+			raw.valid?.() !== false;
 		if (!valid()) return;
-		const entries = menuPreferences.profile.sections[row.section] ?? defaults[row.section];
+		const row = { ...withCell(raw, target, keyboard), valid };
+		const entries = profile.sections[row.section] ?? defaults[row.section];
 		const items = resolveMenu(row, entries, {
-			copy: (entry) => void copyTemplate(row, entry),
+			copy: (entry) => copyTemplate(row, entry),
 			setup: setup && (() => setup?.(row.section))
 		});
 		if (!items.length) return;

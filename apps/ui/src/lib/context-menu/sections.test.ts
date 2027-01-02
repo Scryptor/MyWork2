@@ -4,6 +4,7 @@ import type { CashLine } from '$api/CashLine';
 import { cashAccess } from '#lib/cash/view.js';
 import { defaults } from './catalog.js';
 import { resolveMenu } from './model.js';
+import { debtMessage } from './templates.js';
 import { cashMenu, cashOperation, debtMenu } from './sections.js';
 import type { Assignment } from '$api/Assignment';
 import type { LabelJob } from '$api/LabelJob';
@@ -179,15 +180,18 @@ it('справочники учитывают архив, режим просм�
 	expect(dictionaryFilter('part_type', item)).toBeNull();
 });
 it('сверка не предлагает напоминание и оплату даже при положительной предварительной сумме', () => {
-	const show = (review: boolean, canPay = true) => {
+	const show = (review: boolean, canPay = true, entries = defaults.debts) => {
 		const menu = debtMenu(
 			{ id: 42, client_id: 4, client_name: 'Пример', remaining: 9300, review },
 			{ open: vi.fn(), pay: canPay ? vi.fn() : undefined, line: '№ 42', valid: () => true }
 		);
-		return resolveMenu(menu, defaults.debts, { copy: vi.fn(), setup: vi.fn() }).map((c) => c.label);
+		return resolveMenu(menu, entries, { copy: vi.fn(), setup: vi.fn() }).map((c) => c.label);
 	};
 	expect(show(false)).toContain('Скопировать сообщение о долге');
 	expect(show(true)).not.toContain('Скопировать сообщение о долге');
+	const always = [{ ...debtMessage, when: undefined, omitEmpty: false }];
+	expect(show(true, true, always)).not.toContain(debtMessage.label);
+	expect(show(false, true, always)).toContain(debtMessage.label);
 	expect(show(true)).not.toContain('Принять оплату…');
 	expect(show(false, false)).not.toContain('Принять оплату…');
 	expect(show(false)).toContain('Принять оплату…');

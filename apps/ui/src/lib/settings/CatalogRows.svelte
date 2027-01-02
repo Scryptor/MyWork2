@@ -307,7 +307,10 @@
 			{onreorder}
 		>
 			{#snippet row(r)}
-				<div class="grid" use:rowMenu={() => menu(r)}>{@render cells(r)}</div>
+				<!-- svelte-ignore a11y_no_noninteractive_tabindex (меню доступно при просмотре) -->
+				<div class="grid" tabindex={readonly ? 0 : -1} use:rowMenu={() => menu(r)}>
+					{@render cells(r)}
+				</div>
 			{/snippet}
 		</SortableList>
 	{/if}
@@ -318,7 +321,10 @@
 			{#each archived as r (r.id)}
 				<li class="dim">
 					{@render handleSpace()}
-					<div class="grid" use:rowMenu={() => menu(r)}>{@render cells(r)}</div>
+					<!-- svelte-ignore a11y_no_noninteractive_tabindex (меню доступно при просмотре) -->
+					<div class="grid" tabindex={readonly ? 0 : -1} use:rowMenu={() => menu(r)}>
+						{@render cells(r)}
+					</div>
 				</li>
 			{/each}
 		</ul>
