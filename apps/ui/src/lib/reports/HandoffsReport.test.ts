@@ -1,4 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
+import userEvent from '@testing-library/user-event';
+import { menuCommand } from './menu.test-helper.js';
 import { tick } from 'svelte';
 import { beforeEach, expect, it, vi } from 'vitest';
 import type { HandoffReport } from '$api/HandoffReport';
@@ -49,6 +51,17 @@ function show(initial: ReportView = view) {
 beforeEach(() => {
 	api.handoffReport.mockReset().mockResolvedValue(summary);
 	api.handoffDetails.mockReset().mockResolvedValue(page('Часы', 4));
+});
+
+it('позволяет отдельно скопировать устройство, действие и номер из расшифровки', async () => {
+	userEvent.setup();
+	show();
+	const row = within(await screen.findByRole('button', { name: /Часы.*Приём.*№ 21/ }));
+	for (const value of ['Часы', 'Приём', '№ 21']) {
+		const copy = await menuCommand(row.getByText(value), 'Скопировать значение ячейки');
+		await copy();
+		expect(await navigator.clipboard.readText()).toBe(value);
+	}
 });
 
 it('по умолчанию сортирует по числу приёмов, имени и номеру, показывает итоги и различает тёзок', async () => {

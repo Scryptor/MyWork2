@@ -94,3 +94,11 @@ describe('workspace shortcuts', () => {
 		expect(localStorage.getItem(SHORTCUTS_KEY)).toBeNull();
 	});
 });
+
+it('сочетания строк не забирают ввод, стандартные команды или настроенные клавиши', () => {
+	expect(workspaceKeys.acceptsMenuShortcut('Alt+8')).toBe(true);
+	for (const key of ['Mod+C', 'Mod+F', 'Mod+Z', 'N', 'F', 'Alt+2', 'Shift+F10', 'Mod+Enter'])
+		expect(workspaceKeys.acceptsMenuShortcut(key)).toBe(false);
+	workspaceKeys.change('help', 'Alt+8');
+	expect(workspaceKeys.acceptsMenuShortcut('Alt+8')).toBe(false);
+});

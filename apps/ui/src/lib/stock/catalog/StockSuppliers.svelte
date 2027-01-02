@@ -81,6 +81,10 @@
 		results.refresh();
 	}
 
+	export function expand() {
+		expanded = true;
+	}
+
 	function changed() {
 		command = null;
 		choosing = null;

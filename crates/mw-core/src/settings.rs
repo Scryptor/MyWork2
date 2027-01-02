@@ -343,6 +343,7 @@ fn status_origin(raw: &str) -> Option<String> {
 pub(crate) async fn load(conn: &impl ConnectionTrait) -> Result<AppSettings, CoreError> {
     let rows = setting::Entity::find()
         .filter(setting::Column::Key.not_like(format!("{GENERAL}%")))
+        .filter(setting::Column::Key.not_like(format!("{}%", crate::context_menus::KEY_PREFIX)))
         .filter(setting::Column::Key.ne("order_finance"))
         .all(conn)
         .await?;

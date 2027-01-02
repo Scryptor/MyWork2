@@ -51,6 +51,23 @@ test('two employees share one checklist across desktop and phone', async ({
 	await form.getByRole('button', { name: 'Дать поручение' }).click();
 	await expect(form).toBeHidden();
 
+	const task = page.getByRole('button', { name: title, exact: true });
+	await task.click({ button: 'right' });
+	await expect(page.getByRole('menuitem', { name: 'Отметить выполненным' })).toHaveCount(0);
+	await page.getByRole('menuitem', { name: 'Показать шаги' }).click();
+	await expect(page.getByRole('heading', { name: 'Шаги' })).toBeFocused();
+	await task.click({ button: 'right' });
+	await page.getByRole('menuitem', { name: 'Создать похожее поручение…' }).click();
+	await expect(form.getByRole('textbox', { name: 'Название' })).toHaveValue(title);
+	await expect(form.getByRole('textbox', { name: 'Шаги' })).toHaveValue(
+		'Собрать коробки\nПередать курьеру'
+	);
+	await expect(form.getByRole('checkbox', { name: 'Срочно', exact: true })).toBeChecked();
+	for (const name of names)
+		await expect(form.getByRole('checkbox', { name, exact: true })).not.toBeChecked();
+	await page.keyboard.press('Escape');
+	await expect(form).toBeHidden();
+
 	const phone = await browser.newContext({ baseURL, viewport: { width: 390, height: 844 } });
 	try {
 		const employee = await phone.newPage();

@@ -19,6 +19,11 @@
 
 	const t = ru.stock;
 	const history = createStockHistory();
+	let expanded = $state(true);
+
+	export function expand() {
+		expanded = true;
+	}
 
 	$effect(() => {
 		const id = itemId;
@@ -29,7 +34,7 @@
 	});
 </script>
 
-<Disclosure title={t.history} icon={History} expanded>
+<Disclosure title={t.history} icon={History} bind:expanded>
 	{#if history.failed}
 		<p class="muted" role="alert">{t.historyFailed}</p>
 		<Button size="sm" onclick={() => void history.refresh(itemId)}>{ru.common.retry}</Button>

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount, onDestroy, untrack } from 'svelte';
+	import { onMount, onDestroy, tick, untrack } from 'svelte';
 	import { SvelteMap } from 'svelte/reactivity';
 	import Save from '@lucide/svelte/icons/save';
 	import type { LabelCatalog } from '$api/LabelCatalog';
@@ -221,9 +221,18 @@
 		}
 		revision++;
 	}
-	function pick(s: LabelSpec | null, from: LabelTemplate | null = null) {
+	let container: HTMLDivElement;
+	function pick(s: LabelSpec | null, from: LabelTemplate | null = null, focusPrint = false) {
 		const editor = !s || s.template === 'editor';
-		const op = () => (s ? openSpec(s, from, from?.profile) : void chip());
+		const op = () => {
+			if (!s) return void chip();
+			openSpec(s, from, from?.profile);
+			if (focusPrint)
+				void tick().then(() => {
+					const area = container?.querySelector<HTMLElement>('[data-label-print]');
+					(area?.querySelector<HTMLElement>('input:not(:disabled)') ?? area)?.focus();
+				});
+		};
 		const cached = s ? drafts.get(s.template) : undefined;
 		if (
 			(editor && (doc.value.layers.length || editorChanged)) ||
@@ -291,7 +300,7 @@
 	}
 </script>
 
-<div class="mw-labels">
+<div class="mw-labels" bind:this={container}>
 	<div class="lbl-flow">
 		{#if error}<Callout tone="danger">{error}</Callout>{/if}
 		{#if loading}<div role="status">Загружаем формы…</div>
@@ -387,6 +396,7 @@
 									onpaper={chooseSize}
 									{manage}
 									onopen={(t) => pick(t.spec, t)}
+									onprint={canPrint ? (t) => pick(t.spec, t, true) : undefined}
 									onexample={(s) => pick(s)}
 									onnew={(id) => pick(draft(data.forms, id))}
 									onchanged={() => void reloadRolls()}

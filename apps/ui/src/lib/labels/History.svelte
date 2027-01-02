@@ -1,5 +1,8 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { rowMenu } from '#lib/context-menu/runtime.svelte.js';
+	import { jobMenu } from '#lib/context-menu/work.js';
+	import { jobActions } from './job.js';
 	import type { LabelJob } from '$api/LabelJob';
 	import type { LabelRequest } from '$api/LabelRequest';
 	import {
@@ -92,6 +95,23 @@
 		const req = await repeatLabel({ id });
 		if (same() && live) onrepeat?.(req);
 	}
+	function remove(job: LabelJob) {
+		reason = '';
+		removing = job;
+	}
+	function menu(job: LabelJob) {
+		return {
+			...jobMenu(job, {
+				repeat: onrepeat && (() => action(() => repeat(job.id))),
+				resume: () => action(() => resume(job)),
+				cancel: () => remove(job),
+				busy
+			}),
+			valid: () =>
+				same() &&
+				jobs.some((j) => j.id === job.id && j.status === job.status && j.mine === job.mine)
+		};
+	}
 </script>
 
 <section class="lbl-flow">
@@ -122,13 +142,18 @@
 		</div>{/if}
 	<div>
 		{#each jobs as job (job.id)}
-			<div class="lbl-line lbl-row">
+			{@const allow = jobActions(job)}
+			<div class="lbl-line lbl-row" use:rowMenu={() => menu(job)}>
 				<div class="lbl-fill">
-					<strong>№ {job.id} · {job.printer_name}</strong>
+					<strong data-menu-column="printer">№ {job.id} · {job.printer_name}</strong>
 					<div class="lbl-muted">{formatFull(job.created_at)} · {job.author_name}</div>
 				</div>
 				<div class="lbl-fill">
-					<span class:lbl-error={['unknown', 'blocked'].includes(job.status)}>{stage(job)}</span> · {job.count}
+					<span
+						data-menu-column="status"
+						class:lbl-error={['unknown', 'blocked'].includes(job.status)}>{stage(job)}</span
+					>
+					· {job.count}
 					шт.
 					{#if job.reason && job.status !== 'unknown' && job.status !== 'complete'}<div
 							class="lbl-muted"
@@ -137,21 +162,14 @@
 						</div>{/if}
 				</div>
 				<div class="lbl-row">
-					{#if job.mine && job.status === 'blocked'}<Button
+					{#if allow.resume}<Button
 							size="sm"
 							disabled={busy}
 							onclick={() => void action(() => resume(job))}>Продолжить</Button
 						>{/if}
-					{#if (job.mine && ['queued', 'reserved'].includes(job.status)) || job.status === 'blocked'}
-						<Button
-							size="sm"
-							disabled={busy}
-							onclick={() => {
-								reason = '';
-								removing = job;
-							}}>Снять с печати</Button
-						>
-					{:else if onrepeat && !active(job)}
+					{#if allow.cancel}
+						<Button size="sm" disabled={busy} onclick={() => remove(job)}>Снять с печати</Button>
+					{:else if onrepeat && allow.repeat}
 						<Button disabled={busy} size="sm" onclick={() => void action(() => repeat(job.id))}
 							>Повторить</Button
 						>

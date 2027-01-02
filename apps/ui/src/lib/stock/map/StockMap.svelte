@@ -5,6 +5,7 @@
 	import Plus from '@lucide/svelte/icons/plus';
 	import Warehouse from '@lucide/svelte/icons/warehouse';
 	import { untrack } from 'svelte';
+	import type { StockCell } from '$api/StockCell';
 	import type { StockCellRef } from '$api/StockCellRef';
 	import type { StockRack } from '$api/StockRack';
 	import type { StockRackQuery } from '$api/StockRackQuery';
@@ -13,6 +14,7 @@
 	import { deleteStockRack, listStock, listStockRacks, reorderStockRacks } from '#lib/api/stock.js';
 	import { batched } from '#lib/app/batched.js';
 	import { app } from '#lib/app/context.svelte.js';
+	import { cellMenu } from '#lib/context-menu/stock.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import { openPreview } from '#lib/print/print.svelte.js';
 	import Button from '#lib/ui/Button.svelte';
@@ -70,6 +72,23 @@
 	let rackDialog = $state<{ open: boolean; rack?: StockRack }>({ open: false });
 	let deleting = $state<StockRack | null>(null);
 	let confirming = $state(false);
+	let cellPanel = $state<CellPanel>();
+
+	function canPlace(rack: StockRack) {
+		return canEdit && !app.points.some((p) => p.id === rack.service_point_id && p.archived);
+	}
+
+	function contextMenu(rack: StockRack, cell: StockCell) {
+		const source = {
+			ref: { rack_id: rack.id, shelf: cell.shelf, cell: cell.cell },
+			code: cell.code
+		};
+		return cellMenu(rack.id, cell, {
+			open: () => oncell(cellParam(rack.id, cell.shelf, cell.cell)),
+			put: canPlace(rack) ? () => cellPanel?.placeIn(source, rack.service_point_id) : undefined,
+			print: () => cellPanel?.printSticker(source)
+		});
+	}
 
 	let ask = 0;
 	let active: AbortController | undefined;
@@ -302,6 +321,7 @@
 			{#each shown as rack (rack.id)}
 				<RackCard
 					{rack}
+					contextMenu={(cell) => contextMenu(rack, cell)}
 					selected={target !== null && target.ref.rack_id === rack.id ? target.code : null}
 					{editing}
 					canMoveUp={!moving && moveRack(racks, rack.id, -1) !== null}
@@ -324,12 +344,13 @@
 </div>
 
 <CellPanel
+	bind:this={cellPanel}
 	{target}
 	servicePointId={query.service_point_id}
 	restock={query.restock}
 	{category}
-	{racks}
-	{canEdit}
+	racks={shown}
+	{canPlace}
 	onclose={() => oncell(null)}
 	onchanged={() => void load()}
 	{onopenitem}

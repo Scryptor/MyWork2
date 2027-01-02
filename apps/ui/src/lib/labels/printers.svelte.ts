@@ -3,7 +3,6 @@ import type { LabelPrinter } from '$api/LabelPrinter';
 import type { LabelProfile } from '$api/LabelProfile';
 import type { LabelPurpose } from '$api/LabelPurpose';
 import type { LabelService } from '$api/LabelService';
-import type { LabelJob } from '$api/LabelJob';
 import type { VersionedId } from '$api/VersionedId';
 import { ApiError, currentSessionToken, errorReason } from '#lib/api/client.js';
 import {
@@ -36,20 +35,7 @@ export const failure = (e: unknown) =>
 		: e instanceof Error && e.message
 			? e.message
 			: 'Не удалось выполнить действие. Попробуйте ещё раз';
-export const active = (j: LabelJob) => ['reserved', 'queued', 'sending'].includes(j.status);
-export function stage(j: LabelJob) {
-	const states: Record<string, string> = {
-		queued: 'В очереди',
-		reserved: 'Подготовка',
-		sending: 'Передача',
-		blocked: 'Ожидает продолжения',
-		complete: 'Печать подтверждена',
-		spooled: 'Передано в очередь печати',
-		unknown: j.reason || 'Результат неизвестен. Проверьте ленту',
-		cancelled: 'Снято с печати'
-	};
-	return states[j.status] ?? 'Проверьте историю печати';
-}
+export { active, stage } from './job.js';
 
 function ensure(current: () => boolean) {
 	if (!current()) throw new Error('Сотрудник сменился. Откройте раздел заново');

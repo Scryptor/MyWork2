@@ -38,6 +38,7 @@ describe('MovesReport', () => {
 		const table = screen.getByRole('table', { name: 'Маршруты' });
 		const rows = within(table).getAllByRole('row');
 		expect(rows).toHaveLength(3);
+		expect(rows.slice(1).every((row) => row.tabIndex === 0)).toBe(true);
 		expect(within(rows[0]!).getByText('Откуда → Куда')).toBeInTheDocument();
 		expect(within(rows[0]!).getByText('Сколько раз')).toBeInTheDocument();
 		expect(within(rows[1]!).getByText('Центр → Север')).toBeInTheDocument();

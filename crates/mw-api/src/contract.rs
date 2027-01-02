@@ -81,6 +81,7 @@ pub fn export_typescript(dir: &Path) -> Result<(), ts_rs::ExportError> {
     mw_core::MobileCode::export_all(&cfg)?;
     mw_core::MobileCamera::export_all(&cfg)?;
     CurrentUser::export_all(&cfg)?;
+    mw_core::ContextMenuPreferences::export_all(&cfg)?;
     ChangePasswordRequest::export_all(&cfg)?;
     IncludeArchived::export_all(&cfg)?;
     ReorderRequest::export_all(&cfg)?;
@@ -144,6 +145,7 @@ pub fn export_typescript(dir: &Path) -> Result<(), ts_rs::ExportError> {
     OrderSummaryQuery::export_all(&cfg)?;
     OrderValuesQuery::export_all(&cfg)?;
     mw_core::OrderSummary::export_all(&cfg)?;
+    mw_core::OrderStatusLink::export_all(&cfg)?;
     mw_core::NewOrder::export_all(&cfg)?;
     mw_core::OrderPatch::export_all(&cfg)?;
     mw_core::Order::export_all(&cfg)?;

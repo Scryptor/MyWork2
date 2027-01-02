@@ -25,7 +25,7 @@
 	import { stockUnsavedText, type StockEditor } from './editor.svelte.js';
 	import { MAX_STOCK_QUANTITY } from './fields.js';
 	import PlaceDialog from './PlaceDialog.svelte';
-	import { balanceRows, cellOf, pointName } from './places.js';
+	import { balanceRows, canTransferStock, cellOf, pointName } from './places.js';
 	import StockBalanceDialog from './StockBalanceDialog.svelte';
 	import StockOperationDialog, { type StockAction } from './StockOperationDialog.svelte';
 
@@ -140,10 +140,34 @@
 		if (!canAdjust || preparing) return;
 		preparing = true;
 		try {
-			if (await ready()) dialog = { mode, initialPoint };
+			if (!(await ready()) || !canAdjust) return;
+			if (mode === 'transfer') {
+				// После загрузки и автосохранения остаток мог измениться. Только «Все точки»
+				// допускает выбор первого доступного источника. Ноль означает «Без точки».
+				const source = balances.find(
+					(r) =>
+						r.quantity > 0 &&
+						(initialPoint === undefined || (r.service_point_id ?? 0) === initialPoint)
+				);
+				if (!source || !canTransferStock(item, points.length > 0)) {
+					toast.show({
+						message: 'Остаток изменился. Проверьте точку отправления и повторите перемещение.',
+						tone: 'danger'
+					});
+					return;
+				}
+				initialPoint = source.service_point_id ?? 0;
+			}
+			dialog = { mode, initialPoint };
 		} finally {
 			preparing = false;
 		}
+	}
+
+	export function editBalance(transfer: boolean, sourcePoint?: number) {
+		if (transfer) return edit('transfer', sourcePoint);
+		const initial = balances.find((r) => active(r.service_point_id));
+		return edit('adjust', initial?.service_point_id ?? 0);
 	}
 
 	async function start(action: StockAction) {
@@ -293,20 +317,14 @@
 				size="sm"
 				icon={Settings2}
 				disabled={preparing}
-				onclick={() =>
-					void edit(
-						'adjust',
-						balances.find((r) => active(r.service_point_id))?.service_point_id ?? 0
-					)}>{b.edit}</Button
+				onclick={() => void editBalance(false)}>{b.edit}</Button
 			>
-			{#if item.quantity > 0 && balances.some((row) => (row.service_point_id !== null && row.quantity > 0) || row.quantity > row.unplaced)}
+			{#if canTransferStock(item, points.length > 0)}
 				<Button
 					size="sm"
 					icon={ArrowRightLeft}
 					disabled={preparing}
-					onclick={() =>
-						void edit('transfer', balances.find((r) => r.quantity)?.service_point_id ?? 0)}
-					>{b.move}</Button
+					onclick={() => void editBalance(true)}>{b.move}</Button
 				>
 			{/if}
 		</div>

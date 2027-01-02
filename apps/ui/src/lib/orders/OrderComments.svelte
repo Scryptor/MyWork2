@@ -25,6 +25,10 @@
 
 	let { orderId, canPost }: { orderId: number; canPost: boolean } = $props();
 	const t = ru.orderComments;
+	let input = $state<HTMLTextAreaElement | null>(null);
+	export function focusComment() {
+		if (canPost) input?.focus();
+	}
 	const previewSize = 3;
 	const feed: PagedList<OrderComment, Paged> = createPagedList(async (query, signal) => {
 		const shown = query.offset ?? 0;
@@ -57,6 +61,7 @@
 <Section title={t.title} region>
 	{#if canPost}
 		<Textarea
+			bind:ref={input}
 			label={t.draft}
 			bind:value={() => draft?.body ?? '', (v) => editComment(orderId, v)}
 			disabled={sending}

@@ -14,6 +14,7 @@ mod backups;
 mod cash;
 mod catalogs;
 mod clients;
+mod context_menus;
 mod devices;
 mod diagnostics;
 mod document_templates;
@@ -209,6 +210,10 @@ fn meta_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(auth::logout))
         .routes(routes!(auth::me))
         .routes(routes!(auth::change_password))
+        .routes(routes!(
+            context_menus::context_menu_preferences,
+            context_menus::save_context_menu_preferences
+        ))
 }
 
 /// Настройки, статусы, справочники и точки приёма.
@@ -395,6 +400,7 @@ fn order_routes() -> OpenApiRouter<AppState> {
             orders::update_order,
             orders::delete_order
         ))
+        .routes(routes!(orders::order_status_link))
         .routes(routes!(orders::change_order_status))
         .routes(routes!(orders::issue_order))
         .routes(routes!(orders::resolve_settlement))

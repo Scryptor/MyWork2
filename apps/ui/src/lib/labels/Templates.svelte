@@ -1,6 +1,9 @@
 <script lang="ts">
 	import type { LabelProfile } from '$api/LabelProfile';
 	import RollPicker from './RollPicker.svelte';
+	import SaveLabel from './SaveLabel.svelte';
+	import { rowMenu } from '#lib/context-menu/runtime.svelte.js';
+	import { templateMenu } from '#lib/context-menu/work.js';
 	import Cpu from '@lucide/svelte/icons/cpu';
 	import CircuitBoard from '@lucide/svelte/icons/circuit-board';
 	import Cable from '@lucide/svelte/icons/cable';
@@ -29,6 +32,7 @@
 		onpaper,
 		manage,
 		onopen,
+		onprint,
 		onexample,
 		onnew,
 		onchanged
@@ -38,6 +42,7 @@
 		onpaper: (p: LabelProfile, blank: boolean) => void;
 		manage: boolean;
 		onopen: (v: LabelTemplate) => void;
+		onprint?: (v: LabelTemplate) => void;
 		onexample: (v: LabelSpec | null) => void;
 		onnew: (id: string) => void;
 		onchanged: () => void;
@@ -47,6 +52,19 @@
 	const forms = $derived(catalog.forms.filter((f) => !['editor', 'probe'].includes(f.id)));
 	let templates = $state.raw<LabelTemplate[]>([]),
 		removing = $state.raw<LabelTemplate | null>(null);
+	let editing = $state.raw<{ template: LabelTemplate; copy: boolean } | null>(null);
+	function menu(t: LabelTemplate) {
+		return {
+			...templateMenu(t, manage, {
+				open: () => onopen(t),
+				duplicate: () => (editing = { template: t, copy: true }),
+				rename: () => (editing = { template: t, copy: false }),
+				print: onprint && (() => onprint?.(t)),
+				remove: () => (removing = t)
+			}),
+			valid: () => visible.some((item) => item.id === t.id && item.version === t.version)
+		};
+	}
 	let importing = $state(false),
 		loaded = $state(false),
 		query = $state(''),
@@ -100,9 +118,9 @@
 		/>
 		<div>
 			{#each visible as t (t.id)}
-				<div class="lbl-line lbl-row">
+				<div class="lbl-line lbl-row" use:rowMenu={() => menu(t)}>
 					<div class="lbl-fill">
-						<strong>{t.name}</strong> · {rollDetails(t.profile)}
+						<strong data-menu-column="name">{t.name}</strong> · {rollDetails(t.profile)}
 						<div class="lbl-muted">
 							{t.shared ? 'Общий' : 'Личный'} · версия {t.version} · {formatFull(t.updated_at)}
 						</div>
@@ -137,6 +155,25 @@
 		{/each}
 	</div>
 </div>
+{#if editing}
+	{@const template = editing.template}
+	<SaveLabel
+		spec={template.spec}
+		profile={template.profile}
+		original={editing.copy ? null : template}
+		{manage}
+		onclose={() => (editing = null)}
+		onsave={() => {
+			editing = null;
+			onchanged();
+			void refresh();
+		}}
+		onopen={(t) => {
+			editing = null;
+			onopen(t);
+		}}
+	/>
+{/if}
 {#if importing}
 	<Import
 		{catalog}

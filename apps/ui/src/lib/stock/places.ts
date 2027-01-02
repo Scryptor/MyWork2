@@ -30,6 +30,18 @@ export function balanceRows(item: StockItem): StockBalance[] {
 	];
 }
 
+/** Неразложенный остаток без точки распределяют через «Указать точку». */
+export function canTransferStock(item: StockItem, hasPoints: boolean) {
+	const rows = balanceRows(item);
+	return (
+		item.quantity > 0 &&
+		(hasPoints || rows.some((row) => row.service_point_id)) &&
+		rows.some(
+			(row) => (row.service_point_id !== null && row.quantity > 0) || row.quantity > row.unplaced
+		)
+	);
+}
+
 /** Сервер отдаёт ячейки в порядке снятия. Свободный остаток вычитается до обращения к ним. */
 export function reducedCells(item: StockItem, point: number, removed: number): string {
 	const lines: string[] = [];

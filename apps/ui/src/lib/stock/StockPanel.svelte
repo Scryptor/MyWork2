@@ -9,7 +9,8 @@
 	import Ellipsis from '@lucide/svelte/icons/ellipsis';
 	import MapPin from '@lucide/svelte/icons/map-pin';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
-	import { untrack } from 'svelte';
+	import { tick, untrack } from 'svelte';
+	import type { StockSection } from '#lib/context-menu/stock.js';
 	import type { StockCategory } from '$api/StockCategory';
 	import type { StockItem } from '$api/StockItem';
 	import type { StockRack } from '$api/StockRack';
@@ -153,6 +154,45 @@
 	let token = 0;
 	let historyRevision = $state(0);
 	let suppliersBlock = $state<StockSuppliers>();
+	let historyBlock = $state<StockHistory>();
+	let placesBlock = $state<StockPlaces>();
+	let content = $state<HTMLElement>();
+	type PanelAction = StockSection | 'duplicate' | 'label';
+	let requested = $state.raw<{ id: number; section: PanelAction; sourcePoint?: number } | null>(
+		null
+	);
+
+	export function runAction(id: number, section: PanelAction, sourcePoint?: number) {
+		if (id === itemId) requested = { id, section, sourcePoint };
+	}
+
+	// Дожидаемся загрузки именно запрошенной позиции и забираем команду один раз.
+	$effect(() => {
+		const request = requested;
+		if (!request) return;
+		if (request.id !== itemId || gone || loadError) {
+			requested = null;
+			return;
+		}
+		const ed = editor;
+		if (!ed || ed.item.id !== request.id || !placesBlock) return;
+		requested = null;
+		const { section } = request;
+		if (section === 'offers') suppliersBlock?.expand();
+		if (section === 'history') historyBlock?.expand();
+		void tick().then(() => {
+			if (ed !== editor || itemId !== request.id || requested) return;
+			if (section === 'duplicate') return void copy();
+			if (section === 'label') return void label();
+			if (section === 'balance' || section === 'transfer') {
+				void placesBlock?.editBalance(section === 'transfer', request.sourcePoint);
+				return;
+			}
+			const target = content?.querySelector<HTMLElement>('[data-stock-section="' + section + '"]');
+			target?.focus({ preventScroll: true });
+			target?.scrollIntoView({ block: 'start' });
+		});
+	});
 
 	export function refreshOffers() {
 		if (!suppliersBlock) return;
@@ -219,7 +259,7 @@
 	}
 
 	/** Before another position is shown or the panel closes: own edits are saved; false keeps the panel. */
-	function leave(): Promise<boolean> {
+	export function leave(): Promise<boolean> {
 		return editor ? saved(editor) : Promise.resolve(true);
 	}
 
@@ -377,12 +417,13 @@
 		{/if}
 	{/snippet}
 
-	<div class="content">
+	<div class="content" bind:this={content}>
 		{#if editor && item}
 			{@const ed = editor}
 			{#key ed}
 				<Card padding="sm">
 					<StockPlaces
+						bind:this={placesBlock}
 						editor={ed}
 						{racks}
 						{canEdit}
@@ -407,13 +448,15 @@
 				>
 					{#snippet suppliers()}
 						{#if app.stockCatalogSupported && app.can('stock_view')}
-							<StockSuppliers
-								bind:this={suppliersBlock}
-								editor={ed}
-								{saved}
-								oncatalog={oncatalog ? () => showCatalog(ed) : undefined}
-								onchanged={() => historyRevision++}
-							/>
+							<div data-stock-section="offers" tabindex="-1">
+								<StockSuppliers
+									bind:this={suppliersBlock}
+									editor={ed}
+									{saved}
+									oncatalog={oncatalog ? () => showCatalog(ed) : undefined}
+									onchanged={() => historyRevision++}
+								/>
+							</div>
 						{/if}
 					{/snippet}
 					{#snippet categoryMap()}
@@ -437,7 +480,14 @@
 							<OrderPhotos panel {media} max={MAX_STOCK_PHOTOS} readonly={!canEdit} />
 						</div>
 					{/if}
-					<StockHistory itemId={item.id} version={item.version} revision={historyRevision} />
+					<div data-stock-section="history" tabindex="-1">
+						<StockHistory
+							bind:this={historyBlock}
+							itemId={item.id}
+							version={item.version}
+							revision={historyRevision}
+						/>
+					</div>
 				</Card>
 			{/key}
 		{:else if gone}

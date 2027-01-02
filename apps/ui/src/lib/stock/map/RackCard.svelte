@@ -7,7 +7,9 @@
 	import Pencil from '@lucide/svelte/icons/pencil';
 	import Printer from '@lucide/svelte/icons/printer';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
+	import type { StockCell } from '$api/StockCell';
 	import type { StockRack } from '$api/StockRack';
+	import type { RowContext } from '#lib/context-menu/types.js';
 	import { ru } from '#lib/i18n/ru.js';
 	import Button from '#lib/ui/Button.svelte';
 	import Card from '#lib/ui/Card.svelte';
@@ -20,6 +22,7 @@
 		canMoveUp = false,
 		canMoveDown = false,
 		onselect,
+		contextMenu,
 		onedit,
 		ondelete,
 		onmove,
@@ -33,6 +36,7 @@
 		canMoveUp?: boolean;
 		canMoveDown?: boolean;
 		onselect: (code: string) => void;
+		contextMenu: (cell: StockCell) => RowContext;
 		onedit: () => void;
 		ondelete: () => void;
 		onmove: (dir: -1 | 1) => void;
@@ -52,6 +56,7 @@
 			perShelf={rack.cells_per_shelf}
 			{selected}
 			{onselect}
+			{contextMenu}
 			label={t.rackGroup(rack.code)}
 		/>
 		{#if editing || (canUseThermal() && preferredThermal())}

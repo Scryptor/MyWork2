@@ -9,6 +9,12 @@
 	import SpellCheck from '@lucide/svelte/icons/spell-check';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import { tick, type Snippet } from 'svelte';
+	import { goto } from '$app/navigation';
+	import { resolve } from '$app/paths';
+	import { defaultView, viewToSearch } from '#lib/orders/view.js';
+	import { rowMenu } from '#lib/context-menu/runtime.svelte.js';
+	import { dictionaryFilter, dictionaryMenu, type CatalogKind } from '#lib/context-menu/work.js';
+	import type { CatalogRow as Row } from './catalog-state.svelte.js';
 	import { display } from '#lib/design/prefs.svelte.js';
 	import { groupDigits } from '#lib/format/index.js';
 	import { ru } from '#lib/i18n/ru.js';
@@ -18,8 +24,6 @@
 	import SortableList from '#lib/ui/SortableList.svelte';
 	import VisuallyHidden from '#lib/ui/VisuallyHidden.svelte';
 
-	/** `count: null` — not known: no count is shown and nothing is offered for deletion. */
-	type Row = { id: number; label: string; archived: boolean; count: number | null };
 	/** A column of the screen after the count. Its cells are placed by `style:grid-area={id}`. */
 	type Column = { id: string; title: string; help?: string | readonly string[]; width: string };
 
@@ -33,6 +37,8 @@
 		selected = $bindable([]),
 		readonly,
 		onrename,
+		kind,
+		onduplicate,
 		onarchive,
 		ondelete,
 		onalign,
@@ -52,6 +58,8 @@
 		selected?: number[];
 		readonly: boolean;
 		onrename: (id: number, label: string) => void;
+		kind?: CatalogKind;
+		onduplicate?: (row: Row) => void;
 		onarchive: (id: number, archived: boolean) => void;
 		/** Offered only for a value that nothing uses. */
 		ondelete?: (id: number) => void;
@@ -132,6 +140,25 @@
 	let input = $state<HTMLInputElement | null>(null);
 	let container: HTMLDivElement;
 
+	function menu(row: Row) {
+		const catalog = kind;
+		const filters = catalog && dictionaryFilter(catalog, row);
+		return {
+			...dictionaryMenu(row, readonly, {
+				edit,
+				archive: onarchive,
+				duplicate: onduplicate,
+				orders: filters
+					? () =>
+							goto(resolve(`orders?${viewToSearch({ ...defaultView(), chips: ['all'], filters })}`))
+					: undefined
+			}),
+			valid: () =>
+				kind === catalog &&
+				rows.some((r) => r.id === row.id && r.archived === row.archived && r.label === row.label)
+		};
+	}
+
 	async function edit(r: Row) {
 		if (readonly) return;
 		editing = { id: r.id, text: r.label };
@@ -209,7 +236,7 @@
 			onchange={(e) => toggle(r.id, e.currentTarget.checked)}
 		/>
 	{/if}
-	<div class="name">{@render value(r)}</div>
+	<div class="name" data-menu-column="name">{@render value(r)}</div>
 	{#if countTitle !== null}
 		<span class="count">
 			{#if r.count !== null}
@@ -280,7 +307,7 @@
 			{onreorder}
 		>
 			{#snippet row(r)}
-				<div class="grid">{@render cells(r)}</div>
+				<div class="grid" use:rowMenu={() => menu(r)}>{@render cells(r)}</div>
 			{/snippet}
 		</SortableList>
 	{/if}
@@ -291,7 +318,7 @@
 			{#each archived as r (r.id)}
 				<li class="dim">
 					{@render handleSpace()}
-					<div class="grid">{@render cells(r)}</div>
+					<div class="grid" use:rowMenu={() => menu(r)}>{@render cells(r)}</div>
 				</li>
 			{/each}
 		</ul>

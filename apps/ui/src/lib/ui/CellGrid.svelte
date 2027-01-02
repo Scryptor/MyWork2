@@ -4,6 +4,8 @@
 <script lang="ts">
 	import type { StockCell } from '$api/StockCell';
 	import Search from '@lucide/svelte/icons/search';
+	import { rowMenu } from '#lib/context-menu/runtime.svelte.js';
+	import type { RowContext } from '#lib/context-menu/types.js';
 	import { countLabel } from '#lib/format/plural.js';
 	import { ru } from '#lib/i18n/ru.js';
 
@@ -13,6 +15,7 @@
 		perShelf,
 		selected = null,
 		onselect,
+		contextMenu,
 		label
 	}: {
 		cells: StockCell[];
@@ -21,9 +24,23 @@
 		/** The code of the pressed cell. */
 		selected?: string | null;
 		onselect?: (code: string) => void;
+		contextMenu?: (cell: StockCell) => RowContext;
 		/** The name of the group for assistive technology. */
 		label: string;
 	} = $props();
+
+	function cellContext(target: Element): RowContext | null {
+		if (!contextMenu) return null;
+		const anchor = target.closest<HTMLElement>('[data-cell]');
+		const cell = anchor && cells.find((c) => c.code === anchor.dataset.cell);
+		if (!anchor || !cell) return null;
+		const menu = contextMenu(cell);
+		return {
+			...menu,
+			anchor,
+			valid: () => anchor.isConnected && cells.includes(cell) && menu.valid?.() !== false
+		};
+	}
 
 	function name(c: StockCell) {
 		const labels = [];
@@ -40,7 +57,7 @@
 	data-shelves={shelves}
 	style:--per-shelf={perShelf}
 >
-	<div class="grid">
+	<div class="grid" use:rowMenu={cellContext}>
 		{#each cells as c (c.code)}
 			<button
 				type="button"
@@ -49,6 +66,7 @@
 				class:found={c.found}
 				aria-label={name(c)}
 				aria-pressed={selected === c.code}
+				data-cell={c.code}
 				data-found={c.found ? '' : undefined}
 				onclick={() => onselect?.(c.code)}
 			>

@@ -1,4 +1,7 @@
 <script lang="ts">
+	import { rowMenu } from '#lib/context-menu/runtime.svelte.js';
+	import { reportMenu } from '#lib/context-menu/reports.js';
+	import { goto } from '$app/navigation';
 	import { untrack } from 'svelte';
 	import { resolve } from '$app/paths';
 	import PackageOpen from '@lucide/svelte/icons/package-open';
@@ -144,7 +147,13 @@
 					{#snippet actions()}<span class="muted">За всё время · {pending.length}</span>{/snippet}
 					<ul>
 						{#each pending as entry (entry.id)}
-							<li class="pending">
+							<li
+								class="pending"
+								use:rowMenu={(target) =>
+									reportMenu(target, {
+										stock: { run: () => goto(resolve(stockItemHref(entry.stock_item_id))) }
+									})}
+							>
 								<div>
 									<a href={resolve(stockItemHref(entry.stock_item_id))}>{entry.item_name}</a>
 									<span class="muted"
@@ -169,7 +178,15 @@
 					{#snippet actions()}<span class="muted num">{list.total}</span>{/snippet}
 					<ul>
 						{#each list.rows as row (row.id)}
-							<li class="event">
+							<li
+								class="event"
+								use:rowMenu={(target) =>
+									reportMenu(target, {
+										stock: !row.deleted && {
+											run: () => goto(resolve(stockItemHref(row.stock_item_id)))
+										}
+									})}
+							>
 								<div>
 									{#if row.deleted}
 										<strong>{row.item_name}</strong>

@@ -19,7 +19,10 @@
 	import ZoomIn from '@lucide/svelte/icons/zoom-in';
 	import ZoomOut from '@lucide/svelte/icons/zoom-out';
 	import { onDestroy, untrack } from 'svelte';
-	import { goto } from '$app/navigation';
+	import { afterNavigate, goto } from '$app/navigation';
+	import { menuPreferences } from '#lib/context-menu/preferences.svelte.js';
+	import { menuRuntime } from '#lib/context-menu/runtime.svelte.js';
+	import ContextMenu from '#lib/ui/ContextMenu.svelte';
 	import { resolve } from '$app/paths';
 	import type { ResolvedPathname } from '$app/types';
 	import { page } from '$app/state';
@@ -129,6 +132,17 @@
 	});
 	const here = () => page.url.pathname + page.url.search;
 	let signedOut = $state(false);
+	const menuOwner = $derived(signedOut ? undefined : app.me.user_id);
+	$effect(() => {
+		const user = menuOwner;
+		if (user === undefined) return;
+		untrack(() => void menuPreferences.load(user));
+		return menuRuntime.onSetup(
+			(section) => void openScreen(resolve(`settings/context-menus?section=${section}`))
+		);
+	});
+	afterNavigate(menuRuntime.reset);
+	onDestroy(menuRuntime.reset);
 
 	// A session that ends while the program is open (expired, closed elsewhere): sign in again here.
 	$effect(() => {
@@ -574,6 +588,7 @@
 	</div>
 
 	<OrderPanel />
+	<ContextMenu />
 	{#if !importing && app.can('orders_edit')}
 		{#key app.me.user_id}
 			<DiagnosticInbox canMove={app.can('orders_delete')} />

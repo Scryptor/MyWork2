@@ -243,6 +243,7 @@ describe('OrdersReport', () => {
 		);
 		// The header, two groups, the total.
 		expect(rows).toHaveLength(4);
+		expect(rows.slice(1).every((row) => row.tabIndex === 0)).toBe(true);
 		expect(within(rows[1]!).getByText('Антон')).toBeInTheDocument();
 		expect(within(rows[2]!).getByText('Без мастера')).toBeInTheDocument();
 		expect(within(rows[3]!).getByText('Итого')).toBeInTheDocument();

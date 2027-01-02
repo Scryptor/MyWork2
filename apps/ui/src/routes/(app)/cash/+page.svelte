@@ -432,6 +432,7 @@
 						loading={list.loading}
 						onmore={list.error ? undefined : () => list.loadMore()}
 						onorder={openOrder}
+						onemployee={(employee) => drill('by_employee', employee)}
 						onaction={(a) => (action = a)}
 					/>
 					{#if list.error}

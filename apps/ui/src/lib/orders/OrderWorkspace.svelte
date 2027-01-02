@@ -99,6 +99,14 @@
 	const warrantyCases = createWarrantyCases(() => (order?.id === id ? order : null));
 
 	let orderFields = $state<ReturnType<typeof OrderFields> | null>(null);
+	let partSection = $state<ReturnType<typeof OrderParts> | null>(null);
+	let commentsSection = $state<ReturnType<typeof OrderComments> | null>(null);
+
+	export function showSection(section: 'parts' | 'comment' | 'prepay' | 'pay') {
+		if (section === 'parts') partSection?.addPart();
+		else if (section === 'comment') commentsSection?.focusComment();
+		else orderFields?.openPayment(section === 'prepay');
+	}
 
 	export function commitDeviceNotes() {
 		orderFields?.commitDeviceNotes();
@@ -135,6 +143,7 @@
 	{#if parts && !orderActions.reviewParts}
 		<Card {padding}>
 			<OrderParts
+				bind:this={partSection}
 				panel={embedded && columns === 1}
 				{parts}
 				editor={ed}
@@ -152,6 +161,7 @@
 		{#if parts && orderActions.reviewParts}
 			<div class="review" data-order-section={ru.orderParts.title}>
 				<OrderParts
+					bind:this={partSection}
 					{parts}
 					editor={ed}
 					clientParts={dictionaries.client_part}
@@ -194,7 +204,11 @@
 				{/if}
 			{/snippet}
 			{#snippet comments()}
-				<OrderComments orderId={ed.order.id} canPost={canEdit && id === ed.order.id} />
+				<OrderComments
+					bind:this={commentsSection}
+					orderId={ed.order.id}
+					canPost={canEdit && id === ed.order.id}
+				/>
 			{/snippet}
 		</OrderFields>
 		{#if !bare}{@render partsCard(ed)}{/if}

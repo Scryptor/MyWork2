@@ -7480,6 +7480,126 @@
         ]
       }
     },
+    "/api/v1/me/context-menus": {
+      "get": {
+        "tags": [
+          "Настройки и справочники"
+        ],
+        "summary": "Контекстные меню текущего сотрудника. Требуется вход под своей учётной записью.",
+        "operationId": "context_menu_preferences",
+        "responses": {
+          "200": {
+            "description": "Версия и настройки меню",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContextMenuPreferences"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Требуется вход",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "Настройки и справочники"
+        ],
+        "summary": "Сохранение личных меню. Повтор того же документа возвращает текущую версию.",
+        "operationId": "save_context_menu_preferences",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ContextMenuPreferences"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Сохранённые настройки",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContextMenuPreferences"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Требуется вход",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Настройки изменились в другом окне",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Недопустимый формат или размер документа",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/mobile/camera": {
       "post": {
         "tags": [
@@ -10631,6 +10751,64 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Order"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/orders/{id}/status-link": {
+      "get": {
+        "tags": [
+          "Заказы"
+        ],
+        "summary": "Ссылка на статус для клиента. Доступна на тех же условиях, что карточка заказа.",
+        "operationId": "order_status_link",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Номер заказа",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Ссылка на статус",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderStatusLink"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Заказ не найден",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             }
@@ -18732,6 +18910,24 @@
           "vcard"
         ]
       },
+      "ContextMenuPreferences": {
+        "type": "object",
+        "description": "Личные настройки контекстных меню. Начальная версия равна нулю.\nДокумент содержит объект JSON в виде строки до 256 КиБ в UTF-8.\nПустая строка возвращает стандартные меню.",
+        "required": [
+          "version",
+          "document"
+        ],
+        "properties": {
+          "document": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "additionalProperties": false
+      },
       "CopyFilter": {
         "type": "string",
         "enum": [
@@ -26785,6 +26981,18 @@
           "warranty_state",
           "updated_at"
         ]
+      },
+      "OrderStatusLink": {
+        "type": "object",
+        "description": "Ссылка для клиента. Если публикация выключена, нет ключа или заказ удалён, строка пустая.",
+        "required": [
+          "url"
+        ],
+        "properties": {
+          "url": {
+            "type": "string"
+          }
+        }
       },
       "OrderSummary": {
         "type": "object",

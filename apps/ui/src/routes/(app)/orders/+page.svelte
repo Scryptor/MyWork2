@@ -17,6 +17,7 @@
 	import { getClient } from '#lib/api/clients.js';
 	import { watchListChanges } from '#lib/api/order-events.js';
 	import { handoffPeople } from '#lib/api/orders.js';
+	import { orderMenu } from '#lib/context-menu/order-menu.js';
 	import { listMasters } from '#lib/api/masters.js';
 	import { serverClock } from '#lib/api/server-clock.svelte.js';
 	import { app } from '#lib/app/context.svelte.js';
@@ -412,6 +413,18 @@
 	const pointName = (id: number | null) =>
 		id === null ? '' : (app.points.find((p) => p.id === id)?.name ?? '');
 	const orderId = (o: OrderListItem) => o.id;
+	function contextMenu(order: OrderListItem, column?: string) {
+		const context = orderMenu(order, column, {
+			masters: allMasters,
+			pointName,
+			neighbors: () => list.rows.map((r) => r.id),
+			refresh: () => list.refresh(),
+			locked: () => selectionLocked
+		});
+		return display.phone
+			? { ...context, valid: () => list.rows.includes(order) && context.valid?.() !== false }
+			: context;
+	}
 	const showNumbers = $derived(
 		!!view.query.trim() && list.rows.some((o) => o.partner_order_number)
 	);
@@ -659,6 +672,7 @@
 				{@const s = app.statusById(o.status_id)}
 				<ListCard
 					number="№ {o.id}"
+					contextMenu={() => contextMenu(o)}
 					title={[deviceOf(o), o.malfunction].filter(Boolean).join(' · ')}
 					subtitle={[
 						o.partner_order_number ? displayName(o.client_name) : shortName(o.client_name),
@@ -694,6 +708,7 @@
 				rows={list.rows}
 				{columns}
 				rowId={orderId}
+				{contextMenu}
 				storageKey={app.me.user_id === null ? 'orders' : `orders.${app.me.user_id}`}
 				fallbackStorageKey="orders"
 				visibleColumns={view.columns}

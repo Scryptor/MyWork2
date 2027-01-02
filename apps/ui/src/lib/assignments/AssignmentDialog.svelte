@@ -17,8 +17,13 @@
 
 	let {
 		open = $bindable(false),
+		example = null,
 		oncreated
-	}: { open: boolean; oncreated: (assignment: Assignment) => void } = $props();
+	}: {
+		open: boolean;
+		example?: Assignment | null;
+		oncreated: (assignment: Assignment) => void;
+	} = $props();
 	let title = $state('');
 	let wholeTeam = $state(false);
 	let chosen = $state<number[]>([]);
@@ -59,10 +64,14 @@
 	$effect(() => {
 		if (!open) return;
 		untrack(() => {
-			title = steps = note = problem = '';
+			title = example?.title ?? '';
+			steps = example?.steps.map((step) => step.title).join('\n') ?? '';
+			note = example?.note ?? '';
+			urgent = example?.urgent ?? false;
+			problem = '';
 			deadline = null;
 			invalidDeadline = false;
-			urgent = wholeTeam = false;
+			wholeTeam = false;
 			chosen = [];
 		});
 		return submitShortcut(() => form?.requestSubmit());

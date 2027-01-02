@@ -1,5 +1,7 @@
 <script lang="ts">
-	import { onDestroy, onMount, untrack } from 'svelte';
+	import { onDestroy, onMount, tick, untrack } from 'svelte';
+	import { rowMenu } from '#lib/context-menu/runtime.svelte.js';
+	import { assignmentMenu } from '#lib/context-menu/work.js';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
@@ -54,7 +56,7 @@
 		const target = { ...(pending ?? view), ...next };
 		const search = assignmentViewToSearch(target);
 		pending = target;
-		void goto(search ? resolve(`assignments?${search}`) : resolve('assignments'), {
+		return goto(search ? resolve(`assignments?${search}`) : resolve('assignments'), {
 			reset: false
 		}).finally(() => {
 			if (pending === target) pending = null;
@@ -90,6 +92,28 @@
 	let notice = $state.raw<AssignmentNotice | null>(null);
 	let noticeError = $state('');
 	let newOpen = $state(false);
+	let example = $state.raw<Assignment | null>(null);
+	let card = $state<ReturnType<typeof AssignmentCard>>();
+	function newTask(source: Assignment | null = null) {
+		example = source;
+		newOpen = true;
+	}
+	function menu(row: Assignment) {
+		return {
+			...assignmentMenu(row, {
+				open: () => navigate({ assignment: row.id }),
+				steps: async () => {
+					await navigate({ assignment: row.id });
+					await tick();
+					card?.focusSteps(row.id);
+				},
+				mark: () => markSimple(row, !row.done),
+				busy: marking !== null,
+				duplicate: () => newTask(row)
+			}),
+			valid: () => list.rows.some((item) => item.id === row.id && item.version === row.version)
+		};
+	}
 	let noticeOpen = $state(false);
 	let marking = $state<{ id: number; done: boolean } | null>(null);
 	const selectedId = $derived(view.assignment);
@@ -189,9 +213,7 @@
 							>Закрепить объявление</Button
 						>
 					{/if}
-					<Button variant="primary" icon={Plus} onclick={() => (newOpen = true)}
-						>Дать поручение</Button
-					>
+					<Button variant="primary" icon={Plus} onclick={() => newTask()}>Дать поручение</Button>
 				</div>
 			</header>
 			{#if notice?.text}
@@ -247,7 +269,11 @@
 								]
 									.filter(Boolean)
 									.join(' ')}
-								<div class="row" class:selected={selectedId === row.id}>
+								<div
+									class="row"
+									class:selected={selectedId === row.id}
+									use:rowMenu={() => menu(row)}
+								>
 									{#if row.steps.length === 0 && row.can_complete}
 										<input
 											type="checkbox"
@@ -268,7 +294,7 @@
 										aria-pressed={selectedId === row.id}
 										onclick={() => navigate({ assignment: row.id })}
 									>
-										<span class="subject"
+										<span class="subject" data-menu-column="subject"
 											><strong>{row.title}</strong>
 											{#if row.urgent}<Badge tone="warning"
 													><Flag size={14} aria-hidden="true" />
@@ -278,8 +304,11 @@
 													>{row.steps.filter((s) => s.done).length} из {row.steps.length}</small
 												>{/if}
 										</span>
-										<span class="person" id={prefix + '-person'}>{assignedTo(row)}</span>
+										<span class="person" data-menu-column="person" id={prefix + '-person'}
+											>{assignedTo(row)}</span
+										>
 										<span
+											data-menu-column="due"
 											id={prefix + '-due'}
 											class="due"
 											class:late={row.overdue}
@@ -328,6 +357,7 @@
 					</div>
 				{:else if selected?.id === selectedId}
 					{#key selectedId}<AssignmentCard
+							bind:this={card}
 							item={selected}
 							onchanged={changed}
 							onclose={() => navigate({ assignment: null })}
@@ -336,7 +366,7 @@
 			{/if}
 		</div>
 	</div>
-	<AssignmentDialog bind:open={newOpen} oncreated={created} />
+	<AssignmentDialog bind:open={newOpen} {example} oncreated={created} />
 	{#if notice}<NoticeDialog
 			bind:open={noticeOpen}
 			{notice}

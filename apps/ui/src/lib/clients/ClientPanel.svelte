@@ -52,6 +52,8 @@
 
 	let {
 		clientId,
+		showDevices = false,
+		showSimilar = false,
 		orderBack,
 		onclose,
 		onopenclient,
@@ -60,6 +62,8 @@
 	}: {
 		/** The client open (from the address); null: the panel is closed. */
 		clientId: number | null;
+		showDevices?: boolean;
+		showSimilar?: boolean;
 		/** «← к клиенту» of an order opened from here: back to this client as the list shows it now. */
 		orderBack: (id: number) => NonNullable<PanelOptions['back']>;
 		/** The panel asks to be closed; its edits are saved by then. */
@@ -84,9 +88,20 @@
 	let successor = $state.raw<Client | null>(null);
 	let sources = $state.raw<string[]>([]);
 	let similar = $state.raw<ClientListItem[]>([]);
-	let similarExpanded = $derived(similar.length === 1);
+	let similarState = $state<'loading' | 'done' | 'failed'>('loading');
+	let similarExpanded = $derived(showSimilar || similar.length === 1);
 
 	const client = $derived(editor?.client ?? null);
+	let devicesSection = $state<HTMLElement | null>(null);
+	// Переход из меню расходуется один раз, даже если автосохранение обновляет карточку.
+	let devicesRequestedFor = $derived(showDevices ? clientId : null);
+	$effect(() => {
+		if (devicesRequestedFor !== null && devicesRequestedFor === client?.id && devicesSection) {
+			devicesRequestedFor = null;
+			devicesSection.focus({ preventScroll: true });
+			devicesSection.scrollIntoView({ block: 'nearest' });
+		}
+	});
 	const canEdit = $derived(app.can('clients_edit') || app.can('orders_edit'));
 	const canIntake = $derived(app.can('orders_create'));
 	const canMerge = $derived(app.can('clients_merge') && onmerge !== undefined);
@@ -186,12 +201,17 @@
 		const id = client?.id;
 		if (key === null || id === undefined) return;
 		let current = true;
+		similarState = 'loading';
 		similarClients(id).then(
 			(list) => {
-				if (current) similar = list.filter((s) => s.id !== id);
+				if (!current) return;
+				similar = list.filter((s) => s.id !== id);
+				similarState = 'done';
 			},
 			() => {
-				// No hint without an answer.
+				if (!current) return;
+				similar = [];
+				similarState = 'failed';
 			}
 		);
 		return () => {
@@ -369,6 +389,14 @@
 								</ul>
 							</Disclosure>
 						</Card>
+					{:else if showSimilar}
+						<p class="hint" role="status">
+							{similarState === 'loading'
+								? 'Ищем похожих клиентов…'
+								: similarState === 'failed'
+									? 'Не удалось проверить похожих клиентов'
+									: 'Похожих клиентов нет'}
+						</p>
 					{/if}
 					<ClientFields
 						bind:this={fields}
@@ -386,14 +414,18 @@
 						onflashend={(f) => ed.endFlash(f)}
 					/>
 					{#if !wide}
-						<DeviceList
-							title={ru.devices.clientDevices}
-							clientId={owner}
-							onopenorder={openOrder}
-							onopen={(d) =>
-								deviceWindow.open({ id: d.anchor_id, clientId: owner, onopen: openOrder })}
-							onpick={canIntake ? (device) => intake.open({ clientId: owner, device }) : undefined}
-						/>
+						<div bind:this={devicesSection} tabindex="-1">
+							<DeviceList
+								title={ru.devices.clientDevices}
+								clientId={owner}
+								onopenorder={openOrder}
+								onopen={(d) =>
+									deviceWindow.open({ id: d.anchor_id, clientId: owner, onopen: openOrder })}
+								onpick={canIntake
+									? (device) => intake.open({ clientId: owner, device })
+									: undefined}
+							/>
+						</div>
 					{/if}
 					<ClientOrders clientId={client.id} onopen={openOrder} />
 					{#if app.can('clients_view')}
@@ -401,7 +433,7 @@
 					{/if}
 				</div>
 				{#if wide}
-					<div class="catalog">
+					<div class="catalog" bind:this={devicesSection} tabindex="-1">
 						<Card padding="sm">
 							<ClientDevices
 								clientId={owner}

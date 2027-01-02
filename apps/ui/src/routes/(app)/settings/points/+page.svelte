@@ -46,6 +46,7 @@
 	onMount(() => void catalog.load());
 
 	const fail = (message: string) => toast.show({ message, tone: 'danger' });
+	let addInput = $state<HTMLInputElement | null>(null);
 	const form = createAddForm(catalog.add);
 
 	async function patch(id: number, p: ServicePointPatch) {
@@ -116,6 +117,7 @@
 					placeholder={t.add}
 					autocomplete="off"
 					error={form.error}
+					bind:ref={addInput}
 					bind:value={form.text}
 				/>
 			</form>
@@ -135,6 +137,16 @@
 			<EmptyState title={t.empty} />
 		{:else}
 			<CatalogRows
+				kind="point"
+				onduplicate={form.adding || form.text
+					? undefined
+					: (row) => {
+							if (form.adding || form.text) return;
+
+							form.text = row.label;
+							addInput?.focus();
+							addInput?.select();
+						}}
 				rows={catalog.rows}
 				columns={[{ id: 'details', title: t.details, width: 'max-content' }]}
 				{countLabel}

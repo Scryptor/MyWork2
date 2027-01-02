@@ -7,6 +7,7 @@ import {
 	type PlaywrightWorkerArgs
 } from '@playwright/test';
 import type { OrderReport } from '$api/OrderReport';
+import { captureClipboard, copied } from './support/clipboard';
 import { createOrder, patchOrder, sessionToken, statusId, uniq } from './support/api';
 import { downloadName } from './support/download';
 import { adminOrigin } from './support/fresh';
@@ -182,6 +183,12 @@ test('the report counts the issued orders: tiles, table, grouping, address and f
 		const total = table.getByRole('row', { name: /Итого/ });
 		await expect(total).toBeVisible();
 		await expect(total.getByRole('cell').nth(0)).toHaveText('2');
+		await total.focus();
+		await expect(total).toBeFocused();
+		await page.keyboard.press('Shift+F10');
+		await expect(page.getByRole('menuitem', { name: 'Скопировать строку' })).toBeVisible();
+		await page.keyboard.press('Escape');
+		await expect(total).toBeFocused();
 
 		// И живой график, и подписи должны перекрашиваться вместе с приложением.
 		const chart = page.getByRole('img', { name: 'Динамика по месяцам' });
@@ -498,6 +505,7 @@ test('на узком экране можно исправить дату вру
 });
 
 test('столбик открывает состав выручки с возвратом из заказа', async ({ page, playwright }) => {
+	await captureClipboard(page);
 	await withOrders(page, playwright, async (api, brand, _master, { a }) => {
 		// Проверяем сверку сумм при открытии состава. События ready и изменения заказа
 		// иначе могут обновить отчёт до клика или заменить столбик под курсором.
@@ -522,6 +530,20 @@ test('столбик открывает состав выручки с возв�
 		await expect(panel.getByText('Без ремонта', { exact: false })).toBeVisible();
 		const orders = panel.getByRole('button', { name: /№/ });
 		await expect(orders).toHaveCount(2);
+		// В Chromium событие прокрутки к видимой кнопке иногда приходит уже после ПКМ.
+		const work = panel.getByText('Замена дисплея', { exact: true });
+		const copyCell = page.getByRole('menuitem', { name: 'Скопировать значение ячейки' });
+		await work.click({ button: 'right' });
+		await copyCell.click();
+		await expect.poll(() => copied(page)).toBe('Замена дисплея');
+		await work.click({ button: 'right' });
+		await expect(copyCell).toBeVisible();
+		// А вот реальное смещение в прокручиваемой панели закрывает контекстное меню.
+		await panel.getByRole('list').evaluate((list) => {
+			const view = list.parentElement!;
+			view.scrollTop = view.scrollTop ? 0 : view.scrollHeight;
+		});
+		await expect(copyCell).toBeHidden();
 		await orders.first().click();
 		const card = page.getByRole('dialog', { name: /^№/ });
 		await expect(card).toBeVisible();
@@ -689,6 +711,7 @@ test('debts group issued orders by client and refresh after the order closes', a
 	page,
 	playwright
 }) => {
+	await captureClipboard(page);
 	await withOrders(page, playwright, async (api) => {
 		const name = uniq('Клиент');
 		const first = await createOrder(api, { clientName: name, prepayment: 10_000 });
@@ -707,6 +730,14 @@ test('debts group issued orders by client and refresh after the order closes', a
 		const details = page.getByRole('table', { name, exact: true });
 		await expect(details.getByText(money(25_000))).toBeVisible();
 		await expect(details.getByText(money(35_000))).toBeVisible();
+		await details.getByText(money(25_000)).click({ button: 'right' });
+		await expect(
+			page.getByRole('menuitem', { name: 'Скопировать сообщение о долге' })
+		).toBeVisible();
+		await expect(page.getByRole('menuitem', { name: 'Принять оплату…' })).toBeVisible();
+		await page.getByRole('menuitem', { name: 'Скопировать строку', exact: true }).click();
+		await expect.poll(() => copied(page)).toContain('№ ' + first.id);
+		expect(await copied(page)).toContain('250');
 		await details.getByRole('button', { name: `№ ${first.id}`, exact: true }).click();
 		const panel = page.getByRole('dialog', { name: /^№/ });
 		await expect(panel).toBeVisible();

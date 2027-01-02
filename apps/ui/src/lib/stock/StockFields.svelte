@@ -318,11 +318,13 @@
 			</div>
 		</Section>
 	</Card>
-	<Card padding="sm">
-		<Section title={STOCK_FIELDS.compatibility} icon={Link2} region>
-			{@render flashable('compatibility', compatibility)}
-		</Section>
-	</Card>
+	<div data-stock-section="compatibility" tabindex="-1">
+		<Card padding="sm">
+			<Section title={STOCK_FIELDS.compatibility} icon={Link2} region>
+				{@render flashable('compatibility', compatibility)}
+			</Section>
+		</Card>
+	</div>
 	<Card padding="sm">
 		<Section title={STOCK_FIELDS.note} icon={NotebookPen} region>
 			<label class="visually-hidden" for="stock-note">{STOCK_FIELDS.note}</label>

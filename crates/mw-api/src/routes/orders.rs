@@ -4,7 +4,8 @@ use axum::extract::State;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use mw_core::{
     IssueRequest, NewOrder, NewOrderComment, NewOrderPart, NewWarrantyCase, Order, OrderComment,
-    OrderListItem, OrderParts, OrderPatch, OrderSummary, OrderWarrantyCase, PageRequest,
+    OrderListItem, OrderParts, OrderPatch, OrderStatusLink, OrderSummary, OrderWarrantyCase,
+    PageRequest,
 };
 
 use crate::DEFAULT_PAGE_LIMIT;
@@ -173,6 +174,26 @@ pub(super) async fn get_order(
     Path(id): Path<i64>,
 ) -> Result<Json<Order>, ApiError> {
     Ok(Json(state.core.get_order(&actor, id).await?))
+}
+
+/// Ссылка на статус для клиента. Доступна на тех же условиях, что карточка заказа.
+#[utoipa::path(
+    get,
+    path = "/api/v1/orders/{id}/status-link",
+    tag = "Заказы",
+    security(("bearer" = [])),
+    params(("id" = i64, Path, description = "Номер заказа")),
+    responses(
+        (status = 200, description = "Ссылка на статус", body = OrderStatusLink),
+        (status = 404, description = "Заказ не найден", body = crate::ErrorBody)
+    )
+)]
+pub(super) async fn order_status_link(
+    State(state): State<AppState>,
+    CurrentActor(actor): CurrentActor,
+    Path(id): Path<i64>,
+) -> Result<Json<OrderStatusLink>, ApiError> {
+    Ok(Json(state.core.order_status_link(&actor, id).await?))
 }
 
 /// Приём устройства: новый заказ (право `orders_create`).

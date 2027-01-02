@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import { prefs } from '#lib/design/prefs.svelte.js';
+	import { rowMenu } from '#lib/context-menu/runtime.svelte.js';
+	import ContextMenu from '#lib/ui/ContextMenu.svelte';
 	import { SegmentedControl } from '#lib/ui/index.js';
 	import Basics from './sections/Basics.svelte';
 	import Charts from './sections/Charts.svelte';
@@ -88,6 +90,19 @@
 	<section id="navigation">
 		<h2>Навигация</h2>
 		<Navigation />
+	</section>
+
+	<section id="context-menu">
+		<h2>Контекстное меню</h2>
+		<ContextMenu />
+		<button
+			type="button"
+			use:rowMenu={() => ({
+				section: 'clients',
+				fields: { 'клиент.фио': 'Тестовый клиент', 'клиент.телефоны': '', 'клиент.адрес': '' },
+				commands: { setup: false }
+			})}>Правый клик или Shift+F10 по строке клиента</button
+		>
 	</section>
 
 	<section id="table">

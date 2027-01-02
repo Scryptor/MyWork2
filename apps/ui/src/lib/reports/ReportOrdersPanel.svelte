@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { rowMenu } from '#lib/context-menu/runtime.svelte.js';
+	import { reportMenu } from '#lib/context-menu/reports.js';
 	import { tick, untrack } from 'svelte';
 	import type { OrderReportDetails } from '$api/OrderReportDetails';
 	import type { OrderReportQuery } from '$api/OrderReportQuery';
@@ -79,7 +81,8 @@
 
 {#snippet money(label: string, value: number)}
 	<span class="money"
-		><span class="label">{label}</span> <span class="num">{formatMoney(value)}</span></span
+		><span class="label">{label}</span>
+		<span class="num" data-menu-column="amount">{formatMoney(value)}</span></span
 	>
 {/snippet}
 
@@ -107,7 +110,9 @@
 {/snippet}
 
 {#snippet field(label: string, value: string)}
-	<span class="field"><span class="label">{label}</span> <span>{value}</span></span>
+	<span class="field"
+		><span class="label">{label}</span> <span data-menu-column="value">{value}</span></span
+	>
 {/snippet}
 
 <SlideOver {open} {title} {onclose}>
@@ -130,6 +135,8 @@
 				<li>
 					<button
 						class="order"
+						use:rowMenu={(target) =>
+							reportMenu(target, { order: { run: () => onorder(row.id, ids) } })}
 						id="{id}-row-{row.id}"
 						type="button"
 						aria-labelledby="{id}-order-{row.id}"
@@ -139,9 +146,10 @@
 							onorder(row.id, ids);
 						}}
 					>
-						<span class="identity" id="{id}-order-{row.id}"
-							><strong class="number num">{t.orderNumber(row.id)}</strong> {row.device}</span
-						>
+						<span class="identity" id="{id}-order-{row.id}">
+							<strong class="number num" data-menu-column="order">{t.orderNumber(row.id)}</strong>
+							<span data-menu-column="device">{row.device}</span>
+						</span>
 						<span class="details" id="{id}-details-{row.id}">
 							{#if row.issued_at}{@render field(
 									ru.orders.issuedAt,

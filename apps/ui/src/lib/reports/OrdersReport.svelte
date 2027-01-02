@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { rowMenu } from '#lib/context-menu/runtime.svelte.js';
+	import { reportMenu } from '#lib/context-menu/reports.js';
 	import type { OrderReportQuery } from '$api/OrderReportQuery';
 	import OrderFinance from './OrderFinance.svelte';
 	import { hasShares } from './finance.js';
@@ -301,7 +303,7 @@
 {/snippet}
 
 {#snippet line(label: string, x: ReportTotals, withBar: boolean)}
-	<tr>
+	<tr tabindex="0" use:rowMenu={(target) => reportMenu(target)}>
 		<th scope="row" class="text">{label}</th>
 		<td class="num">{x.orders}</td>
 		<td class="num">{x.without_repair}</td>

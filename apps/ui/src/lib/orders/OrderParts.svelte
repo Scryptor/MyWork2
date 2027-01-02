@@ -110,6 +110,9 @@
 	});
 
 	let picking = $state(false);
+	export function addPart() {
+		if (canWrite) picking = true;
+	}
 	let giving = $state<OrderPart | null>(null);
 
 	/** The line of a row: «имя × n — сумма». */
@@ -133,7 +136,7 @@
 
 {#snippet addButton()}
 	{#if canWrite}
-		<Button size="sm" icon={Plus} onclick={() => (picking = true)}>{t.add}</Button>
+		<Button size="sm" icon={Plus} onclick={addPart}>{t.add}</Button>
 	{/if}
 {/snippet}
 

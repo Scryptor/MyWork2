@@ -73,6 +73,12 @@ test('Сверка смены, приход со второго рабочего
 	await dialog.getByRole('button', { name: 'Записать расход' }).click();
 	await expect(dialog).toBeHidden();
 	await expect.poll(async () => (await read(api, id)).totals.closing).toBe(80000);
+	await page.getByRole('button', { name: 'Вернуть деньги' }).click({ button: 'right' });
+	await page.getByRole('menuitem', { name: 'Вернуть деньги…' }).click();
+	await expect(dialog.getByRole('textbox', { name: /Причина/ })).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(dialog).toBeHidden();
+	expect((await fetchPayments(api, order.id)).paid).toBe(100000);
 	await page.getByRole('button', { name: 'Вернуть деньги' }).click();
 	await dialog.getByRole('textbox', { name: /^Сумма/ }).fill('300');
 	await dialog.getByRole('textbox', { name: /Причина/ }).fill('Снижение цены');

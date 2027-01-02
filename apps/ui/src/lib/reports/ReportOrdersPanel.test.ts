@@ -1,4 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
+import userEvent from '@testing-library/user-event';
+import { menuCommand } from './menu.test-helper.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { tick } from 'svelte';
 import ReportOrdersPanel from './ReportOrdersPanelHarness.test-helper.svelte';
@@ -72,6 +74,18 @@ beforeEach(() => {
 });
 
 describe('ReportOrdersPanel', () => {
+	it('копирует одно значение без подписи и остальных полей заказа', async () => {
+		userEvent.setup();
+		api.orderReportDetails.mockResolvedValue(data);
+		render(ReportOrdersPanel, props());
+		const row = within(await screen.findByRole('button', { name: /№ 21/ }));
+		for (const value of ['Клиент А', '9 000 ₽', '№ 21', 'Планшет Альфа']) {
+			const copy = await menuCommand(row.getByText(value), 'Скопировать значение ячейки');
+			await copy();
+			expect((await navigator.clipboard.readText()).replace(/\s/g, ' ')).toBe(value);
+		}
+	});
+
 	it('различает нулевую ставку и отсутствие мастера, показывает копейки и итог', async () => {
 		api.orderReportDetails.mockResolvedValue({
 			totals: { ...data.totals, orders: 3, master_pay: 340003 },

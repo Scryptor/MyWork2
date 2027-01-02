@@ -242,22 +242,31 @@ impl Core {
         Ok(CommitOutcome::Session(session))
     }
 
-    /// Проверка сеанса, выдавшего приглашение, идёт внутри транзакции операции телефона.
-    /// Телефон не продлевает срок сеанса компьютера.
-    pub(crate) async fn mobile_owner(
+    /// Повторная проверка сеанса внутри транзакции не продлевает срок его действия.
+    pub(crate) async fn session_user_id(
         &self,
         db: &impl ConnectionTrait,
         hash: &str,
-    ) -> Result<user::Model, CoreError> {
-        let session = session::Entity::find()
+    ) -> Result<i64, CoreError> {
+        session::Entity::find()
             .filter(session::Column::TokenHash.eq(hash))
             .one(db)
             .await?
             .filter(|s| {
                 s.last_seen_at >= self.now_utc().naive_utc() - Duration::days(SESSION_IDLE_DAYS)
             })
-            .ok_or(CoreError::Unauthenticated)?;
-        user::Entity::find_by_id(session.user_id)
+            .map(|s| s.user_id)
+            .ok_or(CoreError::Unauthenticated)
+    }
+
+    /// Проверка сеанса, выдавшего приглашение, идёт внутри транзакции операции телефона.
+    pub(crate) async fn mobile_owner(
+        &self,
+        db: &impl ConnectionTrait,
+        hash: &str,
+    ) -> Result<user::Model, CoreError> {
+        let id = self.session_user_id(db, hash).await?;
+        user::Entity::find_by_id(id)
             .one(db)
             .await?
             .filter(user_signs_in)

@@ -144,3 +144,13 @@ describe('orderPanel', () => {
 		off();
 	});
 });
+it('действие из меню привязано к одному открытию и не переезжает в другую карточку', async () => {
+	await orderPanel.open(17, { neighbors: () => [17, 20], action: { kind: 'comment' } });
+	expect(orderPanel.action).toMatchObject({ kind: 'comment' });
+	await orderPanel.next(1);
+	expect(orderPanel.id).toBe(20);
+	expect(orderPanel.action).toBeNull();
+	await orderPanel.open(20, { action: { kind: 'pay' } });
+	await orderPanel.close();
+	expect(orderPanel.action).toBeNull();
+});

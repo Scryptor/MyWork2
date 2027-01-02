@@ -34,6 +34,9 @@
 	import OrderDates from './OrderDates.svelte';
 	import OrderDialogs from './OrderDialogs.svelte';
 	import { orderPanel } from './panel.svelte.js';
+	import { errorMessage } from '#lib/api/client.js';
+	import { toast } from '#lib/ui/toast/toast.svelte.js';
+	import { menuDocuments, savePdf } from '#lib/print/print.svelte.js';
 	import { limitPhotos } from './photos.svelte.js';
 	import SaveIndicator from './SaveIndicator.svelte';
 	import WorkFolder from './WorkFolder.svelte';
@@ -109,6 +112,74 @@
 		if (id === null || order?.id !== id || orderPanel.id !== id) return;
 		orderPanel.warrantyFor = null;
 		if (orderActions.canAcceptWarranty) orderActions.warrantyOpen = true;
+	});
+
+	// Действие привязано к одному открытию. Пока грузится заказ, на экране может быть прежний.
+	$effect(() => {
+		const action = orderPanel.action;
+		const current = editor;
+		const section = workspace;
+		if (!action || !section || !current || current.order.id !== orderPanel.id) return;
+		if ((action.kind === 'pay' || action.kind === 'prepay') && (!payments || payments.loading))
+			return;
+		orderPanel.action = null;
+		void tick()
+			.then(async () => {
+				if (
+					current !== editor ||
+					current.order.id !== orderPanel.id ||
+					section !== workspace ||
+					orderPanel.action
+				)
+					return;
+				const record = current.order;
+				switch (action.kind) {
+					case 'issue':
+						orderActions.openIssue();
+						break;
+					case 'warranty':
+						if (orderActions.canAcceptWarranty) orderActions.warrantyOpen = true;
+						break;
+					case 'resume':
+						if (issued && canEdit && !orderActions.boughtOut) orderActions.returnOpen = true;
+						break;
+					case 'delete':
+						if (orderActions.canDelete) orderActions.deleteOpen = true;
+						break;
+					case 'status':
+						if (
+							!canEdit ||
+							issued ||
+							orderActions.boughtOut ||
+							action.version !== record.version ||
+							!orderActions.pickable.some((s) => s.id === action.statusId && !s.archived)
+						) {
+							toast.show({ message: t.statusMoved, tone: 'danger' });
+							return;
+						}
+						await orderActions.pickStatus(action.statusId, record.status_id);
+						break;
+					case 'print':
+					case 'preview':
+					case 'pdf': {
+						const kinds = menuDocuments(
+							record.issued_at !== null || !!record.device?.warranty_state,
+							orderActions.boughtOut
+						);
+						if (!kinds.includes(action.document)) return;
+						if (action.kind === 'print') await orderActions.print(action.document);
+						else if (action.kind === 'preview') await orderActions.preview(action.document, kinds);
+						else if ((await current.flush()) && editor === current && orderPanel.id === record.id)
+							await savePdf(action.document, { orderId: record.id });
+						break;
+					}
+					default:
+						section.showSection(action.kind);
+				}
+			})
+			.catch((e) => {
+				if (current === editor) toast.show({ message: errorMessage(e), tone: 'danger' });
+			});
 	});
 
 	$effect(() => {

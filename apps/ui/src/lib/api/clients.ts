@@ -15,7 +15,8 @@ export const suggestClients = (query: ClientSuggestionsQuery, signal?: AbortSign
 
 export const mergedClient = (id: number) => request<Client>('GET', `/clients/${id}/merged-into`);
 
-export const getClient = (id: number) => request<Client>('GET', `/clients/${id}`);
+export const getClient = (id: number, signal?: AbortSignal) =>
+	request<Client>('GET', `/clients/${id}`, { signal });
 
 /** Phones replace the list whole; the first one is the main number. */
 export const updateClient = (id: number, version: number, patch: ClientPatch) =>

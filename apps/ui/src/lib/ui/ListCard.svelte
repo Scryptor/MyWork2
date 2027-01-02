@@ -4,6 +4,8 @@
 	import Package from '@lucide/svelte/icons/package';
 	import Phone from '@lucide/svelte/icons/phone';
 	import { ru } from '#lib/i18n/ru.js';
+	import { rowMenu } from '#lib/context-menu/runtime.svelte.js';
+	import type { RowContext } from '#lib/context-menu/types.js';
 	import StatusBadge from './StatusBadge.svelte';
 	import VisuallyHidden from './VisuallyHidden.svelte';
 
@@ -15,6 +17,7 @@
 		details,
 		status,
 		flags,
+		contextMenu,
 		active = false,
 		onclick
 	}: {
@@ -25,6 +28,7 @@
 		details?: Snippet;
 		status?: { name: string; color: string };
 		flags?: { needCall: boolean; needParts: boolean };
+		contextMenu?: () => RowContext | null;
 		active?: boolean;
 		onclick?: () => void;
 	} = $props();
@@ -35,14 +39,14 @@
 
 {#snippet content()}
 	<span class="top">
-		<span class="number">{number}</span>
+		<span class="number" data-menu-column="number">{number}</span>
 		{#if status}<StatusBadge name={status.name} color={status.color} size="sm" />{/if}
 	</span>
 	<!-- Cut to one line like a table cell; the whole text is in the hint. -->
-	<span class="title" {title}>{title}</span>
+	<span class="title" data-menu-column="title" {title}>{title}</span>
 	{#if line || hasFlags}
 		<span class="bottom">
-			<span class="meta">{line}</span>
+			<span class="meta" data-menu-column="meta">{line}</span>
 			{#if flags && hasFlags}
 				<!-- Icons only inside the card: it is one button, so no tooltips; the words are for screen readers. -->
 				<span class="flags">
@@ -66,6 +70,7 @@
 {#if onclick}
 	<button
 		type="button"
+		use:rowMenu={() => contextMenu?.() ?? null}
 		class="card"
 		class:active
 		aria-current={active ? 'true' : undefined}

@@ -15,6 +15,9 @@
 
 	const uid = $props.id();
 	let open = $state(false);
+	export function show() {
+		open = true;
+	}
 	let query = $state('');
 	const searchable = $derived(columns.length > 20);
 	const headers = $derived(new Map(columns.map((c) => [c.id, c.header])));

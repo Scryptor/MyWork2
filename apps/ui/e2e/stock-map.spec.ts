@@ -114,6 +114,14 @@ test('places_finds_maps_and_prints_a_cell', async ({ page, request }) => {
 	await page.keyboard.press('Escape');
 	await expect(panel).toBeHidden();
 	await expect(row.getByRole('gridcell', { name: cell, exact: true })).toBeVisible();
+	const position = row.getByRole('gridcell', { name });
+	await position.click({ button: 'right' });
+	await page.getByRole('menuitem', { name: 'Создать копию позиции…' }).click();
+	const draft = page.getByRole('dialog', { name: 'Копия позиции' });
+	await expect(draft.getByRole('combobox', { name: 'Наименование' })).toHaveValue(name);
+	await expect(draft.getByRole('textbox', { name: 'Количество' })).toHaveValue('0');
+	await page.keyboard.press('Escape');
+	await expect(draft).toBeHidden();
 
 	// 3. The code of the cell in lower case is a place; «Искать как текст» takes it back to the text.
 	await filter(page).fill(cell.toLowerCase());
@@ -133,6 +141,16 @@ test('places_finds_maps_and_prints_a_cell', async ({ page, request }) => {
 	// 5. The map: the cell says it holds a position, its panel shows it, the sticker is previewed.
 	await filter(page).fill('');
 	await openTab(page, 'Карта');
+	// Проверяем пересчёт именно количества в выбранной ячейке, без доступа к буферу компьютера.
+	await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { value: undefined }));
+	await page
+		.getByRole('button', { name: `${cell}, 1 позиция`, exact: true })
+		.click({ button: 'right' });
+	await page.getByRole('menuitem', { name: 'Скопировать содержимое' }).click();
+	const contents = page.getByRole('dialog', { name: 'Скопировать содержимое' });
+	await expect(contents.getByRole('textbox')).toHaveValue(name + ' · 3 шт.');
+	await page.keyboard.press('Escape');
+	await expect(contents).toBeHidden();
 	await page.getByRole('button', { name: `${cell}, 1 позиция`, exact: true }).click();
 	const cellPanel = page.getByRole('dialog', { name: `Ячейка ${cell}` });
 	await expect(cellPanel.getByText(name)).toBeVisible();

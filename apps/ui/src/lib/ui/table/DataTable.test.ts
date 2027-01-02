@@ -595,3 +595,36 @@ describe('DataTable column edge', () => {
 		expect(JSON.parse(localStorage.getItem('mw.table.test-edge')!).widths.name).toBe(240);
 	});
 });
+
+it('ПКМ выбирает ровно строку под указателем и оставляет галочки и открытый заказ на месте', async () => {
+	const contextMenu = vi.fn(() => null);
+	const onopen = vi.fn();
+	const selected = new Set([1, 2]);
+	const props = {
+		rows: ROWS,
+		columns: COLUMNS,
+		rowId: (r: unknown) => (r as Item).id,
+		storageKey: 'orders',
+		ariaLabel: 'Заказы',
+		selectable: true,
+		selected,
+		activeId: 2,
+		onopen,
+		contextMenu
+	};
+	render(DataTable, { props });
+	const rows = await bodyRows();
+	await fireEvent.contextMenu(within(rows[3]!).getByText('Строка 4'));
+	expect(contextMenu).toHaveBeenCalledExactlyOnceWith(ROWS[3], 'name');
+	expect(onopen).not.toHaveBeenCalled();
+	expect(rows[1]).toHaveAttribute('aria-current', 'true');
+	expect(rows.filter((r) => r.getAttribute('aria-selected') === 'true')).toEqual(rows.slice(0, 2));
+	const grid = screen.getByRole('grid');
+	grid.focus();
+	contextMenu.mockClear();
+	await fireEvent.contextMenu(grid);
+	expect(contextMenu).not.toHaveBeenCalled();
+	await fireEvent.keyDown(grid, { key: 'F10', shiftKey: true });
+	expect(contextMenu).toHaveBeenCalledExactlyOnceWith(ROWS[1], undefined);
+	expect(onopen).not.toHaveBeenCalled();
+});

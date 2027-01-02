@@ -60,6 +60,7 @@
 
 	let selected = $state<number[]>([]);
 	const fail = (message: string) => toast.show({ message, tone: 'danger' });
+	let addInput = $state<HTMLInputElement | null>(null);
 	const form = createAddForm(catalog.add, fail);
 	let removing = $state<number | null>(null);
 	let removeOpen = $state(false);
@@ -286,6 +287,7 @@
 							placeholder={t.add}
 							autocomplete="off"
 							error={form.error}
+							bind:ref={addInput}
 							bind:value={form.text}
 						/>
 					</form>
@@ -312,6 +314,16 @@
 				<EmptyState title={catalog.query.trim() ? t.nothingFound : t.empty} />
 			{:else}
 				<CatalogRows
+					{kind}
+					onduplicate={form.adding || form.text
+						? undefined
+						: (row) => {
+								if (form.adding || form.text) return;
+
+								form.text = row.label;
+								addInput?.focus();
+								addInput?.select();
+							}}
 					{rows}
 					{countLabel}
 					nameTitle={ru.catalogRows.value}

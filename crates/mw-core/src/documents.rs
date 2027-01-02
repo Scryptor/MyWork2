@@ -1000,12 +1000,7 @@ impl Core {
                     "При выкупе устройства сервисом акт выдачи клиенту недоступен",
                 )]));
             }
-            let status_url = match &row.status_token {
-                Some(key) if !settings.status_url.is_empty() && row.deleted_at.is_none() => {
-                    format!("{}/status?key={key}", settings.status_url)
-                }
-                _ => String::new(),
-            };
+            let status_url = crate::orders::status_url(&row, &settings.status_url);
             let client = clients.get(&row.client_id).ok_or(CoreError::NotFound {
                 entity: "клиент",
                 id: row.client_id,

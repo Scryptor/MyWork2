@@ -1,0 +1,141 @@
+// @vitest-environment node
+import { beforeEach, expect, it, vi } from 'vitest';
+import type { Order } from '$api/Order';
+import type { OrderListItem } from '$api/OrderListItem';
+import { getOrder, orderComments } from '#lib/api/orders.js';
+import { makeOrders } from '#lib/demo/fake.js';
+import { fields } from './catalog.js';
+import { forCustomer, renderTemplate } from './templates.js';
+import { orderFields, type FieldOptions } from './order-fields.js';
+
+vi.mock('#lib/api/orders.js', () => ({ getOrder: vi.fn(), orderComments: vi.fn() }));
+beforeEach(() => vi.resetAllMocks());
+const base = makeOrders(1)[0]!;
+const row: OrderListItem = {
+	...base,
+	id: 133,
+	received_at: '2026-11-27T15:40:00',
+	issued_at: null,
+	device_type: 'Ноутбук',
+	brand: 'Маяк',
+	model: 'Сова',
+	malfunction: 'Тріск під час заряджання\nПеревірити {заказ.пароль}',
+	final_price: 74000,
+	discount: 1000,
+	urgency_fee: 2000,
+	paid: 1800,
+	settlement: null,
+	estimate_from: 42000,
+	estimate_to: 55000,
+	details: {
+		...base.details,
+		internal_comment: 'служебная запись',
+		device_condition: 'Нет заглушки',
+		work_done: 'Заменён разъём'
+	}
+};
+const options: FieldOptions = {
+	permissions: ['reports_view', 'clients_view', 'stock_view'],
+	pointName: () => 'Роща',
+	status: 'Диагностика',
+	firm: {
+		firm_name: 'Лад',
+		firm_details: 'У пруда',
+		firm_phone: '',
+		firm_legal_details: '',
+		status_url: 'https://example.test/'
+	}
+};
+const client = (r: OrderListItem) =>
+	renderTemplate(forCustomer.template, orderFields(r, options).fields);
+it('сообщение содержит принятую дату, состояние, оригинальный текст и итог с доплатой и скидкой', () => {
+	expect(client(row)).toBe(
+		[
+			'Заказ № 133',
+			'Ноутбук',
+			'Дата приёма — 27.11.2026',
+			'Примечания приёмки — Нет заглушки',
+			'Маяк Сова',
+			'Неисправность со слов клиента — «Тріск під час заряджання\nПеревірити {заказ.пароль}»',
+			'Заменён разъём',
+			'Стоимость — 750 ₽'
+		].join('\n')
+	);
+	expect(getOrder).not.toHaveBeenCalled();
+	expect(orderComments).not.toHaveBeenCalled();
+});
+it('показывает ноль, затем диапазон оценки, не придумывает цену и не выводит пустые подписи', () => {
+	expect(client({ ...row, final_price: 0, urgency_fee: 0 })).toContain('Стоимость — 0 ₽');
+	expect(client({ ...row, final_price: null })).toContain('Предварительная оценка — 420–550 ₽');
+	const text = client({
+		...row,
+		brand: '',
+		malfunction: '',
+		final_price: null,
+		estimate_from: null,
+		estimate_to: null,
+		details: { ...row.details, device_condition: '', work_done: '' }
+	});
+	expect(text).toBe('Заказ № 133\nНоутбук\nДата приёма — 27.11.2026\nСова');
+});
+it('выбранные пароль, ключ и лента подгружаются один раз и в правильном порядке', async () => {
+	const signal = new AbortController().signal;
+	const source = orderFields(row, options);
+	vi.mocked(getOrder).mockResolvedValue({
+		...row,
+		device_password: 'тест',
+		device_pattern: '1258'
+	} as unknown as Order);
+	const comment = (id: number, body: string) => ({
+		id,
+		body,
+		created_at: '2026-11-27T15:40:00',
+		author_name: 'Мастер'
+	});
+	vi.mocked(orderComments)
+		.mockResolvedValueOnce({ items: [comment(8, 'проверен')], total: 2 })
+		.mockResolvedValueOnce({ items: [comment(2, 'принят')], total: 2 });
+	const result = await source.loadFields(
+		['заказ.пароль', 'заказ.графический_ключ', 'заказ.комментарии', 'заказ.последний_комментарий'],
+		signal
+	);
+	expect(result).toMatchObject({
+		'заказ.пароль': 'тест',
+		'заказ.графический_ключ': '1258',
+		'заказ.последний_комментарий': 'проверен'
+	});
+	expect(result['заказ.комментарии']).toMatch(/принят[\s\S]+проверен/);
+	expect(getOrder).toHaveBeenCalledExactlyOnceWith(133, signal);
+	expect(orderComments).toHaveBeenNthCalledWith(2, 133, expect.any(Number), 8, signal);
+});
+it('держит каталог согласованным с данными, скрывает закрытые поля и отключённые ссылки', () => {
+	const source = orderFields(row, options);
+	expect([...Object.keys(source.fields), ...source.lazy].sort()).toEqual(
+		Object.keys(fields.orders).sort()
+	);
+	const limited = orderFields(row, {
+		...options,
+		permissions: [],
+		firm: { ...options.firm, status_url: '' }
+	});
+	const names = [...Object.keys(limited.fields), ...limited.lazy];
+	for (const hidden of [
+		'заказ.прибыль',
+		'заказ.начислено_мастеру',
+		'заказ.место',
+		'клиент.адрес',
+		'клиент.заметка',
+		'заказ.ссылка_статуса'
+	])
+		expect(names).not.toContain(hidden);
+});
+it('отклоняет ответ по уже изменённому заказу', async () => {
+	vi.mocked(getOrder).mockResolvedValue({
+		...row,
+		version: row.version + 1,
+		device_password: 'другой'
+	} as unknown as Order);
+	await expect(
+		orderFields(row, options).loadFields(['заказ.пароль'], new AbortController().signal)
+	).rejects.toThrow();
+});

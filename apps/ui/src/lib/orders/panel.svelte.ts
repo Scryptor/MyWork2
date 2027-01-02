@@ -1,7 +1,14 @@
 import { pushRecent } from '#lib/app/recent.js';
 import { onSessionReset } from '#lib/app/session-reset.js';
+import type { DocumentKind } from '$api/DocumentKind';
+
+export type PanelAction =
+	| { kind: 'issue' | 'comment' | 'prepay' | 'pay' | 'parts' | 'resume' | 'warranty' | 'delete' }
+	| { kind: 'status'; statusId: number; version?: number }
+	| { kind: 'print' | 'pdf' | 'preview'; document: DocumentKind };
 
 export interface PanelOptions {
+	action?: PanelAction;
 	/** Сразу открыть обращение по гарантии для выбранного заказа. */
 	warranty?: boolean;
 	/** The numbers of the list the order was opened from, as they are now: ‹ › and ↑↓ go along them. */
@@ -19,6 +26,7 @@ export type LeaveGuard = () => Promise<boolean>;
  * change happens at once; with one, leaving an order waits for it.
  */
 class OrderPanel {
+	action = $state.raw<PanelAction | null>(null);
 	id = $state<number | null>(null);
 	expanded = $state(false);
 	warrantyFor = $state<number | null>(null);
@@ -69,6 +77,7 @@ class OrderPanel {
 		return this.#leave(id, () => {
 			this.id = id;
 			this.warrantyFor = opts.warranty ? id : null;
+			this.action = opts.action ?? null;
 			this.back = opts.back ?? null;
 			this.#neighbors = opts.neighbors;
 			pushRecent(id);
@@ -80,6 +89,7 @@ class OrderPanel {
 	}
 
 	#shut(): void {
+		this.action = null;
 		this.id = null;
 		this.expanded = false;
 		this.warrantyFor = null;
@@ -119,6 +129,7 @@ class OrderPanel {
 			if (id === this.#card) return this.#shut();
 			this.id = id;
 			this.warrantyFor = null;
+			this.action = null;
 			pushRecent(id);
 		});
 	}

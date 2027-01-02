@@ -210,7 +210,7 @@
 	{#each page?.blockers ?? [] as warning, i (i)}<Callout tone="danger">{warning}</Callout>{/each}
 	{#each page?.warnings ?? [] as warning, i (i)}<Callout tone="warning">{warning}</Callout>{/each}
 	{#if allowPrint}
-		<div class="order">
+		<div class="order" data-label-print tabindex="-1">
 			{#if source.kind !== 'cells'}<div class="qty">
 					<QuantityInput
 						label="Копий"

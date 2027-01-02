@@ -13,6 +13,59 @@ use sea_orm::EntityTrait;
 use serde_json::json;
 use tower::ServiceExt;
 
+#[tokio::test]
+async fn context_menu_status_link_requires_only_order_access_and_stays_out_of_the_list() {
+    let logs = capture_logs();
+    for api in apis(Listen::Loopback).await {
+        let created = api
+            .send(
+                Method::POST,
+                "/api/v1/orders",
+                None,
+                Some(new_order("Тест", "", "Марка", "Модель")),
+            )
+            .await;
+        assert_eq!(created.status, 201);
+        let id = created.body["id"].as_i64().unwrap();
+        let path = format!("/api/v1/orders/{id}/status-link");
+        let off = api.get(&path, None).await;
+        assert_eq!(off.status, 200, "{}", api.label);
+        assert_eq!(off.body, json!({"url": ""}));
+        let missing = api.get("/api/v1/orders/999999/status-link", None).await;
+        assert_eq!(missing.status, 404);
+        assert_eq!(missing.body["code"], "not_found");
+        let admin = Actor::unrestricted("Тест");
+        api.core
+            .update_settings(
+                &admin,
+                mw_core::SettingsPatch {
+                    status_url: Some("https://shop.example/".into()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        let key = order::Entity::find_by_id(id)
+            .one(api.core.db())
+            .await
+            .unwrap()
+            .unwrap()
+            .status_token
+            .unwrap();
+        let expected = json!({"url": format!("https://shop.example/status?key={key}")});
+        assert_eq!(api.get(&path, None).await.body, expected);
+        let reader = api.token_with("reader", &[]).await;
+        assert_eq!(api.get(&path, None).await.status, 401);
+        assert_eq!(api.get(&path, Some(&reader)).await.body, expected);
+        let list = api.get("/api/v1/orders", Some(&reader)).await;
+        assert_eq!(list.body["items"][0]["id"], id);
+        assert!(!list.body.to_string().contains(&key));
+        api.core.delete_order(&admin, id, 1).await.unwrap();
+        assert_eq!(api.get(&path, Some(&reader)).await.body, json!({"url": ""}));
+        assert!(!logs.text().contains(&key));
+    }
+}
+
 async fn page(api: &TestApi, path: &str) -> (u16, HeaderMap, String) {
     let resp = api
         .router

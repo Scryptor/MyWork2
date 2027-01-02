@@ -1,5 +1,12 @@
 <script lang="ts">
 	import type { DebtReport } from '$api/DebtReport';
+	import { goto } from '$app/navigation';
+	import { resolve } from '$app/paths';
+	import { app } from '#lib/app/context.svelte.js';
+	import { clientHref } from '#lib/clients/view.js';
+	import { rowMenu } from '#lib/context-menu/runtime.svelte.js';
+	import { lineText, reportMenu } from '#lib/context-menu/reports.js';
+	import { debtMenu } from '#lib/context-menu/sections.js';
 	import { formatDate } from '#lib/format/date.js';
 	import { formatMoney } from '#lib/format/money.js';
 	import { ru } from '#lib/i18n/ru.js';
@@ -16,14 +23,54 @@
 		report: DebtReport;
 		clientId: number | undefined;
 		onclient: (id: number) => void;
-		onorder: (id: number, ids: number[]) => void;
+		onorder: (id: number, ids: number[], payment?: boolean) => void;
 	} = $props();
 
 	const t = ru.reports;
+	function clientAction(id: number) {
+		return app.can('clients_view') || app.can('orders_create')
+			? () => goto(resolve(clientHref(id)))
+			: undefined;
+	}
 	const review = $derived(report.review ?? []);
 	const selected = $derived(
 		report.clients.find((c) => c.client_id === clientId) ?? report.clients[0]
 	);
+	function menu(target: Element, id: number, checking: boolean) {
+		const anchor = target.closest('tr');
+		const rows = () => (checking ? review : (selected?.orders ?? []));
+		const debtor = () => (checking ? review.find((row) => row.id === id) : selected);
+		const balance = () => rows().find((row) => row.id === id)?.remaining;
+		const ids = () => rows().map((row) => row.id);
+		const customer = debtor();
+		const remaining = balance();
+		if (!anchor || !customer || remaining === undefined) return null;
+		const { client_id, client_name } = customer;
+		const line = lineText(anchor);
+		const client = clientAction(client_id);
+		const canPay = app.can('cash');
+		return debtMenu(
+			{ id, client_id, client_name, remaining, review: checking },
+			{
+				line,
+				client,
+				open: () => onorder(id, ids()),
+				pay: canPay ? () => onorder(id, ids(), true) : undefined,
+				valid() {
+					const current = debtor();
+					return (
+						anchor.isConnected &&
+						current?.client_id === client_id &&
+						current.client_name === client_name &&
+						balance() === remaining &&
+						lineText(anchor) === line &&
+						(!client || !!clientAction(client_id)) &&
+						(!canPay || app.can('cash'))
+					);
+				}
+			}
+		);
+	}
 </script>
 
 <h2>{t.debtsTitle}</h2>
@@ -40,7 +87,14 @@
 					</thead>
 					<tbody>
 						{#each report.clients as c (c.client_id)}
-							<tr class:chosen={c.client_id === client.client_id}>
+							<tr
+								class:chosen={c.client_id === client.client_id}
+								use:rowMenu={(target) =>
+									reportMenu(target, {
+										client: { run: clientAction(c.client_id) },
+										details: { run: () => onclient(c.client_id) }
+									})}
+							>
 								<th scope="row">
 									<button
 										type="button"
@@ -73,7 +127,7 @@
 					</thead>
 					<tbody>
 						{#each client.orders as order (order.id)}
-							<tr>
+							<tr use:rowMenu={(target) => menu(target, order.id, false)}>
 								<th scope="row">
 									<Button
 										size="sm"
@@ -117,7 +171,7 @@
 					</thead>
 					<tbody>
 						{#each review as row (row.id)}
-							<tr>
+							<tr use:rowMenu={(target) => menu(target, row.id, true)}>
 								<th scope="row"
 									><Button
 										size="sm"

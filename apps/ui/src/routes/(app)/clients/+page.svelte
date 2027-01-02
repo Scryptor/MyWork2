@@ -11,6 +11,8 @@
 	import { app } from '#lib/app/context.svelte.js';
 	import { serverClock } from '#lib/api/server-clock.svelte.js';
 	import ClientPanel from '#lib/clients/ClientPanel.svelte';
+	import { clientMenu } from '#lib/context-menu/client-actions.js';
+	import { orderPanel } from '#lib/orders/panel.svelte.js';
 	import MergeDialog from '#lib/clients/MergeDialog.svelte';
 	import ExportClientsMenu from '#lib/export/ExportClientsMenu.svelte';
 	import { clientColumns, phonesText } from '#lib/clients/columns.js';
@@ -142,6 +144,17 @@
 	});
 
 	const clientId = (c: ClientListItem) => c.id;
+	function contextMenu(c: ClientListItem) {
+		const context = clientMenu(c, {
+			open: () => openClient(c.id),
+			devices: () => goto(resolve(`clients?${clientsSearch(view, c.id)}&devices=1`)),
+			last: (id) => orderPanel.open(id, { back: orderBack(c.id) }),
+			similar: () => goto(resolve(`clients?${clientsSearch(view, c.id)}&similar=1`))
+		});
+		return display.phone
+			? { ...context, valid: () => list.rows.includes(c) && context.valid?.() !== false }
+			: context;
+	}
 	const COLUMNS = $derived(
 		clientColumns({
 			cells: {
@@ -256,6 +269,7 @@
 			{#snippet item(c)}
 				<ListCard
 					number={displayName(c.full_name) || ru.client.noName}
+					contextMenu={() => contextMenu(c)}
 					title={phonesText(c.phones) || '—'}
 					subtitle={c.orders_count > 0 ? countLabel(c.orders_count, ru.orders.forms) : t.noOrders}
 					meta={c.last_order_at
@@ -282,6 +296,7 @@
 				bind:selected
 				bind:activeId
 				onopen={(c) => void openClient(c.id)}
+				{contextMenu}
 				loading={list.loading}
 				onendreached={() => list.loadMore()}
 				loadError={list.error?.message}
@@ -304,6 +319,8 @@
 <ClientPanel
 	bind:this={panel}
 	clientId={openId}
+	showDevices={page.url.searchParams.get('devices') === '1'}
+	showSimilar={page.url.searchParams.get('similar') === '1'}
 	{orderBack}
 	onclose={() => {
 		filter.cancel();

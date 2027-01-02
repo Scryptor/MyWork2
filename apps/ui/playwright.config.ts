@@ -77,6 +77,7 @@ const uses = {
 	string[]
 >;
 const admin = [
+	'context-menus',
 	'bulk-print',
 	'diagnostic-network',
 	'layout',

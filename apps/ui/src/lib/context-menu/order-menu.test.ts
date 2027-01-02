@@ -1,0 +1,239 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import type { AppSettings } from '$api/AppSettings';
+import type { Client } from '$api/Client';
+import type { ServerInfo } from '$api/ServerInfo';
+import { getClient } from '#lib/api/clients.js';
+import { app } from '#lib/app/context.svelte.js';
+import { client, clientListItem, item, STATUSES, user } from '#lib/app/fixtures.test-helper.js';
+import { resetSession } from '#lib/app/session-reset.js';
+import { toast } from '#lib/ui/toast/toast.svelte.js';
+import { menuClipboard } from './clipboard.svelte.js';
+import { clientMenu } from './client-actions.js';
+import { orderMenu } from './order-menu.js';
+import { menuRuntime, rowMenu } from './runtime.svelte.js';
+
+vi.mock('#lib/api/clients.js', () => ({ getClient: vi.fn() }));
+vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
+
+const phones = [
+	{ phone: '79000000011', country: 'RU', note: 'основной' },
+	{ phone: '212131', country: 'none', note: 'офис' }
+];
+const order = item(7, { client_id: 43, client_phone: '79000000011', client_phone_country: 'RU' });
+const options = {
+	masters: [],
+	pointName: () => '',
+	neighbors: () => [order.id],
+	refresh: vi.fn(),
+	locked: () => false
+};
+const writeText = vi.fn<(digits: string) => Promise<void>>();
+const grid = document.createElement('div');
+let binding: ReturnType<typeof rowMenu>;
+beforeEach(() => {
+	app.set({
+		server: {} as ServerInfo,
+		me: user({ permissions: [] }),
+		statuses: STATUSES,
+		points: [],
+		settings: {} as AppSettings
+	});
+	writeText.mockReset().mockResolvedValue();
+	vi.stubGlobal('navigator', { clipboard: { writeText } });
+	vi.mocked(getClient).mockReset().mockResolvedValue(client(43, { phones }));
+	document.body.append(grid);
+	binding = rowMenu(grid, () => orderMenu(order, 'phone', options));
+});
+afterEach(() => {
+	binding.destroy();
+	grid.remove();
+	resetSession();
+	vi.unstubAllGlobals();
+});
+
+function choose(group: string, command: string) {
+	grid.dispatchEvent(new MouseEvent('contextmenu', { cancelable: true }));
+	const menu = menuRuntime.current!;
+	const entry = menu.items
+		.find((i) => i.label === group)
+		?.children?.find((i) => i.label === command);
+	expect(entry).toBeDefined();
+	expect(getClient).not.toHaveBeenCalled();
+	return menuRuntime.select(menu, entry!);
+}
+
+it.each(['заказ', 'клиент'])(
+	'не подставляет чужую карточку в шаблон из списка «%s»',
+	async (source) => {
+		vi.mocked(getClient).mockResolvedValueOnce(client(44, { phones, note: 'Другая запись' }));
+		const row =
+			source === 'заказ'
+				? orderMenu(order, 'phone', options)
+				: clientMenu(clientListItem(43), {
+						open: vi.fn(),
+						devices: vi.fn(),
+						last: vi.fn(),
+						similar: vi.fn()
+					});
+		const key = source === 'заказ' ? 'клиент.телефоны' : 'клиент.заметка';
+		const signal = new AbortController().signal;
+		await expect(row.loadFields!([key], signal)).rejects.toThrow('Клиент изменился');
+		expect(getClient).toHaveBeenCalledExactlyOnceWith(43, signal);
+	}
+);
+
+it.each([
+	['Скопировать', 'Скопировать телефон'],
+	['Клиент', 'Позвонить']
+])('меню заказа → %s → %s загружает номера только после выбора команды', async (group, command) => {
+	const assign = vi.fn();
+	vi.stubGlobal('window', { getSelection: () => null, location: { assign } });
+	await choose(group, command);
+	expect(getClient).toHaveBeenCalledExactlyOnceWith(43, expect.any(AbortSignal));
+	expect(writeText).not.toHaveBeenCalled();
+	expect(assign).not.toHaveBeenCalled();
+	const choices = menuRuntime.current!;
+	expect(choices.items.map((item) => item.label)).toEqual([
+		'+7 900 000-00-11 · основной',
+		'212131 · офис'
+	]);
+	await menuRuntime.select(choices, choices.items[1]!);
+	if (command === 'Позвонить') expect(assign).toHaveBeenCalledExactlyOnceWith('tel:212131');
+	else expect(writeText).toHaveBeenCalledExactlyOnceWith('212131');
+	expect(menuRuntime.current).toBeNull();
+});
+
+it('единственный доступный номер копируется из карточки без повторного выбора', async () => {
+	vi.mocked(getClient).mockResolvedValueOnce(client(43, { phones: phones.slice(1) }));
+	await choose('Скопировать', 'Скопировать телефон');
+	expect(writeText).toHaveBeenCalledExactlyOnceWith('212131');
+	expect(menuRuntime.current).toBeNull();
+});
+
+function deferredClipboard() {
+	const write = vi.fn(async (items: { data: Record<string, Promise<Blob>> }[]) => {
+		const blob = await items[0]!.data['text/plain']!;
+		return blob.text();
+	});
+	vi.stubGlobal('navigator', { clipboard: { write, writeText } });
+	vi.stubGlobal(
+		'ClipboardItem',
+		class {
+			readonly data: Record<string, Promise<Blob>>;
+			constructor(data: Record<string, Promise<Blob>>) {
+				this.data = data;
+			}
+		}
+	);
+	return write;
+}
+
+it('вызывает запись для WebKit до ответа с единственным номером', async () => {
+	const pending = Promise.withResolvers<Client>();
+	vi.mocked(getClient).mockReturnValueOnce(pending.promise);
+	const write = deferredClipboard();
+	const selected = choose('Скопировать', 'Скопировать телефон');
+	expect(write).toHaveBeenCalledOnce();
+	pending.resolve(client(43, { phones: phones.slice(1) }));
+	await selected;
+	await expect(write.mock.results[0]!.value).resolves.toBe('212131');
+	expect(writeText).not.toHaveBeenCalled();
+});
+
+it('при нескольких номерах отменяет отложенную запись без замены буфера и сообщения об ошибке', async () => {
+	const write = deferredClipboard();
+	await choose('Скопировать', 'Скопировать телефон');
+	await expect(write.mock.results[0]!.value).rejects.toThrow();
+	expect(writeText).not.toHaveBeenCalled();
+	expect(menuClipboard.preview).toBeNull();
+	expect(toast.items).toHaveLength(0);
+	const choices = menuRuntime.current!;
+	await menuRuntime.select(choices, choices.items[0]!);
+	expect(writeText).toHaveBeenCalledExactlyOnceWith('+79000000011');
+});
+
+it('при отказе запроса не подставляет устаревший основной номер из строки', async () => {
+	vi.mocked(getClient).mockRejectedValueOnce(new Error('Доступ закрыт'));
+	await choose('Скопировать', 'Скопировать телефон');
+	expect(toast.items.at(-1)?.tone).toBe('danger');
+	expect(writeText).not.toHaveBeenCalled();
+	expect(menuClipboard.preview).toBeNull();
+	expect(menuRuntime.current).toBeNull();
+});
+
+it('не копирует телефон для исчезнувшей строки', async () => {
+	const pending = Promise.withResolvers<Client>();
+	vi.mocked(getClient).mockReturnValueOnce(pending.promise);
+	const selected = choose('Скопировать', 'Скопировать телефон');
+	grid.remove();
+	pending.resolve(client(43, { phones: phones.slice(1) }));
+	await selected;
+	expect(writeText).not.toHaveBeenCalled();
+	expect(menuRuntime.current).toBeNull();
+});
+
+it('не копирует телефон и не открывает список по запоздалому ответу после смены сеанса', async () => {
+	const pending = Promise.withResolvers<Client>();
+	vi.mocked(getClient).mockReturnValueOnce(pending.promise);
+	const selected = choose('Скопировать', 'Скопировать телефон');
+	resetSession();
+	pending.resolve(client(43, { phones }));
+	await selected;
+	expect(writeText).not.toHaveBeenCalled();
+	expect(menuRuntime.current).toBeNull();
+});
+
+it('не раскрывает устаревшие номера поверх нового меню', async () => {
+	const assign = vi.fn();
+	vi.stubGlobal('window', { getSelection: () => null, location: { assign } });
+	const pending = Promise.withResolvers<Client>();
+	vi.mocked(getClient).mockReturnValueOnce(pending.promise);
+	const selected = choose('Клиент', 'Позвонить');
+	expect(getClient).toHaveBeenCalledOnce();
+	grid.dispatchEvent(new MouseEvent('contextmenu', { cancelable: true }));
+	const current = menuRuntime.current;
+	expect(current).not.toBeNull();
+	pending.resolve(client(43, { phones }));
+	await selected;
+	expect(menuRuntime.current).toBe(current);
+	expect(assign).not.toHaveBeenCalled();
+});
+
+it.each([
+	'pointerdown',
+	'click',
+	'focus',
+	'Escape',
+	'Tab',
+	'ArrowDown',
+	'Home',
+	'scroll',
+	'resize'
+])('отменяет запрос телефонов при %s и не открывает меню по позднему ответу', async (event) => {
+	const field = document.createElement('input');
+	document.body.append(field);
+	try {
+		const pending = Promise.withResolvers<Client>();
+		vi.mocked(getClient).mockReturnValueOnce(pending.promise);
+		const selected = choose('Скопировать', 'Скопировать телефон');
+		const signal = vi.mocked(getClient).mock.calls[0]![1]!;
+		expect(signal.aborted).toBe(false);
+		if (event === 'focus') field.focus();
+		else if (event === 'scroll') grid.dispatchEvent(new Event('scroll'));
+		else if (event === 'resize') window.dispatchEvent(new Event('resize'));
+		else if (['Escape', 'Tab', 'ArrowDown', 'Home'].includes(event)) {
+			const key = new KeyboardEvent('keydown', { key: event, bubbles: true, cancelable: true });
+			grid.dispatchEvent(key);
+			expect.soft(key.defaultPrevented).toBe(event === 'Escape');
+		} else field.dispatchEvent(new MouseEvent(event, { bubbles: true }));
+		expect.soft(signal.aborted).toBe(true);
+		pending.resolve(client(43, { phones }));
+		await selected;
+		expect(menuRuntime.current).toBeNull();
+		expect(writeText).not.toHaveBeenCalled();
+		expect(toast.items).toHaveLength(0);
+		if (event === 'focus') expect(field).toHaveFocus();
+	} finally {
+		field.remove();
+	}
+});

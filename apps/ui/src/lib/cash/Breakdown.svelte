@@ -1,5 +1,7 @@
 <script lang="ts">
 	import type { CashGroup } from '$api/CashGroup';
+	import { rowMenu } from '#lib/context-menu/runtime.svelte.js';
+	import { lineText } from '#lib/context-menu/reports.js';
 	import { formatMoney } from '#lib/format/money.js';
 	import EmptyState from '#lib/ui/EmptyState.svelte';
 	import { operationColumns, tabs, type Tab } from './view.js';
@@ -25,7 +27,16 @@
 			</thead>
 			<tbody>
 				{#each rows as row (row.key)}
-					<tr>
+					<tr
+						use:rowMenu={(target) => ({
+							section: 'cashSummary',
+							commands: { journal: { run: () => onselect(row.key) } },
+							fields: {
+								'сводка.название': row.label,
+								'сводка.строка': lineText(target.closest('tr')!)
+							}
+						})}
+					>
 						<th scope="row"
 							><button type="button" onclick={() => onselect(row.key)}>{row.label}</button></th
 						>

@@ -33,6 +33,10 @@
 	const count = $derived(record.steps.filter((s) => s.done).length);
 	let pending = $state<{ index: number | null; done: boolean } | null>(null);
 	let error = $state('');
+	let stepsHeading = $state<HTMLHeadingElement>();
+	export function focusSteps(id: number) {
+		if (record.id === id) stepsHeading?.focus();
+	}
 
 	async function mark(index: number | null, done: boolean) {
 		if (pending || !record.can_complete) return;
@@ -86,7 +90,7 @@
 	<div class="execution">
 		{#if record.steps.length}
 			<div class="progress">
-				<h3>Шаги</h3>
+				<h3 tabindex="-1" bind:this={stepsHeading}>Шаги</h3>
 				<span aria-live="polite">{count} из {record.steps.length}</span>
 			</div>
 			<ProgressBar label="Выполнение поручения" value={count} max={record.steps.length} />

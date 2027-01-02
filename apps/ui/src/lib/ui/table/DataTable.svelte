@@ -4,6 +4,8 @@
 	import { createVirtualizer } from '@tanstack/svelte-virtual';
 	import { tick, untrack, type Snippet } from 'svelte';
 	import { SvelteMap } from 'svelte/reactivity';
+	import { rowMenu } from '#lib/context-menu/runtime.svelte.js';
+	import type { RowContext } from '#lib/context-menu/types.js';
 	import { display, prefs } from '#lib/design/prefs.svelte.js';
 	import { ROW_REM } from './sizes.js';
 	import { ru } from '#lib/i18n/ru.js';
@@ -39,6 +41,7 @@
 		selected = $bindable(new Set<RowId>()),
 		activeId = $bindable(null),
 		onopen,
+		contextMenu,
 		loading = false,
 		loadError,
 		onretry,
@@ -72,6 +75,7 @@
 		/** The row under the keyboard cursor, the one open in a panel (`aria-current`, not a selection). */
 		activeId?: RowId | null;
 		onopen?: (r: Row) => void;
+		contextMenu?: (row: Row, column?: string) => RowContext | null;
 		loading?: boolean;
 		loadError?: string;
 		onretry?: () => void;
@@ -469,6 +473,49 @@
 		delete widths[c.id];
 		commit({ ...colPrefs, widths });
 	}
+
+	let columnMenu: ReturnType<typeof ColumnsMenu>;
+	function tableMenu(target: Element, keyboard: boolean): RowContext | null {
+		const cell = target.closest<HTMLElement>('[data-menu-column]');
+		const column = cell?.dataset.menuColumn;
+		if (cell?.getAttribute('role') === 'columnheader' && column) {
+			const c = byId.get(column);
+			if (!c) return null;
+			const sortable = c.sortable && !!onsortchange;
+			return {
+				section: 'headers',
+				anchor: cell,
+				fields: { 'колонка.название': c.header },
+				commands: {
+					ascending: sortable && {
+						checked: sortOf(c) === 'ascending',
+						run: () => onsortchange?.({ columnId: c.id, descending: false })
+					},
+					descending: sortable && {
+						checked: sortOf(c) === 'descending',
+						run: () => onsortchange?.({ columnId: c.id, descending: true })
+					},
+					hide: visible.length > 1 && {
+						run: () => commit({ ...colPrefs, hidden: [...colPrefs.hidden, c.id] })
+					},
+					resetWidth: colPrefs.widths[c.id] !== undefined && { run: () => resetWidth(c) },
+					columns: { run: () => columnMenu.show() }
+				}
+			};
+		}
+		if (!contextMenu) return null;
+		const cursor = keyboard && target === scroller;
+		const index = cursor ? activeIndex : rowIndexOf(target);
+		const row = rows[index];
+		if (row === undefined) return null;
+		const anchor = cursor
+			? scroller?.querySelector<HTMLElement>('[aria-current=true]')
+			: target.closest<HTMLElement>('[data-index]');
+		if (!anchor) return null;
+		const context = contextMenu(row, column);
+		if (!context) return null;
+		return { ...context, anchor, valid: () => rows[index] === row && context.valid?.() !== false };
+	}
 </script>
 
 <!-- max-height: a parent without a height of its own would let the table grow with all its rows; then the
@@ -476,6 +523,7 @@
 <div class="mw-table" style:--cols={template} style:--table-min={minWidth} style:max-height="100vh">
 	<div
 		bind:this={scroller}
+		use:rowMenu={tableMenu}
 		class="scroller"
 		role="grid"
 		tabindex="0"
@@ -503,7 +551,12 @@
 				{/if}
 				{#each visible as c (c.id)}
 					{@const order = sortOf(c)}
-					<div class="cell hcell {c.align ?? 'start'}" role="columnheader" aria-sort={order}>
+					<div
+						class="cell hcell {c.align ?? 'start'}"
+						role="columnheader"
+						aria-sort={order}
+						data-menu-column={c.id}
+					>
 						{#if c.sortable}
 							<button type="button" class="sort" onclick={() => toggleSort(c)}>
 								<span class="text" title={c.header}>{c.header}</span>
@@ -528,7 +581,7 @@
 					</div>
 				{/each}
 				<div class="cell tail" role="columnheader">
-					<ColumnsMenu {columns} bind:prefs={() => colPrefs, commit} />
+					<ColumnsMenu bind:this={columnMenu} {columns} bind:prefs={() => colPrefs, commit} />
 				</div>
 			</div>
 		</div>
@@ -579,7 +632,7 @@
 								</div>
 							{/if}
 							{#each visible as c (c.id)}
-								<div class="cell {c.align ?? 'start'}" role="gridcell">
+								<div class="cell {c.align ?? 'start'}" role="gridcell" data-menu-column={c.id}>
 									<span class="text">{@render c.cell(row, c.id)}</span>
 								</div>
 							{/each}

@@ -1,6 +1,8 @@
 <!-- The transfers of orders between the points: the routes with their counts, then the list of the latest
      transfers. A number of an order opens its panel (the same button as in the report of an import). -->
 <script lang="ts">
+	import { rowMenu } from '#lib/context-menu/runtime.svelte.js';
+	import { reportMenu } from '#lib/context-menu/reports.js';
 	import type { MovesReport } from '$api/MovesReport';
 	import { formatFull } from '#lib/format/date.js';
 	import { ru } from '#lib/i18n/ru.js';
@@ -35,7 +37,7 @@
 				</thead>
 				<tbody>
 					{#each report.routes as route (`${route.from}>${route.to}`)}
-						<tr>
+						<tr tabindex="0" use:rowMenu={(target) => reportMenu(target)}>
 							<th scope="row" class="text">{t.movesRouteName(route.from_name, route.to_name)}</th>
 							<td class="num">{route.count}</td>
 						</tr>
@@ -57,7 +59,10 @@
 				</thead>
 				<tbody>
 					{#each report.items as item, i (i)}
-						<tr>
+						<tr
+							use:rowMenu={(target) =>
+								reportMenu(target, { order: { run: () => onorder(item.order_id, ids) } })}
+						>
 							<td class="text num">{formatFull(item.at)}</td>
 							<td class="text">
 								<Button size="sm" class="num" onclick={() => onorder(item.order_id, ids)}

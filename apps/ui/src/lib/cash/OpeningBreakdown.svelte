@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { rowMenu } from '#lib/context-menu/runtime.svelte.js';
+	import { cashMenu } from '#lib/context-menu/sections.js';
 	import { untrack } from 'svelte';
 	import ReceiptText from '@lucide/svelte/icons/receipt-text';
 	import X from '@lucide/svelte/icons/x';
@@ -96,7 +98,12 @@
 					</thead>
 					<tbody>
 						{#each list.rows as row (row.id)}
-							<tr>
+							<tr
+								use:rowMenu={() =>
+									cashMenu(row, null, {
+										onorder: (id) => onorder(id, () => list.rows)
+									})}
+							>
 								<td class="num">{formatDate(row.day)}</td>
 								<td
 									>{operationLabel(row)}{#if row.category}<small>{row.category}</small>{/if}</td

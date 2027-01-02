@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { rowMenu } from '#lib/context-menu/runtime.svelte.js';
+	import { reportMenu } from '#lib/context-menu/reports.js';
 	import ArrowDown from '@lucide/svelte/icons/arrow-down';
 	import ArrowDownLeft from '@lucide/svelte/icons/arrow-down-left';
 	import ArrowUp from '@lucide/svelte/icons/arrow-up';
@@ -213,7 +215,11 @@
 						{#each rows as row (handoffPersonKey(row.person))}
 							{@const id = handoffPersonKey(row.person)}
 							{@const label = labels.get(id)}
-							<tr class:chosen={id === person}>
+							<tr
+								class:chosen={id === person}
+								use:rowMenu={(target) =>
+									reportMenu(target, { details: { run: () => selectPerson(id) } })}
+							>
 								<th scope="row">
 									<button
 										type="button"
@@ -272,7 +278,10 @@
 				{:else}
 					<ul aria-label={t.actions} aria-busy={details.loading}>
 						{#each details.rows as row (row.id)}
-							<li>
+							<li
+								use:rowMenu={(target) =>
+									reportMenu(target, { order: { run: () => openOrder(row) } })}
+							>
 								<button
 									type="button"
 									class="operation"
@@ -287,12 +296,12 @@
 											/>{:else}<ArrowDownLeft size={16} aria-hidden="true" />{/if}
 									</span>
 									<span class="device">
-										<strong>{row.device}</strong>
-										<span
-											><span class="kind">{t[row.kind]}</span> · {t.orderNumber(row.order_id)} · {formatFull(
-												row.at
-											)}</span
-										>
+										<strong data-menu-column="device">{row.device}</strong>
+										<span>
+											<span class="kind" data-menu-column="kind">{t[row.kind]}</span> ·
+											<span data-menu-column="order">{t.orderNumber(row.order_id)}</span> ·
+											<span data-menu-column="at">{formatFull(row.at)}</span>
+										</span>
 									</span>
 									<ChevronRight size={16} aria-hidden="true" />
 								</button>

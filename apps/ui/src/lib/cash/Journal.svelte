@@ -1,5 +1,7 @@
 <script lang="ts">
 	import type { CashLine } from '$api/CashLine';
+	import { rowMenu } from '#lib/context-menu/runtime.svelte.js';
+	import { cashMenu, cashOperation } from '#lib/context-menu/sections.js';
 	import type { Action } from './OperationDialog.svelte';
 	import ReceiptText from '@lucide/svelte/icons/receipt-text';
 	import Undo2 from '@lucide/svelte/icons/undo-2';
@@ -20,6 +22,7 @@
 		loading,
 		onmore,
 		onorder,
+		onemployee,
 		onaction
 	}: {
 		rows: readonly CashLine[];
@@ -30,20 +33,42 @@
 		loading: boolean;
 		onmore?: () => void;
 		onorder: (id: number) => void;
+		onemployee?: (employee: string) => void;
 		onaction: (a: Action) => void;
 	} = $props();
 	const signed = (n: number) => (n > 0 ? '+' : '') + formatMoney(n);
 	const isShift = (row: CashLine) => row.kind === 'shift_open' || row.kind === 'shift_close';
+	function menu(row: CashLine) {
+		const point = scope;
+		const operation = cashOperation(row, access);
+		const snapshot = { ...row };
+		return {
+			...cashMenu(row, access, { onorder, onaction, onemployee, scope }),
+			valid() {
+				const current = rows.find((item) => item.id === snapshot.id);
+				return (
+					!!current &&
+					scope === point &&
+					access.view &&
+					cashOperation(current, access) === operation &&
+					(Object.keys(snapshot) as (keyof CashLine)[]).every(
+						(key) => current[key] === snapshot[key]
+					)
+				);
+			}
+		};
+	}
 </script>
 
 {#snippet actions(row: CashLine)}
-	{#if row.refundable > 0 && access.refund}
+	{@const operation = cashOperation(row, access)}
+	{#if operation === 'refund'}
 		<IconButton
 			icon={HandCoins}
 			label="Вернуть деньги"
 			onclick={() => onaction({ kind: 'refund', point: row.point_id, source: row })}
 		/>
-	{:else if row.can_reverse && (row.kind === 'refund' ? access.refund : access.manage)}
+	{:else if operation === 'reverse'}
 		<IconButton
 			icon={Undo2}
 			label={row.kind === 'refund' ? 'Отменить возврат' : 'Отменить операцию'}
@@ -120,7 +145,7 @@
 {:else if display.narrow}
 	<ul class="compact" aria-label="Операции кассы">
 		{#each rows as row (row.id)}
-			<li>
+			<li use:rowMenu={() => menu(row)}>
 				<div class="compact-top">
 					<div>{@render when(row)}</div>
 					<div class="amount">{@render amount(row)}</div>
@@ -146,7 +171,7 @@
 			</thead>
 			<tbody>
 				{#each rows as row (row.id)}
-					<tr>
+					<tr use:rowMenu={() => menu(row)}>
 						<td>{@render when(row)}</td>
 						<td>{@render description(row)}</td>
 						<td>{@render reference(row)}</td>

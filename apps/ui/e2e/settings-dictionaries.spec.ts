@@ -51,6 +51,16 @@ test('«Привести написание в заказах» makes the orders
 	const after = await fetchOrder(request, kept.id);
 	expect(after.brand).toBe(`Delta-${id}`);
 	expect(after.version).toBe(kept.version);
+	await row.getByRole('button', { name: `Delta-${id}`, exact: true }).click({ button: 'right' });
+	await page.getByRole('menuitem', { name: 'Создать копию…' }).click();
+	const draft = page.getByRole('textbox', { name: 'Добавить значение' });
+	await expect(draft).toBeFocused();
+	await expect(draft).toHaveValue(`Delta-${id}`);
+	await row.getByRole('button', { name: `Delta-${id}`, exact: true }).click({ button: 'right' });
+	await page.getByRole('menuitem', { name: 'Показать заказы' }).click();
+	await expect(page.getByRole('gridcell', { name: String(kept.id), exact: true })).toBeVisible();
+	expect(new URL(page.url()).searchParams.get('brand')).toBe(`Delta-${id}`);
+	await openBrands(page);
 	// A value that no order uses has nothing to align.
 	await addDictionaryItem(request, 'brand', `Epsilon-${id}`);
 	await page.reload();

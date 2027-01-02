@@ -380,8 +380,9 @@
 						report={outstanding}
 						clientId={view.clientId}
 						onclient={(clientId) => navigate((v) => ({ ...v, clientId }), true)}
-						onorder={(id, ids) =>
+						onorder={(id, ids, payment) =>
 							void orderPanel.open(id, {
+								action: payment ? { kind: 'pay' } : undefined,
 								neighbors: () => ids,
 								back: { label: t.backToDebts, href: resolve(`reports?${reportViewToSearch(view)}`) }
 							})}

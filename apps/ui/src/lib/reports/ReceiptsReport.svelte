@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { rowMenu } from '#lib/context-menu/runtime.svelte.js';
+	import { reportMenu } from '#lib/context-menu/reports.js';
 	import type { ReceiptsReport } from '$api/ReceiptsReport';
 	import type { ReceiptTotals } from '$api/ReceiptTotals';
 	import { formatDate } from '#lib/format/date.js';
@@ -37,13 +39,17 @@
 				</thead>
 				<tbody>
 					{#each report.days as row (row.day)}
-						<tr>
+						<tr tabindex="0" use:rowMenu={(target) => reportMenu(target)}>
 							<th scope="row">{formatDate(row.day)}</th>
 							{@render sums(row.totals)}
 						</tr>
 					{/each}
 				</tbody>
-				<tfoot><tr><th scope="row">{t.receiptsTotal}</th>{@render sums(report.totals)}</tr></tfoot>
+				<tfoot>
+					<tr tabindex="0" use:rowMenu={(target) => reportMenu(target)}>
+						<th scope="row">{t.receiptsTotal}</th>{@render sums(report.totals)}
+					</tr>
+				</tfoot>
 			</table>
 		</div>
 	</Card>

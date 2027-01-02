@@ -90,11 +90,11 @@ const routes = {
   stock:
     'labels stock-* stock order-parts order-panel order-card order-delete settings-dictionaries navigation help-everywhere mobile-scan network-intake reports import',
   clients:
-    'clients clients-merge devices exports mobile-workshop help-everywhere layout settings-roles intake print phone-countries order-columns sidebar reports',
+    'context-menus clients clients-merge devices exports mobile-workshop help-everywhere layout settings-roles intake print phone-countries order-columns sidebar reports',
   'orders/[id]':
     'labels checklist-dialogs checklist-map checklists device-conflicts devices diagnostics help-everywhere imei import intake layout login mobile-photos mobile-workshop network-intake order-* orders partner-order print settings-documents settings-statuses settings settings-roles stock-compatibility typical-work warranty-* clients',
   orders:
-    'labels orders order-* ordering issue-required bulk bulk-print reports clients clients-merge devices device-conflicts intake imei partner-order print typical-work warranty-* diagnostics checklists checklist-* settings-* mobile-* network-* exports fields navigation layout help-* login sidebar stock* assignments smoke app cash',
+    'context-menus labels orders order-* ordering issue-required bulk bulk-print reports clients clients-merge devices device-conflicts intake imei partner-order print typical-work warranty-* diagnostics checklists checklist-* settings-* mobile-* network-* exports fields navigation layout help-* login sidebar stock* assignments smoke app cash',
   settings:
     'settings settings-* login updates layout layout-settings help-* network-* diagnostic-network backups phone-countries mobile-* master-rates checklist* import template-editor print',
   'settings/general':
@@ -103,6 +103,7 @@ const routes = {
   'settings/orders':
     'help-everywhere help-hints issue-required layout layout-settings partner-order settings-readonly settings sidebar',
   'settings/points': 'help-everywhere layout-settings settings-readonly settings-statuses settings',
+  'settings/context-menus': 'context-menus settings settings-readonly layout-settings',
   'settings/shortcuts': 'settings',
   'settings/import/[id]': 'import settings help-everywhere layout-settings',
   'settings/import/latest': 'import settings help-everywhere layout-settings',
@@ -141,16 +142,18 @@ export function flows(repo, rule) {
 // Эти компоненты подключены в общую оболочку, но открываются только по действию.
 // Ограничение касается Playwright. Для Vitest учитываем всех потребителей.
 const dialogs = {
+  'src/lib/ui/ContextMenu.svelte':
+    `${routes.design} assignments cash context-menus labels reports settings-dictionaries sidebar stock stock-map`,
   'src/lib/labels/ThermalDialog.svelte': 'labels print bulk-print stock-map',
   'src/lib/intake/IntakeSheet.svelte':
     'labels checklist-dialogs checklist-map checklists clients device-conflicts devices help-everywhere help-hints imei intake layout mobile-photos mobile-workshop network-intake order-card order-dates order-handoffs order-master orders partner-order phone-countries print settings-dictionaries settings-readonly settings-roles settings stock-compatibility stock theme warranty-complaint',
   'src/lib/app/AppTopBar.svelte':
     'app diagnostics bulk-print login mobile-login mobile-scan mobile-workshop intake settings-roles settings layout layout-settings layout-editor theme scale sidebar navigation',
   'src/lib/orders/OrderPanel.svelte':
-    'labels app cash clients diagnostics help-everywhere import intake issue-required layout mobile-scan mobile-workshop order-* orders partner-order print reports settings stock-compatibility template-input typical-work warranty-complaint',
-  'src/lib/stock/StockPickDialog.svelte': 'order-parts stock-compatibility',
+    'context-menus labels app cash clients diagnostics help-everywhere import intake issue-required layout mobile-scan mobile-workshop order-* orders partner-order print reports settings stock-compatibility template-input typical-work warranty-complaint',
+  'src/lib/stock/StockPickDialog.svelte': 'context-menus order-parts stock-compatibility',
   'src/lib/orders/OrderComments.svelte':
-    'mobile-workshop login network-intake order-comments order-panel order-card layout'
+    'context-menus mobile-workshop login network-intake order-comments order-panel order-card layout'
 };
 
 export function browserPages(repo, path) {

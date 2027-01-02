@@ -96,6 +96,15 @@ export function parseShortcuts(raw: string | null): Shortcuts {
 let value = $state.raw<Shortcuts>(parseShortcuts(readStorage(SHORTCUTS_KEY)));
 
 export const workspaceKeys = {
+	/** Меню строки не должно перехватывать текст сканера или клавиши рабочего места. */
+	acceptsMenuShortcut(spec: string, checkCurrent = true): boolean {
+		return (
+			/^(?:Mod\+(?:Alt\+)?|Alt\+)(?:Shift\+)?[A-Z0-9]$/.test(spec) &&
+			!reserved.has(spec) &&
+			spec !== 'Mod+Z' &&
+			(!checkCurrent || !Object.values(value).includes(spec))
+		);
+	},
 	get value(): Shortcuts {
 		return value;
 	},

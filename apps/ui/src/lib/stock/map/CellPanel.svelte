@@ -17,26 +17,28 @@
 	import SlideOver from '#lib/ui/SlideOver.svelte';
 	import { createStockList, type StockList } from '../list.svelte.js';
 	import PlaceDialog from '../PlaceDialog.svelte';
+	import { sameCell } from '../places.js';
 
+	type CellTarget = { ref: StockCellRef; code: string };
 	let {
 		target,
 		servicePointId,
 		restock = false,
 		category = null,
 		racks,
-		canEdit,
+		canPlace,
 		onclose,
 		onchanged,
 		onopenitem
 	}: {
 		/** The cell open (from the address); none — the panel is closed. */
-		target: { ref: StockCellRef; code: string } | null;
+		target: CellTarget | null;
 		servicePointId?: number;
 		restock?: boolean;
 		/** null — весь склад, 0 — позиции без категории. */
 		category?: number | null;
 		racks: StockRack[];
-		canEdit: boolean;
+		canPlace: (rack: StockRack) => boolean;
 		onclose: () => void;
 		/** Something was laid into the cell: the map counts again. */
 		onchanged: () => void;
@@ -47,7 +49,7 @@
 	const t = ru.stock.map;
 
 	let list = $state.raw<StockList | null>(null);
-	let putting = $state(false);
+	let putting = $state.raw<(CellTarget & { point: number | null }) | null>(null);
 	let showAll = $state(false);
 	const code = $derived(target?.code);
 	const buyouts = $derived(
@@ -111,16 +113,43 @@
 		quantity: number,
 		service_point_id?: number
 	) {
+		if (!putting || !placementValid || !sameCell(ref, putting.ref)) return;
 		await putStock(item.id, { version: item.version, place: ref, quantity, service_point_id });
 		list?.refresh();
 		onchanged();
 	}
 
-	function print() {
-		if (!target) return;
-		const { rack_id, shelf, cell } = target.ref;
-		openPreview('cell_sticker', { rackId: rack_id, shelf, cell, code: target.code });
+	export function printSticker(source: CellTarget | null) {
+		if (!source) return;
+		const { rack_id, shelf, cell } = source.ref;
+		openPreview('cell_sticker', { rackId: rack_id, shelf, cell, code: source.code });
 	}
+
+	function placementRack(source: CellTarget | null) {
+		if (!source) return;
+		const rack = racks.find((r) => r.id === source.ref.rack_id);
+		if (!rack || !canPlace(rack)) return;
+		if (
+			rack.cells.some(
+				(c) => c.code === source.code && c.shelf === source.ref.shelf && c.cell === source.ref.cell
+			)
+		)
+			return rack;
+	}
+
+	export function placeIn(source: CellTarget | null, point?: number | null) {
+		const rack = placementRack(source);
+		if (!source || !rack || (point !== undefined && point !== rack.service_point_id)) return;
+		putting = { ...source, point: rack.service_point_id };
+	}
+
+	// У перенесённого шкафа могут остаться прежние код и координаты ячейки.
+	const placementValid = $derived(
+		!!putting && placementRack(putting)?.service_point_id === putting.point
+	);
+	$effect(() => {
+		if (putting && !placementValid) putting = null;
+	});
 </script>
 
 <SlideOver
@@ -129,10 +158,10 @@
 >
 	<div class="body">
 		<div class="actions">
-			{#if canEdit}
-				<Button variant="primary" onclick={() => (putting = true)}>{t.putHere}</Button>
+			{#if placementRack(target)}
+				<Button variant="primary" onclick={() => placeIn(target)}>{t.putHere}</Button>
 			{/if}
-			<Button icon={Printer} onclick={print}>{t.printSticker}</Button>
+			<Button icon={Printer} onclick={() => printSticker(target)}>{t.printSticker}</Button>
 		</div>
 		{#each buyouts as orderId (orderId)}
 			<Button href={resolve(`orders/${orderId}`)}
@@ -190,12 +219,12 @@
 	</div>
 </SlideOver>
 
-{#if canEdit && target}
+{#if putting && placementValid}
 	<PlaceDialog
-		bind:open={putting}
+		bind:open={() => putting !== null, (open) => !open && (putting = null)}
 		mode="here"
 		{racks}
-		cell={target}
+		cell={putting}
 		onsubmit={put}
 		reload={getStockItem}
 	/>

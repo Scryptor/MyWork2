@@ -21,5 +21,12 @@
 </script>
 
 <Tooltip.Provider>
-	<CellPanel {target} {racks} {canEdit} onclose={() => {}} {onchanged} {onopenitem} />
+	<CellPanel
+		{target}
+		{racks}
+		canPlace={() => canEdit}
+		onclose={() => {}}
+		{onchanged}
+		{onopenitem}
+	/>
 </Tooltip.Provider>

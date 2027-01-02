@@ -29,6 +29,11 @@
 	import StockDistributionDialog from '#lib/stock/StockDistributionDialog.svelte';
 	import { app } from '#lib/app/context.svelte.js';
 	import { onSessionReset } from '#lib/app/session-reset.js';
+	import { rowMenu } from '#lib/context-menu/runtime.svelte.js';
+	import { deletedStockMenu, stockMenu, type StockSection } from '#lib/context-menu/stock.js';
+	import { canUseThermal } from '#lib/labels/routing.svelte.js';
+	import { sessionGuard } from '#lib/orders/write-context.js';
+	import { openStockLabel } from '#lib/print/print.svelte.js';
 	import { toastPageFailure } from '#lib/app/page-failure.svelte.js';
 	import { createListFilter } from '#lib/app/list-filter.svelte.js';
 	import { countLabel, formatMoney } from '#lib/format/index.js';
@@ -69,6 +74,7 @@
 	import IconButton from '#lib/ui/IconButton.svelte';
 	import Callout from '#lib/ui/Callout.svelte';
 	import ConfirmDialog from '#lib/ui/ConfirmDialog.svelte';
+	import Dialog from '#lib/ui/Dialog.svelte';
 	import EmptyState from '#lib/ui/EmptyState.svelte';
 	import FilterChips from '#lib/ui/FilterChips.svelte';
 	import HelpHint from '#lib/ui/HelpHint.svelte';
@@ -226,7 +232,7 @@
 		if (catalog && catalog !== 'open' && catalog.item !== itemId) catalog = null;
 		const search = stockSearch(next, itemId, cell);
 		if (search === stockSearch(view, openId, openCell)) return;
-		void goto(search ? resolve(`stock?${search}`) : resolve('stock'), { replace, reset: false });
+		return goto(search ? resolve(`stock?${search}`) : resolve('stock'), { replace, reset: false });
 	}
 	/** A chip, a column: a new entry of the history, with the text as typed. */
 	function change(fn: (v: StockView) => StockView) {
@@ -288,9 +294,16 @@
 	function openItem(id: number | null) {
 		if (id === openId) return;
 		filter.cancel();
-		navigate({ ...view, query: filter.text }, id, true);
+		return navigate({ ...view, query: filter.text }, id, true);
 	}
 	let restoring = $state.raw<StockItem | null>(null);
+	let deletedInfo = $state.raw<StockItem | null>(null);
+	$effect(() => {
+		if (!canView || !view.deleted) {
+			restoring = null;
+			deletedInfo = null;
+		}
+	});
 
 	function selectItem(item: StockItem) {
 		if (view.deleted) restoring = item;
@@ -299,7 +312,7 @@
 
 	async function restore() {
 		const item = restoring;
-		if (!item) return;
+		if (!item || !view.deleted || !canView || !canRestore) return;
 		try {
 			await restoreStockItem(item.id, item.version);
 			void loadTree();
@@ -322,6 +335,8 @@
 	const catalogSupported = $derived(canView && app.stockCatalogSupported);
 	$effect(() =>
 		onSessionReset(() => {
+			restoring = null;
+			deletedInfo = null;
 			catalog = null;
 			importing = false;
 			selectedOffer = null;
@@ -358,6 +373,63 @@
 		selectedOffer = null;
 		sample = item ? { id: item.id, seed: copyStockDraft(item) } : null;
 		adding = true;
+	}
+
+	function contextMenu(item: StockItem) {
+		if (!canView) return null;
+		const sameSession = sessionGuard();
+		const previous = openId;
+		const source = list;
+		const sourcePoint = query.service_point_id;
+		const valid = () =>
+			sameSession() &&
+			source === list &&
+			sourcePoint === query.service_point_id &&
+			source.rows.includes(item) &&
+			!view.map &&
+			canView;
+		if (view.deleted) {
+			if (!canRestore) return null;
+			return {
+				...deletedStockMenu(
+					item,
+					() => (deletedInfo = item),
+					() => selectItem(item)
+				),
+				valid: () => valid() && canRestore
+			};
+		}
+		async function open(section?: StockSection) {
+			if (previous !== null && previous !== item.id && !(await stockPanel?.leave())) return;
+			if (!valid() || openId !== previous) return;
+			await openItem(item.id);
+			if (section && sameSession() && openId === item.id && tab === 'list')
+				stockPanel?.runAction(item.id, section, sourcePoint);
+		}
+		const menu = stockMenu(item, {
+			point: view.point,
+			points: app.points,
+			canEdit,
+			catalogSupported,
+			open,
+			duplicate: canCreate
+				? () => (openId === item.id ? stockPanel?.runAction(item.id, 'duplicate') : add(item))
+				: undefined,
+			label: canUseThermal()
+				? () =>
+						openId === item.id ? stockPanel?.runAction(item.id, 'label') : openStockLabel(item.id)
+				: undefined,
+			map: (place) => {
+				filter.cancel();
+				return navigate(
+					{ ...view, query: filter.text, map: true, availability: null },
+					null,
+					false,
+					cellParam(place.rack_id, place.shelf, place.cell)
+				);
+			}
+		});
+		return { ...menu, valid };
 	}
 
 	function refreshStock() {
@@ -721,19 +793,21 @@
 					>
 						{#snippet item(s)}
 							{@const info = rowInfo(s)}
-							<ListCard
-								number={s.display_name}
-								title={info.elsewhere
-									? pointFilterText.ofTotal(t.pieces(info.quantity), s.quantity)
-									: t.pieces(info.quantity)}
-								subtitle={[formatMoney(s.price), searchDevice(s, view.query)]
-									.filter(Boolean)
-									.join(' · ')}
-								meta={info.place || undefined}
-								status={info.restock ? { name: t.restockBadge, color: 'orange' } : undefined}
-								active={openId === s.id}
-								onclick={() => selectItem(s)}
-							/>
+							<div use:rowMenu={() => contextMenu(s)}>
+								<ListCard
+									number={s.display_name}
+									title={info.elsewhere
+										? pointFilterText.ofTotal(t.pieces(info.quantity), s.quantity)
+										: t.pieces(info.quantity)}
+									subtitle={[formatMoney(s.price), searchDevice(s, view.query)]
+										.filter(Boolean)
+										.join(' · ')}
+									meta={info.place || undefined}
+									status={info.restock ? { name: t.restockBadge, color: 'orange' } : undefined}
+									active={openId === s.id}
+									onclick={() => selectItem(s)}
+								/>
+							</div>
 						{/snippet}
 					</InfiniteList>
 				{:else}
@@ -749,6 +823,7 @@
 							onsortchange={(sort) => change((v) => ({ ...v, sort }))}
 							bind:activeId
 							onopen={selectItem}
+							{contextMenu}
 							loading={list.loading}
 							onendreached={() => list.loadMore()}
 							loadError={list.error?.message}
@@ -847,6 +922,21 @@
 		/>
 	{/if}
 	{#if view.deleted}
+		{#if deletedInfo}
+			<Dialog
+				size="sm"
+				bind:open={() => deletedInfo !== null, (open) => !open && (deletedInfo = null)}
+				title={deletedInfo.display_name}
+				description={[
+					t.article(deletedInfo.id),
+					t.pieces(deletedInfo.quantity),
+					formatMoney(deletedInfo.price)
+				].join(' · ')}
+			>
+				<div>Удалена {formatFull(deletedInfo.updated_at)}</div>
+				{#if deletedInfo.note}<p class="deleted-note">{deletedInfo.note}</p>{/if}
+			</Dialog>
+		{/if}
 		<ConfirmDialog
 			bind:open={() => restoring !== null, (v) => !v && (restoring = null)}
 			title={t.restoreTitle}
@@ -893,6 +983,10 @@
 {/if}
 
 <style>
+	.deleted-note {
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+	}
 	.views,
 	.point-filter {
 		display: flex;

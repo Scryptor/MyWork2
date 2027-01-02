@@ -63,6 +63,7 @@
 			class="content"
 			class:checklists={current?.id === 'checklists'}
 			class:documents={current?.id === 'documents'}
+			class:menus={current?.id === 'context-menus'}
 		>
 			{#if display.phone}
 				<a class="back" href={ROOT}>
@@ -145,7 +146,8 @@
 		min-width: 0;
 		max-width: 44rem;
 	}
-	.content.documents {
+	.content.documents,
+	.content.menus {
 		max-width: calc(3 * var(--panel-width));
 	}
 	.content.checklists {

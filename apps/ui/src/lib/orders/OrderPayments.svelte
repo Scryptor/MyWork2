@@ -121,6 +121,17 @@
 	}
 	let accepting = $state(false);
 	let preparing = $state(false);
+	export function openPayment(asPrepayment: boolean) {
+		if (
+			asPrepayment !== prepayment ||
+			!editable ||
+			!payments ||
+			paid === null ||
+			(!prepayment && pending)
+		)
+			return;
+		void accept();
+	}
 	async function accept() {
 		if (preparing) return;
 		if (prepayment && onprepare) {

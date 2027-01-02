@@ -11,6 +11,7 @@ mod checklists;
 mod clients;
 mod clients_merge;
 mod clock;
+mod context_menus;
 mod core;
 mod dictionaries;
 mod dictionaries_rewrite;
@@ -79,6 +80,7 @@ pub use clients::{
 };
 pub use clients_merge::{MAX_MERGE_SOURCES, MAX_SIMILAR_CLIENTS, MergeClients, VersionedId};
 pub use clock::{Clock, FixedClock, SystemClock};
+pub use context_menus::ContextMenuPreferences;
 pub use core::Core;
 pub use dictionaries::{
     DictionaryItem, DictionaryItemPatch, DictionaryMerge, DictionaryRename, RewriteResult,
@@ -115,9 +117,9 @@ pub use orders::{
     IssueDecision, IssueRequest, IssueSettlement, IssuedFilter, NewOrder, NewOrderComment,
     NewOrderPayment, NewWarrantyCase, Order, OrderComment, OrderFilter, OrderListDetails,
     OrderListItem, OrderPatch, OrderPayment, OrderPayments, OrderSettlement, OrderSort,
-    OrderSortField, OrderSummary, OrderValueField, OrderWarrantyCase, PaymentStatus,
-    PaymentStatusRequest, SettlementAction, SettlementRequest, StatusChange, StatusCount,
-    StatusDatePatch, StatusVisibilityPatch, WarrantyDecision, WithoutRepair,
+    OrderSortField, OrderStatusLink, OrderSummary, OrderValueField, OrderWarrantyCase,
+    PaymentStatus, PaymentStatusRequest, SettlementAction, SettlementRequest, StatusChange,
+    StatusCount, StatusDatePatch, StatusVisibilityPatch, WarrantyDecision, WithoutRepair,
 };
 pub use page::{Page, PageRequest};
 pub use reports::{

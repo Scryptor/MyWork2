@@ -484,6 +484,12 @@ test('изменённую позицию удаляют только после
 	await page.getByRole('tab', { name: 'Удалённые' }).click();
 	await expect(page).toHaveURL(/view=deleted/);
 	const row = page.getByRole('gridcell', { name, exact: true });
+	await row.click({ button: 'right' });
+	await page.getByRole('menuitem', { name: 'Восстановить…' }).click();
+	await expect(confirm).toContainText(name);
+	await page.keyboard.press('Escape');
+	await expect(confirm).toBeHidden();
+	await expect(row).toBeVisible();
 	await row.click();
 	await expect(confirm).toContainText(name);
 	await confirm.getByRole('button', { name: 'Восстановить позицию' }).click();

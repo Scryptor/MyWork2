@@ -41,7 +41,8 @@ pub use payments::{
 };
 pub(crate) use payments::{PaymentSums, payment_sums_by_order};
 pub(crate) use payments::{recount_prepayment, restage_payments_for_status};
-pub(crate) use public_status::new_status_token;
+pub use public_status::OrderStatusLink;
+pub(crate) use public_status::{new_status_token, status_url};
 pub use summary::{OrderSummary, OrderValueField, StatusCount};
 #[cfg(feature = "testing")]
 pub use types::LegacyWarrantyCase;

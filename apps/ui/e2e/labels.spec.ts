@@ -786,6 +786,12 @@ test('типовой рулон из шаблонов сохраняет заз�
 	await templates.click();
 	const card = page.locator('.lbl-line').filter({ hasText: name });
 	await expect(card).toContainText('43 × 25 мм · зазор 3 мм');
+	await card.getByText(name, { exact: true }).click({ button: 'right' });
+	await page.getByRole('menuitem', { name: 'Переименовать…' }).click();
+	const rename = page.getByRole('dialog', { name: 'Сохранить изменения' });
+	await expect(rename.getByRole('textbox', { name: 'Название шаблона' })).toHaveValue(name);
+	await rename.getByRole('button', { name: 'Отмена' }).click();
+	await expect(rename).toBeHidden();
 	await card.getByRole('button', { name: 'Открыть' }).click();
 	await expect(stage.getByText(/43 × 25 мм · зазор 3 мм/)).toBeVisible();
 	await expect(text).toHaveValue('ATmega328P');

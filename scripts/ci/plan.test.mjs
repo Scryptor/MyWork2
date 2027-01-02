@@ -8,6 +8,41 @@ const plan = (...files) => makePlan(repo, files);
 const ui = (file) => 'apps/ui/src/' + file;
 const spec = (name) => 'apps/ui/e2e/' + name + '.spec.ts';
 
+test('сценарий контекстных меню открывает заказы, клиентов, редактор и страницу входа', () => {
+  for (const route of ['orders', 'clients', 'settings/context-menus']) {
+    const files = plan(ui(`routes/(app)/${route}/+page.svelte`)).browsers;
+    assert.ok(files.includes('context-menus.spec.ts'), route);
+    assert.ok(files.length < repo.specs.length, route);
+  }
+  assert.ok(plan(ui('routes/login/+page.svelte')).browsers.includes('context-menus.spec.ts'));
+});
+
+for (const [route, scenarios] of [
+  ['assignments', ['assignments']],
+  ['cash', ['cash']],
+  ['reports', ['reports']],
+  ['stock', ['stock', 'stock-map']],
+  ['labels', ['labels']],
+  ['settings/dictionaries', ['settings-dictionaries']]
+]) {
+  test(`контекстные меню раздела ${route} проверяют его собственные сценарии`, () => {
+    const files = plan(ui(`routes/(app)/${route}/+page.svelte`)).browsers;
+    for (const name of scenarios) assert.ok(files.includes(name + '.spec.ts'), name);
+    assert.ok(!files.includes('context-menus.spec.ts'));
+  });
+}
+
+test('окно контекстного меню проверяют на стенде и во всех сценариях с вызовом по строке', () => {
+  const files = plan(ui('lib/ui/ContextMenu.svelte')).browsers;
+  for (const file of plan(ui('routes/design/+page.svelte')).browsers) assert.ok(files.includes(file), file);
+  for (const file of repo.specs) {
+    const code = repo.read('apps/ui/e2e/' + file);
+    if (/contextmenu|Shift\+F10|ContextMenu|button:\s*['"]right['"]/.test(code))
+      assert.ok(files.includes(file), file);
+  }
+  assert.ok(!files.includes('template-editor.spec.ts'));
+});
+
 test('неизвестная область или нет исходного прогона — полный набор', () => {
   for (const changes of [null, ['new-module/lib'], ['.github/workflows/ci.yml'], ['scripts/ci/plan.mjs']]) {
     const p = makePlan(repo, changes);
@@ -46,6 +81,10 @@ test('отдельный сценарий не тянет другие брау�
 });
 
 test('помощники покрываются у всех потребителей, общая конфигурация — во всех файлах', () => {
+  assert.deepEqual(plan('apps/ui/e2e/support/clipboard.ts').browsers, [
+    'context-menus.spec.ts',
+    'reports.spec.ts'
+  ]);
   const pdf = plan('apps/ui/e2e/support/pdf.ts');
   assert.ok(pdf.browsers.includes('print.spec.ts'));
   assert.ok(!pdf.browsers.includes('cash.spec.ts'));
@@ -349,6 +388,7 @@ test('диалоги склада и комментарии открывают �
     assert.ok(comments.browsers.includes(name + '.spec.ts'));
   for (const p of [dialog, comments]) assert.ok(!p.browsers.includes('template-editor.spec.ts'));
   const panel = plan(ui('lib/orders/OrderPanel.svelte'));
+  for (const p of [dialog, comments, panel]) assert.ok(p.browsers.includes('context-menus.spec.ts'));
   assert.ok(panel.browsers.includes('template-input.spec.ts') && panel.browsers.includes('cash.spec.ts'));
   assert.ok(panel.browsers.includes('stock-compatibility.spec.ts'));
   assert.ok(!panel.browsers.includes('table.spec.ts') && !panel.browsers.includes('template-editor.spec.ts'));
@@ -364,7 +404,11 @@ test('обе страницы мобильной камеры учитывают
 test('отдельные базы редактора распределяются между исполнителями, общие помощники включают всех потребителей', () => {
   const editor = repo.specs.filter((file) => file.startsWith('template-'));
   assert.equal(editor.length, 3);
-  assert.deepEqual(plan('apps/ui/e2e/support/templates.ts').browsers, ['layout-editor.spec.ts', ...editor]);
+  assert.deepEqual(plan('apps/ui/e2e/support/templates.ts').browsers, [
+    'layout-editor.spec.ts',
+    'settings-documents.spec.ts',
+    ...editor
+  ]);
   for (const files of [repo.specs, plan(ui('lib/templates/SheetPage.svelte')).browsers]) {
     const groups = batches(files);
     assert.equal(groups.filter((g) => g.some((f) => editor.includes(f))).length, editor.length);

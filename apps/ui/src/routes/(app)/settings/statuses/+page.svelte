@@ -106,6 +106,7 @@
 
 	let kind = $state<StatusKind>('open');
 	let color = $state('gray');
+	let addInput = $state<HTMLInputElement | null>(null);
 	const form = createAddForm(async (name) => {
 		const sent = { kind, color };
 		const error = await catalog.add({ name, ...sent });
@@ -150,6 +151,7 @@
 				placeholder={t.addPlaceholder}
 				autocomplete="off"
 				error={form.error}
+				bind:ref={addInput}
 				bind:value={form.text}
 			/>
 		</div>
@@ -210,6 +212,20 @@
 				{/snippet}
 			</Callout>{/if}
 		<CatalogRows
+			kind="status"
+			onduplicate={form.adding || form.text
+				? undefined
+				: (row) => {
+						if (form.adding || form.text) return;
+						const source = byId(row.id);
+						if (source) {
+							color = source.color;
+							kind = source.kind;
+						}
+						form.text = row.label;
+						addInput?.focus();
+						addInput?.select();
+					}}
 			rows={catalog.rows}
 			{countLabel}
 			{readonly}

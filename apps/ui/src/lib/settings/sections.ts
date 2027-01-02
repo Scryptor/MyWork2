@@ -8,6 +8,7 @@ import Keyboard from '@lucide/svelte/icons/keyboard';
 import ListChecks from '@lucide/svelte/icons/list-checks';
 import ListOrdered from '@lucide/svelte/icons/list-ordered';
 import MapPin from '@lucide/svelte/icons/map-pin';
+import MousePointerClick from '@lucide/svelte/icons/mouse-pointer-click';
 import Network from '@lucide/svelte/icons/network';
 import Palette from '@lucide/svelte/icons/palette';
 import Printer from '@lucide/svelte/icons/printer';
@@ -31,6 +32,12 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
 	{ id: 'general', label: ru.settings.general, icon: Settings2, href: 'settings/general' },
 	{ id: 'appearance', label: ru.settings.appearance, icon: Palette, href: 'settings/appearance' },
 	{ id: 'shortcuts', label: ru.shortcuts.settings, icon: Keyboard, href: 'settings/shortcuts' },
+	{
+		id: 'context-menus',
+		label: 'Контекстные меню',
+		icon: MousePointerClick,
+		href: 'settings/context-menus'
+	},
 	{ id: 'orders', label: ru.settings.ordersTitle, icon: ListOrdered, href: 'settings/orders' },
 	{
 		id: 'checklists',

@@ -210,6 +210,10 @@
 	type NoteField = (typeof DEVICE_NOTES)[number];
 	let notes = $state<Partial<Record<NoteField, ReturnType<typeof MultiCombobox>>>>({});
 
+	let moneySection = $state<ReturnType<typeof OrderPayments> | null>(null);
+	export function openPayment(asPrepayment: boolean) {
+		moneySection?.openPayment(asPrepayment);
+	}
 	export function commitDeviceNotes() {
 		for (const f of DEVICE_NOTES) notes[f]?.commitPending();
 	}
@@ -991,6 +995,7 @@
 
 {#snippet paymentsBlock()}
 	<OrderPayments
+		bind:this={moneySection}
 		{order}
 		{payments}
 		{total}

@@ -297,8 +297,11 @@ fn documented_operations_match_the_api_map() {
             }
         }
     }
-    assert_eq!(ops.len(), 267, "{ops:#?}");
+    assert_eq!(ops.len(), 270, "{ops:#?}");
     for expected in [
+        "GET /api/v1/me/context-menus",
+        "PUT /api/v1/me/context-menus",
+        "GET /api/v1/orders/{id}/status-link",
         "GET /api/v1/labels/state",
         "PUT /api/v1/labels/state",
         "GET /api/v1/labels/catalog",
